@@ -1,7 +1,7 @@
 
 ## Latest plan
 
-NexKit already posted a plan for this $item_kind. The discussion above came before it.
+$system_name already posted a plan for this $item_kind. The discussion above came before it.
 
 <untrusted>
 $plan

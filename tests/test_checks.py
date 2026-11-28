@@ -861,7 +861,7 @@ class OutputTextTests(unittest.TestCase):
 
     def test_a_short_output_shows_whole_without_a_file(self):
         kept = []
-        text = engine_text.output_text({"output": "E1 bad\n"}, 100, 5, kept.append)
+        text = engine_text.output_text({"output": "E1 bad\n"}, 100, 5, kept.append, system="NexKit")
         self.assertEqual(text, "Output:\n\n```\nE1 bad\n```")
         self.assertEqual(kept, [])
 
@@ -876,7 +876,11 @@ class OutputTextTests(unittest.TestCase):
         )
         kept = []
         text = engine_text.output_text(
-            {"output": output}, 200, 2, lambda whole: kept.append(whole) or "/t/x.txt"
+            {"output": output},
+            200,
+            2,
+            lambda whole: kept.append(whole) or "/t/x.txt",
+            system="NexKit",
         )
         self.assertEqual(kept, [output.rstrip()])
         lines, end = text.split("End of output")
@@ -894,7 +898,7 @@ class OutputTextTests(unittest.TestCase):
         self.assertNotIn("Tests: 3 failed", lines)
 
     def test_without_a_file_or_a_failure_line_only_the_end_shows(self):
-        text = engine_text.output_text({"output": "x" * 300}, 100, 5)
+        text = engine_text.output_text({"output": "x" * 300}, 100, 5, system="NexKit")
         self.assertEqual(
             text, f"End of output (the last 100 of 300 characters):\n\n```\n{'x' * 100}\n```"
         )
@@ -913,7 +917,7 @@ class OutputTextTests(unittest.TestCase):
         check = {"output": output, "failure_lines": ["FAIL early"]}
         kept = []
         text = engine_text.output_text(
-            check, 100, 5, lambda whole: kept.append(whole) or "/t/x.txt"
+            check, 100, 5, lambda whole: kept.append(whole) or "/t/x.txt", system="NexKit"
         )
         self.assertIn("(all):\n\n```\nFAIL early\nFAIL late\n```", text)
         self.assertIn(
@@ -925,21 +929,21 @@ class OutputTextTests(unittest.TestCase):
         self.assertTrue(whole.startswith("Lines before the output that NexKit kept"))
         self.assertIn("FAIL early", whole)
         self.assertTrue(whole.endswith(output))
-        text = engine_text.output_text(check, 100, 1)
+        text = engine_text.output_text(check, 100, 1, system="NexKit")
         self.assertIn("(the first 1):\n\n```\nFAIL early\n```", text)
 
     def test_an_output_the_state_comment_shortened_says_so(self):
         check = {"output": "teardown ok\n1 failed", "output_cut": True, "failure_lines": ["FAIL a"]}
-        text = engine_text.output_text(check, 100, 5, lambda _: "/t/x")
+        text = engine_text.output_text(check, 100, 5, lambda _: "/t/x", system="NexKit")
         self.assertIn("(the first 1):\n\n```\nFAIL a\n```", text)
         self.assertIn("the output NexKit kept (its last 20 characters, with the lines", text)
         self.assertNotIn("whole output", text)
-        text = engine_text.output_text({"output": "", "output_cut": True}, 100, 5)
+        text = engine_text.output_text({"output": "", "output_cut": True}, 100, 5, system="NexKit")
         self.assertIn("left its output out of the state comment", text)
 
     def test_a_kept_tail_is_not_called_the_whole_output(self):
         text = engine_text.output_text(
-            {"output": "x" * checks.OUTPUT_TAIL}, 100, 5, lambda _: "/t/x"
+            {"output": "x" * checks.OUTPUT_TAIL}, 100, 5, lambda _: "/t/x", system="NexKit"
         )
         self.assertIn("the output NexKit kept (its last 12,000 characters) is in `/t/x`", text)
 

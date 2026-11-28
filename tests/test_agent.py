@@ -864,6 +864,7 @@ class PromptCallTests(StageCase):
             (words["approve"], words["fixRound"], words["commands"]),
             ("`/nexkit go`", "`/nexkit fix`", "`/nexkit` commands"),
         )
+        self.assertEqual((words["systemName"], words["idMark"]), ("NexKit", "#"))
         self.assertEqual(protocol.check(request, "calls/prompt.schema.json", "request"), [])
         # Without a pull request the item has no change.
         item = {**item, "change": None}

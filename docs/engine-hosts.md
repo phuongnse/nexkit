@@ -73,10 +73,11 @@ policies of the engine, and each has its place:
   for each required check why the host refused and what the check is. See
   [The prompt](engine.md#the-prompt).
 - **Words** are the `prompt` call's `words`: how the host names its work item, its change, the
-  places where people write and read, and its commands, in the prompts of every stage. The
-  engine's templates hold the stage's contract and read these words in place of any host's own,
-  and it refuses a stage prompt without them. An application might send "request R-42",
-  "draft 3" and "in the app". See [The prompt](engine.md#the-prompt).
+  places where people write and read, its commands, the system that runs the work and the mark
+  before another item's id, in the prompts of every stage. The engine's templates hold the
+  stage's contract and read these words in place of any host's own, and it refuses a stage
+  prompt without them. An application might send "request R-42", "draft 3" and "in the app", with
+  "Ledger" for the system and no mark before an id. See [The prompt](engine.md#the-prompt).
 - **Workspace text** is the `workspace` input's `text`: the host's sentences on how the agent
   sees and edits the change, which the plan, implement, fix and review prompts read in place of
   any host's own, and the engine refuses a `workspace` without them. An application might send
@@ -197,7 +198,7 @@ The GitHub host sets each policy and its own settings as follows. The first colu
 | Checklist (`checklist`) | `review.checklist` |
 | No-change findings (`noChange`) | A commit on the default branch that already fixed it, and a failure of CI from outside the repository that a newer run passed since |
 | Evidence and required checks | The text of its CI runs (`the CI runs`, the folder the agent job downloaded them to, and no GitHub access in the session), a *Since* text that says whether a newer run of the workflow passed on the default branch, "GitHub refused the merge" with the sentence on branch protection, and the note on result files of `RESULTS_LIMIT_TEXT` (`nexkit/context.py`), which covers a check job's limit when the checks run in one job and when they run in several jobs. It builds them from fixed text, numbers and the runner's own folder, never from what anyone wrote, and the prompts read as they always did. |
-| Words (`words`) | "GitHub issue #5" for the item, "pull request #6" for the change, "on GitHub" for where people write and read, and `/nexkit go`, `/nexkit fix` and "`/nexkit` commands" for its commands. It builds them from the numbers of the issue and the pull request and from fixed text, never from what anyone wrote. |
+| Words (`words`) | "GitHub issue #5" for the item, "pull request #6" for the change, "on GitHub" for where people write and read, and `/nexkit go`, `/nexkit fix` and "`/nexkit` commands" for its commands, "NexKit" for the system's name and "#" before another item's id. It builds them from the numbers of the issue and the pull request and from fixed text, never from what anyone wrote. |
 | Workspace text (`workspace.text`) | "working in a checkout of the repository" for where the agent works, "CI configuration" and "workflows" for what runs the checks, "`.github/workflows/ci.yml`" for a protected path, "commit" and "base branch" for a version and its base, "`git log --merge -p`" for what each side of a conflict changed, "the file and line, such as `nexkit/report.py:262`, the file alone when it is not about one line, or an empty string when it is about no file" for a finding's or an open conflict's location (`locationForm`), and its other texts, as fixed strings, so its prompts read as they always did. It builds them from fixed text, never from what anyone wrote. |
 | What only a person changes (`workspace.protected`, `protected` in a result) | `protected_paths` of the configuration, sent as `protected`. It keeps only the paths that the configuration protects in a result's list, and it reads `protected` or `protected_paths` from result files and stored comments, so its comments and markers look as they always did |
 | `maxParallel` and `priority` | `autopilot.max_parallel` and `autopilot.priority` |

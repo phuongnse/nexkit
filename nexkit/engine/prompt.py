@@ -81,6 +81,8 @@ WORDS = (
     "approve",
     "fix_round",
     "commands",
+    "system_name",
+    "id_mark",
 )
 # The host's texts of a `workspace` input (`workspace.text` in the protocol), in the engine's
 # snake_case: the sentences on how the agent sees and edits the change that the templates read.
@@ -185,8 +187,10 @@ class Shelf:
     reads; `cut` names them for the prompt and the round's comment, and `files` holds each
     file's text for the host to write. Without a folder no file is named."""
 
-    def __init__(self, folder=None):
+    def __init__(self, folder=None, system=""):
         self.folder = str(folder) if folder else None
+        # The host's name for the system that runs the work, which the notes it writes use.
+        self.system = system
         # A Windows host's folder is joined with its own separator.
         self.sep = "\\" if self.folder and WINDOWS.match(self.folder) else "/"
         self.cut = []
@@ -226,7 +230,7 @@ class Shelf:
         self._note({"name": name, "key": key, "path": path, "kept": keep, "length": len(text)})
         where = f"The whole text is in `{path}`." if path else "The rest was left out."
         return (
-            f"{text[:keep]}\n[NexKit shortened this text here: this prompt has the first "
+            f"{text[:keep]}\n[{self.system} shortened this text here: this prompt has the first "
             f"{keep:,} of its {len(text):,} characters. {where}]"
         )
 
@@ -260,13 +264,14 @@ def discussion(entries, notes=False, shelf=None, limit=BLOCK_LIMIT):
     only with `notes`, or the `answers` that a policy gave for the people who decide. The latest
     MAX_COMMENTS count, each whole as long as the block fits (see `_fit`); older ones go
     whole to `shelf`, and a note says how many were left out."""
+    shelf = shelf or Shelf()
     rows, times = [], []
     for entry in entries:
         when = entry["at"]
         key = f"comment-{entry['id']}"
         if entry["kind"] == "answers":
-            # Autopilot answered for the owner, with the options NexKit recommended.
-            header = f"NexKit autopilot for the owner ({when}):\n"
+            # Autopilot answered for the owner, with the options the system recommended.
+            header = f"{shelf.system} autopilot for the owner ({when}):\n"
             rows.append((header, entry["text"], f"autopilot's answers of {when}", key))
             times.append(when)
             continue
@@ -276,7 +281,6 @@ def discussion(entries, notes=False, shelf=None, limit=BLOCK_LIMIT):
         name = f"the comment of `@{login}` of {when}"
         rows.append((f"@{login} ({when}):\n", entry["text"], name, key))
         times.append(when)
-    shelf = shelf or Shelf()
     older, rows = rows[:-MAX_COMMENTS], rows[-MAX_COMMENTS:]
     texts = _fit(rows, shelf, limit)
     if older:
@@ -297,7 +301,7 @@ def _left_out(older, first, last, shelf):
     if path:
         where = f" {'It is' if count == 1 else f'All {count} are'} whole in `{path}`."
     return (
-        f"[NexKit left out the {count} older {comments} of this discussion here: this "
+        f"[{shelf.system} left out the {count} older {comments} of this discussion here: this "
         f"prompt keeps its latest {MAX_COMMENTS}.{where}]"
     )
 
@@ -357,13 +361,14 @@ def _required_text(item):
     return "\n".join(lines)
 
 
-def feedback(checks=None, required=None, review=None, people=None, shelf=None):
+def feedback(checks=None, required=None, review=None, people=None, shelf=None, words=None):
     """The fix prompt's feedback: the failing `checks` and `required` checks NexKit last
     recorded, the blocking findings of its last `review`, and what `people` said on the
     change's version, each {kind: review, id, author, state, text} or {kind: comment, id,
     author, path, line, text}."""
     parts = []
     shelf = shelf or Shelf()
+    name = template_words(words).get("system_name", "")
     for number, check in enumerate(checks or [], 1):
         if not check.get("passed"):
             key = f"check-{number}-{check['name']}"
@@ -372,6 +377,7 @@ def feedback(checks=None, required=None, review=None, people=None, shelf=None):
                 FIX_OUTPUT_TAIL,
                 FIX_FAILURE_LINES,
                 functools.partial(shelf.store, key),
+                system=name,
             )
             parts.append(
                 f"### Failing check `{check['name']}` (`{shown_command(check)}`)\n\n"
@@ -382,7 +388,7 @@ def feedback(checks=None, required=None, review=None, people=None, shelf=None):
     review = review or {}
     findings = [f for f in review.get("findings") or [] if f.get("severity") == "blocking"]
     if findings:
-        lines = ["### Blocking findings from the NexKit review"]
+        lines = [f"### Blocking findings from the {name} review"]
         for f in findings:
             where = f.get("location") or "general"
             lines.append(f"- `{where}`: {f.get('body')}")
@@ -405,12 +411,13 @@ def feedback(checks=None, required=None, review=None, people=None, shelf=None):
     return "\n\n".join(parts) if parts else "No recorded feedback. Follow the note."
 
 
-def previous_review(last, fixes=(), merged=None, text=None):
+def previous_review(last, fixes=(), merged=None, text=None, words=None):
     """{previous_head, previous_round}: the `last` NexKit review of the change and the
     recorded `fixes` since, the newest of which is the round the review follows, whose merge of
     the base is `merged`; None without a review. `text` is the workspace's texts."""
     if not last:
         return None
+    name = template_words(words).get("system_name", "")
     fixes = [dict(f) for f in fixes or [] if f["round"] > last["round"]]
     if fixes and merged and merged.get("base"):
         fixes[-1]["conflicts"] = merged.get("conflicts")
@@ -426,7 +433,7 @@ def previous_review(last, fixes=(), merged=None, text=None):
         lines += [
             "",
             f"That review had {left_out} more finding{'s' if left_out != 1 else ''}, left out "
-            "here: NexKit keeps a bounded number, blocking findings first. Report previous "
+            f"here: {name} keeps a bounded number, blocking findings first. Report previous "
             "findings only for those listed.",
         ]
     lines += ["", "### Fix rounds since that review"]
@@ -480,20 +487,21 @@ def earlier_parts(found):
 
 
 def _linked_entry(text, words):
-    """The entry `_fit` shows of a linked text: a comment, a NexKit `plan` or an `item`, in
-    the host's `words`."""
+    """The entry `_fit` shows of a linked text: a comment, a `plan` of the system or an
+    `item`, in the host's `words`."""
+    mark, name = words.get("id_mark", ""), words.get("system_name", "")
     if text["kind"] == "item":
         kind = words["change_kind"] if text.get("change") else words["item_kind"]
-        who = "NexKit" if text.get("nexkit") else f"@{text.get('author') or 'someone'}"
-        header = f"#{text['id']}, {kind} of {who}: {text.get('title') or ''}\n"
+        who = name if text.get("nexkit") else f"@{text.get('author') or 'someone'}"
+        header = f"{mark}{text['id']}, {kind} of {who}: {text.get('title') or ''}\n"
         body = text.get("text") or "No description."
-        return header, body, f"the text of #{text['id']}", f"{kind}-{text['id']}"
+        return header, body, f"the text of {mark}{text['id']}", f"{kind}-{text['id']}"
     plan = text["kind"] == "plan"
     number, login = text["id"], text.get("author")
-    where = f" on #{text['on']}" if text.get("on") else ""
-    who = "NexKit's plan" if plan else f"@{login}"
+    where = f" on {mark}{text['on']}" if text.get("on") else ""
+    who = f"{name}'s plan" if plan else f"@{login}"
     header = f"{who}{where} ({text['at']}), comment {number}:\n"
-    name = f"the comment {number} of {'NexKit' if plan else f'`@{login}`'}{where}"
+    name = f"the comment {number} of {name if plan else f'`@{login}`'}{where}"
     return header, text.get("text") or "", name, f"linked-{number}"
 
 
@@ -505,6 +513,7 @@ def linked(found, shelf, words):
     the links not read and why. The kinds of its texts come from the host's `words`. None when
     there is nothing."""
     words = template_words(words)
+    mark, name = words.get("id_mark", ""), words.get("system_name", "")
     if not found:
         return None
     texts, chain = found.get("texts") or [], found.get("chain") or []
@@ -523,10 +532,12 @@ def linked(found, shelf, words):
         text = (
             (body or "No description.")
             if body is not None
-            else (f"NexKit did not read this {words['item_kind']}'s text.")
+            else (f"{name} did not read this {words['item_kind']}'s text.")
         )
         keep = max(SHORT, min(TEXT_LIMIT, left))
-        text = shelf.put(f"the body of #{number}", f"{words['item_kind']}-{number}", text, keep)
+        text = shelf.put(
+            f"the body of {mark}{number}", f"{words['item_kind']}-{number}", text, keep
+        )
         left -= len(text)
         # A comment already shown above, whole, is not repeated in the discussion.
         rest = [entry for entry in above.get("discussion") or [] if entry["id"] not in read]
@@ -553,6 +564,8 @@ def texts(stage, inputs, shelf, state=None, words=None):
     `words` are the host's (`template_words`): they go to the context first, so every text
     that holds one reads it there."""
     words = template_words(words)
+    name, mark = words.get("system_name", ""), words.get("id_mark", "")
+    shelf.system = name
     item = inputs.get("item") or {}
     talk = inputs.get("discussion") or {}
     on_item, on_change = talk.get("item") or [], talk.get("change") or []
@@ -564,7 +577,7 @@ def texts(stage, inputs, shelf, state=None, words=None):
         "pr": item.get("change") or "",
         "title": item.get("title") or "",
         "body": shelf.put(
-            f"the body of #{number}",
+            f"the body of {mark}{number}",
             f"{words.get('item_kind', '')}-{number}",
             item.get("body") or "No description.",
             TEXT_LIMIT,
@@ -593,7 +606,7 @@ def texts(stage, inputs, shelf, state=None, words=None):
         # Triage reads the notes on earlier commands too: a later note can change the
         # profile that an earlier comment asked for.
         # Its prompt has no tools to read a file with, so it names nothing it shortened.
-        context["requests"] = discussion(on_item, notes=True, shelf=Shelf())
+        context["requests"] = discussion(on_item, notes=True, shelf=Shelf(system=name))
         previous = inputs.get("previous_plan") or {}
         if previous.get("text") is not None:
             # A re-plan revises the latest plan with what was said since it.
@@ -604,7 +617,7 @@ def texts(stage, inputs, shelf, state=None, words=None):
     reviewed = None
     if stage == "review":
         # Only a review has a workspace, whose texts name the version and the base.
-        reviewed = previous_review(last, fixes, merged, workspace_texts(inputs))
+        reviewed = previous_review(last, fixes, merged, workspace_texts(inputs), words)
     if item.get("person"):
         # Its item is the change itself, with its description and comments, so the review
         # needs neither a plan nor the same discussion twice.
@@ -634,6 +647,7 @@ def texts(stage, inputs, shelf, state=None, words=None):
             last if last and last["version"] == version else None,
             talk.get("said"),
             shelf,
+            words,
         )
         results = evidence.get("results")
         context["evidence"] = results or None
@@ -642,9 +656,9 @@ def texts(stage, inputs, shelf, state=None, words=None):
         # The fix prompt shows the feedback rather than the discussion, so it names nothing
         # shortened here.
         shown = (
-            discussion(on_item, shelf=Shelf())
+            discussion(on_item, shelf=Shelf(system=name))
             + f"\n\n---\n\nOn the {words['change_kind']}:\n\n"
-            + discussion(on_change, shelf=Shelf())
+            + discussion(on_change, shelf=Shelf(system=name))
         )
     context["discussion"] = shown or discussion(on_item, shelf=shelf)
     if shelf.cut:
@@ -680,11 +694,11 @@ def checklist_text(stage, items, words=None):
     return text
 
 
-def _check_lines(checks, indent="  "):
+def _check_lines(checks, indent="  ", system=""):
     return [
         f"{indent}- `{c['name']}`: `{c['run']}`"
         + (
-            f" (NexKit runs it in up to {c['shards']['max']} shards, each with `{SHARD}=k/N`)"
+            f" ({system} runs it in up to {c['shards']['max']} shards, each with `{SHARD}=k/N`)"
             if c.get("shards")
             else ""
         )
@@ -692,39 +706,40 @@ def _check_lines(checks, indent="  "):
     ]
 
 
-def _checks_text(checks):
+def _checks_text(checks, system=""):
     if not checks:
         return "  - No checks are configured. Run the project's usual tests if there are any."
-    return "\n".join(_check_lines(checks))
+    return "\n".join(_check_lines(checks, system=system))
 
 
-def _round_checks_text(checks):
+def _round_checks_text(checks, system=""):
     """The checks of the implement and fix prompts. The agent runs the fast ones in full; of
-    a slow check, only the tests that cover its change, since NexKit runs every check after
+    a slow check, only the tests that cover its change, since the system runs every check after
     the round. With no check marked slow, the list is the same as `_checks_text`."""
     slow = [c for c in checks if c.get("slow")]
     if not slow:
-        return _checks_text(checks)
-    lines = _check_lines([c for c in checks if not c.get("slow")])
+        return _checks_text(checks, system)
+    lines = _check_lines([c for c in checks if not c.get("slow")], system=system)
     lines.append(
-        "  - NexKit runs these slow checks after your round. Do not run them in full. Run\n"
+        f"  - {system} runs these slow checks after your round. Do not run them in full. Run\n"
         "    only the tests in them that cover your change or that failed, as narrowly as\n"
         "    the repository's instructions allow (for example one test file):"
     )
-    return "\n".join(lines + _check_lines(slow, indent="    "))
+    return "\n".join(lines + _check_lines(slow, indent="    ", system=system))
 
 
-def check_results_text(results, shelf=None):
+def check_results_text(results, shelf=None, words=None):
     """The review prompt's check results. The whole output of a failing check that it does
     not show whole goes to `shelf`, and the prompt names its file."""
     if not results:
         return "No checks are configured."
     shelf = shelf or Shelf()
+    name = template_words(words).get("system_name", "")
     lines = []
     for number, item in enumerate(results, 1):
         state = "passed" if item["passed"] else f"FAILED (exit {item.get('exit_code')})"
         if item["passed"] and item.get("skipped"):
-            # NexKit did not run it: no path it reads changed since it passed there.
+            # The system did not run it: no path it reads changed since it passed there.
             state = f"passed on `{item['skipped'][:7]}`; no path it reads changed since"
         lines.append(f"- `{item['name']}` (`{shown_command(item)}`): {state}")
         if not item["passed"]:
@@ -734,6 +749,7 @@ def check_results_text(results, shelf=None):
                 REVIEW_OUTPUT_TAIL,
                 REVIEW_FAILURE_LINES,
                 functools.partial(shelf.store, key),
+                system=name,
             )
             lines.append(f"\n{output}\n")
     return "\n".join(lines).strip()
@@ -822,7 +838,8 @@ def earlier_parts_text(context):
     blocks = []
     for part in earlier["parts"]:
         state = "closed" if part.get("state") == "closed" else "still open"
-        lines = [f"### #{part['number']}: {part['title']} ({state})", "", part["body"]]
+        mark = context.get("id_mark", "")
+        lines = [f"### {mark}{part['number']}: {part['title']} ({state})", "", part["body"]]
         if part.get("plan"):
             lines += ["", "Its latest plan:", "", part["plan"]]
         blocks.append("\n".join(lines))
@@ -831,19 +848,20 @@ def earlier_parts_text(context):
     )
 
 
-# What each stage does with the texts NexKit read for it, and with those it could not read.
+# What each stage does with the texts the system read for it, and with those it could not read.
+# `fill` puts the host's name for the system in `$system_name`.
 LINKED_USE = {
-    "plan": "When what this $item_kind asks depends on a text listed under *Links NexKit did not "
-    "read*, and nothing shown here, in the discussion or in the repository settles it, do not "
-    "guess: ask a question about it with `recommended` 0, so that a person answers it.",
-    "implement": "When what this $item_kind asks depends on a text listed under *Links NexKit did "
-    "not read*, and nothing shown here, in the plan, in the discussion or in the repository "
-    "settles it, do not guess: stop and return `status: blocked` with a question about it, "
-    "with `recommended` 0, so that a person answers it.",
+    "plan": "When what this $item_kind asks depends on a text listed under *Links $system_name "
+    "did not read*, and nothing shown here, in the discussion or in the repository settles it, "
+    "do not guess: ask a question about it with `recommended` 0, so that a person answers it.",
+    "implement": "When what this $item_kind asks depends on a text listed under *Links "
+    "$system_name did not read*, and nothing shown here, in the plan, in the discussion or in "
+    "the repository settles it, do not guess: stop and return `status: blocked` with a "
+    "question about it, with `recommended` 0, so that a person answers it.",
     "review": "Check the change against what these texts require, as you check the plan's "
     "criteria: a change that breaks a rule they set is a blocking finding. When a text listed "
-    "under *Links NexKit did not read* may hold a rule the change must follow, say so in a "
-    "finding that is not blocking.",
+    "under *Links $system_name did not read* may hold a rule the change must follow, say so "
+    "in a finding that is not blocking.",
 }
 LINKED_USE["fix"] = LINKED_USE["implement"]
 
@@ -861,17 +879,18 @@ def linked_text(context, stage=None):
     found = context.get("linked") or {}
     words = template_words(context)
     kind, kinds = words["item_kind"], words["item_kinds"]
+    name, mark = words.get("system_name", ""), words.get("id_mark", "")
     blocks = []
     chain = found.get("chain") or []
     if chain:
-        names = [f"this {kind}"] + [f"#{above['number']}" for above in chain]
+        names = [f"this {kind}"] + [f"{mark}{above['number']}" for above in chain]
         steps = ", and ".join(
             f"{names[index]} from {names[index + 1]}" for index in range(len(chain))
         )
         lines = [
             f"### The {kinds} this {kind} was split from",
             "",
-            f"NexKit or a person split {steps}: each is a sub-{kind} of the next. Their texts "
+            f"{name} or a person split {steps}: each is a sub-{kind} of the next. Their texts "
             f"and their discussions hold what this {kind} refers to, such as rules agreed "
             f"there. Where they differ, the nearer {kind} decides, and this {kind}'s own text "
             "decides over all of them.",
@@ -881,13 +900,13 @@ def linked_text(context, stage=None):
             number = above["number"]
             lines += [
                 "",
-                f"#### #{number}: {above['title']}",
+                f"#### {mark}{number}: {above['title']}",
                 "",
                 f"The {kind} {names[index]} was split from.",
                 "",
                 above["body"],
                 "",
-                f"##### Discussion of #{number}",
+                f"##### Discussion of {mark}{number}",
                 "",
                 above["discussion"],
             ]
@@ -903,14 +922,14 @@ def linked_text(context, stage=None):
             f"### Texts linked from these {kinds}\n\n"
             f"Each comment, {kind} and {change} of this repository that {sources} links "
             f"to, the first linked first. Of {_article(kind)} {kind} or {_article(change)} "
-            f"{change}, NexKit read only its "
+            f"{change}, {name} read only its "
             "text: a comment of its discussion counts only when it is linked itself.\n\n"
             f"{found['comments']}"
         )
     skipped = found.get("skipped") or []
     if skipped:
         lines = "\n".join(f"- {line}" for line in skipped)
-        blocks.append(f"### Links NexKit did not read\n\n{lines}")
+        blocks.append(f"### Links {name} did not read\n\n{lines}")
     if not blocks:
         return ""
     use = fill(LINKED_USE.get(stage, ""), words)
@@ -942,7 +961,7 @@ def _megabytes(size):
     return size // 1_000_000
 
 
-def evidence_text(found):
+def evidence_text(found, words=None):
     """The fix prompt's section about the failing checks' result files, or "" without any.
     `found["limit"]` is the host's sentence on how much its checks keep of them."""
     if not found:
@@ -959,9 +978,7 @@ def evidence_text(found):
                 lines.append(f"  - `{item['path']}`: a file")
         if check.get("left_out"):
             lines.append(f"  - {check['left_out']} more files were left out: {found['limit']}.")
-    text = Template(template("fix_evidence")).safe_substitute(
-        folder=found["folder"], checks="\n".join(lines)
-    )
+    text = fill(template("fix_evidence"), words, folder=found["folder"], checks="\n".join(lines))
     return text + "\n"
 
 
@@ -1025,13 +1042,13 @@ def shortened_names(context):
     ]
 
 
-def diagnosis_text(repeated):
+def diagnosis_text(repeated, words=None):
     """The fix prompt's section for a diagnosis round, or "" for any other round.
     `repeated` names each check it diagnoses with the failure it repeated."""
     if not repeated:
         return ""
     items = "\n".join(f"- `{item['name']}`: `{item['signature']}`" for item in repeated)
-    return Template(template("fix_diagnosis")).safe_substitute(repeated=items)
+    return fill(template("fix_diagnosis"), words, repeated=items)
 
 
 def extras(
@@ -1061,16 +1078,16 @@ def extras(
         merging = merging or {}
         files = merging.get("files") or []
         extra["conflicts"] = conflicts_text(base, merging.get("commit"), files, context, text)
-        extra["evidence"] = evidence_text(context.get("evidence"))
+        extra["evidence"] = evidence_text(context.get("evidence"), context)
         extra["earlier_fixes"] = context.get("earlier_fixes") or fill(NO_EARLIER_FIXES, context)
-        extra["diagnosis"] = diagnosis_text(context.get("diagnose"))
+        extra["diagnosis"] = diagnosis_text(context.get("diagnose"), context)
     if stage == "plan":
         extra["previous"] = previous_plan(context)
     if stage == "review":
         extra = {
             "base": base,
             "diff": diff_text(diff),
-            "check_results": check_results_text(checks, shelf),
+            "check_results": check_results_text(checks, shelf, context),
             "previous": previous_round(context, base, since, text),
             "merge": merge_review(context, base, sides, text),
         }
@@ -1100,11 +1117,12 @@ def build(stage, context, settings, extra=None):
     person = bool(context.get("person"))
     limits = template("review_limits_person" if person else "review_limits")
     checks = settings.get("checks") or []
+    system = context.get("system_name", "")
     values = {
         **context,
         **text,
-        "checks": _checks_text(checks),
-        "round_checks": _round_checks_text(checks),
+        "checks": _checks_text(checks, system),
+        "round_checks": _round_checks_text(checks, system),
         "writing": fill(template("writing"), context),
         "protected": protected,
         "limits": fill(limits, context, protected=protected, **text).rstrip(),
@@ -1201,7 +1219,7 @@ def finish(stage, context, inputs, policies, folder=None, keeps=None):
     {text, shortened, not_read, files}: `files` are the whole outputs of the checks a review
     shows part of. `keeps` is the most bytes the host keeps of the CI runs, by default as its
     inputs say."""
-    shelf = Shelf(folder)
+    shelf = Shelf(folder, context.get("system_name", ""))
     setting = settings(inputs, policies)
     if stage == "triage":
         previous = (inputs.get("previous_plan") or {}).get("profile")
@@ -1238,7 +1256,7 @@ def write(stage, inputs, policies=None, folder=None, unfit=None, state=None, wor
     if unfit is not None:
         text = result_prompt(stage, unfit)
         return {"text": text, "shortened": [], "not_read": [], "files": []}
-    shelf = Shelf(folder)
+    shelf = Shelf(folder, template_words(words).get("system_name", ""))
     context = texts(stage, inputs, shelf, state, words)
     done = finish(stage, context, inputs, policies or {}, folder)
     kept = [{"path": path, "text": text} for path, text in shelf.files.items()]

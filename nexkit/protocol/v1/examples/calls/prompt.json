@@ -128,7 +128,9 @@
     "readers": "in the app",
     "approve": "*Approve*",
     "fixRound": "*Fix*",
-    "commands": "the app's actions"
+    "commands": "the app's actions",
+    "systemName": "Ledger",
+    "idMark": ""
   },
   "texts": "/runner/texts"
 }

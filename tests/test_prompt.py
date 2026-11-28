@@ -729,6 +729,8 @@ OTHER_WORDS = {
     "approve": "*Approve*",
     "fixRound": "*Fix*",
     "commands": "the app's actions",
+    "systemName": "Ledger",
+    "idMark": "",
 }
 
 
@@ -1043,7 +1045,7 @@ class PromptInputTests(unittest.TestCase):
             ],
         }
         inputs = self.needs("fix")
-        heading = "### Blocking findings from the NexKit review"
+        heading = "### Blocking findings from the Ledger review"
         for version, shown in (("v", True), ("w", False)):
             with self.subTest(version=version):
                 state = self.fix_state(version, [], last)
@@ -1436,6 +1438,159 @@ class PromptInputTests(unittest.TestCase):
             kind: minimal(kinds[kind], self.defs)
             for kind in (prompt.camel(need) for need in prompt.NEEDS[stage])
         }
+
+    def test_a_host_names_itself_and_writes_its_own_ids_in_every_prompt(self):
+        """The prompts of a host that sends its own name and no mark before an id hold the
+        host's name, never GitHub's, and show the ids bare, in each text the engine writes."""
+        workspace = {
+            "checks": [
+                {"name": "unit", "run": "unit", "shards": {"max": 4}},
+                {"name": "e2e", "run": "e2e", "slow": True},
+            ],
+            "protected": ["settings/"],
+            "text": APP_TEXT,
+        }
+        at = "2026-11-28T10:00:00Z"
+
+        def entry(number, kind="comment"):
+            return {"id": f"c{number}", "author": "olivia", "at": at, "text": "Hi", "kind": kind}
+
+        comments = [entry(number) for number in range(32)] + [entry(99, "answers")]
+        inputs = {
+            "item": {"id": "r1", "title": "Dark theme", "body": "B" * (textutil.TEXT_LIMIT + 1)},
+            "discussion": {"item": comments},
+            "linked": {
+                "texts": [
+                    {
+                        "kind": "plan",
+                        "id": "c7",
+                        "author": "ledger",
+                        "at": at,
+                        "on": "r2",
+                        "text": "A plan.",
+                    },
+                    {"kind": "item", "id": "r3", "title": "Tokens", "nexkit": True, "text": "T"},
+                ],
+                "chain": [
+                    {"id": "r4", "title": "", "body": None, "discussion": []},
+                    {"id": "r5", "title": "Root", "body": "Root text.", "discussion": [entry(1)]},
+                ],
+                "notRead": ["r6: not in this application"],
+            },
+            "parts": {
+                "parent": "r4",
+                "parts": [
+                    {"id": "r7", "title": "First", "state": "closed", "body": "B", "plan": "P"}
+                ],
+            },
+            "workspace": workspace,
+        }
+        said = {
+            "kind": "review",
+            "id": "s1",
+            "author": "olivia",
+            "state": "commented",
+            "text": "Rename it.",
+        }
+        failing = {
+            "name": "unit",
+            "run": "unit",
+            "passed": False,
+            "exitCode": 1,
+            "output": "FAIL late\n" + "ok line\n" * 1_000,
+            "failureLines": ["FAIL early"],
+            "shard": "1/4",
+        }
+        last = {
+            "round": 3,
+            "version": "v",
+            "verdict": "request_changes",
+            "findings": [{"severity": "blocking", "location": "a", "body": "Sign is wrong"}],
+            "leftOut": 2,
+        }
+        diff = {"base": "live", "text": "x"}
+        evidence = {
+            "folder": "/runner/ev",
+            "limit": "the application keeps little",
+            "checks": [
+                {
+                    "name": "unit",
+                    "run": "unit",
+                    "folder": "unit",
+                    "paths": [{"path": "report.xml", "folder": False, "files": 1}],
+                    "leftOut": 2,
+                }
+            ],
+        }
+        # What each prompt must show of the host's name and ids, and the inputs it reads.
+        cases = {
+            "plan": (
+                inputs,
+                None,
+                (
+                    "Ledger",
+                    "r3, request of Ledger",
+                    "Ledger's plan on r2",
+                    "a part of r4",
+                    "#### r4: (not read)",
+                    "##### Discussion of r5",
+                    "### r7: First (closed)",
+                    "the body of r1",
+                    "Ledger autopilot for the owner",
+                    "Ledger shortened this text here",
+                    "Ledger left out the 3 older comments",
+                    "Ledger did not read this request's text.",
+                    "### Links Ledger did not read",
+                    "- r6: not in this application",
+                ),
+            ),
+            "implement": (
+                {"item": inputs["item"], "plan": None, "workspace": workspace},
+                None,
+                ("Ledger runs it in up to 4 shards", "Ledger runs these slow checks"),
+            ),
+            "fix": (
+                {
+                    "item": {**inputs["item"], "change": "3"},
+                    "discussion": {"item": [], "change": [], "said": [said]},
+                    "plan": None,
+                    "diff": diff,
+                    "checks": {
+                        "results": [failing],
+                        "diagnose": [{"name": "unit", "signature": "boom"}],
+                    },
+                    "evidence": {"results": evidence},
+                    "workspace": workspace,
+                },
+                self.fix_state("v", [], last),
+                (
+                    "### Blocking findings from the Ledger review",
+                    "Ledger downloaded them to `/runner/ev`",
+                    "Ledger rejects a result of this round",
+                    "the output Ledger kept (its last",
+                    "Ledger runs it in up to 4 shards",
+                    "Ledger runs these slow checks",
+                ),
+            ),
+            "review": (
+                {
+                    "item": {**inputs["item"], "change": "3"},
+                    "plan": None,
+                    "diff": diff,
+                    "checks": {"results": [failing]},
+                    "workspace": workspace,
+                },
+                self.fix_state("v", [], last),
+                ("the output Ledger kept (its last", "Ledger keeps a bounded number"),
+            ),
+        }
+        for stage, (stage_inputs, state, shown) in cases.items():
+            with self.subTest(stage):
+                text = engine.answer(self.request(stage, stage_inputs, state))["text"]
+                self.assertNotIn("NexKit", text)
+                self.assertIsNone(re.search(r"#r?\d", text), re.search(r".{20}#r?\d.{20}", text))
+                for line in shown:
+                    self.assertIn(line, text)
 
     def test_a_host_gives_the_workspace_texts_its_prompts_hold(self):
         cases = (("plan", False), ("implement", False), ("review", False), ("review", True))

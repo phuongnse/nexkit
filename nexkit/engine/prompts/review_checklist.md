@@ -8,7 +8,7 @@
   - `evidence`: what in the diff or the check results shows it, such as `file:line`
     references.
 
-  Return `request_changes` when an item is `not_met`. NexKit turns each one into a blocking
+  Return `request_changes` when an item is `not_met`. $system_name turns each one into a blocking
   finding, so do not raise it as a finding as well.
 
 The repository's checklist, which every $change_kind must meet:

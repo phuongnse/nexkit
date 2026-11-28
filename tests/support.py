@@ -883,6 +883,24 @@ def store_fields(gh, number, **fields):
     return doc
 
 
+def created_first_states(testcase, keep=()):
+    """Make `host.store_import` and `host.stored` build an item's first state as the engine
+    answers a `created` event (`host.created_state`) for the test `testcase`, instead of
+    importing NexKit 6's markers. A test whose name is in `keep` still gets the import. Call it
+    in `setUp`. The change that switches the host over deletes this."""
+    if testcase._testMethodName in keep:
+        return
+    from nexkit import first_state, host
+
+    patcher = mock.patch.object(
+        first_state,
+        "import_item",
+        lambda gh, cfg, number, pull=None, now=None: host.created_state(gh, cfg, number, now),
+    )
+    patcher.start()
+    testcase.addCleanup(patcher.stop)
+
+
 def plan_running(gh, cfg, number, **fields):
     """Store a state of item `number` while its plan runs, which the plan's result answers:
     `planning` with the plan run pending and no earlier answers, as the engine's answer to a

@@ -458,7 +458,7 @@ from . import autopilot, first_state, item_state, program, protocol, usage
 from . import config as configuration
 from .checks import failing_signatures
 from .github import TRUSTED_ASSOCIATIONS, GitHubError
-from .protocol.size import DIAGNOSES, MOST
+from .protocol.size import BLOCKERS, DIAGNOSES, MOST
 from .report import TOO_LARGE
 from .schema import filled
 from .state import (
@@ -931,6 +931,57 @@ def store_import(gh, cfg, number, now=None):
         return item_state.write(gh, number, state, (None, None))
     except item_state.Edited as edited:
         raise _edited(edited) from None
+
+
+def created_state(gh, cfg, number, now=None):
+    """The first state of work item `number` at revision 1, as the engine answers a `created`
+    event, and a `held` event when a hold label is on an issue that autopilot takes. It reads
+    only GitHub's facts: the title, the open issues that block it (*blocked by* and the lower
+    waves of its milestone), the depth of a part, a split that autopilot's record on an issue
+    above it says was asked, and a person's pull request with its head commit. The item's own
+    run comments, plan, autopilot record and pull request state comment set none of it. `now` is
+    unused: both events carry the issue's `created_at`, so every preview builds the same
+    document. Raises `Refused` when the engine refuses. The host does not use it yet: a later change
+    switches `store_import` and `stored` to it."""
+    issue = gh.issue(number)
+    at = issue.get("created_at") or NO_TIME
+    found = policies(cfg, item_profile(cfg, gh.comments(number)))
+    fields = {
+        "itemKind": "change",
+        "title": str(issue.get("title") or ""),
+        "text": {"name": "issue", "ref": str(number)},
+        "actors": {"plan": "engine", "change": "engine", "review": "engine"},
+        "plan": None,
+        "change": None,
+    }
+    person = "pull_request" in issue
+    if person:
+        fields["itemKind"] = "reviewOnly"
+        fields["actors"]["change"] = "person"
+        fields["change"] = {"id": str(number), "version": gh.pull(number)["head"]["sha"]}
+    else:
+        above = autopilot.lineage(gh, issue)
+        level = autopilot.depth(issue, above)
+        if level > 0:
+            fields["depth"] = level
+        ids = [str(one["number"]) for one in gh.blocked_by(number) if one.get("state") == "open"]
+        waited = autopilot.waited_waves(gh, cfg, issue)
+        ids += [str(one) for one in ((waited[2] or []) if waited else [])]
+        ids = list(dict.fromkeys(ids))[:BLOCKERS]
+        if ids:
+            fields["blockers"] = ids
+        if any(
+            autopilot.find_record(gh.comments(parent["number"]))[1].get("split_asked")
+            for parent in above
+        ):
+            fields["splitAsked"] = True
+    state = step(None, _event("created", number, at, f"created-{number}", **fields), found)["state"]
+    if not person and autopilot.takes(cfg) and autopilot.taken(gh, cfg, issue):
+        label = autopilot.hold_label(cfg, issue)
+        if label:
+            held = _event("held", number, at, f"held-{number}-created", reason=label)
+            state = step(state, held, found)["state"]
+    return {**state, "revision": 1}
 
 
 def take(gh, cfg, number, tries=item_state.TRIES, sleep=time.sleep):

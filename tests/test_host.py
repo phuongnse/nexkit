@@ -2,8 +2,9 @@
 autopilot and `route` carry out in NexKit 6's words. The decisions store their answer in the
 item's group, on the item's stored state (docs/engine.md#getting-there). A guard on the engine's
 answer, active for the whole module, fails any `step` that NexKit's code asks for on another
-state: the item's stored one, the state that the row's previous event gave, the import in memory
-while nothing is stored, or a call inside the first import."""
+state: the item's stored one, the state that the row's previous event gave, the import or the
+created state in memory while nothing is stored, or a call inside the first import or
+`host.created_state`."""
 
 import base64
 import contextlib
@@ -49,7 +50,7 @@ from nexkit.state import (
     render_state,
     run_comments,
 )
-from tests import engine_here
+from tests import engine_here, support
 from tests.support import (
     BOT_LOGIN,
     FIX_OUTPUT,
@@ -87,11 +88,14 @@ ASKED = {
 
 
 # The guard of docs/engine.md#getting-there: a `step` that NexKit's code asks for gets only the
-# item's stored state, the state the previous event of its row returned, the import in memory
-# while nothing is stored, or a call made inside the first import.
+# item's stored state, the state the previous event of its row returned, the import or the created
+# state in memory while nothing is stored, or a call made inside the first import or
+# `host.created_state`.
 REAL_REPLY = engine.reply
 REAL_IMPORT = first_state.import_item
 IMPORT_CODE = REAL_IMPORT.__code__
+REAL_CREATED = host.created_state
+CREATED_CODE = REAL_CREATED.__code__
 STEP_CODE = host.step.__code__
 FIND = item_state.find
 VIOLATIONS = []
@@ -108,6 +112,12 @@ class StepGuardError(AssertionError):
 
 def _guarded_import(gh, cfg, number, *args, **kwargs):
     state = REAL_IMPORT(gh, cfg, number, *args, **kwargs)
+    IMPORTS[(id(gh), str(number))] = (gh, json.loads(json.dumps(state)))
+    return state
+
+
+def _guarded_created(gh, cfg, number, now=None):
+    state = REAL_CREATED(gh, cfg, number, now)
     IMPORTS[(id(gh), str(number))] = (gh, json.loads(json.dumps(state)))
     return state
 
@@ -152,7 +162,7 @@ def _guarded_reply(call, data):
         accepted, key = False, None
     else:
         key = (id(holder.f_locals["gh"]), str(holder.f_locals["number"]))
-        accepted = any(f.f_code is IMPORT_CODE for f in stack)
+        accepted = any(f.f_code in (IMPORT_CODE, CREATED_CODE) for f in stack)
     if not accepted and holder is not None:
         gh, number = holder.f_locals["gh"], holder.f_locals["number"]
         try:
@@ -175,7 +185,8 @@ def _guarded_reply(call, data):
         VIOLATIONS.append(found)
         raise StepGuardError(
             f"{found['test']}: {found['function']} asked for a step on a state that is not the "
-            f"item's stored one, the row's previous one or the import ({found['event']})"
+            f"item's stored one, the row's previous one, the import or the created state "
+            f"({found['event']})"
         )
     answer = REAL_REPLY(call, data)
     if key is not None and isinstance(answer, dict) and "state" in answer:
@@ -187,6 +198,7 @@ def setUpModule():
     for target, name, stand_in in (
         (engine, "reply", _guarded_reply),
         (first_state, "import_item", _guarded_import),
+        (host, "created_state", _guarded_created),
     ):
         patcher = mock.patch.object(target, name, stand_in)
         patcher.start()
@@ -880,6 +892,101 @@ class TakeTest(TestCase):
             self.assertIsNone(item_state.since(changed), body)
         edited = {**state_comment, "editors": ["mallory"]}
         self.assertIsNone(item_state.since(edited))
+
+
+class CreatedStateTest(TestCase):
+    """The first state of an item as the engine answers `created` (`host.created_state`): only
+    GitHub's facts about the item set it, never NexKit 6's comments on it."""
+
+    LABELS = {"journey": {"wave": 1}, "docs": {"wave": 2}}
+
+    def part_with_a_timed_out_go(self, parent_asked):
+        gh = FakeGitHub()
+        gh.add_issue(1)
+        gh.add_issue(2, user=BOT_LOGIN, body="<!-- nexkit:part 1 -->\nDo.")
+        gh.parents[2] = 1
+        if parent_asked:
+            gh.comment(1, f"Autopilot.\n\n{autopilot.record_marker({'split_asked': True})}")
+        run = {"command": "go", "status": "failure", "url": "https://x/actions/runs/8"}
+        gh.comment(2, render_run({**run, "outcome": "agent_error", "timed_out": True}, "Ran."))
+        return gh, make_config(autopilot={"enabled": True, "scope": None})
+
+    def test_an_issue_with_nexkit_6_comments_is_new_and_waits_for_its_blockers(self):
+        cfg = make_config(autopilot={"enabled": True, "scope": None, "labels": self.LABELS})
+        gh = FakeGitHub()
+        gh.add_issue(40, milestone=1, labels=["journey"])
+        gh.add_issue(42, milestone=1, labels=["docs"])
+        gh.add_issue(43)
+        gh.add_issue(44, state="closed")
+        gh.blockers[42] = [43, 44]
+        run = {"command": "plan", "status": "running", "url": "https://x/actions/runs/7"}
+        gh.comment(42, render_run(run, "Planning."))
+        record = base64.b64encode(json.dumps({"questions": []}).encode()).decode()
+        gh.comment(42, f"{PLAN_MARKER}\n## Plan\n\nAdd it.\n\n<!-- nexkit:plan-data {record} -->")
+        gh.comment(42, f"Autopilot.\n\n{autopilot.record_marker({'at': '2026-01-01T00:00:00Z'})}")
+        state = host.created_state(gh, cfg, 42)
+        self.assertEqual((state["state"], state["revision"]), ("new", 1))
+        self.assertIsNone(state["plan"])
+        self.assertIsNone(state["change"])
+        self.assertEqual(
+            [(wait["for"], wait.get("on")) for wait in state["waits"]],
+            [("start", None), ("blocker", "43"), ("blocker", "40")],
+        )
+        # The import of the same comments is another state.
+        self.assertNotEqual(first_state.import_item(gh, cfg, 42)["state"], "new")
+
+    def test_a_part_whose_parent_asked_for_a_split_has_its_depth_and_split_in_asked(self):
+        gh, cfg = self.part_with_a_timed_out_go(True)
+        state = host.created_state(gh, cfg, 2)
+        self.assertEqual((state["state"], state["depth"], state["asked"]), ("new", 1, ["split"]))
+        gh, cfg = self.part_with_a_timed_out_go(False)
+        state = host.created_state(gh, cfg, 2)
+        self.assertEqual((state["depth"], state["asked"]), (1, []))
+
+    def test_a_person_s_pull_request_is_a_review_only_item_with_its_head_commit(self):
+        gh = FakeGitHub()
+        gh.add_pull(7, 5, head_sha="b" * 40)
+        gh.blockers[7] = [7]
+        state = host.created_state(gh, make_config(), 7)
+        self.assertEqual(state["itemKind"], "reviewOnly")
+        self.assertEqual(state["actors"]["change"], "person")
+        self.assertEqual(state["change"], {"id": "7", "version": "b" * 40})
+        self.assertEqual(state["revision"], 1)
+        self.assertNotIn("blocker", [wait["for"] for wait in state["waits"]])
+
+    def test_a_hold_label_holds_an_issue_that_autopilot_takes(self):
+        gh = FakeGitHub()
+        gh.add_issue(42, labels=["on-hold"])
+        labels = {"on-hold": {"hold": True}}
+        cfg = make_config(autopilot={"enabled": True, "scope": None, "labels": labels})
+        state = host.created_state(gh, cfg, 42)
+        self.assertIs(state["hold"], True)
+        self.assertIn("held-42-created", state["recentEvents"])
+        self.assertEqual(state["revision"], 1)
+        # With autopilot off, the issue is not held.
+        off = make_config(autopilot={"enabled": False, "labels": labels})
+        self.assertIs(host.created_state(gh, off, 42)["hold"], False)
+
+
+class CreatedFirstStatesTest(TestCase):
+    """`support.created_first_states` swaps the import for the created state."""
+
+    def setUp(self):
+        support.created_first_states(self, keep=("test_a_kept_test_still_gets_the_import",))
+        self.gh = FakeGitHub()
+        self.gh.add_issue(42)
+        run = {"command": "plan", "status": "running", "url": "https://x/actions/runs/7"}
+        self.gh.comment(42, render_run(run, "Planning."))
+
+    def test_store_import_stores_the_created_state_not_the_import(self):
+        self.assertTrue(host.store_import(self.gh, make_config(), 42))
+        doc = item_state.read(self.gh, 42)[1]
+        self.assertEqual((doc["state"], doc["revision"], doc["plan"]), ("new", 1, None))
+        self.assertEqual([wait["for"] for wait in doc["waits"]], ["start"])
+
+    def test_a_kept_test_still_gets_the_import(self):
+        self.assertTrue(host.store_import(self.gh, make_config(), 42))
+        self.assertEqual(item_state.read(self.gh, 42)[1]["state"], "planning")
 
 
 class StoreImportTest(TestCase):

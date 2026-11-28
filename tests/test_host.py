@@ -926,7 +926,7 @@ class StoreImportTest(TestCase):
         self.assertFalse(host.store_import(self.gh, self.CFG, 42, now=self.NOW))
         self.assertEqual(self.gh.comments(42), [])
 
-    def test_a_state_comment_in_an_older_shape_is_left_and_the_item_imported_again(self):
+    def test_a_state_comment_the_schema_refuses_stops_the_item(self):
         # The document as NexKit 6.13.1 stored it: a finding at `file` and `line`, the plan's
         # `protectedPaths` and the money spent.
         golden = Path(__file__).resolve().parent / "golden" / "state" / "v1"
@@ -940,16 +940,21 @@ class StoreImportTest(TestCase):
         data = base64.b64encode(json.dumps(old).encode()).decode()
         body = f"### NexKit state\n\n{item_state.PREFIX}{data} -->"
         stale = self.gh.comment(42, body)
-        self.assertTrue(host.store_import(self.gh, self.CFG, 42, now=self.NOW))
-        [first, second] = self.states()
-        self.assertEqual(first["id"], stale["id"])
-        self.assertEqual(first["body"], body)
-        comment, doc = item_state.read(self.gh, 42)
-        self.assertEqual(comment["id"], second["id"])
-        self.assertEqual(doc, first_state.import_item(self.gh, self.CFG, 42, now=self.NOW))
-        # A second run finds the new comment and stores nothing.
-        self.assertFalse(host.store_import(self.gh, self.CFG, 42, now=self.NOW))
-        self.assertEqual(len(self.states()), 2)
+        with self.assertRaises(item_state.StateError):
+            host.store_import(self.gh, self.CFG, 42, now=self.NOW)
+        event = {"issue": {"number": 42}, "comment": {"id": 1, "body": "/nexkit plan"}}
+        with mock.patch("sys.stdout") as out:
+            cli._take(self.gh, self.CFG, "issue_comment", event)
+        self.assertIn("::warning::", "".join(c.args[0] for c in out.write.call_args_list))
+        [only] = self.states()
+        self.assertEqual(only["id"], stale["id"])
+        self.assertEqual(only["body"], body)
+        self.assertEqual(host.stored(self.gh, self.CFG, 42), (None, None))
+        fields = {"what": "start", "by": None, "note": "", "plan": None, "title": "x"}
+        requested = host._event("requested", 42, None, "start-42-1", **fields)
+        with self.assertRaises(host.Refused):
+            host.decide(self.gh, self.CFG, 42, requested, write=True)
+        self.assertEqual(len(self.states()), 1)
 
     def test_a_state_comment_that_someone_else_changed_stores_and_takes_nothing(self):
         self.assertTrue(host.store_import(self.gh, self.CFG, 42, now=self.NOW))

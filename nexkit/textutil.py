@@ -69,14 +69,14 @@ def failing_lines(text):
     ]
 
 
-def output_text(check, tail, lines, keep=None):
+def output_text(check, tail, lines, keep=None, *, system):
     """What a prompt shows of a failing `check`'s output: the whole output when it has at
     most `tail` characters and no earlier `failure_lines`; else the first `lines` lines
     that report a failure, those its result recorded from before the output it kept, then
     those of the kept output before its last `tail` characters, then that end, from the
-    start of a line. `keep(text)` keeps what NexKit kept of the output whole, in a file
+    start of a line. `keep(text)` keeps what `system` kept of the output whole, in a file
     outside the working tree, and returns its path, or "": the prompt names the file. A
-    result without `failure_lines`, such as one an older NexKit saved, shows the same way."""
+    result without `failure_lines`, such as one an older run saved, shows the same way."""
     raw = check.get("output") or ""
     output = raw.rstrip()
     earlier = [str(line) for line in check.get("failure_lines") or []]
@@ -86,7 +86,7 @@ def output_text(check, tail, lines, keep=None):
         return f"Output:\n\n{_fenced(output)}"
     if cut and not output and not earlier:
         return (
-            "NexKit left its output out of the state comment, to fit GitHub's limit on a "
+            f"{system} left its output out of the state comment, to fit GitHub's limit on a "
             "comment's length; the run's links lead to it."
         )
     end = output[-tail:]
@@ -97,15 +97,16 @@ def output_text(check, tail, lines, keep=None):
     text = output
     if earlier:
         text = (
-            "Lines before the output that NexKit kept that report a failure or an error:\n\n"
+            f"Lines before the output that {system} kept that report a failure or an error:\n\n"
             + "\n".join(earlier)
-            + f"\n\nThe output NexKit kept, its last {len(raw):,} characters:\n\n{output}"
+            + f"\n\nThe output {system} kept, its last {len(raw):,} characters:\n\n{output}"
         )
     path = keep(text) if keep else ""
     where = ""
     if path and (earlier or cut or len(raw) >= OUTPUT_TAIL):
         also = ", with the lines before them that report a failure" if earlier else ""
-        where = f"; the output NexKit kept (its last {len(raw):,} characters{also}) is in `{path}`"
+        kept = f"the output {system} kept (its last {len(raw):,} characters{also})"
+        where = f"; {kept} is in `{path}`"
     elif path:
         where = f"; the whole output is in `{path}`"
     parts = []

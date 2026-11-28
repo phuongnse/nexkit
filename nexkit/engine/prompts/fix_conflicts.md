@@ -1,6 +1,6 @@
 ## Conflicts with `$base`
 
-This $change_kind no longer merges cleanly into `$base`. NexKit has started merging
+This $change_kind no longer merges cleanly into `$base`. $system_name has started merging
 `$base` ($version_kind $base_commit) $merge_into. These files have
 conflicts:
 
@@ -21,11 +21,11 @@ feedback and no note, only resolve the conflicts.
 - For a choice, look for the answer in the plan, the $item_kind, the feedback and the note
   above. $side_note When none of them settles the
   choice, do not pick a side and do not guess: return `status: blocked` and list every
-  such conflict in `open_conflicts`. NexKit then publishes nothing and asks a person to
+  such conflict in `open_conflicts`. $system_name then publishes nothing and asks a person to
   decide.
 - A note from the person who requested this round settles the choice it describes.
   Follow it, and resolve the other conflicts yourself.
 - Remove every conflict marker (`<<<<<<<`, `=======`, `>>>>>>>`). A file that one side
   deleted and the other side changed has no markers: keep it or delete it.
 - Leave the merge in place: $merge_undo
-  NexKit publishes the merge with your changes.
+  $system_name publishes the merge with your changes.

@@ -632,6 +632,8 @@ def prompt_words(issue, pr=None):
         "approve": "`/nexkit go`",
         "fix_round": "`/nexkit fix`",
         "commands": "`/nexkit` commands",
+        "system_name": "NexKit",
+        "id_mark": "#",
     }
 
 

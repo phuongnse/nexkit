@@ -1,7 +1,7 @@
 
 ## Previous round
 
-NexKit already reviewed this $change_kind at $version_kind $previous_head. Its findings, and the
+$system_name already reviewed this $change_kind at $version_kind $previous_head. Its findings, and the
 fix rounds since then, are below. The fix agent may have rejected a finding and given its
 reason in its summary.
 

@@ -1,7 +1,7 @@
 ## Result files of the failing checks
 
 The checks that failed kept their result files, such as traces, screenshots, test reports
-and logs. NexKit downloaded them to `$folder`, outside the working tree, with one folder
+and logs. $system_name downloaded them to `$folder`, outside the working tree, with one folder
 for each check:
 
 $checks

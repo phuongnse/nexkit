@@ -166,7 +166,7 @@ class ContextTests(unittest.TestCase):
         self.gh.parents[number] = parent
 
     def test_a_part_reads_every_issue_it_was_split_from_and_what_they_link_to(self):
-        # A rule lives in a comment of #2, which the root #3 links to; another in a comment
+        # A rule lives in a comment of `#2`, which the root `#3` links to; another in a comment
         # the root's discussion links by its anchor; a third only in the root's discussion.
         self.gh.add_issue(2, title="Rules")
         first = self.gh.human_comment(

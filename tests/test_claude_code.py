@@ -269,7 +269,7 @@ def said(text):
 
 class StructuredResultTests(unittest.TestCase):
     def test_an_accepted_result_survives_more_text(self):
-        # lyre#290: the result was accepted, the model wrote on, and `result` had none.
+        # As in a real run: the result was accepted, the model wrote on, and `result` had none.
         stream = [
             tool_use("t1", "StructuredOutput", DONE),
             tool_result("t1", "Structured output provided successfully"),
@@ -298,7 +298,7 @@ class StructuredResultTests(unittest.TestCase):
         self.assertIn("finished without the required structured result", result["error"])
 
     def test_a_run_that_ended_on_background_commands_says_so(self):
-        # lyre#289: checks started with run_in_background, then the turn ended.
+        # As in a real run: checks started with run_in_background, then the turn ended.
         stream = [
             tool_use("t1", "Bash", {"command": "scripts/test.sh", "run_in_background": True}),
             tool_result("t1", "Command running in background with ID: b1."),

@@ -3050,8 +3050,8 @@ class ItemJobTests(unittest.TestCase):
 
 class UpdateImageWorkflowTests(unittest.TestCase):
     """update-image.yml proposes the base image's current digest with the least it needs, and
-    the image's build and check run on its pull request (#328). It runs once a week, as
-    update-agents.yml does, and autopilot watches the runs of both (#376)."""
+    the image's build and check run on its pull request. It runs once a week, as
+    update-agents.yml does, and autopilot watches the runs of both."""
 
     @classmethod
     def setUpClass(cls):
@@ -3284,7 +3284,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertIn('docker push "$IMAGE:$VERSION"', publish)
 
     def test_a_release_never_replaces_a_published_image(self):
-        """#334: the version's tag in the registry fails the release before anything is
+        """The version's tag in the registry fails the release before anything is
         pushed, and so does an answer that does not say whether it is there."""
         publish = self.jobs["publish"]
         steps = publish.split("\n      - ")[1:]
@@ -3334,7 +3334,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertIn('--tag "$IMAGE:$VERSION" .', build)
 
     def test_the_image_passes_the_whole_conformance_suite_over_http(self):
-        """#600: every build plays each request of the suite against the running image, and a
+        """Every build plays each request of the suite against the running image, and a
         difference fails the job before the image is saved, so nothing is published."""
         build = self.jobs["build"]
         steps = build.split("\n      - ")[1:]
@@ -3358,7 +3358,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
         )
 
     def test_a_release_attaches_the_suite_and_writes_nothing_else(self):
-        """#600: once the image is published, the release gets the suite it passed as
+        """Once the image is published, the release gets the suite it passed as
         nexkit-engine-conformance-<version>.json, by a job that only uploads it."""
         attach = self.jobs["attach"]
         self.assertEqual(permissions_of(attach), {"contents": "write"})
@@ -3379,7 +3379,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
 
 class TestFilesTests(unittest.TestCase):
     """Each test file runs all of its tests when it is run directly: no test comes after its
-    `unittest.main()` (#334)."""
+    `unittest.main()`."""
 
     def test_unittest_main_comes_last(self):
         main = '\nif __name__ == "__main__":\n    unittest.main()\n'
@@ -3392,7 +3392,7 @@ class TestFilesTests(unittest.TestCase):
 
 class RepeatedChecksTests(unittest.TestCase):
     """Doctor warns of a workflow that runs the commands of `checks` on a person's branch,
-    which `/nexkit review` checks too (#227)."""
+    which `/nexkit review` checks too."""
 
     CHECKS = [
         {"name": "unit", "run": "python3 -m unittest discover -s tests"},
@@ -3490,7 +3490,7 @@ class RepeatedChecksTests(unittest.TestCase):
 
 class DocsAuditWorkflowTests(unittest.TestCase):
     """docs-audit.yml: the job that runs the agent holds no token that writes, and the job
-    that writes runs no model and no repository code (#363)."""
+    that writes runs no model and no repository code."""
 
     @classmethod
     def setUpClass(cls):

@@ -618,7 +618,7 @@ class CleanRefusalStoreTests(ReportCase):
 
 
 class ReviewFixTests(ReportCase):
-    """What the independent review of #221 and #224 found."""
+    """What an independent review found."""
 
     def test_a_protected_path_from_an_agent_mentions_nobody_and_fakes_no_state(self):
         from nexkit.state import STATE_PREFIX, read_state

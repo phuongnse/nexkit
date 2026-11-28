@@ -25,7 +25,6 @@ feedback and no note, only resolve the conflicts.
   decide.
 - A note from the person who requested this round settles the choice it describes.
   Follow it, and resolve the other conflicts yourself.
-- Remove every conflict marker (`<<<<<<<`, `=======`, `>>>>>>>`). A file that one side
-  deleted and the other side changed has no markers: keep it or delete it.
+- $conflict_rule
 - Leave the merge in place: $merge_undo
   NexKit publishes the merge with your changes.

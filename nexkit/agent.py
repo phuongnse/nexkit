@@ -23,13 +23,13 @@ from .context import keep_texts
 from .first_state import agent_run
 from .gitutil import GitError, git, is_ancestor, merge_tree, names
 from .protocol.keys import camel, snake
-from .protocol.stages import COMMIT, INPUTS, MAX_DIFF
+from .protocol.stages import INPUTS, MAX_DIFF
 from .redact import Redactor
 from .runlog import RunLog, add_tokens, one_line, summary, write_summary
 from .runtimes import PROVIDERS, RUNTIMES
 from .runtimes.base import ACCESS, AgentConfigError, Spec
 from .schema import filled, problems
-from .state import conflict_names, protected_of, round_questions
+from .state import COMMIT, conflict_names, protected_of, round_questions
 from .textutil import checklist_item, person_decides
 from .usage import schedule
 
@@ -550,6 +550,10 @@ WORKSPACE_TEXT = {
         "`git log --merge -p -- <file>` shows the commits that\n  each side made to a file."
     ),
     "side_note": "A commit message on one side is not an answer.",
+    "conflict_rule": (
+        "Remove every conflict marker (`<<<<<<<`, `=======`, `>>>>>>>`). A file that one side\n"
+        "  deleted and the other side changed has no markers: keep it or delete it."
+    ),
     "other_versions": "Any later commits were pushed without a NexKit fix round.",
     "workspace_name": "this checkout",
     "location_form": (
@@ -574,6 +578,7 @@ def workspace(cfg):
         ],
         "protected": list(cfg["protected_paths"]),
         "text": dict(WORKSPACE_TEXT),
+        "version_length": 7,
     }
 
 
@@ -1233,7 +1238,7 @@ def run_stage(
     # The rest of the prompt's inputs, which the context job could not read: the engine
     # writes the prompt from them and what the context job fetched (`context.gather`).
     inputs = {
-        "diff": {"base": base or "", "merging": {"commit": merged, "files": conflicts}},
+        "diff": {"base": base or "", "merging": {"version": merged, "files": conflicts}},
         "workspace": workspace(cfg),
     }
     if stage == "review":

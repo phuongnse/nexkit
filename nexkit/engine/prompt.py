@@ -83,6 +83,7 @@ WORDS = (
     "commands",
     "system_name",
     "id_mark",
+    "project_kind",
 )
 # The host's texts of a `workspace` input (`workspace.text` in the protocol), in the engine's
 # snake_case: the sentences on how the agent sees and edits the change that the templates read.
@@ -100,6 +101,8 @@ WORKSPACE_TEXTS = (
     "pipeline_files",
     "pipeline_file",
     "protected_example",
+    "protected_kind",
+    "protected_kinds",
     "person_change",
     "fix_location",
     "earlier_work",
@@ -712,7 +715,7 @@ def _checks_text(checks, system=""):
     return "\n".join(_check_lines(checks, system=system))
 
 
-def _round_checks_text(checks, system=""):
+def _round_checks_text(checks, system="", project=""):
     """The checks of the implement and fix prompts. The agent runs the fast ones in full; of
     a slow check, only the tests that cover its change, since the system runs every check after
     the round. With no check marked slow, the list is the same as `_checks_text`."""
@@ -723,7 +726,7 @@ def _round_checks_text(checks, system=""):
     lines.append(
         f"  - {system} runs these slow checks after your round. Do not run them in full. Run\n"
         "    only the tests in them that cover your change or that failed, as narrowly as\n"
-        "    the repository's instructions allow (for example one test file):"
+        f"    the {project}'s instructions allow (for example one test file):"
     )
     return "\n".join(lines + _check_lines(slow, indent="    ", system=system))
 
@@ -852,11 +855,11 @@ def earlier_parts_text(context):
 # `fill` puts the host's name for the system in `$system_name`.
 LINKED_USE = {
     "plan": "When what this $item_kind asks depends on a text listed under *Links $system_name "
-    "did not read*, and nothing shown here, in the discussion or in the repository settles it, "
+    "did not read*, and nothing shown here, in the discussion or in the $project_kind settles it, "
     "do not guess: ask a question about it with `recommended` 0, so that a person answers it.",
     "implement": "When what this $item_kind asks depends on a text listed under *Links "
     "$system_name did not read*, and nothing shown here, in the plan, in the discussion or in "
-    "the repository settles it, do not guess: stop and return `status: blocked` with a "
+    "the $project_kind settles it, do not guess: stop and return `status: blocked` with a "
     "question about it, with `recommended` 0, so that a person answers it.",
     "review": "Check the change against what these texts require, as you check the plan's "
     "criteria: a change that breaks a rule they set is a blocking finding. When a text listed "
@@ -918,9 +921,10 @@ def linked_text(context, stage=None):
             else f"the {kind} or a collaborator's comment on it"
         )
         change = words["change_kind"]
+        project = words.get("project_kind", "")
         blocks.append(
             f"### Texts linked from these {kinds}\n\n"
-            f"Each comment, {kind} and {change} of this repository that {sources} links "
+            f"Each comment, {kind} and {change} of this {project} that {sources} links "
             f"to, the first linked first. Of {_article(kind)} {kind} or {_article(change)} "
             f"{change}, {name} read only its "
             "text: a comment of its discussion counts only when it is linked itself.\n\n"
@@ -1118,11 +1122,13 @@ def build(stage, context, settings, extra=None):
     limits = template("review_limits_person" if person else "review_limits")
     checks = settings.get("checks") or []
     system = context.get("system_name", "")
+    kind = text.get("protected_kind", "")
     values = {
         **context,
         **text,
+        "a_protected_kind": f"{_article(kind)} {kind}",
         "checks": _checks_text(checks, system),
-        "round_checks": _round_checks_text(checks, system),
+        "round_checks": _round_checks_text(checks, system, context.get("project_kind", "")),
         "writing": fill(template("writing"), context),
         "protected": protected,
         "limits": fill(limits, context, protected=protected, **text).rstrip(),

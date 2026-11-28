@@ -865,6 +865,7 @@ class PromptCallTests(StageCase):
             ("`/nexkit go`", "`/nexkit fix`", "`/nexkit` commands"),
         )
         self.assertEqual((words["systemName"], words["idMark"]), ("NexKit", "#"))
+        self.assertEqual(words["projectKind"], "repository")
         self.assertEqual(protocol.check(request, "calls/prompt.schema.json", "request"), [])
         # Without a pull request the item has no change.
         item = {**item, "change": None}
@@ -881,6 +882,7 @@ class PromptCallTests(StageCase):
         self.assertEqual(text, agent.camel(agent.WORKSPACE_TEXT))
         self.assertEqual(text["location"], "working in a checkout of the repository")
         self.assertEqual(text["protectedExample"], "`.github/workflows/ci.yml`")
+        self.assertEqual((text["protectedKind"], text["protectedKinds"]), ("path", "paths"))
         self.assertEqual(text["diffHeading"], "Diff against")
         self.assertEqual(protocol.check(request, "calls/prompt.schema.json", "request"), [])
 

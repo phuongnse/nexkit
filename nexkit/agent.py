@@ -534,6 +534,8 @@ WORKSPACE_TEXT = {
     "pipeline_files": "workflows",
     "pipeline_file": "a workflow",
     "protected_example": "`.github/workflows/ci.yml`",
+    "protected_kind": "path",
+    "protected_kinds": "paths",
     "person_change": "on this branch",
     "fix_location": "working in a checkout of",
     "earlier_work": "The branch already contains earlier work.",
@@ -634,6 +636,7 @@ def prompt_words(issue, pr=None):
         "commands": "`/nexkit` commands",
         "system_name": "NexKit",
         "id_mark": "#",
+        "project_kind": "repository",
     }
 
 

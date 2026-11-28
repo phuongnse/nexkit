@@ -78,7 +78,7 @@
         }
       ],
       "protected": [
-        ".github/"
+        "settings/limits"
       ],
       "text": {
         "location": "working through the application's tools on request R-42",
@@ -94,6 +94,8 @@
         "pipelineFiles": "validation rules",
         "pipelineFile": "a validation rule",
         "protectedExample": "`settings/limits`",
+        "protectedKind": "setting",
+        "protectedKinds": "settings",
         "personChange": "in this draft",
         "fixLocation": "working through the application's tools on",
         "earlierWork": "The draft already holds earlier edits.",
@@ -130,7 +132,8 @@
     "fixRound": "*Fix*",
     "commands": "the app's actions",
     "systemName": "Ledger",
-    "idMark": ""
+    "idMark": "",
+    "projectKind": "application"
   },
   "texts": "/runner/texts"
 }

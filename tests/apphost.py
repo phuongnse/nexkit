@@ -318,6 +318,8 @@ class Host:
                 "pipelineFiles": "validation rules",
                 "pipelineFile": "a validation rule",
                 "protectedExample": "`settings/limits`",
+                "protectedKind": "setting",
+                "protectedKinds": "settings",
                 "personChange": "in this draft",
                 "fixLocation": "reading and editing, with the application's tools, the records of",
                 "earlierWork": "The draft already holds earlier edits.",
@@ -395,6 +397,7 @@ class Host:
             "commands": "the application's actions",
             "systemName": "Ledger",
             "idMark": "",
+            "projectKind": "application",
         }
 
     def plan_text(self, state):

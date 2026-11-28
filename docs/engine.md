@@ -142,7 +142,8 @@ events and actions](engine-states.md). The runners, the policies a host decides 
   that approve a plan and ask for a fix round; `commands`, the commands people write on the
   item, with their noun; `systemName`, the name the agents know the system that runs their work
   by ("Ledger"), used at the start of a sentence and before 's; and `idMark`, what the host
-  writes before another item's id ("" for a bare id such as `r4`). Each is a string of at most 200 characters, and every field is
+  writes before another item's id ("" for a bare id such as `r4`); and `projectKind`, the noun
+  for the project the change belongs to, after "the" or "this" ("application"). Each is a string of at most 200 characters, and every field is
   required. The engine refuses a stage's prompt without `words` and names the missing field, as
   in `request.words is missing`; a call with `unfit` needs none. The words sit outside the
   `<untrusted>` tags, as the host's own text, so a host builds them only from its own fixed text
@@ -170,8 +171,10 @@ events and actions](engine-states.md). The runners, the policies a host decides 
   checks ran ("run on this exact draft"); `diffHeading`, the heading of the diff ("Changes
   against"); `pipeline`, what runs the checks ("the application's validation rules");
   `pipelineFiles` and `pipelineFile`, what a person's change to it touches, in the plural and
-  with an article ("validation rules", "a validation rule"); `protectedExample`, an example of a
-  protected path; and `personChange`, where a person's change is ("in this draft"). The fix
+  with an article ("validation rules", "a validation rule"); `protectedExample`, an example of
+  what `protected` lists; `protectedKind` and `protectedKinds`, the noun for one thing only a
+  person changes and its plural ("setting", "settings"), where the engine puts "a" or "an"
+  before the noun itself; and `personChange`, where a person's change is ("in this draft"). The fix
   stage reads the same `instructions`, `saving`, `leftovers` and `summaryUse`, and these:
   `fixLocation`, where the fix agent works, which ends before the change's name ("working
   through the application's tools on"); `earlierWork`, a sentence that the change already holds

@@ -30,14 +30,14 @@ $note
 
 $linked$shortened$ci_evidence## Rules
 
-- Make the change the plan describes and nothing unrelated. Follow the repository's
+- Make the change the plan describes and nothing unrelated. Follow the ${project_kind}'s
   conventions and instructions $instructions.
 - Add or update tests for the behaviour you change.
 - Before finishing, run the project checks and fix any failures you caused:
 $round_checks
 - Run every command in the foreground and wait for it to finish. Nothing wakes you once
   you stop, so a command left running in the background ends the run without a result.
-- Do not modify these protected paths: $protected. $system_name rejects such changes.
+- Do not modify these protected $protected_kinds: $protected. $system_name rejects such changes.
 - $saving
 - $leftovers
 - Never skip, delete or weaken tests or checks to make them pass.
@@ -51,8 +51,8 @@ $no_change_findings
   return `status: done`, and $system_name closes the $item_kind with the finding. Otherwise return
   `status: blocked` with a single question, whose recommended option is to close the
   $item_kind with that finding, and set its `closes` to that option's number.
-- When the change must modify a protected path, do not change it. Return
-  `status: blocked`, give the reason in `blocker` and list the paths in `protected`: a
+- When the change must modify a protected $protected_kind, do not change it. Return
+  `status: blocked`, give the reason in `blocker` and list the $protected_kinds in `protected`: a
   person makes that change by hand.
 
 $writing
@@ -79,7 +79,7 @@ $system_name builds the $change_kind description from `summary`, `changes`, `tes
   see (two to four short answers) and `recommended`: the number of the option you would
   choose, counting from 1, or 0 when none is clearly better. Put the reason in `question`.
   Recommend only an option that a change to the plan or the code carries out. When an
-  option needs a person to act outside the repository, such as downloading files,
+  option needs a person to act outside the $project_kind, such as downloading files,
   granting access or running something by hand, set `recommended` to 0.
   `closes`: the number of the option that only closes the $item_kind, with no change, or 0
   when no option does. $system_name closes the $item_kind when a person picks that option, so offer
@@ -102,5 +102,5 @@ $system_name builds the $change_kind description from `summary`, `changes`, `tes
   round that changes files: what you did, skipped or left unchanged goes in
   `outside_plan` or `reviewer_notes`. A round that changed files is published as a change
   whatever `no_change` holds, and its text only becomes a note for the reviewer.
-- `protected`: the protected paths that the change must modify and that you left
-  unchanged, each as a path in the repository. Otherwise an empty list.
+- `protected`: the protected $protected_kinds that the change must modify and that you left
+  unchanged, each as $a_protected_kind in the $project_kind. Otherwise an empty list.

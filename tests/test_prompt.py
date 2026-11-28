@@ -770,6 +770,7 @@ APP_TEXT = {
     "mergeUndo": "do not discard or publish it.",
     "sideHistory": "The draft's history shows what each side changed.",
     "sideNote": "A side's note is not an answer.",
+    "conflictRule": "Leave each conflicted field with one value.",
     "otherVersions": "Any later versions were saved without a fix round.",
     "workspaceName": "this draft's history",
     "locationForm": (
@@ -1076,7 +1077,7 @@ class PromptInputTests(unittest.TestCase):
         ]
         inputs = self.needs("review")
         inputs["item"]["change"] = "6"
-        inputs["workspace"]["text"] = agent.camel(agent.WORKSPACE_TEXT)
+        inputs["workspace"].update(text=agent.camel(agent.WORKSPACE_TEXT), versionLength=7)
         inputs["diff"] = {**inputs["diff"], "merged": {"base": "b" * 40, "conflicts": ["a.py"]}}
         state = self.fix_state("v", fixes, last)
         text = engine.answer(self.request("review", inputs, state))["text"]
@@ -1114,7 +1115,7 @@ class PromptInputTests(unittest.TestCase):
         # A fix round that merges the base into the change.
         inputs = self.needs("fix")
         inputs["workspace"]["text"] = APP_TEXT
-        inputs["diff"] = {**inputs["diff"], "merging": {"commit": "b" * 40, "files": ["a.py"]}}
+        inputs["diff"] = {**inputs["diff"], "merging": {"version": "b" * 40, "files": ["a.py"]}}
         fixed = engine.answer(self.request("fix", inputs))["text"]
         # An implement stage with a text and a linked item that the prompt shortens.
         inputs = self.needs("implement")
@@ -1141,11 +1142,29 @@ class PromptInputTests(unittest.TestCase):
                 for word in ("GitHub", "pull request", "issue"):
                     self.assertNotIn(word, flat)
         self.assertIn("/runner/texts/request-5.md", answer["text"])
-        # A merge section needs both commits in full, otherwise there is none.
-        context = {"merged": {"head": "c" * 40, "base": "b" * 7, "conflicts": ["a.py"]}}
-        self.assertEqual(prompt.merge_review(context, "live", None, prompt.snake(APP_TEXT)), "")
-        context = {"merged": {"head": "c" * 7, "base": "b" * 40, "conflicts": ["a.py"]}}
-        self.assertEqual(prompt.merge_review(context, "live", None, prompt.snake(APP_TEXT)), "")
+        # A merge section needs the merged version and the conflicted files, whatever the version.
+        text = prompt.snake(APP_TEXT)
+        context = {"merged": {"head": None, "base": "r3", "conflicts": ["a.py"]}}
+        self.assertIn("r3", prompt.merge_review(context, "live", None, text))
+        context = {"merged": {"head": "r2", "base": "r3", "conflicts": []}}
+        self.assertEqual(prompt.merge_review(context, "live", None, text), "")
+
+    def test_versions_are_shown_whole_unless_the_workspace_gives_a_length(self):
+        for length, shown in ((7, "bbbbbbb)"), (None, "b" * 40 + ")")):
+            with self.subTest(length=length):
+                inputs = self.needs("fix")
+                inputs["workspace"]["text"] = APP_TEXT
+                if length:
+                    inputs["workspace"]["versionLength"] = length
+                inputs["diff"] = {
+                    "base": "live",
+                    "text": "x",
+                    "merging": {"version": "b" * 40, "files": ["a.py"]},
+                }
+                flat = " ".join(engine.answer(self.request("fix", inputs))["text"].split())
+                self.assertIn(f"version {shown}", flat)
+                if length:
+                    self.assertNotIn("b" * 8, flat)
 
     def test_a_shortened_linked_change_gets_a_file_named_with_the_changes_noun(self):
         texts = [
@@ -1616,9 +1635,9 @@ class PromptInputTests(unittest.TestCase):
         """Fix prompts that merge the base, and reviews that follow such a round, hold the
         host's own texts, and no word of git or of a pull request."""
         base = {"base": "live", "text": "x"}
-        merged = {"head": "c" * 40, "base": "b" * 40, "conflicts": ["rates.cfg"]}
+        merged = {"head": "r2", "base": "r3", "conflicts": ["rates.cfg"]}
         sides = {"since": "y", "sides": ["s", "t"]}
-        last = {"round": 3, "version": "a" * 40, "verdict": "request_changes", "findings": []}
+        last = {"round": 3, "version": "r1", "verdict": "request_changes", "findings": []}
         after = {
             "round": 4,
             "auto": False,
@@ -1630,15 +1649,16 @@ class PromptInputTests(unittest.TestCase):
         cases = {
             "fix with conflicts": (
                 "fix",
-                {**base, "merging": {"commit": "b" * 40, "files": ["rates.cfg"]}},
+                {**base, "merging": {"version": "r3", "files": ["rates.cfg"]}},
                 None,
                 ("fixLocation", "earlierWork", "mergeRule", "versionKind", "mergeInto")
                 + ("sideHistory", "sideNote", "mergeUndo", "baseKind", "instructions")
+                + ("conflictRule",)
                 + ("saving", "leftovers", "summaryUse", "locationForm"),
             ),
             "fix without conflicts": (
                 "fix",
-                {**base, "merging": {"commit": "b" * 40, "files": []}},
+                {**base, "merging": {"version": "r3", "files": []}},
                 None,
                 ("lastMerged", "versionKind", "mergeInto", "baseKind", "mergeUndo", "locationForm"),
             ),
@@ -1674,6 +1694,26 @@ class PromptInputTests(unittest.TestCase):
                     self.assertIn(" ".join(APP_TEXT[field].split()), flat, field)
                 self.assertIsNone(GIT_WORD.search(flat), GIT_WORD.search(flat))
                 self.assertNotIn("pull request", flat)
+                self.assertNotIn("unknown", flat)
+                self.assertNotIn("<<<<<<<", text)
+        # Versions that are not git commits get the diff since the last review and the merge.
+        inputs = self.needs("review")
+        inputs["workspace"]["text"] = APP_TEXT
+        inputs["item"]["change"] = "3"
+        inputs["diff"] = {**base, **sides, "merged": merged}
+        state = self.fix_state("v", [after], last)
+        flat = " ".join(engine.answer(self.request("review", inputs, state))["text"].split())
+        self.assertIn("Changes since version r1", flat)
+        self.assertIn("Merge with `live`", flat)
+        self.assertIn("(version r3)", flat)
+        self.assertIn("`rates.cfg`", flat)
+        # A fix prompt with conflicts holds the host's rule on them, not git's markers.
+        inputs = self.needs("fix")
+        inputs["workspace"]["text"] = APP_TEXT
+        inputs["diff"] = {**base, "merging": {"version": "r3", "files": ["rates.cfg"]}}
+        text = engine.answer(self.request("fix", inputs))["text"]
+        self.assertIn(APP_TEXT["conflictRule"], text)
+        self.assertNotIn("<<<<<<<", text)
 
     def test_a_prompt_without_the_workspace_texts_is_refused_and_names_what_is_missing(self):
         fields = self.defs["workspaceText"]["required"]

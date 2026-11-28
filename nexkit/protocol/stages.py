@@ -1,10 +1,8 @@
 """The facts about each stage that the host and the engine must agree on: the state that runs
-it, its access, the texts its prompt is written from, and the limits of a diff and a commit.
+it, its access, the texts its prompt is written from, and the limit of a diff.
 Standard library only (D8)."""
 
 from __future__ import annotations
-
-import re
 
 # The state that runs each stage's agent.
 RUNS = {"plan": "planning", "implement": "working", "fix": "fixing", "review": "reviewing"}
@@ -46,4 +44,3 @@ INPUTS = {
     ],
 }
 MAX_DIFF = 80_000
-COMMIT = re.compile(r"[0-9a-f]{40}")

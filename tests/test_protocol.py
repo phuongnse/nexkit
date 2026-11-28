@@ -13,7 +13,7 @@ import tomllib
 import unittest
 from pathlib import Path
 
-from nexkit import agent, engine, host, protocol
+from nexkit import agent, engine, host, item_state, protocol
 from nexkit.schema import problems
 from tests.support import make_config, profile_config
 from tests.test_agent import CHECKLIST
@@ -482,6 +482,16 @@ class ProtocolTest(unittest.TestCase):
         self.assertEqual(sorted(rows), sorted(decided))
         names = sorted({name for cell in rows for name in re.findall(r"`(\w+)`", cell)})
         self.assertEqual(names, sorted(host.parent_policies(make_config())))
+
+    def test_the_page_lists_the_kinds_of_an_event_id(self):
+        # The GitHub cell of the Event ids row names each kind of event id that
+        # `host.event_id` builds from `item_state.SOURCES`. A list, not a set, so that a kind
+        # the page lists twice also fails.
+        rows = [line for line in section("Hosts").splitlines() if line.startswith("| Event ids |")]
+        self.assertEqual(len(rows), 1)
+        github = rows[0].split("|")[2]
+        kinds = re.findall(r"`([a-z]+(?:-[a-z]+)*)-<[^>`]+>`", github)
+        self.assertEqual(sorted(kinds), sorted(item_state.SOURCES))
 
 
 class AgentSchemaTest(unittest.TestCase):

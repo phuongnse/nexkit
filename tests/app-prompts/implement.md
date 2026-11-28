@@ -30,14 +30,14 @@ None.
 
 ## Rules
 
-- Make the change the plan describes and nothing unrelated. Follow the repository's
+- Make the change the plan describes and nothing unrelated. Follow the application's
   conventions and instructions (the application's style notes).
 - Add or update tests for the behaviour you change.
 - Before finishing, run the project checks and fix any failures you caused:
   - `validate`: `validate`
 - Run every command in the foreground and wait for it to finish. Nothing wakes you once
   you stop, so a command left running in the background ends the run without a result.
-- Do not modify these protected paths: `settings/limits`. Ledger rejects such changes.
+- Do not modify these protected settings: `settings/limits`. Ledger rejects such changes.
 - Do not publish the draft. The application saves your edits.
 - Leave no scratch records in the draft.
 - Never skip, delete or weaken tests or checks to make them pass.
@@ -52,8 +52,8 @@ None.
   return `status: done`, and Ledger closes the request with the finding. Otherwise return
   `status: blocked` with a single question, whose recommended option is to close the
   request with that finding, and set its `closes` to that option's number.
-- When the change must modify a protected path, do not change it. Return
-  `status: blocked`, give the reason in `blocker` and list the paths in `protected`: a
+- When the change must modify a protected setting, do not change it. Return
+  `status: blocked`, give the reason in `blocker` and list the settings in `protected`: a
   person makes that change by hand.
 
 ## How to write
@@ -90,7 +90,7 @@ Ledger builds the draft description from `summary`, `changes`, `testing`,
   see (two to four short answers) and `recommended`: the number of the option you would
   choose, counting from 1, or 0 when none is clearly better. Put the reason in `question`.
   Recommend only an option that a change to the plan or the code carries out. When an
-  option needs a person to act outside the repository, such as downloading files,
+  option needs a person to act outside the application, such as downloading files,
   granting access or running something by hand, set `recommended` to 0.
   `closes`: the number of the option that only closes the request, with no change, or 0
   when no option does. Ledger closes the request when a person picks that option, so offer
@@ -113,5 +113,5 @@ Ledger builds the draft description from `summary`, `changes`, `testing`,
   round that changes files: what you did, skipped or left unchanged goes in
   `outside_plan` or `reviewer_notes`. A round that changed files is published as a change
   whatever `no_change` holds, and its text only becomes a note for the reviewer.
-- `protected`: the protected paths that the change must modify and that you left
-  unchanged, each as a path in the repository. Otherwise an empty list.
+- `protected`: the protected settings that the change must modify and that you left
+  unchanged, each as a setting in the application. Otherwise an empty list.

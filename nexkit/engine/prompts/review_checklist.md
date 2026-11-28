@@ -1,5 +1,5 @@
 
-- `checklist`: one entry for each item of the repository's checklist below, every one of
+- `checklist`: one entry for each item of the ${project_kind}'s checklist below, every one of
   them:
   - `number`: the item's number.
   - `answer`: `met` when the diff or the check results show that the change meets it;
@@ -11,6 +11,6 @@
   Return `request_changes` when an item is `not_met`. $system_name turns each one into a blocking
   finding, so do not raise it as a finding as well.
 
-The repository's checklist, which every $change_kind must meet:
+The ${project_kind}'s checklist, which every $change_kind must meet:
 
 $items

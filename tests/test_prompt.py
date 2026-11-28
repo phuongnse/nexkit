@@ -731,6 +731,7 @@ OTHER_WORDS = {
     "commands": "the app's actions",
     "systemName": "Ledger",
     "idMark": "",
+    "projectKind": "application",
 }
 
 
@@ -756,6 +757,8 @@ APP_TEXT = {
     "pipelineFiles": "validation rules",
     "pipelineFile": "a validation rule",
     "protectedExample": "`settings/limits`",
+    "protectedKind": "setting",
+    "protectedKinds": "settings",
     "personChange": "in this draft",
     "fixLocation": "working through the application's tools on",
     "earlierWork": "The draft already holds earlier edits.",
@@ -1612,8 +1615,13 @@ class PromptInputTests(unittest.TestCase):
                     self.assertIn(line, text)
 
     def test_a_host_gives_the_workspace_texts_its_prompts_hold(self):
-        cases = (("plan", False), ("implement", False), ("review", False), ("review", True))
-        for stage, person in cases:
+        cases = (
+            ("plan", False, "## Protected settings", ("each as a setting in the application",)),
+            ("implement", False, "", ("Follow the application's conventions",)),
+            ("review", False, "", ("the protected settings `settings/`",)),
+            ("review", True, "", ("the application's runs",)),
+        )
+        for stage, person, heading, shown in cases:
             with self.subTest(stage=stage, person=person):
                 inputs = self.needs(stage)
                 inputs["workspace"] = {
@@ -1624,12 +1632,25 @@ class PromptInputTests(unittest.TestCase):
                 if stage == "review":
                     inputs["item"]["change"] = "3"
                 inputs["item"]["person"] = person
-                text = engine.answer(self.request(stage, inputs))["text"]
+                request = self.request(stage, inputs)
+                request["policies"]["checklist"] = ["Docs are updated"]
+                text = engine.answer(request)["text"]
                 flat = " ".join(text.split())
                 for name in APP_TEXT_READ["person" if person else stage]:
                     self.assertIn(" ".join(APP_TEXT[name].split()), flat, name)
                 self.assertIsNone(GIT_WORD.search(flat), GIT_WORD.search(flat))
                 self.assertIsNone(CI_WORD.search(flat), CI_WORD.search(flat))
+                self.assertNotIn("repositor", flat)
+                found = re.search(r".{0,20}\bpaths?\b", flat)
+                self.assertIsNone(found, found)
+                if heading:
+                    self.assertIn(heading, text)
+                for line in shown:
+                    self.assertIn(line, flat)
+                if stage == "implement":
+                    self.assertIn("protected settings: `settings/`", flat)
+                if not person and stage in ("plan", "review"):
+                    self.assertIn("The application's checklist", flat)
 
     def test_a_host_gives_the_workspace_texts_its_fix_and_merge_prompts_hold(self):
         """Fix prompts that merge the base, and reviews that follow such a round, hold the
@@ -1685,6 +1706,11 @@ class PromptInputTests(unittest.TestCase):
             with self.subTest(name):
                 inputs = self.needs(stage)
                 inputs["workspace"]["text"] = APP_TEXT
+                if stage == "fix":
+                    inputs["workspace"]["checks"] = [
+                        *inputs["workspace"]["checks"],
+                        {"name": "e2e", "run": "e2e", "slow": True},
+                    ]
                 inputs["item"]["change"] = "3"
                 inputs["diff"] = diff
                 state = self.fix_state("v", fixes, last) if fixes is not None else None
@@ -1694,6 +1720,17 @@ class PromptInputTests(unittest.TestCase):
                     self.assertIn(" ".join(APP_TEXT[field].split()), flat, field)
                 self.assertIsNone(GIT_WORD.search(flat), GIT_WORD.search(flat))
                 self.assertNotIn("pull request", flat)
+                self.assertNotIn("repositor", flat)
+                found = re.search(r".{0,20}\bpaths?\b", flat)
+                self.assertIsNone(found, found)
+                if stage == "fix":
+                    for line in (
+                        "outside the application's code",
+                        "a protected setting",
+                        "each as a setting in the application",
+                        "the application's instructions allow",
+                    ):
+                        self.assertIn(line, flat)
                 self.assertNotIn("unknown", flat)
                 self.assertNotIn("<<<<<<<", text)
         # Versions that are not git commits get the diff since the last review and the merge.

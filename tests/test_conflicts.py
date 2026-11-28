@@ -1343,7 +1343,7 @@ class MergeRefusalTests(ReportCase):
         self.assertIn("Could not merge the pull request of #6: GitHub API 502: Bad", lines)
 
     def waiting_merge(self):
-        """An approved round of #6 whose merge waits for the required check `e2e`."""
+        """An approved round of `#6` whose merge waits for the required check `e2e`."""
         self.gh.add_milestone(1)
         self.gh.issues[5]["milestone"] = {"number": 1}
         self.candidate(output=IMPLEMENT_OUTPUT)

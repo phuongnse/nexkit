@@ -531,7 +531,7 @@ class ImportTest(unittest.TestCase):
         self.assertEqual(answer["state"]["attention"]["reason"], "splitDepth")
 
     def part_with_a_timed_out_go(self, parent_asked, autopilot):
-        """A part (#2) whose `/nexkit go` ran out of time, under a parent (#1) whose autopilot
+        """A part (`#2`) whose `/nexkit go` ran out of time, under a parent (`#1`) whose autopilot
         record says it asked for a split when `parent_asked`. The record of the parent is
         `autopilot` is the configuration of autopilot, or None to leave it off."""
         gh = FakeGitHub()

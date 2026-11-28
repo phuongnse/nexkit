@@ -1272,7 +1272,7 @@ class ScenarioTests(unittest.TestCase):
         pipe.issue(6)
         played = pipe.play()
         self.assertEqual(played[-2:], [("plan", 5), ("go", 5)])
-        self.assertEqual(len(played), 7)  # #6 plans, each part plans and goes, then #5
+        self.assertEqual(len(played), 7)  # `#6` plans, each part plans and goes, then `#5`
 
     def test_an_issue_that_runs_last_waits_for_a_person_with_the_rest(self):
         def script(pipe, inputs):
@@ -1395,7 +1395,7 @@ class ScenarioTests(unittest.TestCase):
         pipe.issue(5, labels=("last",))
         pipe.issue(6, labels=("last",))
         played = pipe.play()
-        # One wave runs side by side: #5 splits into #7, which runs beside #6.
+        # One wave runs side by side: `#5` splits into `#7`, which runs beside `#6`.
         self.assertEqual(
             sorted(played), [("go", 6), ("go", 7), ("plan", 5), ("plan", 6), ("plan", 7)]
         )
@@ -1475,7 +1475,7 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(data["needs_person"], [])
         [pull] = data["pull_requests"]
         self.assertEqual(pull["state"], "held")
-        # Without the label, the next sweep starts what it held back, and #5 runs.
+        # Without the label, the next sweep starts what it held back, and `#5` runs.
         pipe.gh.issues[5]["labels"] = pipe.gh.issues[6]["labels"] = []
         self.assertEqual(pipe.play(), [("plan", 6), ("go", 6), ("plan", 5), ("fix", 7), ("go", 5)])
         self.assertTrue(all(pipe.gh.issues[n]["state"] == "closed" for n in (5, 6)))
@@ -2006,7 +2006,7 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(pipe.gh.issues[5]["state"], "closed")
 
     def test_a_lost_command_starts_once_more_at_the_end_of_another_run(self):
-        # The plan of #5 never runs. The sweep at the end of the next run, the plan of #6,
+        # The plan of `#5` never runs. The sweep at the end of the next run, the plan of `#6`,
         # sees that its run ended and starts it once more: no hourly schedule is needed.
         lost = itertools.count()
 
@@ -2036,7 +2036,7 @@ class ScenarioTests(unittest.TestCase):
         pipe.check(quiet=True)
 
     def test_a_refused_command_starts_once_more_at_the_end_of_its_own_run(self):
-        # `route` refuses the plan that autopilot started on #5, and no other run ends
+        # `route` refuses the plan that autopilot started on `#5`, and no other run ends
         # after it: its own run starts the sweep that starts it once more, at once.
         refused = itertools.count()
 
@@ -2590,7 +2590,7 @@ class ScenarioTests(unittest.TestCase):
                 # Its checks fail, and its automatic fix round is the one stopped.
                 return done(checks=False)
             if inputs["command"] == "go":
-                # #7's head conflicts once `main` moves.
+                # `#7`'s head conflicts once `main` moves.
                 return {**done(), "checking": merged_elsewhere(conflicting=number == 7)}
             if inputs["auto"] == "conflicts":
                 pipe.gh.pulls[number]["mergeable"] = True
@@ -3033,7 +3033,7 @@ class ScenarioTests(unittest.TestCase):
         self.assertFalse(pipe.gh.comments_matching(5, "answers for the owner"))
 
     def test_a_persons_answer_that_only_closes_the_issue_closes_it_without_a_round(self):
-        # As in phuongnse/axis#3561: the agent cannot reproduce a flaky failure and asks.
+        # As in a real run: the agent cannot reproduce a flaky failure and asks.
         close = "Close the issue as not reproduced, with no code change"
 
         def script(pipe, inputs):
@@ -3287,7 +3287,7 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(played, [("plan", 5), ("go", 5), ("fix", 6), ("plan", 5), ("fix", 6)])
 
     def test_a_blocked_go_that_recommends_a_split_plans_again_and_splits(self):
-        # As in phuongnse/axis#3864: the round recommends splitting the work, which another
+        # As in a real run: the round recommends splitting the work, which another
         # `/nexkit go` cannot do; a new plan with the answer as its note splits the issue.
         split = "Split the work: file an issue for the stack first, then finish this one"
         parts = [
@@ -3621,7 +3621,7 @@ class ScenarioTests(unittest.TestCase):
             def play(pipe, inputs):
                 if inputs["command"] == "plan":
                     return plan()
-                # The first go of #5 asks to wait for another issue, with no recommendation.
+                # The first go of `#5` asks to wait for another issue, with no recommendation.
                 if inputs["number"] == "5" and next(gos) < 1:
                     return blocked(recommended=0)
                 return done()
@@ -3662,7 +3662,7 @@ class ScenarioTests(unittest.TestCase):
             def play(pipe, inputs):
                 if inputs["command"] == "plan":
                     return plan()
-                # The first go of #5 ends in an agent error.
+                # The first go of `#5` ends in an agent error.
                 if inputs["number"] == "5" and next(gos) < 1:
                     return error()
                 return done()
@@ -3695,7 +3695,7 @@ class ScenarioTests(unittest.TestCase):
         pipe.gh.add_issue(6, title="Issue 6", milestone=2)
         pipe.gh.add_issue(7, title="Issue 7", milestone=2)
         pipe.gh.add_issue(8, title="Issue 8")
-        pipe.gh.blockers[7] = [5]  # milestone 2 waits for milestone 1
+        pipe.gh.blockers[7] = [5]  # `milestone 2` waits for `milestone 1`
         played = pipe.play()
         self.assertEqual(played[:3], [("plan", 5), ("plan", 6), ("plan", 8)])
         self.assertLess(played.index(("go", 5)), played.index(("plan", 7)))

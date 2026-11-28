@@ -1445,7 +1445,7 @@ class DecideTest(HostCase):
         self.assertEqual(host.pending_id(doc, "runChecks"), first_state.RUN_ID)
 
     def test_the_stored_state_alone_decides(self):
-        # A plan that waits, which a comment changes: the plan of #5 is running, and ignores one.
+        # A plan that waits, which a comment changes: the plan of `#5` is running, and ignores one.
         self.issue(6)
         self.plan(6, {"questions": [ASKED]})
         seed(self.gh, make_config(), 6)
@@ -5151,7 +5151,7 @@ class BaseMovedStoredTest(ReportCase):
 
 
 class NoConflictRoundAfterAFailedRoundTest(ReportCase):
-    """The deliberate differences from NexKit 6, for #758: a base-branch move decides on the
+    """The deliberate differences from NexKit 6: a base-branch move decides on the
     stored state alone, so a round that failed, one whose run was lost and one that started a
     next round that never ran start no conflict round, where NexKit 6's markers let the sweep
     start one."""

@@ -603,23 +603,27 @@ class SizeTest(unittest.TestCase):
         comment = {"id": 1, "body": body, "user": {"login": BOT_LOGIN}}
         self.assertEqual(item_state.find([comment])[1], state)
 
-    def test_a_state_comment_whose_document_no_longer_fits_counts_as_none(self):
+    def test_a_state_comment_whose_document_the_schema_refuses_stops_the_item(self):
         state = {**blank("42"), "revision": 1}
         old = copy.deepcopy(state)
         old["used"]["usd"] = 2.37
+        self.assertEqual(old["schemaVersion"], 1)
         self.assertNotEqual(protocol.check(old, "state.schema.json"), [])
         data = base64.b64encode(encoded(old)).decode()
         body = f"### NexKit state\n\n{item_state.PREFIX}{data} -->"
         comment = {"id": 1, "body": body, "user": {"login": BOT_LOGIN}}
-        self.assertEqual(item_state.find([comment]), (None, None))
-        # The next state comment counts, as the first write's new comment does.
+        with self.assertRaisesRegex(item_state.StateError, "broken state document"):
+            item_state.find([comment])
+        # A later comment does not count over it.
         data = base64.b64encode(encoded(state)).decode()
         body = f"### NexKit state\n\n{item_state.PREFIX}{data} -->"
         newer = {"id": 2, "body": body, "user": {"login": BOT_LOGIN}}
-        self.assertEqual(item_state.find([comment, newer]), (newer, state))
+        with self.assertRaises(item_state.StateError):
+            item_state.find([comment, newer])
 
-    def test_a_state_comment_of_a_later_schema_version_is_not_none(self):
-        state = {**blank("42"), "revision": 1, "schemaVersion": item_state.CURRENT + 1}
+    def test_a_state_comment_of_a_later_schema_version_stops_the_item(self):
+        later = protocol.load("state.schema.json")["properties"]["schemaVersion"]["const"] + 1
+        state = {**blank("42"), "revision": 1, "schemaVersion": later}
         data = base64.b64encode(encoded(state)).decode()
         body = f"### NexKit state\n\n{item_state.PREFIX}{data} -->"
         comment = {"id": 1, "body": body, "user": {"login": BOT_LOGIN}}

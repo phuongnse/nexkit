@@ -461,16 +461,13 @@ adapter's tests and the answers as what its adapter carries out.
   JSON Schema 2020-12 takes it as one: the engine and NexKit count and index with these values,
   and so does every check of `schema.problems`, the agents' results included.
 - **Two versions.** The protocol has a version, and the state document has a schema version of
-  its own. Before NexKit 7.0 the state document has only schema version 1, which changes in
-  place ([D17](decisions/d17-the-state-document-changes-in-place-until-the-engine-is-stable.md)).
-  The engine reads a document as it is and refuses one its schema refuses, a newer one included,
-  so an engine rolled back never guesses. A host builds again the state of an item whose stored
-  document no longer fits: the GitHub host imports the item again and keeps the old comment. From
-  7.0 on, every change to the state document needs a new schema version and a step from the one
-  before. `tests/golden/state/v<N>/` keeps a document of each state for each schema version, and
-  a test steps each one with a `tick`: the engine must read it and answer at the current version.
-  This rule serves only while the engine is built. The release of 7.0 removes it, and every note
-  about NexKit 6 or the time before 7.0, from the docs, the decisions and the code.
+  its own. Every change to the state document raises its schema version, with a step from the
+  version before that the engine runs on a stored document ([D18](decisions/d18-every-change-to-the-state-document-raises-its-schema-version.md)).
+  The engine refuses a document its schema refuses, a later one included, so an engine rolled back
+  never guesses. A host that stores a document the schema refuses stops the item for a person and
+  never builds its state again. `tests/golden/state/v<N>/` keeps a document of each state for each
+  schema version, and a test steps each one with a `tick`: the engine must read it and answer at
+  the current version.
 - **Major and minor.** Every message carries the protocol's major version, `"protocol": 1`.
   Version 1 may change freely until NexKit 7.0 ships; at that release it is 1.0. From then on,
   each additive change raises the minor version, and every field it adds carries

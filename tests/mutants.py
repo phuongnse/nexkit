@@ -30,7 +30,7 @@ SUITE = ["tests.test_conformance", "tests.test_sweep"]
 
 MUTANTS = {
     # A fix round held back, or waiting for the base branch, starts without reading
-    # `fixRounds` as the host gives it now (#344).
+    # `fixRounds` as the host gives it now.
     "held-round-ignores-fixRounds": {
         "path": MACHINE,
         "old": """        if rounds["counted"] >= self.p["fixRounds"]:
@@ -40,7 +40,7 @@ MUTANTS = {
         "new": """        if self.stop_for_budget():""",
     },
     # A round whose checks or review judged it stays `automatic`, so a later stop could give
-    # its count back (#344, #347). Only the walker sees it: the GitHub host builds no document
+    # its count back. Only the walker sees it: the GitHub host builds no document
     # through the import, it starts each call from a fresh one, and no call sends a stop after
     # a round's checks or review judged it, so a flag kept by mistake never reaches GitHub.
     "judged-round-keeps-automatic": {
@@ -53,7 +53,7 @@ MUTANTS = {
 """,
     },
     # A person's push after a fix round published gives its count back, where NexKit 6 keeps
-    # it (#345). No host sends pushes yet, so only the walker sees it.
+    # it. No host sends pushes yet, so only the walker sees it.
     "push-gives-back-a-published-round": {
         "path": MACHINE,
         "old": """            if self.state != "fixing":
@@ -61,25 +61,25 @@ MUTANTS = {
         "new": """            if False:
 """,
     },
-    # A counting rule: any stopped work gives a count back, automatic or not (#344).
+    # A counting rule: any stopped work gives a count back, automatic or not.
     "give-back-any": {
         "path": MACHINE,
         "old": """        if work and rounds.pop("automatic", None):""",
         "new": """        if work and (rounds.pop("automatic", None) or rounds["counted"]):""",
     },
-    # Checks compare with the round before even when no fix round came between (#347).
+    # Checks compare with the round before even when no fix round came between.
     "compare-without-a-fix-round": {
         "path": MACHINE,
         "old": """after_fix = rounds.pop("fixed", None) == self.version""",
         "new": """rounds.pop("fixed", None); after_fix = True""",
     },
-    # Every fix round diagnoses what repeated, a person's and a conflict round too (#347).
+    # Every fix round diagnoses what repeated, a person's and a conflict round too.
     "every-fix-round-diagnoses": {
         "path": MACHINE,
         "old": """fields = {"diagnose": repeated[:DIAGNOSES] if diagnose else []}""",
         "new": """fields = {"diagnose": repeated[:DIAGNOSES]}""",
     },
-    # A hold no longer keeps a conflict round back (#347).
+    # A hold no longer keeps a conflict round back.
     "hold-ignored-on-conflict": {
         "path": MACHINE,
         "old": """        if self.s["hold"] and policy != "person":
@@ -87,21 +87,20 @@ MUTANTS = {
 """,
         "new": "",
     },
-    # Each of the following came from the independent review of #352.
-    # A stopped automatic fix round never gives its count back (#344).
+    # Each of the following came from an independent review.
+    # A stopped automatic fix round never gives its count back.
     "no-give-back": {
         "path": MACHINE,
         "old": """if work and rounds.pop("automatic", None):""",
         "new": """if work and rounds.pop("automatic", None) and False:""",
     },
-    # One conflict round more than `conflictRounds` (#347).
+    # One conflict round more than `conflictRounds`.
     "conflict-rounds-plus-one": {
         "path": MACHINE,
         "old": """return self.s["rounds"]["conflicts"] < self.p["conflictRounds"]""",
         "new": """return self.s["rounds"]["conflicts"] <= self.p["conflictRounds"]""",
     },
-    # A conflict at the merge always waits for a person, whatever the policy and the rounds
-    # left (#423).
+    # A conflict at the merge always waits for a person, whatever the policy and the rounds left.
     "conflict-at-the-accept-always-a-person": {
         "path": MACHINE,
         "old": """        elif result["refusal"] == "conflict":
@@ -112,7 +111,7 @@ MUTANTS = {
             self.need("acceptRefused", result["text"] or "The accept was refused.")
 """,
     },
-    # An update is counted with the conflict rounds, not apart from them (#424). The host sends
+    # An update is counted with the conflict rounds, not apart from them. The host sends
     # no update's result to the engine when it succeeds, so only the walker sees it.
     "updates-counted-as-conflict-rounds": {
         "path": MACHINE,
@@ -122,14 +121,13 @@ MUTANTS = {
 """,
     },
     # A branch behind its base ends the six hours of a merge that waits for required checks,
-    # where NexKit 6 keeps trying it under `conflicts.auto_resolve` (#424).
+    # where NexKit 6 keeps trying it under `conflicts.auto_resolve`.
     "behind-exception-to-the-six-hours-dropped": {
         "path": MACHINE,
         "old": """if checks and self.checks_waited() and not self.behind_exempt():""",
         "new": """if checks and self.checks_waited():""",
     },
-    # Under `person`, a branch behind its base is updated, where NexKit 6 leaves it to a
-    # person (#424).
+    # Under `person`, a branch behind its base is updated, where NexKit 6 leaves it to a person.
     "person-updates-a-branch-behind": {
         "path": MACHINE,
         "old": """            if self.p["conflicts"] == "person":
@@ -139,13 +137,13 @@ MUTANTS = {
         "new": """            if self.update_left():""",
     },
     # An automatic fix request that NexKit dispatches starts as a person's round: not counted,
-    # not marked automatic, and no diagnosis (#765).
+    # not marked automatic, and no diagnosis.
     "automatic-request-counts-nothing": {
         "path": MACHINE,
         "old": """            if event.get("automatic"):""",
         "new": """            if False:""",
     },
-    # A judged round's next fix round starts even under a hold (#341).
+    # A judged round's next fix round starts even under a hold.
     "hold-ignored-on-fix": {
         "path": MACHINE,
         "old": """            elif not self.s["hold"]:
@@ -153,31 +151,31 @@ MUTANTS = {
         "new": """            else:
                 self.issue_fix()""",
     },
-    # A diagnosis round skips the first check that repeated (#347).
+    # A diagnosis round skips the first check that repeated.
     "diagnosis-skips-the-first": {
         "path": MACHINE,
         "old": """fields = {"diagnose": repeated[:DIAGNOSES] if diagnose else []}""",
         "new": """fields = {"diagnose": repeated[1:DIAGNOSES] if diagnose else []}""",
     },
-    # Checks compare by name only, not by the way they fail (#347).
+    # Checks compare by name only, not by the way they fail.
     "failure-key-name-only": {
         "path": SIZE,
         "old": """found = f"{name}\\n{text}".encode("utf-8", "surrogatepass")""",
         "new": """found = f"{name}".encode("utf-8", "surrogatepass")""",
     },
-    # The wait for required checks never ends (#390).
+    # The wait for required checks never ends.
     "required-checks-never-end": {
         "path": MACHINE,
         "old": """and now - began > CHECKS_END""",
         "new": """and False""",
     },
-    # It ends at six hours, not after them (#390).
+    # It ends at six hours, not after them.
     "required-checks-end-at-six-hours": {
         "path": MACHINE,
         "old": """now - began > CHECKS_END""",
         "new": """now - began >= CHECKS_END""",
     },
-    # Each refusal starts the six hours again (#390).
+    # Each refusal starts the six hours again.
     "required-checks-start-again-at-each-refusal": {
         "path": MACHINE,
         "old": """            if not since or since["version"] != self.version:
@@ -185,7 +183,7 @@ MUTANTS = {
         "new": """            if True:
                 self.s["checksSince"]""",
     },
-    # The start outlives the item's stay in `accepting`, so a new version keeps it (#390).
+    # The start outlives the item's stay in `accepting`, so a new version keeps it.
     "required-checks-start-kept-across-a-new-version": {
         "path": MACHINE,
         "old": """        if name != "accepting":
@@ -193,7 +191,7 @@ MUTANTS = {
         "new": """        if False:
             self.s.pop("checksSince", None)""",
     },
-    # The count of runs after a transient stop is not started afresh by a new run (#396). Only
+    # The count of runs after a transient stop is not started afresh by a new run. Only
     # the walker sees it: no GitHub path sends a transient result to the engine yet.
     "transient-count-never-resets": {
         "path": MACHINE,
@@ -202,27 +200,26 @@ MUTANTS = {
         "new": """            pass
         self.s["rounds"]["started"]""",
     },
-    # One wait of `retryWaits` is never used (#396).
+    # One wait of `retryWaits` is never used.
     "transient-one-wait-short": {
         "path": MACHINE,
         "old": """        if count >= len(waits):""",
         "new": """        if count >= len(waits) - 1:""",
     },
     # A hold keeps back a run that waited for a time or a usage limit, where NexKit 6's resume
-    # reads no hold label (#396).
+    # reads no hold label.
     "tick-under-hold-waits": {
         "path": MACHINE,
         "old": """        self.resume(hold=not paused)""",
         "new": """        self.resume()""",
     },
-    # A run again after a transient stop counts as a new round (#396).
+    # A run again after a transient stop counts as a new round.
     "transient-run-again-counts": {
         "path": MACHINE,
         "old": """        return self.run(stage, again=True, diagnose=automatic)""",
         "new": """        return self.run(stage, again=False, diagnose=automatic)""",
     },
-    # A merge refused because the head moved tries the accept again, where it waits for a
-    # person (#391).
+    # A merge refused because the head moved tries the accept again, where it waits for a person.
     "head-moved-tries-again": {
         "path": MACHINE,
         "old": """        elif result["refusal"] in ("transient", "headMoved", "needsPerson"):""",
@@ -231,14 +228,14 @@ MUTANTS = {
         elif result["refusal"] in ("transient", "needsPerson"):""",
     },
     # A refusal after the base branch kept moving waits for the required checks, as if they
-    # had not passed (#391).
+    # had not passed.
     "transient-waits-for-checks": {
         "path": MACHINE,
         "old": """        elif result["refusal"] == "waitingForChecks":""",
         "new": """        elif result["refusal"] in ("waitingForChecks", "transient"):""",
     },
-    # A refusal only a person clears fails the item, where it is the person's to carry on
-    # (#391). Only the walker sees it: the host reads a person's turn from the answer's
+    # A refusal only a person clears fails the item, where it is the person's to carry on.
+    # Only the walker sees it: the host reads a person's turn from the answer's
     # notice, which a failed item gives too.
     "needs-person-fails": {
         "path": MACHINE,
@@ -246,8 +243,7 @@ MUTANTS = {
         "new": """        elif result["refusal"] in ("notAccepted", "needsPerson"):""",
     },
     # The count of lost work is not started afresh when work finishes, so a later loss finds
-    # the waits used up (#397). Only the walker sees it: no GitHub path sends a loss to the
-    # engine yet.
+    # the waits used up. Only the walker sees it: no GitHub path sends a loss to the engine yet.
     "lost-count-never-resets": {
         "path": MACHINE,
         "old": """            self.forget_lost()
@@ -256,22 +252,21 @@ MUTANTS = {
         # The round of a person's work""",
     },
     # A hold does not keep back the restart of lost work at its tick, where autopilot's sweep
-    # skips held issues (#397).
+    # skips held issues.
     "lost-restart-ignores-hold": {
         "path": MACHINE,
         "old": """            and not restart
 """,
         "new": "",
     },
-    # A lost run whose agent ran starts as often as the waits allow, not only once more
-    # (#397).
+    # A lost run whose agent ran starts as often as the waits allow, not only once more.
     "lost-once-ignored": {
         "path": MACHINE,
         "old": """        if count >= (min(1, len(waits)) if once else len(waits)):""",
         "new": """        if count >= len(waits):""",
     },
     # A person's lost work starts again as the engine's own does, where NexKit 6's
-    # `_reportless` waits for a person (#397).
+    # `_reportless` waits for a person.
     "lost-person-restarts": {
         "path": MACHINE,
         "old": """        if action.get("by") == "person":
@@ -279,7 +274,7 @@ MUTANTS = {
         if action["kind"] == "runAgent":""",
         "new": """        if action["kind"] == "runAgent":""",
     },
-    # Lost work waits as long as the last wait, not the next (#399).
+    # Lost work waits as long as the last wait, not the next.
     "lost-waits-shifted": {
         "path": MACHINE,
         "old": """        if waits[count] == 0:
@@ -291,7 +286,7 @@ MUTANTS = {
             return
         until = _later(self.at, waits[-1])""",
     },
-    # A transient stop waits as long as the last wait, not the next (#398).
+    # A transient stop waits as long as the last wait, not the next.
     "transient-waits-shifted": {
         "path": MACHINE,
         "old": """            self.run_again(stage)
@@ -302,7 +297,7 @@ MUTANTS = {
         until = _later(self.at, waits[-1])""",
     },
     # A split parent ends whatever `parentEnd` says, where NexKit 6 closes a parent only with
-    # `close_parent_issues` (#393). The host sends `person` without it, so the merge's parent
+    # `close_parent_issues`. The host sends `person` without it, so the merge's parent
     # close differs on GitHub.
     "parent-end-ignores-the-policy": {
         "path": MACHINE,
@@ -310,10 +305,10 @@ MUTANTS = {
         "new": """        elif True:""",
     },
     # A change that became empty ends the item as accepted, not as `noChange`, so the host
-    # closes no pull request on its base branch (#393).
+    # closes no pull request on its base branch.
     # A split of an item with a change leaves it open, with no action that withdraws it. The
     # host refuses it, so on GitHub the issue waits for a person, where NexKit 6 splits it and
-    # closes its pull request (#413).
+    # closes its pull request.
     "split-keeps-the-change": {
         "path": MACHINE,
         "old": """            self.do(
@@ -330,7 +325,7 @@ MUTANTS = {
         "new": """        elif observed["empty"]:
             self.move("accepted")""",
     },
-    # A person's comment no longer plans again an item that failed for nothing (#415). The
+    # A person's comment no longer plans again an item that failed for nothing. The
     # sweep of NexKit 6 does, and the walker sees it.
     "failure-comment-ignored": {
         "path": MACHINE,
@@ -340,7 +335,7 @@ MUTANTS = {
         plan = self.s["plan"]""",
         "new": """        plan = self.s["plan"]""",
     },
-    # An item with a change fails for nothing too and is planned again by a comment (#415).
+    # An item with a change fails for nothing too and is planned again by a comment.
     # On GitHub an issue's `/nexkit go` never has a change, so only the walker sees it.
     "failure-ignores-change": {
         "path": MACHINE,
@@ -349,14 +344,14 @@ MUTANTS = {
         "new": """            and (self.s["attention"] or {}).get("reason") in (""",
     },
     # An implement round that failed on an error is no longer planned again by a comment or a
-    # blocker's close (#537). NexKit 6 plans it again, so both checks see it.
+    # blocker's close. NexKit 6 plans it again, so both checks see it.
     "failure-round-failed-ignored": {
         "path": MACHINE,
         "old": """.get("reason") in ("blocked", "roundFailed")""",
         "new": """.get("reason") == "blocked\"""",
     },
     # A refused accept is tried again for a version that was refused while it was observed
-    # acceptable, where NexKit 6 never tries that head again (#570). Both checks see it: the
+    # acceptable, where NexKit 6 never tries that head again. Both checks see it: the
     # host sends `refused_clean` as `refusedAcceptable`.
     "refused-acceptable-version-is-tried-again": {
         "path": MACHINE,
@@ -364,7 +359,7 @@ MUTANTS = {
 """,
         "new": "",
     },
-    # A trust from anyone but a writer vouches too (#538). The host sends only a writer's, so
+    # A trust from anyone but a writer vouches too. The host sends only a writer's, so
     # only the walker sees it.
     "vouch-ignores-the-role": {
         "path": MACHINE,
@@ -372,7 +367,7 @@ MUTANTS = {
 """,
         "new": "",
     },
-    # A writer's trust vouches on any stop, not only an untrusted one (#538). The host builds
+    # A writer's trust vouches on any stop, not only an untrusted one. The host builds
     # only untrusted stops, so only the walker sees it.
     "vouch-ignores-the-attention": {
         "path": MACHINE,
@@ -381,7 +376,7 @@ MUTANTS = {
         "new": "",
     },
     # The vouched fix round runs without counting, so it goes past `fixRounds` when none is
-    # left (#538). NexKit 6 counts it, but the host counts only when it starts the round, so
+    # left. NexKit 6 counts it, but the host counts only when it starts the round, so
     # only the walker sees it.
     "vouch-fix-round-is-not-counted": {
         "path": MACHINE,
@@ -395,7 +390,7 @@ MUTANTS = {
         elif self.state == "ready":""",
     },
     # An item with no change is not planned again by a writer's vouch, so the issue waits
-    # for a person on GitHub, where NexKit 6 plans it (#538).
+    # for a person on GitHub, where NexKit 6 plans it.
     "vouch-plans-nothing-for-an-item-with-no-change": {
         "path": MACHINE,
         "old": """        if self.state == "failed" and not self.s["change"]:
@@ -407,8 +402,7 @@ MUTANTS = {
         elif self.state == "failed":
             # The round that stopped""",
     },
-    # A stopped merge starts a fix round after a writer's vouch instead of its checks and
-    # review (#538).
+    # A stopped merge starts a fix round after a writer's vouch instead of its checks and review.
     "vouch-starts-a-fix-for-a-stopped-merge": {
         "path": MACHINE,
         "old": """            self.move("checking")
@@ -427,7 +421,7 @@ MUTANTS = {
     def takes_request""",
     },
     # A new item's start plans nothing, so the issue waits for a person on GitHub, where
-    # NexKit 6 plans it (#438).
+    # NexKit 6 plans it.
     "new-start-plans-nothing": {
         "path": MACHINE,
         "old": """            if state == "new" and not self.s["hold"]:
@@ -435,14 +429,14 @@ MUTANTS = {
         "new": """            if state == "new" and not self.s["hold"]:
                 return False""",
     },
-    # A held new item starts too (#438). The GitHub host never sends a held document, as
+    # A held new item starts too. The GitHub host never sends a held document, as
     # NexKit 6's checks stop a held issue first, so only the walker sees it.
     "held-new-item-starts": {
         "path": MACHINE,
         "old": """if state == "new" and not self.s["hold"]:""",
         "new": """if state == "new":""",
     },
-    # A start ignores a blocker wait, so a blocked new item plans (#438). The GitHub host never
+    # A start ignores a blocker wait, so a blocked new item plans. The GitHub host never
     # sends a blocked document, as NexKit 6's checks stop a blocked issue first, so only the
     # walker sees it.
     "start-ignores-a-blocker-wait": {
@@ -451,21 +445,21 @@ MUTANTS = {
         "new": """ or not self.waiting("start"):""",
     },
     # The sweep orders by group before priority, so an item of a later group with a priority
-    # tag no longer goes first (#437).
+    # tag no longer goes first.
     "sweep-key-group-before-priority": {
         "path": SWEEP,
         "old": "return (rank, group is None, group or 0, wave, position)",
         "new": "return (group is None, group or 0, rank, wave, position)",
     },
     # An awaited item waits for a place at the limit like any other, so the bug issue that pull
-    # requests wait for does not start beyond `max_parallel` (#437).
+    # requests wait for does not start beyond `max_parallel`.
     "sweep-awaited-waits-at-the-limit": {
         "path": SWEEP,
         "old": 'elif full and not item.get("awaited", False):',
         "new": "elif full:",
     },
     # Checks that run on a branch behind its base stop and update it past `conflictRounds`,
-    # where NexKit 6 leaves them to their end (#530).
+    # where NexKit 6 leaves them to their end.
     "behind-in-checks-ignores-the-updates-left": {
         "path": MACHINE,
         "old": """            and self.update_left()
@@ -473,7 +467,7 @@ MUTANTS = {
         "new": """            and any(a["kind"] == "runChecks" for a in self.s["pending"])""",
     },
     # Checks that run on a branch behind its base stop and update it under `person`, where
-    # NexKit 6 never starts one without `conflicts.auto_resolve` (#530).
+    # NexKit 6 never starts one without `conflicts.auto_resolve`.
     "behind-in-checks-ignores-person": {
         "path": MACHINE,
         "old": """            and self.p["conflicts"] != "person"
@@ -496,14 +490,14 @@ MUTANTS = {
         "new": "",
     },
     # A person's approval accepts a change under any accept policy, not only `autoWhenPassed`,
-    # where NexKit 6 merges only with `merge.auto` (#569).
+    # where NexKit 6 merges only with `merge.auto`.
     "approval-accepts-under-person": {
         "path": MACHINE,
         "old": """            or self.p["accept"] != "autoWhenPassed"
 """,
         "new": "",
     },
-    # A new item's blockers add no wait (#914).
+    # A new item's blockers add no wait.
     "created-drops-blockers": {
         "path": MACHINE,
         "old": """        for blocker in dict.fromkeys(event.get("blockers") or []):
@@ -511,7 +505,7 @@ MUTANTS = {
 """,
         "new": "",
     },
-    # A part whose item above asked for a split asks again (#914).
+    # A part whose item above asked for a split asks again.
     "created-drops-splitAsked": {
         "path": MACHINE,
         "old": """        if event.get("splitAsked") and "split" not in self.s["asked"]:
@@ -520,7 +514,7 @@ MUTANTS = {
         "new": "",
     },
     # An approval of another version accepts a change that waits for its accept, where NexKit 6
-    # merges a ready round only on the head that passed (#569).
+    # merges a ready round only on the head that passed.
     "approval-of-another-version-accepts": {
         "path": MACHINE,
         "old": """            or (reason == "accept" and event["changeVersion"] != self.version)
@@ -528,7 +522,7 @@ MUTANTS = {
         "new": "",
     },
     # A person's fix or review request is refused on a ready item, so no command starts a
-    # round on a NexKit pull request, where NexKit 6 starts it (#568).
+    # round on a NexKit pull request, where NexKit 6 starts it.
     "request-refused-on-a-ready-item": {
         "path": MACHINE,
         "old": """        if self.state in states:
@@ -551,7 +545,7 @@ MUTANTS = {
                 return False""",
     },
     # A round that ran out of time asks for a plan without `supersede`, so the plan of an item
-    # with a change that is split does not withdraw that change (#413). The conformance cases
+    # with a change that is split does not withdraw that change. The conformance cases
     # that name a timed-out fix round in their titles see it.
     "timed-out-change-asks-no-supersede": {
         "path": MACHINE,

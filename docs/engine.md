@@ -139,8 +139,10 @@ events and actions](engine-states.md). The runners, the policies a host decides 
   the rules and its plural ("request", "requests"); `change`, the change with its id ("draft 3"),
   "" when the item has none; `changeKind` ("draft"); `source`, where people wrote the texts, and
   `readers`, where they read the agent's text ("in the app"); `approve` and `fixRound`, the words
-  that approve a plan and ask for a fix round; and `commands`, the commands people write on the
-  item, with their noun. Each is a string of at most 200 characters, and every field is
+  that approve a plan and ask for a fix round; `commands`, the commands people write on the
+  item, with their noun; `systemName`, the name the agents know the system that runs their work
+  by ("Ledger"), used at the start of a sentence and before 's; and `idMark`, what the host
+  writes before another item's id ("" for a bare id such as `r4`). Each is a string of at most 200 characters, and every field is
   required. The engine refuses a stage's prompt without `words` and names the missing field, as
   in `request.words is missing`; a call with `unfit` needs none. The words sit outside the
   `<untrusted>` tags, as the host's own text, so a host builds them only from its own fixed text

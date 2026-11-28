@@ -149,8 +149,8 @@ Comments in the code point at places that still hold, so a reader can find the r
 - **A comment that says what the code must do links the doc section that states the rule,** as
   `docs/<page>.md#<section>`. The section holds the rule, so the comment stays true when it changes.
 - **A comment that says why a choice was made cites the decision in force,** as `D<n>`.
-- **The code names no milestone, issue or pull request.** Those are progress and history, which move
-  as work does.
+- **The code, tests included, names no milestone, issue or pull request.** Those are progress and
+  history, which move as work does. An example, such as a test's own issue `#5`, sits in a code span.
 
 ## Style
 
@@ -283,8 +283,8 @@ when a list of what the code defines misses an entry. These rules close each of 
    - `test_each_rule_links_a_doc_section`: each rule of [AGENTS.md](../AGENTS.md) links a section of
      a page under `docs/`.
    - `test_the_code_names_no_milestone_issue_or_pull_request`: no comment or docstring of the Python
-     files of `nexkit/`, `scripts/` and `bin/` names a milestone, an issue or a pull request, as
-     [References in the code](#references-in-the-code) says.
+     files of `nexkit/`, `scripts/`, `bin/` and `tests/` names a milestone, an issue or a pull
+     request outside a code span, as [References in the code](#references-in-the-code) says.
    - `test_the_supported_versions_table_gives_the_pins_of_the_code`: the supported versions table of
      [the README](../README.md#supported-versions) matches the pins in `nexkit/__init__.py`.
    - `test_every_runner_the_readme_names_is_the_pinned_runner`: each `ubuntu-NN.NN` in [the

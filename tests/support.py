@@ -115,7 +115,10 @@ def previous_round(repo, texts, base):
 
 def evidence_text(found):
     """The fix prompt's section about the failing checks' result files."""
-    return prompt.evidence_text({**found, "limit": context.RESULTS_LIMIT_TEXT} if found else found)
+    return prompt.evidence_text(
+        {**found, "limit": context.RESULTS_LIMIT_TEXT} if found else found,
+        agent.prompt_words(None),
+    )
 
 
 def ci_evidence_text(found):
@@ -135,6 +138,7 @@ def feedback(gh, decision, comments):
         context.required_input(saved.get("required")),
         saved.get("review"),
         people,
+        words=agent.prompt_words(decision.get("issue"), decision.get("pr")),
     )
 
 

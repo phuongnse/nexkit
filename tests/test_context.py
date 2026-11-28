@@ -166,7 +166,7 @@ class ContextTests(unittest.TestCase):
         self.gh.parents[number] = parent
 
     def test_a_part_reads_every_issue_it_was_split_from_and_what_they_link_to(self):
-        # A rule lives in a comment of #2, which the root #3 links to; another in a comment
+        # A rule lives in a comment of `#2`, which the root `#3` links to; another in a comment
         # the root's discussion links by its anchor; a third only in the root's discussion.
         self.gh.add_issue(2, title="Rules")
         first = self.gh.human_comment(
@@ -640,7 +640,8 @@ class ContextTests(unittest.TestCase):
         d = {"action": "fix", "issue": 5, "pr": 6, "head": HEAD, "note": "", "auto": True}
         context = prompt_texts(self.gh, {**d, "diagnose": ["e2e"]})
         self.assertEqual(context["diagnose"], [{"name": "e2e", "signature": signature}])
-        extra = {"evidence": "", "diagnosis": diagnosis_text(context["diagnose"])}
+        diagnosis = diagnosis_text(context["diagnose"], prompt_words(None))
+        extra = {"evidence": "", "diagnosis": diagnosis}
         prompt = build_prompt("fix", context, make_config(), extra)
         section = prompt.split("## Earlier fix rounds of this pull request", 1)[1]
         section = section.split("## Diagnosis round", 1)[0]
@@ -1406,7 +1407,7 @@ class LongTextTests(unittest.TestCase):
         feedback = self.fix_with_checks(results)["feedback"]
         self.assertIn(failure, feedback)
         self.assertLess(feedback.index(failure), feedback.index("End of output"))
-        self.assertIn(failure, check_results_text(results))
+        self.assertIn(failure, check_results_text(results, words=prompt_words(None)))
 
     def test_the_fix_prompt_names_the_file_with_a_failing_checks_whole_output(self):
         output = "".join(f"line {n}\n" for n in range(3_000)).rstrip()[-12_000:]

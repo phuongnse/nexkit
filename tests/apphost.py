@@ -394,6 +394,8 @@ class Host:
             "approve": "*Approve*",
             "fixRound": "*Request changes*",
             "commands": "the application's actions",
+            "systemName": "Ledger",
+            "idMark": "",
         }
 
     def plan_text(self, state):

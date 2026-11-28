@@ -538,7 +538,7 @@ def status(issues, batch=True, change=None):
 
 
 def closed_blocker(repo):
-    """#3 waits for #2, which closed: it is in no batch, and closed after #3's last go."""
+    """`#3` waits for `#2`, which closed: it is in no batch, and closed after `#3`'s last go."""
     repo.items[2]["state"] = "closed"
     repo.comment(3, render_run({"url": "u", "command": "go", "status": "failure"}, "Failed."))
 

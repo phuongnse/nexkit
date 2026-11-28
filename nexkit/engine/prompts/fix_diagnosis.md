@@ -24,5 +24,5 @@ This round finds the cause before it changes any code, then fixes that cause.
    and ask in `questions` only what neither the evidence nor a run of your own can show,
    such as which of two behaviours is intended.
 
-NexKit rejects a result of this round that changes code without a cause.
+$system_name rejects a result of this round that changes code without a cause.
 

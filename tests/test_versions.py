@@ -67,8 +67,7 @@ digest_spec.loader.exec_module(digests)
 
 
 class ImageDigestTests(unittest.TestCase):
-    """update-image.yml proposes PYTHON_IMAGE at its tag's current digest, and only then
-    (#328)."""
+    """update-image.yml proposes PYTHON_IMAGE at its tag's current digest, and only then."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

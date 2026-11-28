@@ -68,7 +68,7 @@ AUDIT_RUN = {
 
 
 class AutopilotCase(unittest.TestCase):
-    """Issues in milestone 1, and helpers that leave the comments NexKit's runs leave."""
+    """Issues in `milestone 1`, and helpers that leave the comments NexKit's runs leave."""
 
     def setUp(self):
         self.gh = FakeGitHub()
@@ -218,7 +218,7 @@ class ParentTests(AutopilotCase):
         self.assertTrue(self.gh.comments_matching(5, "@olivia a person is needed"))
 
     def autopilot_parts(self):
-        """Make #6 and #7 parts that autopilot filed from #5's plan."""
+        """Make `#6` and `#7` parts that autopilot filed from `#5`'s plan."""
         for number in (6, 7):
             self.gh.issues[number].update(
                 user={"login": BOT_LOGIN}, body="<!-- nexkit:part 5 -->\nDo it."
@@ -352,7 +352,7 @@ class SweepTests(AutopilotCase):
         self.assertEqual(self.started(), [("plan", 6)])
 
     def test_the_done_note_comes_from_state_when_the_sweep_with_the_note_is_replaced(self):
-        # #5 closes, and its sweep, whose note names it, waits in the group
+        # `#5` closes, and its sweep, whose note names it, waits in the group
         # `nexkit-autopilot`; a milestone event replaces it with a plain sweep.
         cfg = make_config(autopilot={"enabled": True}, notify=["olivia"])
         for scope, text in (("milestone", "Close the milestone"), (None, "")):
@@ -1691,7 +1691,7 @@ class SplitTests(AnswerAndSplitCase):
         self.sweep()
         self.sweep()
         self.assertEqual(self.started(), [("plan", 5), ("plan", 6)])
-        # The part's own agent runs out of time: it inherits #5's split, so a person decides.
+        # The part's own agent runs out of time: it inherits `#5`'s split, so a person decides.
         self.posted_plan(6)
         self.timed_out(6)
         decision = {"action": "implement", "issue": 6}
@@ -1706,7 +1706,7 @@ class SplitTests(AnswerAndSplitCase):
         steps = {s["number"]: s for s in autopilot.preview(self.gh, self.cfg)[1]}
         self.assertEqual((steps[6]["state"], steps[6]["reason"]), ("waits", reason))
         self.assertIn(reason, render(collect(self.gh, self.cfg, workers=1)))
-        # A part of that part, two levels below #5, inherits it too.
+        # A part of that part, two levels below `#5`, inherits it too.
         self.part(8, 6)
         self.posted_plan(8)
         self.timed_out(8)
@@ -1854,7 +1854,7 @@ class SplitTests(AnswerAndSplitCase):
         self.assertEqual(depths, [0, 1, 2, 3, 0])
         self.posted_plan(8, too_large=True, split=self.PARTS)
         self.posted_plan(9)
-        self.timed_out(9)  # no issue above asked for a split, but #9 is at the limit
+        self.timed_out(9)  # no issue above asked for a split, but `#9` is at the limit
         decision = {"action": "plan", "issue": 8}
         agent = {"output": {"too_large": True, "split": self.PARTS}}
         self.assertFalse(autopilot.carries_on(self.gh, self.cfg, decision, "planned", agent))
@@ -1923,7 +1923,7 @@ class StoppedGoTests(AnswerAndSplitCase):
         self.gh.blockers[5] = [4]
         self.sweep()
         self.assertEqual(self.started(), [])
-        # A person marks the issue the round waits for as its blocker: #5 waits for it.
+        # A person marks the issue the round waits for as its blocker: `#5` waits for it.
         self.issue(7)
         self.gh.blockers[5].append(7)
         step = self.step(5)
@@ -3802,8 +3802,8 @@ class CIWaitTests(AutopilotCase):
         from nexkit.context import _after_failed_checks
 
         # Issue 5's and issue 7's approved pull requests wait for the required check
-        # `Unit tests`, a job of `ci.yml`, which then fails in `make test`: for #10 in the
-        # test that fails on `main`, for #11 in a test of its own.
+        # `Unit tests`, a job of `ci.yml`, which then fails in `make test`: for `#10` in the
+        # test that fails on `main`, for `#11` in a test of its own.
         heads = {10: self.HEAD, 11: "d" * 40}
         failing = ((5, 10, "Orders > adds tax", "orders"), (7, 11, "Cart > empties", "cart"))
         for issue, pull, title, file in failing:
@@ -3838,7 +3838,7 @@ class CIWaitTests(AutopilotCase):
             self.fixes(), [{"command": "fix", "number": "11", "note": "", "auto": "true"}]
         )
         self.assertEqual(self.state(11)["auto_fixes"], 1)
-        # #10 waits for the bug issue, using no round, and nobody is needed.
+        # `#10` waits for the bug issue, using no round, and nobody is needed.
         state = self.state(10)
         self.assertEqual((state["auto_fixes"], state["ci_wait"]["bug"]), (0, self.bug))
         [round_] = self.gh.run_comments(10)
@@ -3848,7 +3848,7 @@ class CIWaitTests(AutopilotCase):
         self.assertEqual((step["state"], step["person"]), ("waits", False))
         self.sweep(self.cfg)
         self.assertEqual(len(self.fixes()), 1)
-        # `ci.yml` passes on `main` again: #10 gets the counted round, which merges `main`.
+        # `ci.yml` passes on `main` again: `#10` gets the counted round, which merges `main`.
         self.ci_run("success", 52)
         self.sweep(self.cfg)
         self.assertEqual(
@@ -4255,7 +4255,7 @@ class TrustTests(unittest.TestCase):
         self.assertIsNone(autopilot.edited_after_vouch(self.gh, self.gh.issues[5]))
 
     def stopped(self, outcome):
-        """Pull request #9 of a vouched issue whose round stopped with `outcome`."""
+        """Pull request `#9` of a vouched issue whose round stopped with `outcome`."""
         self.vouch()
         self.gh.edits[5] = [("bob", self.AFTER)]
         self.gh.add_pull(9, 5)
@@ -4855,7 +4855,7 @@ class HoldTests(AutopilotCase):
 
 
 class SecondReviewTests(AutopilotCase):
-    """What the independent review of #223 and #225 found."""
+    """What an independent review found."""
 
     def test_waves_and_blocked_by_marks_never_wait_in_a_circle(self):
         cfg = pilot(labels={"journey": {"wave": 1}, "docs": {"wave": 2}})
@@ -5236,7 +5236,7 @@ class SweepSendsStepsTests(AutopilotCase):
         self.assertIn("Could not send a step to #6: GitHub API 502: Bad gateway", "\n".join(lines))
         self.assertEqual([d["inputs"]["number"] for d in self.gh.dispatches], ["5", "7", "8"])
         self.assertEqual(len(sent), 3)
-        # Nothing on #6 changed, so the next sweep sends its step again.
+        # Nothing on `#6` changed, so the next sweep sends its step again.
         self.gh.dispatch = dispatch
         self.sweep_only()
         self.assertEqual(
@@ -5526,7 +5526,7 @@ class StoredStateDecisionsTests(AutopilotCase):
         self.assertEqual(self.revisions(), {5: 1, 6: 1, 7: 1})
         for number in (5, 6, 7):
             autopilot.assess(self.gh, self.cfg, self.gh.issues[number], {}, write=True)
-            # The import played the plans of #5 and #7, so their answers are stored and the step
+            # The import played the plans of `#5` and `#7`, so their answers are stored and the step
             # run sends the engine nothing for them.
             moved = 2 if number == 6 else 1
             self.assertEqual(item_state.read(self.gh, number)[1]["revision"], moved, number)
@@ -5540,6 +5540,6 @@ class StoredStateDecisionsTests(AutopilotCase):
     def test_the_step_run_stores_the_answer_of_its_own_issue(self):
         autopilot.step(self.gh, self.cfg, 6, "nexkit.yml", "main")
         self.assertEqual(self.revisions(), {5: 1, 6: 2, 7: 1})
-        # #5's plan was played by the import, so its step run stores nothing more.
+        # `#5`'s plan was played by the import, so its step run stores nothing more.
         autopilot.step(self.gh, self.cfg, 5, "nexkit.yml", "main")
         self.assertEqual(self.revisions(), {5: 1, 6: 2, 7: 1})

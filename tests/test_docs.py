@@ -178,7 +178,7 @@ CI_TITLES_HEADER = "| Failure | Title |"
 WRITING_DOCS = DOCS / "writing-docs.md"
 # Rule 9 of how the docs stay correct, with its indented lines, up to the next unindented line.
 RULE_9 = re.compile(r"^9\. \*\*Checks catch what a machine can\.\*\*(.*?)(?=^\S|\Z)", re.M | re.S)
-# A milestone named by its number, as "milestone 12". context.ISSUE_REF covers issues and pulls.
+# A milestone named by its number, as `milestone 12`. context.ISSUE_REF covers issues and pulls.
 MILESTONE_REFERENCE = re.compile(r"\bmilestone \d+\b", re.I)
 TESTING_PAGE = DOCS / "testing.md"
 # The names of the walker's invariants on the testing page, after its sentence that introduces them.
@@ -468,11 +468,12 @@ class AgentsTests(unittest.TestCase):
 
 class CodeReferencesTests(unittest.TestCase):
     def test_the_code_names_no_milestone_issue_or_pull_request(self):
-        # The Python files that NexKit ships. tests/ is not read: its comments are not checked yet.
+        # The Python files of NexKit: the shipped code and the tests, which are code too.
         files = [
             *sorted((ROOT / "nexkit").rglob("*.py")),
             *sorted((ROOT / "scripts").glob("*.py")),
             *sorted((ROOT / "bin").iterdir()),
+            *sorted((ROOT / "tests").rglob("*.py")),
         ]
         for path in files:
             for line, text in comments_and_docstrings(path):

@@ -29,6 +29,7 @@ from .redact import Redactor
 from .route import parse_command
 from .runlog import write_summary
 from .state import (
+    COMMIT,
     PLAN_MARKER,
     answers_text,
     bot_record,
@@ -268,11 +269,15 @@ def current_fix(decision, fix_result):
 def merged_fix(decision, fix_result):
     """The merge of the base that this run's fix round made, which the review after it
     reads, or None when the round did not fix or merged nothing."""
-    if not _fixed(decision, fix_result) or not fix_result.get("start_base"):
+    if not _fixed(decision, fix_result):
+        return None
+    head, base = fix_result.get("start_head"), fix_result.get("start_base")
+    # What a fix job's result holds reaches the prompt and git: only whole commits do.
+    if not all(isinstance(c, str) and COMMIT.fullmatch(c) for c in (head, base)):
         return None
     return {
-        "head": fix_result.get("start_head"),
-        "base": fix_result["start_base"],
+        "head": head,
+        "base": base,
         "conflicts": fix_result.get("conflicts"),
     }
 

@@ -334,6 +334,7 @@ class Host:
                 "mergeUndo": "do not discard or publish it.",
                 "sideHistory": "The draft's history shows what each side changed.",
                 "sideNote": "A side's note is not an answer.",
+                "conflictRule": "Leave each conflicted field with one value.",
                 "otherVersions": "Any later versions were saved without a fix round.",
                 "workspaceName": "this draft's history",
                 "locationForm": (

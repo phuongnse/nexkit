@@ -90,7 +90,7 @@ Changes that came from `main` through a merge are left out.
 
 <untrusted>
 ```diff
-(the previously reviewed commit is unknown; use the full diff)
+(commit not-a-c is not in this checkout; use the full diff)
 ```
 </untrusted>
 

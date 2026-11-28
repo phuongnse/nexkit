@@ -880,7 +880,8 @@
             {
               "type": "object",
               "properties": {
-                "commit": {
+                "version": {
+                  "$comment": "The version of the base that the round merges in.",
                   "type": [
                     "string",
                     "null"
@@ -894,7 +895,7 @@
                 }
               },
               "required": [
-                "commit",
+                "version",
                 "files"
               ]
             },
@@ -1000,6 +1001,11 @@
         },
         "text": {
           "$ref": "#/$defs/workspaceText"
+        },
+        "versionLength": {
+          "$comment": "How many leading characters of a version the prompts show; without it they show a version whole.",
+          "type": "integer",
+          "minimum": 1
         }
       },
       "required": [
@@ -1009,7 +1015,7 @@
       ]
     },
     "workspaceText": {
-      "$comment": "The host's own sentences on how the agent sees and edits the change, which the plan, implement, fix and review prompts, and the sections of a review about a merge of the base and the round before, use in place of any host's. Each is a string of at most 500 characters and every field is required, in every call with a `workspace`, as the host's own text outside the `<untrusted>` tags: a host builds them only from its own fixed text, never from what people wrote. Each replaces one span of a prompt's line, so none holds a line break, except `mergeRule` and `sideHistory`, whose one sentence a template wraps over two lines. The engine refuses a `workspace` without `text`, or without one of its fields, and names the missing field.",
+      "$comment": "The host's own sentences on how the agent sees and edits the change, which the plan, implement, fix and review prompts, and the sections of a review about a merge of the base and the round before, use in place of any host's. Each is a string of at most 500 characters and every field is required, in every call with a `workspace`, as the host's own text outside the `<untrusted>` tags: a host builds them only from its own fixed text, never from what people wrote. Each replaces one span of a prompt's line, so none holds a line break, except `mergeRule`, `conflictRule` and `sideHistory`, whose one sentence a template wraps over two lines. The engine refuses a `workspace` without `text`, or without one of its fields, and names the missing field.",
       "type": "object",
       "properties": {
         "location": {
@@ -1142,6 +1148,11 @@
           "type": "string",
           "maxLength": 500
         },
+        "conflictRule": {
+          "$comment": "The rule on what a resolved conflict leaves, such as \"Leave each conflicted field with one value.\". It may hold line breaks, and indents its own further lines by two spaces as a bullet's continuation.",
+          "type": "string",
+          "maxLength": 500
+        },
         "otherVersions": {
           "$comment": "A sentence for the review after no fix round, such as \"Any later versions were saved without a fix round.\".",
           "type": "string",
@@ -1185,6 +1196,7 @@
         "mergeUndo",
         "sideHistory",
         "sideNote",
+        "conflictRule",
         "otherVersions",
         "workspaceName",
         "locationForm"

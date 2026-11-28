@@ -810,6 +810,36 @@ class ContextTests(unittest.TestCase):
         context = prompt_texts(self.gh, decision, "review", fix_result)
         self.assertIn("merged the base branch, which merged without", context["previous_round"])
 
+    def test_a_fix_result_that_is_not_two_whole_commits_gives_no_merge(self):
+        # What a fix job's result holds reaches the prompt and git: only whole commits do.
+        self.gh.add_pull(6, 5, head_sha=HEAD)
+        state = empty_state(5)
+        state["last_review"] = {"round": 1, "head": "a" * 40, "verdict": "approve", "findings": []}
+        self.gh.comment(6, render_state(state))
+        decision = {"action": "fix", "issue": 5, "pr": 6, "head": "b" * 40, "auto": True}
+
+        def fix_result(head, base):
+            return {
+                "status": "done",
+                "summary": "Merged.",
+                "start_head": head,
+                "start_base": base,
+                "conflicts": ["a.py"],
+            }
+
+        whole = prompt_texts(self.gh, decision, "review", fix_result("b" * 40, "c" * 40))
+        self.assertEqual(whole["merged"]["base"], "c" * 40)
+        for head, base in (
+            ("b" * 40, "--output=/tmp/x"),
+            ("b" * 7, "c" * 40),
+            ("b" * 40, None),
+            (None, "c" * 40),
+            ("B" * 40, "c" * 40),
+        ):
+            with self.subTest(head=head, base=base):
+                context = prompt_texts(self.gh, decision, "review", fix_result(head, base))
+                self.assertNotIn("merged", context)
+
     def test_review_after_a_merge_gets_the_conflicted_files(self):
         self.gh.add_pull(6, 5, head_sha=HEAD)
         state = empty_state(5)

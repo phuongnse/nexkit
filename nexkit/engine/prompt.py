@@ -36,7 +36,7 @@ from string import Template
 
 from .. import protocol
 from ..protocol.keys import camel, snake
-from ..protocol.stages import COMMIT, MAX_DIFF
+from ..protocol.stages import MAX_DIFF
 from ..textutil import (
     MAX_PARTS,
     SHARD,
@@ -114,6 +114,7 @@ WORKSPACE_TEXTS = (
     "merge_undo",
     "side_history",
     "side_note",
+    "conflict_rule",
     "other_versions",
     "workspace_name",
     "location_form",
@@ -414,10 +415,11 @@ def feedback(checks=None, required=None, review=None, people=None, shelf=None, w
     return "\n\n".join(parts) if parts else "No recorded feedback. Follow the note."
 
 
-def previous_review(last, fixes=(), merged=None, text=None, words=None):
+def previous_review(last, fixes=(), merged=None, text=None, words=None, length=None):
     """{previous_head, previous_round}: the `last` NexKit review of the change and the
     recorded `fixes` since, the newest of which is the round the review follows, whose merge of
-    the base is `merged`; None without a review. `text` is the workspace's texts."""
+    the base is `merged`; None without a review. `text` is the workspace's texts, `length` how
+    many characters of a version it shows."""
     if not last:
         return None
     name = template_words(words).get("system_name", "")
@@ -425,7 +427,8 @@ def previous_review(last, fixes=(), merged=None, text=None, words=None):
     if fixes and merged and merged.get("base"):
         fixes[-1]["conflicts"] = merged.get("conflicts")
     version = text["version_kind"]
-    lines = [f"### Findings of the review of {version} {last['head'][:7]} ({last['verdict']})", ""]
+    head = short_version(last["head"], length)
+    lines = [f"### Findings of the review of {version} {head} ({last['verdict']})", ""]
     for number, f in enumerate(last["findings"], 1):
         where = f.get("location") or "general"
         lines.append(f"{number}. {f['severity']}, `{where}`: {clip(f['body'], 1500)}")
@@ -552,6 +555,17 @@ def linked(found, shelf, words):
     return out
 
 
+def short_version(version, length):
+    """`version` as the prompts show it: its first `length` characters, or whole without
+    `length`, which the host's workspace gives as `versionLength`."""
+    return version[:length] if length else version
+
+
+def version_length(inputs):
+    """How many leading characters of a version the prompts show, or None for the whole."""
+    return (inputs.get("workspace") or {}).get("version_length")
+
+
 def workspace_texts(inputs):
     """The host's workspace texts of `inputs`, as `build` reads them: each a string."""
     text = (inputs.get("workspace") or {}).get("text") or {}
@@ -620,7 +634,9 @@ def texts(stage, inputs, shelf, state=None, words=None):
     reviewed = None
     if stage == "review":
         # Only a review has a workspace, whose texts name the version and the base.
-        reviewed = previous_review(last, fixes, merged, workspace_texts(inputs), words)
+        reviewed = previous_review(
+            last, fixes, merged, workspace_texts(inputs), words, version_length(inputs)
+        )
     if item.get("person"):
         # Its item is the change itself, with its description and comments, so the review
         # needs neither a plan nor the same discussion twice.
@@ -731,9 +747,10 @@ def _round_checks_text(checks, system="", project=""):
     return "\n".join(lines + _check_lines(slow, indent="    ", system=system))
 
 
-def check_results_text(results, shelf=None, words=None):
+def check_results_text(results, shelf=None, words=None, length=None):
     """The review prompt's check results. The whole output of a failing check that it does
-    not show whole goes to `shelf`, and the prompt names its file."""
+    not show whole goes to `shelf`, and the prompt names its file. `length` is how many
+    characters of a version it shows."""
     if not results:
         return "No checks are configured."
     shelf = shelf or Shelf()
@@ -743,7 +760,8 @@ def check_results_text(results, shelf=None, words=None):
         state = "passed" if item["passed"] else f"FAILED (exit {item.get('exit_code')})"
         if item["passed"] and item.get("skipped"):
             # The system did not run it: no path it reads changed since it passed there.
-            state = f"passed on `{item['skipped'][:7]}`; no path it reads changed since"
+            shown = short_version(item["skipped"], length)
+            state = f"passed on `{shown}`; no path it reads changed since"
         lines.append(f"- `{item['name']}` (`{shown_command(item)}`): {state}")
         if not item["passed"]:
             key = f"check-{number}-{item['name']}"
@@ -773,24 +791,24 @@ def _files(files):
     return "\n".join(f"- `{name}`" for name in files)
 
 
-def previous_round(context, base, since, text):
+def previous_round(context, base, since, text, length=None):
     """The review prompt's section about the previous review round, or "" for the first.
     `since` is the diff from the reviewed version to the change, or None when the workspace
-    does not have that version. `text` is the workspace's texts."""
-    commit = context.get("previous_head") or ""
-    if not commit:
+    does not have that version. `text` is the workspace's texts, `length` how many characters
+    of a version it shows."""
+    reviewed = context.get("previous_head") or ""
+    if not reviewed:
         return ""
     version, name = text["version_kind"], text["workspace_name"]
-    if not COMMIT.fullmatch(commit):
-        changes = f"(the previously reviewed {version} is unknown; use the full diff)"
-    elif since is None:
-        changes = f"({version} {commit[:7]} is not in {name}; use the full diff)"
+    shown = short_version(reviewed, length)
+    if since is None:
+        changes = f"({version} {shown} is not in {name}; use the full diff)"
     else:
         changes = clip_diff(since) or "(no changes since the previous review)"
     return fill(
         template("review_previous"),
         context,
-        previous_head=commit[:7],
+        previous_head=shown,
         previous_round=context["previous_round"],
         changes=changes,
         base=base,
@@ -798,14 +816,15 @@ def previous_round(context, base, since, text):
     )
 
 
-def merge_review(context, base, sides, text):
+def merge_review(context, base, sides, text, length=None):
     """The review prompt's section about a merge of the base in this run's fix round, with
     what each side changed in the conflicted files, or "". `sides` holds the base's diff and
     the change's in those files since their fork, or None when the workspace cannot show
-    them. `text` is the workspace's texts."""
+    them. `text` is the workspace's texts, `length` how many characters of a version it
+    shows."""
     merged = context.get("merged") or {}
-    head, commit, files = merged.get("head"), merged.get("base"), merged.get("conflicts")
-    if not files or not all(COMMIT.fullmatch(c or "") for c in (head, commit)):
+    merged_base, files = merged.get("base"), merged.get("conflicts")
+    if not files or not merged_base:
         return ""
     if sides is None:
         sides = [f"(not available in {text['workspace_name']}; read the files directly)"] * 2
@@ -815,7 +834,7 @@ def merge_review(context, base, sides, text):
         template("review_merge"),
         context,
         base=base,
-        base_commit=commit[:7],
+        base_commit=short_version(merged_base, length),
         files=_files(files),
         base_side=sides[0],
         change_side=sides[1],
@@ -945,16 +964,17 @@ def linked_text(context, stage=None):
     )
 
 
-def conflicts_text(base, commit, files, words=None, text=None):
-    """The fix prompt's section about a merge of the base, or "". `text` is the workspace's
-    texts."""
-    if not commit:
+def conflicts_text(base, version, files, words=None, text=None, length=None):
+    """The fix prompt's section about a merge of the base, or "". `version` is the base's
+    version that the round merges in, `text` the workspace's texts, `length` how many
+    characters of a version they show."""
+    if not version:
         return ""
     section = fill(
         template("fix_conflicts" if files else "fix_merged"),
         words,
         base=base,
-        base_commit=commit[:7],
+        base_commit=short_version(version, length),
         files=_files(files),
         **(text or {}),
     )
@@ -1068,12 +1088,14 @@ def extras(
     keeps=None,
     shelf=None,
     text=None,
+    length=None,
 ):
     """The texts of a stage's prompt that come from the round itself: the evidence, a fix
-    round's merge of `base` (`merging`, {commit, files}), and a review's `diff`, its diff
+    round's merge of `base` (`merging`, {version, files}), and a review's `diff`, its diff
     `since` the previous review, the `sides` of a merge in the fix round and the `checks`'
     results, whose whole outputs go to `shelf`. `keeps` is the most bytes the host keeps of the
-    CI runs. `text` is the workspace's texts, which the merge sections read."""
+    CI runs. `text` is the workspace's texts, which the merge sections read, and `length` how
+    many characters of a version the prompts show."""
     extra = {}
     text = text or {}
     if stage in ("plan", "implement", "fix"):
@@ -1081,7 +1103,8 @@ def extras(
     if stage == "fix":
         merging = merging or {}
         files = merging.get("files") or []
-        extra["conflicts"] = conflicts_text(base, merging.get("commit"), files, context, text)
+        version = merging.get("version")
+        extra["conflicts"] = conflicts_text(base, version, files, context, text, length)
         extra["evidence"] = evidence_text(context.get("evidence"), context)
         extra["earlier_fixes"] = context.get("earlier_fixes") or fill(NO_EARLIER_FIXES, context)
         extra["diagnosis"] = diagnosis_text(context.get("diagnose"), context)
@@ -1091,9 +1114,9 @@ def extras(
         extra = {
             "base": base,
             "diff": diff_text(diff),
-            "check_results": check_results_text(checks, shelf, context),
-            "previous": previous_round(context, base, since, text),
-            "merge": merge_review(context, base, sides, text),
+            "check_results": check_results_text(checks, shelf, context, length),
+            "previous": previous_round(context, base, since, text, length),
+            "merge": merge_review(context, base, sides, text, length),
         }
     extra["shortened"] = shortened_text(context)
     return extra
@@ -1200,14 +1223,16 @@ def _implement_seconds(policies):
 
 
 def settings(inputs, policies):
-    """What `build` reads beside the texts: the workspace's `checks`, `protected` and
-    `text`, the implement stage's time, the host's `checklist` and its `no_change` findings."""
+    """What `build` reads beside the texts: the workspace's `checks`, `protected`, `text` and
+    `version_length`, the implement stage's time, the host's `checklist` and its `no_change`
+    findings."""
     workspace = inputs.get("workspace") or {}
     seconds = _implement_seconds(policies)
     return {
         "checks": workspace.get("checks") or [],
         "protected": workspace.get("protected") or [],
         "text": dict(workspace.get("text") or {}),
+        "version_length": workspace.get("version_length"),
         "implement_minutes": seconds // 60 if seconds is not None else None,
         "checklist": policies.get("checklist") or [],
         "no_change": policies.get("noChange") or [],
@@ -1244,6 +1269,7 @@ def finish(stage, context, inputs, policies, folder=None, keeps=None):
             keeps=keeps or _keeps(inputs),
             shelf=shelf,
             text={key: str(value) for key, value in setting["text"].items()},
+            length=setting["version_length"],
         )
     return {
         "text": build(stage, context, setting, extra),

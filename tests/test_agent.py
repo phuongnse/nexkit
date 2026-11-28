@@ -1533,7 +1533,7 @@ class RunStageTests(StageCase):
         context = {**TEXTS, "previous_head": "f" * 40, "previous_round": "x"}
         self.assertIn("not in this checkout", previous_round(self.repo, context, "main"))
         context["previous_head"] = "--output=/tmp/x"
-        self.assertIn("unknown", previous_round(self.repo, context, "main"))
+        self.assertIn("not in this checkout", previous_round(self.repo, context, "main"))
         self.assertEqual(previous_round(self.repo, TEXTS, "main"), "")
 
     def test_missing_credentials(self):

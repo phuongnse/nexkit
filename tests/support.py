@@ -76,7 +76,10 @@ def prompt_texts(
     item = record["inputs"]["item"]
     words = agent.prompt_words(item["id"], item.get("change"))
     # The workspace is the host's, which the round adds beside what `gather` fetched.
-    inputs = {**record["inputs"], "workspace": {"text": agent.WORKSPACE_TEXT}}
+    inputs = {
+        **record["inputs"],
+        "workspace": {"text": agent.WORKSPACE_TEXT, "version_length": 7},
+    }
     out = prompt.texts(stage or decision["action"], inputs, shelf, record["state"], words)
     if shelf.folder:
         context.keep_texts(

@@ -130,7 +130,7 @@ events and actions](engine-states.md). The runners, the policies a host decides 
 | `linked` | The texts the item links to, the items it was split from with their discussions, and each link not read, with why in the host's words. The host bounds how many it lists |
 | `evidence` | What the host kept of the runs the item names, with the host's own description: its `name` for the heading ("the CI runs") and a paragraph on where the files are and what they hold, each run's files, what is missing from it and its `since` text, which says whether a newer run passed, and the most bytes the host keeps; and the result files of failing checks, with the host's note on how much its checks keep of them. The engine writes no word about the kind of evidence |
 | `parts` | The earlier parts of the same split that a part relies on |
-| `diff` | The change against its base, since the last review, the merge of the base that the newest fix record made, and the files a merge conflicted in |
+| `diff` | The change against its base, its `since` the last review (null when the host cannot show it), the merge of the base that the newest fix record made, and the files a merge conflicted in. A fix round's `merging` holds the base's `version` that it merges in and the files |
 | `workspace` | The checks the agent can run, what only a person changes (`protected`), and the host's texts on how the agent sees and edits the change |
 
 - **The host's words.** The call's `words` object names, as the host's people see them, what the
@@ -187,19 +187,24 @@ events and actions](engine-states.md). The runners, the policies a host decides 
   took it in") and `mergeUndo` ("do not discard or publish it."), how the base was merged, when
   it last reached the change and how the agent leaves a merge in place; `sideHistory`, how the
   agent sees what each side changed in a conflicted file, a whole sentence; `sideNote`, a
-  sentence that a side's note is not an answer; `otherVersions`, a sentence for a review after no
+  sentence that a side's note is not an answer; `conflictRule`, the rule on what a resolved
+  conflict leaves, a whole sentence ("Leave each conflicted field with one value."); `otherVersions`, a sentence for a review after no
   fix round ("Any later versions were saved without a fix round."); `workspaceName`, where
   the agent reads the change, which the engine's notes name when a version or a diff is not
   there ("this draft's history"); and `locationForm`, how the agent writes where a review finding
   or an open conflict of a fix round points, after "`location` is" in the review and fix prompts ("the record and its field, such as `form
   Customer › field Phone`, or an empty string when it is about no record"). Each is a string of at most 500 characters, and every field is
-  required in every call with a `workspace`. A text holds no line break, except `mergeRule` and
-  `sideHistory`: each is one sentence that a template wraps over two lines, and a host whose
+  required in every call with a `workspace`. A text holds no line break, except `mergeRule`, `conflictRule`
+  and `sideHistory`: each is one sentence that a template wraps over two lines, and a host whose
   text spans lines indents each further line by two spaces, as the bullet it sits in does. The
   engine refuses a call whose `workspace` has no `text`, or lacks one of its texts, and names the
   missing field, as in `request.inputs.workspace.text.location is missing`. The texts sit outside
   the `<untrusted>` tags, as the host's own text, so a host builds them only from its own fixed
   text, never from what people wrote. [Hosts](engine-hosts.md#hosts) gives each host's texts.
+  The engine does not read a version: the prompts show it whole, or its first `versionLength`
+  characters when the `workspace` gives that optional number (7 for a commit), and a host whose
+  versions are not commits gets the diff since the last review and the merge sections as it
+  sends them.
 - **What a stage needs.** Every stage needs `item`, and every stage but triage `workspace`.
   Implement, fix and review need `plan`, which is null when the item has none, and fix and review
   need `diff`. The engine refuses a call without them.

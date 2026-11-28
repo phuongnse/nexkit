@@ -43,8 +43,10 @@ The detail is in [The engine](../engine.md), [Hosts](../engine-hosts.md#hosts) a
 - A host whose change is not files, such as an application that edits its own records, uses the
   protocol as it is, with no field to fake.
 - A second host in the tests, whose change is records, carries work items through the engine,
-  prompts included. It fails where the engine assumes files, git or one platform, so the tests see
-  the engine as such a host does.
+  prompts included. Its prompts are kept as goldens in `tests/app-prompts/`, so a change to what
+  such a host's agents read fails a test. A person reads those goldens to see where the engine
+  still assumes files, git or one platform. No test looks for such words, for the reason the first
+  alternative gives.
 - The GitHub host gives its own words and workspace to every prompt, so the prompts that its
   agents read stay as they are.
 - A stage whose agent needs a platform's detail, such as a branch or a CI run, gets it from the

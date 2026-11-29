@@ -118,6 +118,19 @@ class FallbackStageTests(StageCase):
         self.assertTrue((self.out / "transcript.md").exists())
         self.assertTrue((self.out / "agent-spare" / "transcript.md").exists())
 
+    def test_a_fallback_without_time_left_in_the_stage_is_skipped(self):
+        # A stage limit of one minute leaves the fallback under a minute after the first run.
+        with mock.patch.object(config, "stage_minutes", return_value=1):
+            result, _ = self.run_with(**{"test-token": limited(), "spare-token": DONE})
+        self.assertEqual(len(self.claude.calls()), 1)
+        self.assertEqual(result["status"], "paused")
+        self.assertEqual(result["agent"], "claude")
+        self.assertEqual(
+            [(a["agent"], a["status"]) for a in result["attempts"]],
+            [("claude", "paused"), ("spare", "skipped")],
+        )
+        self.assertEqual(result["attempts"][1]["error"], "No time was left in the stage.")
+
     def test_every_run_starts_on_the_agent_itself(self):
         result, _ = self.run_with(**{"test-token": {"result": DONE, "write": {"a.py": "1\n"}}})
         self.assertEqual(result["agent"], "claude")

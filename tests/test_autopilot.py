@@ -52,7 +52,15 @@ GENERIC_ANNOTATION = {
 NOW = datetime(2026, 11, 26, 12, 0, tzinfo=UTC)
 # Tests that only check where the import of NexKit 6's work placed an item. The last part
 # of removing the import deletes them; until then they stay on it, under the switch of `CREATED`.
-KEEP = ()
+# `test_a_parent_split_by_hand_is_closed_as_before`: the import makes a parent's sub-issues its
+# split, but NexKit's engine splits only by NexKit's own plan, so a person's split waits.
+# `test_a_parent_whose_plan_lists_more_parts_than_it_has_is_left_open`: NexKit 6's record of a
+# plan of 17 parts, cut to ten. The engine never splits more than ten parts: it asks for a plan
+# with fewer, so no engine state holds this split.
+KEEP = (
+    "test_a_parent_split_by_hand_is_closed_as_before",
+    "test_a_parent_whose_plan_lists_more_parts_than_it_has_is_left_open",
+)
 
 
 def pilot(**settings):
@@ -199,9 +207,7 @@ class AutopilotCase(unittest.TestCase):
 class ParentTests(AutopilotCase):
     """A parent issue whose sub-issues are all closed, one of them completed."""
 
-    # Not on the switch yet. Under the `created` first state a parent with no split is refused a
-    # close, so four of these tests fail: their parents are split by hand or by a NexKit 6 plan,
-    # and no engine step here stores that split.
+    CREATED = True
 
     def setUp(self):
         super().setUp()
@@ -214,7 +220,36 @@ class ParentTests(AutopilotCase):
     def closed_comments(self):
         return self.gh.comments_matching(5, maintain_module.CLOSED)
 
+    def split_plan(self, parts):
+        """NexKit's plan of the parent issue as a split into `parts` parts, with its run comment."""
+        from nexkit.publish import render_plan
+
+        self.run_comment(5, "plan", outcome="planned")
+        split = [
+            {"title": f"P{n}", "body": f"Do {n}.", "depends_on": []} for n in range(1, parts + 1)
+        ]
+        return self.gh.comment(5, render_plan(plan_output(too_large=True, split=split)))
+
+    def split_by(self, plan, filed):
+        """Store the split that NexKit's plan `plan` gives the parent issue, and the filing of its
+        parts as the sub-issues `filed`: the plan's result, then the result of the `createParts`
+        it starts. The engine then knows the parts that `host.part_ended` reads."""
+        self.store_plan(5, plan)
+        named = [{"key": key, "item": str(number)} for key, number in enumerate(filed, 1)]
+        event = host._event(
+            "actionFinished",
+            5,
+            None,
+            "parts-5",
+            action=("createParts", None),
+            changeVersion=None,
+            result={"parts": named},
+        )
+        store_steps(self.gh, self.cfg, 5, [event])
+
     def test_a_sweep_closes_it_with_close_parent_issues_and_mentions_nobody(self):
+        self.autopilot_parts()
+        self.split_by(self.split_plan(2), filed=(6, 7))
         cfg = make_config(autopilot={"enabled": True}, notify=["olivia"], close_parent_issues=True)
         [step] = autopilot.preview(self.gh, cfg)[1]
         self.assertEqual((step["state"], step.get("person")), ("close", None))
@@ -230,6 +265,8 @@ class ParentTests(AutopilotCase):
         self.assertEqual(len(self.closed_comments()), 1)
 
     def test_a_parent_that_close_parents_closed_during_the_sweep_gets_nothing_more(self):
+        self.autopilot_parts()
+        self.split_by(self.split_plan(2), filed=(6, 7))
         cfg = make_config(autopilot={"enabled": True}, notify=["olivia"], close_parent_issues=True)
         real = autopilot.preview
 
@@ -315,14 +352,19 @@ class ParentTests(AutopilotCase):
         why = autopilot.unfiled(self.gh, 5, self.gh.sub_issues(5))
         self.assertEqual(why, "its plan lists 3 parts, but it has 2 sub-issues")
 
-    def test_a_parent_with_every_part_of_its_plan_or_split_by_hand_is_closed_as_before(self):
+    def test_a_parent_split_by_hand_is_closed_as_before(self):
+        # Keeps NexKit 6's placement: the sub-issues a person split by hand are the split.
         cfg = make_config(autopilot={"enabled": True}, close_parent_issues=True)
         legacy_plan(self.gh, 5, parts=17)
         # A person split it by hand, into the parts that person chose.
         [step] = autopilot.preview(self.gh, cfg)[1]
         self.assertEqual(step["state"], "close")
-        legacy_plan(self.gh, 5, parts=2)
+
+    def test_a_parent_whose_plan_split_is_all_filed_is_closed(self):
+        cfg = make_config(autopilot={"enabled": True}, close_parent_issues=True)
         self.autopilot_parts()
+        self.run_comment(5, "plan", outcome="planned")
+        self.split_by(legacy_plan(self.gh, 5, parts=2), filed=(6, 7))
         [step] = autopilot.preview(self.gh, cfg)[1]
         self.assertEqual(step["state"], "close")
 
@@ -4903,9 +4945,7 @@ class PriorityTests(AutopilotCase):
 class HoldTests(AutopilotCase):
     """`autopilot.labels` with `hold`: autopilot starts nothing for the issue."""
 
-    # Not on the switch yet. The test of the conflict round that a release starts needs the
-    # item's plan and its round with a change, which no engine step here stores, so it fails
-    # under the `created` first state.
+    CREATED = True
 
     def setUp(self):
         super().setUp()
@@ -4939,17 +4979,36 @@ class HoldTests(AutopilotCase):
         self.gh.issues[5]["user"] = {"login": "bob"}  # who cannot write: autopilot leaves it
         self.assertIsNone(autopilot.held(self.gh, self.cfg, 5))
 
+    def held_conflict(self, pull):
+        """Store item 5 as `report` stores a conflicting round that a label held back: a `go`
+        starts an implement round, its agent result and the publish of `pull`'s head come in
+        (`host.round_published`), and the label is on when the conflict arrives, which keeps its
+        conflict round back (`host.conflicting`). The item is not held before that. A `go` needs
+        no plan, as in the conformance cases."""
+        head = self.gh.pulls[pull]["head"]["sha"]
+        go = host._event("requested", 5, None, "go-5-1", what="go", by=None, note="", plan=None)
+        store_steps(self.gh, self.cfg, 5, [go])
+        decision = {"action": "implement", "issue": 5}
+        host.round_published(
+            self.gh, self.cfg, decision, pull, head, {"output": IMPLEMENT_OUTPUT}, None, True
+        )
+        held = host.conflicting(self.gh, self.cfg, decision, pull, head, "on-hold", write=True)
+        self.assertEqual(held, "held")
+
     def test_no_conflict_round_starts_for_a_held_issue(self):
         self.issue(5, labels=("on-hold",))
         self.gh.add_pull(7, 5)
         self.gh.pulls[7]["mergeable"] = False
         cfg = pilot(labels={"on-hold": {"hold": True}})
         cfg["conflicts"]["auto_resolve"] = True
+        self.cfg = cfg  # the helpers store with this test's configuration
         lines = maintain(self.gh, {"action": "maintain", "task": "conflicts", "base": "main"}, cfg)
         self.assertEqual(lines, ["#7: #5 is on hold (`on-hold`); no conflict round."])
         self.assertEqual(self.gh.dispatches, [])
-        # Once the label is gone, the round that held back its conflict round starts it.
+        # The round ran before the label came, and the label then held back its conflict round.
         self.gh.issues[5]["labels"] = []
+        self.held_conflict(7)
+        # Once the label is gone, the round that held back its conflict round starts it.
         self.gh.round_comment(7, 1, "a" * 40, "not run", outcome="held", held_back="conflicts")
         step = autopilot.assess(self.gh, cfg, self.gh.issues[5], {5: 7})
         self.assertEqual(

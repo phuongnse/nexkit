@@ -1451,6 +1451,24 @@ class PromptInputTests(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(field["type"], "string")
                 self.assertIn("maxLength", field)
+        # The page's list of the words and its limit match the schema, both ways.
+        page = (ROOT / "docs" / "engine.md").read_text(encoding="utf-8")
+        self.assertIn("- **The host's words.**", page)
+        bullet = page.split("- **The host's words.**", 1)[1].split("\n- **", 1)[0]
+        self.assertIn("in place of one host's own:", bullet)
+        self.assertIn("Each is a string of at most", bullet)
+        listing = bullet.split("in place of one host's own:", 1)[1]
+        listing = listing.split("Each is a string of at most", 1)[0]
+        listed = set(re.findall(r"`([a-z][A-Za-z]*)`", listing))
+        self.assertTrue(listed, "the words bullet of docs/engine.md lists no names")
+        schema = set(words["properties"])
+        for name in sorted(schema | listed):
+            with self.subTest(word=name):
+                self.assertIn(name, listed, f"docs/engine.md does not list `{name}`")
+                self.assertIn(name, schema, f"the words schema has no `{name}`")
+        limits = {field["maxLength"] for field in words["properties"].values()}
+        self.assertEqual(len(limits), 1, "the words do not share one maxLength")
+        self.assertIn(f"at most {limits.pop()} characters", bullet)
         self.assertNotIn("words", self.schema["required"])
         self.assertEqual(self.schema["properties"]["words"], {"$ref": "#/$defs/words"})
         # A word over its limit is refused.

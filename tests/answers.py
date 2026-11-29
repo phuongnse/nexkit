@@ -1,8 +1,9 @@
 """Finds the writes outside the engine that no engine answer comes before, from the code.
 
 A write is a dispatch, a merge, a branch update, a close, a cancel or a rerun on GitHub, an
-autopilot step that starts, merges, closes or splits, or a route decision that closes a
-pull request or an issue with what the engine answered. The engine answers through
+autopilot step that starts, merges, closes or splits, or a route decision that closes a pull
+request or an issue with what the engine answered. An autopilot step whose kind is not a
+constant counts as a write, since it may be any of those kinds. The engine answers through
 `program.call`, which only `host.step` and the sweep call. A write is answered when a call that
 reaches `program.call` runs before it on every path of its function. `tests/test_answers.py`
 runs this on every module outside the engine, and `tests/test_autopilot.py` on autopilot's steps.
@@ -46,6 +47,22 @@ NAMED = {
     "maintain.resume_paused": (
         "its step carries out a wait that the engine answered, and host.resumes asks again in "
         "the item's group"
+    ),
+    "host._PlanView.step": (
+        "carries out what `carry` takes from the answer of `decide_all` in `after_plan`, or, in "
+        "`first_plan`, the plan run that the stored state holds or `decide` answered"
+    ),
+    "host._RoundView.step": (
+        "carries out what `carry` takes from the answer of `decide_all` in `after_go`, or "
+        "what the stored state holds (`_held`)"
+    ),
+    "host.stopped.step": (
+        "carries out what the answer of `decide` in `stopped` asks for, or what the stored state "
+        "holds (`_held`)"
+    ),
+    "host._stored_step": (
+        "carries out the pending plan `runAgent` that the engine stored in `on_commented` when a "
+        "person's comment replaced the go, which `lost_again` reads from the stored state"
     ),
 }
 
@@ -375,7 +392,7 @@ def _place(node):
 
 def _is_write(index, function, func, call):
     """Whether `call` is a call on GitHub that starts or ends work, or an autopilot step of one
-    of `STEPS`."""
+    of `STEPS`, or of a kind that is not a constant, which may be any of them."""
     if isinstance(func, ast.Attribute) and func.attr in WRITES:
         return not index.is_module(function, func.value)
     name = ""
@@ -385,5 +402,7 @@ def _is_write(index, function, func, call):
         name = func.attr
     if name == "_step" and len(call.args) >= 2:
         kind = call.args[1]
-        return isinstance(kind, ast.Constant) and kind.value in STEPS
+        if isinstance(kind, ast.Constant):
+            return kind.value in STEPS
+        return True  # a kind that is not a constant may be any of `STEPS`
     return False

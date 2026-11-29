@@ -17,7 +17,9 @@ Such text can carry secrets, steer an agent, or imitate a record that NexKit wro
   `<!-- nexkit:` in it as `‹!-- nexkit:`, so it cannot open one.
 - Discussion and review feedback count only from collaborators.
 
-The detail is in [Security notes](../how-it-works.md#security-notes) and
+The detail is in [Agent output](../security.md#agent-output),
+[Comments and markers](../security.md#comments-and-markers),
+[People without write access](../security.md#people-without-write-access) and
 [What is redacted](../how-it-works.md#what-is-redacted).
 
 ## Consequences

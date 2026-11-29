@@ -938,19 +938,35 @@ class ReadmeTests(unittest.TestCase):
         self.assertTrue(checked, "the README and its pages name no option of a nexkit command")
 
 
+class PluginSkillTests(unittest.TestCase):
+    def test_each_skill_of_the_plugin_holds_at_most_1000_words(self):
+        skills = sorted((ROOT / "skills").glob("*/SKILL.md"))
+        self.assertTrue(skills, "skills/ has no skill of the plugin")
+        for skill in skills:
+            with self.subTest(skill=skill.parent.name):
+                count = words(skill.read_text())
+                self.assertLessEqual(
+                    count,
+                    1000,
+                    f"{skill.relative_to(ROOT)} holds {count} words, more than 1,000",
+                )
+
+
 class SetupSkillTests(unittest.TestCase):
     def test_each_nexkit_option_the_setup_skill_names_exists(self):
         commands = people_commands()
-        # A code span that starts with -- names an option of nexkit init, as the skill's steps do.
-        checked = named_options(SETUP_SKILL.read_text(), bare="init")
+        # The skill's files, SKILL.md and those beside it. A code span that starts with -- names an
+        # option of nexkit init, as the skill's steps do.
+        text = "\n".join(page.read_text() for page in sorted(SETUP_SKILL.parent.glob("*.md")))
+        checked = named_options(text, bare="init")
         for name, option in checked:
             with self.subTest(command=name, option=option):
                 self.assertIn(
                     option,
                     commands[name],
-                    f"skills/setup/SKILL.md names nexkit {name} {option}, which it lacks",
+                    f"skills/setup/ names nexkit {name} {option}, which it lacks",
                 )
-        self.assertTrue(checked, "skills/setup/SKILL.md names no option of a nexkit command")
+        self.assertTrue(checked, "skills/setup/ names no option of a nexkit command")
 
     def test_the_setup_skill_names_each_command_of_the_pipeline(self):
         text = SETUP_SKILL.read_text()

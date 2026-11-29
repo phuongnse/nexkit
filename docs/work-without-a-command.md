@@ -9,21 +9,21 @@ Some events start a run without a `/nexkit` command. `route` turns each one into
 | Event | NexKit starts | Setting |
 | --- | --- | --- |
 | An issue closes | Closes its parent, once every sub-issue is closed: [Closing parent issues](#closing-parent-issues) | `close_parent_issues` |
-| A writer approves a NexKit pull request | Its merge, through a `step` run: [Merging after an approval](#merging-after-an-approval) | `merge.auto` |
+| A writer approves a NexKit pull request | Its merge, through a `step` run: [Merging after an approval](#merging-after-an-approval) | `merge.auto`, `review.checklist` |
 | The base branch moves | A conflict round for each conflicting pull request: [Resolving conflicts](#resolving-conflicts) | `conflicts.auto_resolve` |
 | A sweep runs | The steps of [autopilot](#autopilot) for the issues in scope | `autopilot.enabled` |
 | A usage limit is hit | The same command again, after the reset: [Usage limits](#usage-limits) | `usage_limit.resume` |
 
 ### Closing parent issues
 
-When an issue closes and it is a sub-issue, NexKit checks its parent by the rules of [Parent issues](merges-and-waits.md#parent-issues). It closes the parent as completed when every sub-issue is closed and one was completed. When every sub-issue was closed as not planned or as a duplicate, a person decides. The comment lists each sub-issue and how it closed. NexKit then checks the parent's own parent the same way.
+When an issue closes and it is a sub-issue, NexKit checks its parent by the rules of [Parent issues](merges-and-waits.md#parent-issues). With `close_parent_issues` on, it closes the parent as completed when every sub-issue is closed and one was completed. When every sub-issue was closed as not planned or as a duplicate, a person decides. The comment lists each sub-issue and how it closed. NexKit then checks the parent's own parent the same way.
 
 - A parent that is closed already, or has an open sub-issue, stays as it is. Reopening a sub-issue does not reopen its parent.
 - A parent that autopilot split, whose plan lists more parts than it has sub-issues, waits for a person, even while its other parts are open. NexKit's comment gives both counts, and says a person should open the missing parts as sub-issues or close the parent.
 - A parent a person split by hand has the parts that person chose. A parent that NexKit stored before it had sub-issues is left to a person, as [Parent issues](merges-and-waits.md#parent-issues) says.
 - A parent in another repository is left alone.
 
-A merge by a person closes the issue through GitHub, and the `issues: closed` event starts the check. After an automatic merge, `report` runs the same check in its own run, so the event's run finds nothing left. With autopilot, each sweep also sends a `step` run that closes an open parent in scope with every sub-issue closed and one completed. That covers a check that did not run or failed. It never asks a person to close the parent.
+A merge by a person closes the issue through GitHub, and the `issues: closed` event starts the check. After an automatic merge, `report` runs the same check in its own run, so the event's run finds nothing left. With autopilot and `close_parent_issues`, each sweep also sends a `step` run that closes an open parent in scope with every sub-issue closed and one completed. That covers a check that did not run or failed. Otherwise such a parent waits for a person, as [Parent issues](merges-and-waits.md#parent-issues) says.
 
 A part's close also sends its end to the parent's queue, where a `step` run stores it in the parent's state and writes nothing else. Whichever closes the parent first posts its one comment, after the close. A run whose close another request beat leaves the parent, and its comment, to that request.
 
@@ -43,7 +43,7 @@ A pull request that a person merged or closed before the step ran is left as it 
 
 When the base branch moves, NexKit checks its open pull requests for conflicts with GitHub's own mergeability check, so no code is checked out. A conflicting pull request gets an automatic fix round, shown as `fix (auto, conflicts)`, with the note to merge the base branch and keep both sides. One that merges cleanly is left alone. The limits and the blocked choices are in [Conflicts with the base branch](merges-and-waits.md#conflicts-with-the-base-branch).
 
-The check runs at a push to the default branch, through the `push` trigger, at the end of every NexKit run, and on the hourly schedule. NexKit's own merge starts no `push` workflow, so `report` checks right after it. The check decides from stored state alone. So a pull request whose round failed, or ended waiting for CI, gets no conflict round. A round held back while another ran starts when that round ends, unless it failed.
+The check runs at a push to the default branch, through the `push` trigger, in each sweep (see [What starts a sweep](#what-starts-a-sweep)), and on the hourly schedule. NexKit's own merge starts no `push` workflow, so `report` checks right after it. The check decides from stored state alone. So a pull request whose round failed, or ended waiting for CI, gets no conflict round. A round held back while another ran starts when that round ends, unless it failed.
 
 While GitHub has not worked out mergeability after the base branch moved (`mergeable` is `null` for half a minute), the check decides nothing for that pull request. The next sweep or check asks again.
 
@@ -77,20 +77,20 @@ Autopilot starts the commands for the open issues in scope, one step at a time. 
 1. It finds the issues in scope, in the order that [Autopilot](autopilot.md#order-issues-and-steer-them-with-labels) gives.
 2. For each issue it reads the markers of NexKit's run comments, the latest plan, the *blocked by* relationships, the labels in `autopilot.labels` and whether it has sub-issues. From these alone it decides: start a command, leave it to a run or pull request that carries it on, or leave it to a person.
 3. It sends a `step` for each issue whose step writes, in order, while fewer than `autopilot.max_parallel` issues are in progress. A `step` run carries the step out in the issue's group, and records each start on the issue. The sweep writes none of these itself. A `bug` issue about the default branch that pull requests wait for starts even at the limit. The sweep then waits for those runs to end, within a limit (`END_POLL` and `END_TRIES` in `maintain.py`).
-4. With `conflicts.auto_resolve`, it starts the conflict round of each open NexKit pull request that conflicts with its base branch (see [Resolving conflicts](#resolving-conflicts)). With autopilot off, sweeps do only this.
+4. With `conflicts.auto_resolve`, it starts the conflict round of each open NexKit pull request that conflicts with its base branch (see [Resolving conflicts](#resolving-conflicts)). With autopilot off, sweeps do only this step and the next.
 5. It deletes the branches of closed work (see [Branches of closed work](stages.md#branches-of-closed-work)).
 
 ### What starts a sweep
 
 A sweep starts at each of these:
 
-- The end of every NexKit run, except one that waits for a usage limit. A run that started the next automatic round itself starts none, while no finished run on the default branch needs one (see [CI on the default branch](ci-on-the-default-branch.md)). A run whose `report` did not finish starts one from its `finish` job. A run whose `route` refused a command NexKit started itself starts one from its `maintain` job. Both wait for the run to end.
+- The end of every NexKit run, except one that waits for a usage limit or waits to run again after a transient error. A run that started the next automatic round itself starts none, while no finished run on the default branch needs one (see [CI on the default branch](ci-on-the-default-branch.md)). A run whose `report` did not finish starts one from its `finish` job. A run whose `route` refused a command NexKit started itself starts one from its `maintain` job. Both wait for the run to end.
 - A closed issue, whether a person or NexKit closed it. An issue that opens or is reopened. An issue that gets a milestone. A closed milestone: for the milestone scope, the issue comes into scope, or the next milestone becomes the scope.
 - An issue that gets or loses a label, and a writer's `/nexkit trust` on an issue, whose `maintain` run starts one.
-- A finished run on the default branch of a workflow in `merge.after_workflows` or `autopilot.watch_workflows`, through a `workflow_run` trigger (see [When a finished run is noticed](autopilot.md#when-a-finished-run-is-noticed)). For `merge.after_workflows`, the job that ends such a workflow dispatches a sweep that waits for its run to end.
+- A finished run on the default branch of a workflow in `merge.after_workflows` or `autopilot.watch_workflows`, through a `workflow_run` trigger, when it failed or was run again, or passed while a `bug` issue about its workflow is open (see [When a finished run is noticed](autopilot.md#when-a-finished-run-is-noticed)).
 - The hourly schedule, which catches anything the others missed.
 
-Nothing waits in a loop. With nothing to start, a sweep ends.
+No sweep waits for new work: with nothing to start, a sweep ends.
 
 ### Step runs
 

@@ -95,7 +95,7 @@ To close parents when their sub-issues close, set:
 "close_parent_issues": true
 ```
 
-Turn it on in a repository where a parent is only its sub-issues, for example after a too-large issue is split. NexKit closes the parent as completed when the last open sub-issue closes and at least one sub-issue was completed. Otherwise a person decides. The rules are in [Closing parent issues](work-without-a-command.md#closing-parent-issues). NexKit checks the parent's own parent too. It works the same whether a person or NexKit merged the work. With autopilot, sweeps close such a parent too, instead of asking a person to.
+Turn it on in a repository where a parent is only its sub-issues, for example after a too-large issue is split. NexKit closes the parent as completed when the last open sub-issue closes and at least one sub-issue was completed. Otherwise a person decides. The rules are in [Closing parent issues](work-without-a-command.md#closing-parent-issues).
 
 NexKit decides on the parent's stored state, which lists at most ten sub-issues. So:
 

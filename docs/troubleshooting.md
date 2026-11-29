@@ -255,7 +255,7 @@ The pull request conflicts with its base branch. Some conflicts need a choice th
 
 ### A pull request still conflicts with `main` with `conflicts.auto_resolve` on
 
-Every sweep, and the end of every NexKit run, starts the conflict round of a pull request that GitHub reports as conflicting, unless a round of it is queued or running. It starts once for each commit of `main` and each round of the pull request that ended since. While GitHub has not worked out mergeability yet, the next sweep asks again (see [resolving conflicts](work-without-a-command.md#resolving-conflicts)).
+Every sweep, and the hourly schedule, starts the conflict round of a pull request that GitHub reports as conflicting, unless a round of it is queued or running. It starts once for each commit of `main` and each round of the pull request that ended since. While GitHub has not worked out mergeability yet, the next sweep asks again (see [resolving conflicts](work-without-a-command.md#resolving-conflicts)).
 
 So a conflict that stays has one of three reasons:
 

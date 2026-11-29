@@ -21,7 +21,7 @@ For people who set NexKit up on a repository and work with it there.
 | --- | --- | --- |
 | [Set up a repository](setup.md) | What NexKit needs, the setup with the plugin and by hand, the configuration `nexkit init` writes and the supported versions | You set NexKit up on a repository |
 | [Commands](commands.md) | Every command, in a comment and on your machine, and which release a local command runs | You want to know what a command does |
-| [How it works](how-it-works.md) | Who does what, the jobs of a run, what you see during a run, state and what you decide about security | You want to know what NexKit does on your repository, and why |
+| [How it works](how-it-works.md) | Who does what, the jobs of a run, what you see during a run, state and what to decide about trust | You want to know what NexKit does on your repository, and why |
 | [Read a run's logs and artifacts](logs-and-artifacts.md) | A run's log, its run summary and tokens, the artifacts each stage keeps and what is redacted from them | You want to see what an agent or a check did in a run, or download its prompt, transcript or check output |
 | [Plan, implement, fix and review](stages.md) | The stages of a run: the plan, the implementation and fix rounds, the review, and the merge and close | You want to know what a stage does, what it reads and what it publishes |
 | [Work NexKit starts by itself](work-without-a-command.md) | The events that start a run without a command, autopilot and usage limits | You want to know why NexKit started a run, or what autopilot does next |

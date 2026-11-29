@@ -319,8 +319,8 @@ For any other rule, the round's comment and the mention say what unblocks the me
 **What unblocks it**. No merge by hand is needed after that: an approval by someone with
 write access sends a `step` run that merges the pull request in the issue's queue, after
 the rounds and commands already there, and with autopilot, a sweep sends a `step` run
-that merges it once GitHub reports it as mergeable, such as after a rule changed (see [Automatic
-merge](merges-and-waits.md#automatic-merge)). An approval starts nothing while the workflow's
+that merges it once GitHub reports it as mergeable, such as after a rule changed (see [Merge after a
+person's part](merges-and-waits.md#merge-after-a-persons-part)). An approval starts nothing while the workflow's
 `pull_request_review` trigger lets only *Request changes* reviews through: update it as
 `nexkit init` writes it, which `nexkit doctor` checks. NexKit reads the base branch's rules, the pull request's reviews,
 files and conversations, and the repository's merge settings, and names:

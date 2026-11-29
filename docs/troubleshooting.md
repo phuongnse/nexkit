@@ -280,7 +280,7 @@ stops the same way. The job's log has the traceback; please report it as a NexKi
 merges start your workflows, as a person's do. To save runners on the default branch, take
 a costly workflow's `push` trigger off for it and list it in `merge.after_workflows` with
 `every`, or give it a `schedule` and list it in `autopilot.watch_workflows` (see
-[Automatic merge](merges-and-waits.md#automatic-merge) and
+[Running a workflow every few merges](merges-and-waits.md#run-a-workflow-every-few-merges) and
 [Autopilot](autopilot.md#autopilot)).
 
 **A check was skipped, or ran when it could have been skipped.** A round's comment says
@@ -328,7 +328,7 @@ is a rule that needs a person, such as a required approval, required checks that
 passed nor failed within the time that [Autopilot](autopilot.md#autopilot) gives them, or a
 required check that failed with no automatic fix
 round left. Merge the pull request yourself, comment `/nexkit fix` on it, or change the
-rule (see [Automatic merge](merges-and-waits.md#automatic-merge)).
+rule (see [Rules that block a merge](merges-and-waits.md#rules-that-block-a-merge)).
 
 **"Could not start `ci.yml`" after an automatic merge.** The merge happened; only the
 workflow did not start. Check that `.github/workflows/ci.yml` exists on the base branch

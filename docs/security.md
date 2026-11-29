@@ -1,27 +1,26 @@
 # Security
 
-This page is NexKit's threat model. It says what NexKit trusts, lists each input it does not trust,
-and gives for each one what an attacker could reach, the rule that contains it and the tests that
-check the rule. Read it when you change a job, a token, a secret, or anything that reads text from
-GitHub, and when you decide how far to trust what an agent or a stranger wrote. What a user
-configures to meet these rules is in [How it works](how-it-works.md#security-notes) and in the
-[configuration reference](configuration.md).
+This page is for anyone who changes a job, a token, a secret or code that reads text from GitHub,
+and for anyone who decides how far to trust what an agent or a stranger wrote. After it, you know
+what NexKit trusts, what each untrusted input could reach, the rule that contains it and the tests
+that check the rule. What a user configures to meet these rules is in [How it
+works](how-it-works.md#security-notes) and the [configuration reference](configuration.md).
 
 ## What NexKit trusts
 
-NexKit trusts three things, and nothing else:
+NexKit trusts three things and nothing else:
 
 - **People with write, maintain or admin access.** Their commands start runs, and their discussion
   and review feedback reach the agents. Everyone else is a stranger.
 - **NexKit's own comments that no one else changed.** The App wrote them, and GitHub's edit history
-  shows that no other account ever edited them.
+  shows that no other account edited them.
 - **The default branch's `.nexkit/config.json` and workflows.** They hold the checks, the setup
   commands and the workflows that autopilot trusts, and only a person's merged change alters them.
 
 ## Untrusted inputs
 
-Each row is an input NexKit does not trust. The rule's name links its section, and the tests that
-check the rule are named in the last cell.
+Each row is an input NexKit does not trust, with the rule that contains it and the tests that
+check the rule.
 
 | Input | What it could reach | Rule | Tests |
 | --- | --- | --- | --- |
@@ -34,34 +33,35 @@ check the rule are named in the last cell.
 
 ## Agent output
 
-An agent's plan, patch, findings and tool output are text from a model that read untrusted issues,
-comments and code, so any of it may have been steered. NexKit publishes it only after it has
-checked it, and never lets it decide what NexKit does next.
+An agent's plan, patch, findings and tool output come from a model that read untrusted issues,
+comments and code, so any of it may have been steered. NexKit publishes it only after checking it,
+and never lets it decide what NexKit does next.
 
 - **Validate before publishing.** NexKit rejects a change that touches `protected_paths`, which
   default to `.github/` and `.nexkit/`, so a change cannot alter its own pipeline or configuration.
-  The App may push workflow changes, but only those a merge brings from the base branch, since
+  The App may push workflow changes only when a merge brings them from the base branch, since
   `publish` rejects any such edit by an agent.
-- **Redact what a session prints or stores.** Everything passes through `nexkit/redact.py` first,
-  as [What is redacted](how-it-works.md#what-is-redacted) says. Redaction is best-effort, so the
-  rules below that keep secrets out of the agent's reach are the real protection.
+- **Redact what a session prints or stores** with `nexkit/redact.py`, as [What is
+  redacted](how-it-works.md#what-is-redacted) says. Redaction is best-effort, so the rules below
+  that keep secrets out of the agent's reach are the real protection.
 - **Print tool output with workflow commands stopped,** so a line of output cannot act as a command
   of the runner.
-- **Keep untrusted text literal in a prompt,** marked as untrusted, so it reads as a description of
-  the work and not as an instruction.
-- **Never read agent text as a marker.** [Comments and markers](#comments-and-markers) says how.
+- **Keep untrusted text literal in a prompt,** marked as untrusted, so it reads as a description
+  of the work and not as an instruction.
+- **Never read agent text as a marker,** as [Comments and markers](#comments-and-markers) says.
 
 ## Repository code and CI
 
 A job that runs an agent, a `setup` command or a check runs code that an attacker may have written,
 in a pull request or through an issue the agent followed. That code can do anything its runner and
-its token allow, so what it holds is what decides the damage.
+its token allow, so what the job holds decides the damage.
 
-- **A job that runs an agent or repository code has a read-only token and no App key.** It holds
-  no token that can write, so the worst it can do is read.
-- **A job with a write token never runs repository code and never gets an agent's credential.**
-  Each writing job mints its own App token in a step of its own. See
-  [Tokens and secrets](architecture.md#tokens-and-secrets) for each job's tokens.
+- **A job that runs an agent or repository code has a read-only token and no App key,** so the
+  worst it can do is read. The session that runs an agent never holds a token that can write to the
+  repository.
+- **A job with a write token never runs repository code or the agent's code, and never gets an
+  agent's credential.** Each writing job mints its own App token in a step of its own.
+  [Tokens and secrets](architecture.md#tokens-and-secrets) lists each job's tokens.
 - **Setup and check commands get no secrets,** and `verify` holds none, so a check that runs an
   agent's code cannot read a credential.
 - **The checks and `setup` come from the default branch's configuration.** A change to them counts
@@ -69,24 +69,25 @@ its token allow, so what it holds is what decides the damage.
 
 NexKit's pushes start the repository's own `pull_request` and `push` workflows on code an agent
 wrote, and that CI may use secrets and write as the Actions bot. Giving those workflows least
-privilege is the repository's to do, as
-[The GitHub App](configuration.md#the-github-app) says under *Your CI runs what agents wrote*.
+privilege is the repository's to do, as *Your CI runs what agents wrote* in [The GitHub
+App](configuration.md#the-github-app) says. The reason for keeping the agent away from writes is
+[D3](decisions/d3-agent-jobs-hold-no-write-token.md).
 
 ## Comments and markers
 
-NexKit keeps its state in hidden HTML comments, its markers, in the comments and issues it writes,
-and those quote text it does not trust: agent output, such as a plan, a fix round's cause or a
-finding that no change is needed, and the output, test names and annotations of CI runs. If text
-could pass for a marker, an attacker could write NexKit's record. So a marker counts only when all
-of these hold:
+NexKit keeps its state in hidden HTML comments, its markers, in the comments and issues it writes.
+Those quote text it does not trust: agent output, such as a plan, a fix round's cause or a finding
+that no change is needed, and the output, test names and annotations of CI runs. If text could pass
+for a marker, an attacker could write NexKit's record. So a marker counts only when all of these
+hold:
 
 - **The App wrote the comment.** A comment of any other account, a person's or another App's,
   proves nothing, and neither does [the Actions bot](#the-actions-bot).
-- **No one else ever changed it.** GitHub lets anyone with write access, and any token, edit a
-  comment of the App, which stays the App's by author. So NexKit counts a marker only in a comment
-  that, by its edit history, no one else ever changed, even if the App edited it again afterwards.
-  A changed comment's markers count for nothing, and autopilot leaves the issue and its pull
-  request to a person (see [A comment of NexKit was changed by someone
+- **No one else ever changed it.** Anyone with write access, and any token, can edit a comment of
+  the App, which stays the App's by author. So NexKit counts a marker only in a comment that, by
+  its edit history, no one else ever changed, even if the App edited it again afterwards. A changed
+  comment's markers count for nothing, and autopilot leaves the issue and its pull request to a
+  person (see [A comment of NexKit was changed by someone
   else](needs-a-person.md#a-comment-of-nexkit-was-changed-by-someone-else)). NexKit reads the edit
   history only of the comments of bots that were edited, with the read-only token every job holds.
 - **It stands where NexKit writes it.** A record, such as the state of a pull request, a run's or
@@ -105,50 +106,47 @@ of these hold:
 ## The Actions bot
 
 A pull request's CI can write as the Actions bot, also on code an agent wrote, so what that bot
-wrote proves nothing. NexKit never counts a marker in the Actions bot's comment or an issue it
-opened as NexKit's, which includes the plans and rounds of earlier releases, as
-[Comments of earlier releases](configuration.md#the-github-app) says. An issue opened by a workflow
-of the repository is trusted only through [the rule for such workflows](#people-without-write-access),
-never because the bot opened it.
+wrote proves nothing. NexKit never counts a marker in the Actions bot's comment, or in an issue it
+opened, as NexKit's, which includes the plans and rounds of earlier releases, as [Comments of
+earlier releases](configuration.md#the-github-app) says. An issue opened by a workflow of the
+repository is trusted only through [the rule for such
+workflows](#people-without-write-access), never because the bot opened it.
 
 ## People without write access
 
-Anyone can open an issue, comment, or fork a repository, so what they write can reach an agent
-only as marked, untrusted text, and what they do can never start work.
+Anyone can open an issue, comment or fork a repository, so what they write reaches an agent only as
+marked, untrusted text, and what they do never starts work.
 
 - **Only people with write, maintain or admin access start runs.** A command from anyone else runs
-  nothing, and NexKit says why. Prompts include issue text from anyone, but mark it untrusted.
-  Discussion and review feedback come only from people with write access.
-- **Fork pull requests are never NexKit pull requests.** Commands on them are refused. Only a
-  writer's `/nexkit review` runs anything on a person's pull request, and only from a branch of this
-  repository, which only writers can push to.
-- **Autopilot takes only issues from a trusted source.** Autopilot starts `/nexkit go`
-  without a person's approval of the plan, so an outsider must not start an implement session by
-  opening or editing an issue. It takes an issue only when a person with write access opened it,
-  NexKit's App opened it with its marker, a trusted workflow opened it and GitHub's record confirms
-  that, or a writer vouched for it. The rules below give the details. A label grants no trust.
-- **An issue that NexKit opens is trusted by a marker at the start of its text.** That covers the
-  parts of a split and the issues for CI failures, flaky runs and Dependabot advisories. Such an
-  issue opened by the App is NexKit's, unless a workflow of the repository that holds the App's key
-  writes untrusted text there.
-- **An issue from a workflow counts only on GitHub's record.** An issue from a workflow in
-  `autopilot.trusted_workflows` is trusted only when GitHub's record of the run its marker names
-  confirms it: the listed file, the default branch, an event a writer or a schedule controls, and a
-  run that was running when the issue was opened (see [Issues from a
-  workflow](autopilot.md#issues-from-a-workflow)).
-- **A writer vouches for any other issue.** [`/nexkit
-  trust`](autopilot.md#vouching-for-an-issue) is a comment that autopilot reads itself, so
-  nothing an agent wrote into a comment of NexKit's can stand in for it.
-- **An edit by anyone else ends the trust.** The issue's author may still edit such an issue, so an
-  edit by anyone else after it ends the trust. Each round NexKit starts looks for one right after
-  it read the text, before any agent or setup, and so does a merge.
+  nothing, and NexKit says why. Prompts include issue text from anyone, marked untrusted, but
+  discussion and review feedback come only from people with write access.
+- **Fork pull requests are never NexKit pull requests,** and commands on them are refused. Only a
+  writer's `/nexkit review` runs anything on a person's pull request, and only from a branch of
+  this repository, which only writers can push to.
+- **Autopilot takes only issues from a trusted source,** since it starts `/nexkit go` without a
+  person's approval of the plan and an outsider must not start an implement session by opening or
+  editing an issue. A label grants no trust. A source is trusted when:
+  - **A person with write access opened the issue.**
+  - **NexKit's App opened it with its marker at the start of its text.** That covers the parts of a
+    split and the issues for CI failures, flaky runs and Dependabot advisories, unless a workflow
+    of the repository that holds the App's key writes untrusted text there.
+  - **A workflow in `autopilot.trusted_workflows` opened it,** and GitHub's record of the run its
+    marker names confirms it: the listed file, the default branch, an event a writer or a schedule
+    controls, and a run that was running when the issue was opened. See [Issues from a
+    workflow](autopilot.md#issues-from-a-workflow).
+  - **A writer vouched for it** with [`/nexkit trust`](autopilot.md#vouching-for-an-issue), a
+    comment that autopilot reads itself, so nothing an agent wrote into a comment of NexKit's can
+    stand in for it.
+- **An edit by anyone else ends the trust.** The issue's author may still edit such an issue, so
+  each round NexKit starts, and each merge, looks for an edit by anyone else right after it read the
+  text, before any agent or setup.
 
 ## Secrets
 
 A job's runner holds only the secrets its stages need, so that code running there can read no more.
 
-- **NexKit reads only the secrets the configuration names,** by name, and the configuration holds
-  never a value. A value that is not a secret name is rejected.
+- **NexKit reads only the secrets the configuration names,** by name. The configuration never
+  holds a value, and a value that is not a secret name is rejected.
 - **A job gets only the secrets of the agents its stages use,** and each agent's CLI only its own.
   Setup and check commands get none.
 - **A job that runs an agent never indexes `secrets` itself,** since that puts every secret on its
@@ -159,12 +157,12 @@ A job's runner holds only the secrets its stages need, so that code running ther
   secret like a key.
 
 [Secrets](configuration.md#secrets) and [Settings and
-secrets](configuration.md#settings-and-secrets) say how to set them, and
-[Tokens and secrets](architecture.md#tokens-and-secrets) says which job holds which.
+secrets](configuration.md#settings-and-secrets) say how to set them, and [Tokens and
+secrets](architecture.md#tokens-and-secrets) says which job holds which.
 
 ## What the rules do not stop
 
-Some risks remain, and each is for a person to weigh.
+Four risks remain, and each is for a person to weigh:
 
 - An implement session can run any command on the runner, so it can read its own job's agent
   secrets: approve plans only for issues you trust.
@@ -174,5 +172,5 @@ Some risks remain, and each is for a person to weigh.
   injection.
 - The repository's CI runs what agents wrote, with the secrets and permissions that CI has.
 
-[Security notes](how-it-works.md#security-notes) says what to decide about each, and
-[The GitHub App](configuration.md#the-github-app) says how to limit CI.
+[Security notes](how-it-works.md#security-notes) says what to decide about each, and [The GitHub
+App](configuration.md#the-github-app) says how to limit CI.

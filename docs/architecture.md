@@ -1,18 +1,17 @@
 # Architecture
 
-This page explains how NexKit is built, for the people and agents who change it. It names the
-package and its modules, the reusable workflow and its jobs, the tokens and secrets each job
-holds, where state lives, the engine and its hosts, and the plugin. A *job* is one unit of a
-GitHub Actions workflow. The *App* is the GitHub App that a repository installs for NexKit, and
-everything the pipeline writes on GitHub, it writes as the App. To learn what NexKit does on a
-repository, read [How it works](how-it-works.md) first. This page says how the parts fit.
+This page is for the people and agents who change NexKit's code or workflows. After it, you know
+which module, job, token or part of the engine a change touches. A *job* is one unit of a GitHub
+Actions workflow. The *App* is the GitHub App that a repository installs for NexKit, and the
+pipeline writes on GitHub only as the App. To learn what NexKit does on a repository, read
+[How it works](how-it-works.md) first.
 
 ## The package
 
-The package `nexkit/` holds everything NexKit runs. It uses the Python standard library only, and
-it needs Python 3.12 or later. Two commands run it. `bin/nexkit` runs every command, both the ones
-a person runs on a computer and the ones that each pipeline job runs. `bin/nexkit-engine` runs the
-engine's calls as a program that reads JSON on standard input.
+The package `nexkit/` holds everything NexKit runs, uses the Python standard library only and needs
+Python 3.12 or later, for the reasons in [D8](decisions/d8-standard-library-only.md).
+`bin/nexkit` runs every command, those a person runs and those of each pipeline job.
+`bin/nexkit-engine` runs the engine's calls as a program that reads JSON on standard input.
 
 | Module | Purpose |
 |---|---|
@@ -53,24 +52,20 @@ engine's calls as a program that reads JSON on standard input.
 
 `tests/` holds the checks that [Testing](testing.md) describes.
 
-The reasons for the package's use of the standard library only are in
-[D8](decisions/d8-standard-library-only.md).
-
 ## The workflows and their jobs
 
 Each repository that uses NexKit runs one caller workflow, `nexkit/templates/workflow.yml`, which
 `nexkit init` installs as `.github/workflows/nexkit.yml`. Its `item` job names the work item that
 an event belongs to: an issue with its NexKit pull request, or a person's pull request. It runs
-NexKit's code with no App key and no checkout of the repository, and it reads only numbers and
-branch names. Its `nexkit` job calls [`pipeline.yml`](../.github/workflows/pipeline.yml), NexKit's
-reusable workflow. The `nexkit` job's concurrency group uses the item that `item` names, so one run
-at a time works on each item, as [One run at a time](how-it-works.md#one-run-at-a-time) describes.
+NexKit's code with no App key and no checkout, and reads only numbers and branch names. Its
+`nexkit` job calls [`pipeline.yml`](../.github/workflows/pipeline.yml), NexKit's reusable workflow,
+in a concurrency group of the item, so one run at a time works on each item, as [One run at a
+time](how-it-works.md#one-run-at-a-time) says.
 
-`pipeline.yml` runs the jobs of one run. Its `agent` and `review` jobs run in two workflows of
-their own, `pipeline-agent.yml` and `pipeline-review.yml`. GitHub gives a job that reads a secret by
-a name known only at run time every secret on its runner. So `pipeline.yml` reads the agents'
-secrets in its call to those two workflows, off the runner, and passes them as numbered slots.
-[Tokens and secrets](#tokens-and-secrets) says which job holds what.
+`pipeline.yml` runs the jobs of one run, except `agent` and `review`, which run in two workflows
+of their own, `pipeline-agent.yml` and `pipeline-review.yml`. A job that reads a secret by a name
+known only at run time gets every secret on its runner, so `pipeline.yml` reads the agents' secrets
+in its call to those two workflows, off the runner, and passes them as numbered slots.
 
 ```mermaid
 flowchart LR
@@ -78,26 +73,23 @@ flowchart LR
     route --> maintain
 ```
 
-The diagram shows the jobs of one run. Each arrow means that the job after it waits for the job
-before it. `report` also waits for every job before it, and `finish` runs only when `report` did
-not finish. `maintain` is not part of a round. It waits for `route` only. It runs for events
-that are not commands, and for some commands and reviews that `route` sends to it: `/nexkit trust`,
-a writer's approval of a NexKit pull request, a writer's answer that only closes an issue, and a
-command on a pull request whose base branch already holds its change. [One run, ten
-jobs](how-it-works.md#one-run-ten-jobs) lists every trigger. `route` also starts each run in an
-item's concurrency group by taking the item's waiting events from their sources (`host.take`), so
-every job waits for that first. With `parallel_checks`, one `verify` job runs for each check
-job, all at once. Jobs that do not apply to a command are skipped. What each job does is in
-[One run, ten jobs](how-it-works.md#one-run-ten-jobs).
+Each arrow means that the job after it waits for the job before it. `report` also waits for every
+job before it, and `finish` runs only when `report` did not finish. `maintain` is not part of a
+round: it waits for `route` only and runs for the events and commands that `route` sends to it. With
+`parallel_checks`, one `verify` job runs for each check job, all at once. Jobs that do not apply to
+a command are skipped. `route` also takes the item's waiting events from their sources
+(`host.take`) at the start of each run in the item's group, so every job waits for that.
+[One run, ten jobs](how-it-works.md#one-run-ten-jobs) says what each job does and lists
+every trigger of `maintain`.
 
 ## Tokens and secrets
 
-This section says which token and which secrets each job holds, and why. A job that runs an agent
-or repository code must hold no write token and no App key. So a mistake in an agent's session, or
-in the repository's code, cannot write to GitHub or read the App's key. Every other job holds only
-what it needs. The table lists each job of the three pipeline workflows. Its *Job token* column is
-the job's `permissions:`, which the job's `GITHUB_TOKEN` gets. Its *App token* column is the
-permissions the job asks the App for when it mints a token.
+This section says which token and secrets each job holds. The rules and their reasons, such as that
+a job that runs an agent or repository code holds no write token and no App key, are in [Repository
+code and CI](security.md#repository-code-and-ci) and [Secrets](security.md#secrets), and
+[D3](decisions/d3-agent-jobs-hold-no-write-token.md) gives the reason. The *Job token* column is the
+job's `permissions:`, which its `GITHUB_TOKEN` gets. The *App token* column is the permissions the
+job asks the App for when it mints a token.
 
 | Workflow | Job | Job token | App token | Secrets |
 |---|---|---|---|---|
@@ -114,48 +106,34 @@ permissions the job asks the App for when it mints a token.
 | `pipeline-agent.yml` | `agent` | `actions: read`, `checks: read`, `contents: read`, `issues: read`, `pull-requests: read` | none | The agents' secret slots, `AGENT_SECRET_1` to `AGENT_SECRET_8` |
 | `pipeline-review.yml` | `review` | `contents: read`, `issues: read`, `pull-requests: read` | none | The agents' secret slots, `AGENT_SECRET_1` to `AGENT_SECRET_8` |
 
-The `maintain` job mints a second token, with `vulnerability-alerts: read` to read Dependabot
-alerts. That token exists only with `autopilot.dependabot`, and only for an autopilot sweep. Which
-secrets a run reads is in [Settings and secrets](configuration.md#settings-and-secrets).
+The agent does not commit or push: it edits the working tree, and `publish` turns the edits into a
+commit. The facts that only this page holds:
 
-The agent does not commit or push. It edits the working tree, and `publish` turns those edits into
-a commit. Several rules follow from that:
-
-- The session that runs the agent holds only a read-only token, and it never holds a token that
-  can write to the repository.
-- Jobs that hold write tokens never run code from the repository or from the agent.
-- Each job that writes mints its own token from the App, with only the permissions it needs. Only
-  the step that mints the token gets the App's key, and the token expires within an hour.
-- `maintain` waits for paused commands with its read-only token, and it mints the App's token
-  after the wait, so the token lasts for the work.
-- The jobs that write read only the App's key, and they run only NexKit, so nothing else on their
-  runner reads the rest of the secrets. The `agent` and `review` jobs must not read secrets by a
-  name known only at run time. They are workflows of their own, and `pipeline.yml` fills their
-  numbered slots in its call.
-- Checks run in a job with no secrets at all, and so does each of the parallel check jobs.
+- Each writing job mints its own App token with only the permissions it needs. Only the minting
+  step gets the App's key, and the token expires within an hour.
+- `maintain` waits for paused commands with its read-only token and mints the App's token after the
+  wait, so the token lasts for the work. It mints a second token, with `vulnerability-alerts: read`
+  to read Dependabot alerts, only with `autopilot.dependabot` and only for an autopilot sweep.
 - Jobs that run the agent's code restore caches but never save one, so nothing they produce
   reaches later runs.
-- `report` needs `contents: write` only to merge when `merge.auto` is on. Its token holds that
-  permission in every run, but it never pushes, and with `merge.auto: false` it never merges.
+- `report`'s token holds `contents: write` in every run, but it uses it only to merge when
+  `merge.auto` is on. It never pushes, and with `merge.auto: false` it never merges.
 
-The reasons for the rule that the agent's session never holds a write token are in
-[D3](decisions/d3-agent-jobs-hold-no-write-token.md).
+Which secrets a run reads is in [Settings and secrets](configuration.md#settings-and-secrets).
 
 ## State
 
-NexKit keeps no state outside GitHub. A run can start again, or start beside another run, so the state
-of each work item must sit where every run reads it. All of it is on GitHub: in comments on the
-issue and the pull request, in commit statuses, and in the Actions artifacts of NexKit's own runs,
-which can expire. [How it works](how-it-works.md#state) says what
-each comment holds, and [the state document](engine.md#the-state-document) describes the state the
-engine decides from.
+NexKit keeps no state outside GitHub, because a run can start again or beside another run, so each
+item's state must sit where every run reads it: in comments on the issue and the pull request, in
+commit statuses, and in the Actions artifacts of NexKit's own runs, which can expire. [How it
+works](how-it-works.md#state) says what each comment holds, and [the state
+document](engine.md#the-state-document) is the state the engine decides from.
 
-Two modules read and write it. `state.py` keeps the pipeline's state in the App's comments, and
-`item_state.py` keeps each work item's state document in one App comment, together with the cursor
-that names the newest source the host took from GitHub. `progress.py` writes the pipeline's
-state comment only on the state its writer read, and `autopilot.py` does the same for autopilot's record comment. `host.py`
-stores an open item's first state, takes its events from their sources after that cursor and
-stores the engine's answers through `item_state.py`.
+`state.py` keeps the pipeline's state in the App's comments. `item_state.py` keeps each work item's
+state document in one App comment, with the cursor that names the newest source the host took from
+GitHub. `progress.py` writes the pipeline's state comment, and `autopilot.py` autopilot's record
+comment, only on the state its writer read. `host.py` stores an open item's first state, takes its
+events from their sources after that cursor and stores the engine's answers through `item_state.py`.
 
 ## The engine and its hosts
 
@@ -181,54 +159,55 @@ flowchart LR
     Runner --> Agents
 ```
 
-The engine answers four calls. `describe` tells a host which protocol version (major and minor) the
-engine speaks, the engine's version and its calls. [Versions](engine.md#versions) explains the
-numbers. `step` decides what happens to one work item, `prompt` writes a stage's prompt from the
-texts the host fetched, and `sweep` chooses which waiting items start. [The
-engine](engine.md#the-engine) defines each call. The GitHub host does not call `describe`. It gets
-its `step`, `sweep` and `prompt` answers from the engine program. `host.step`, the sweep and the
-agent step's `prompt` send one JSON request each through `nexkit/program.py`, which runs
-`python -P -m nexkit.engine <call>` with the host's own Python and the same installed package. The program's
-environment holds only `PATH`, `PYTHONPATH` and `LANG`, so no token or secret of the job reaches it.
-`-P` keeps the working folder, which may hold a repository's code, off its import path. A program
-that is missing, crashes or runs past its timeout counts as an engine refusal: the item waits for a
-person, as it does when the engine itself refuses. When the program gives no prompt, the round ends
-with an error result and runs no agent, and triage falls back to its previous or default profile.
-The GitHub host sends every decision that moves an item to `step`, and gives it what only GitHub
-shows, as [What the GitHub host observes](engine-hosts.md#what-the-github-host-observes) says.
+The engine answers four calls. `describe` tells a host the protocol version (major and minor) the
+engine speaks, the engine's version and its calls ([Versions](engine.md#versions)). `step` decides
+what happens to one work item, `prompt` writes a stage's prompt from the texts the host fetched,
+and `sweep` chooses which waiting items start. [The engine](engine.md#the-engine) defines each
+call.
 
-The `nexkit-engine` program runs the same calls for a host that reads JSON, one request on standard
-input and one answer on standard output. `nexkit-engine serve` answers the same calls over HTTP. The
-GitHub host runs only the program, for `step`, `sweep` and `prompt`. Like any host, it imports
-none of the engine's code, as [the parts](engine.md#the-parts) says, and a test in
-`tests/test_engine.py` reads every module outside `nexkit/engine/`, and `bin/nexkit`, and fails on an
-import of the engine. The protocol, in
-`nexkit/protocol/`, holds the JSON Schemas of the events, actions and state that pass between a host
-and the engine. The conformance suite in `tests/conformance/` holds cases, each an event with the
-answers it must give, and checks the engine against them. `scripts/conformance.py` can also write
-the suite as one file for other engines and hosts, as [Conformance](engine.md#conformance) says.
+The `nexkit-engine` program runs these calls for a host that reads JSON, one request on standard
+input and one answer on standard output, and `nexkit-engine serve` answers them over HTTP. The
+protocol in `nexkit/protocol/` holds the JSON Schemas of the events, actions and state that pass
+between a host and the engine. The conformance suite in `tests/conformance/` holds cases, each an
+event with the answers it must give, and checks the engine against them.
+`scripts/conformance.py` can also write the suite as one file for other engines and hosts, as
+[Conformance](engine.md#conformance) says.
 
-A runner runs one agent session for one stage. For agent CLIs such as Claude Code, the runner is
+The GitHub host runs only the program, for `step`, `sweep` and `prompt`, and does not call
+`describe`. Like any host, it imports none of the engine's code, as [the
+parts](engine.md#the-parts) says, and a test in `tests/test_engine.py` reads every module outside
+`nexkit/engine/`, and `bin/nexkit`, and fails on an import of the engine. `host.step`, the sweep and
+the agent step's `prompt` each send one JSON request through `nexkit/program.py`, which runs
+`python -P -m nexkit.engine <call>` with the host's own Python and the same installed package.
+The program's environment holds only `PATH`, `PYTHONPATH` and `LANG`, so no token or secret of the
+job reaches it, and `-P` keeps the working folder, which may hold a repository's code, off its
+import path. A program that is missing, crashes or runs past its timeout counts as an engine
+refusal: the item waits for a person, as when the engine itself refuses. When the program gives no
+prompt, the round ends with an error result and runs no agent, and triage falls back to its
+previous or default profile. The host sends `step` every decision that moves an item and gives it
+what only GitHub shows, as [What the GitHub host
+observes](engine-hosts.md#what-the-github-host-observes) says.
+
+A runner runs one agent session for one stage. For agent CLIs such as Claude Code, it is
 `agent.run_action` in `nexkit/agent.py`.
 
-[The parts](engine.md#the-parts) lists each part and where it lives. [Hosts](engine-hosts.md#hosts)
-compares the GitHub host with the other hosts that the design names.
-
-The reasons for splitting the engine from its hosts are in
+[The parts](engine.md#the-parts) lists each part and where it lives, and
+[Hosts](engine-hosts.md#hosts) compares the GitHub host with the other hosts that the design
+names. The reasons for splitting the engine from its hosts are in
 [D10](decisions/d10-an-engine-decides-hosts-carry-out.md).
 
 ## The plugin
 
 The plugin lets a person set up NexKit and work with it from Claude Code. Its manifests are
-`.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json`. Its skills, under `skills/`,
-carry out the tasks that [How it works](how-it-works.md) describes:
+`.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json`, and its skills, under
+`skills/`, carry out the tasks that [How it works](how-it-works.md) describes:
 
 - [`setup`](../skills/setup/SKILL.md) sets NexKit up on a repository.
 - [`request`](../skills/request/SKILL.md) writes issues for NexKit.
 - [`status`](../skills/status/SKILL.md) says what NexKit is doing on a repository.
 
-The maintenance skills under `.claude/skills/` serve work on NexKit itself. For example,
-[`nexkit-docs-audit`](../.claude/skills/nexkit-docs-audit/SKILL.md) reads the docs against the
-code, and [`nexkit-maintain`](../.claude/skills/nexkit-maintain/SKILL.md) carries out the owner's
-session on this repository as [Delivery](delivery.md) describes. `claude plugin validate --strict .`
-checks the manifests and the skills, as [the checks](testing.md#which-check-covers-what) say.
+The maintenance skills under `.claude/skills/` serve work on NexKit itself.
+[`nexkit-docs-audit`](../.claude/skills/nexkit-docs-audit/SKILL.md) reads the docs against the code,
+and [`nexkit-maintain`](../.claude/skills/nexkit-maintain/SKILL.md) carries out the owner's session
+on this repository as [Delivery](delivery.md) describes. `claude plugin validate --strict .` checks
+the manifests and the skills ([the checks](testing.md#which-check-covers-what)).

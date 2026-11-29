@@ -1,14 +1,12 @@
 # Delivery
 
-This page says how the work on NexKit is done: which issue a session takes, how pull requests are
-written and merged, which labels and milestone each carries, how NexKit works this repository's own
-issues, and how a release is made. It is for whoever works on NexKit, a person or an agent.
+This page is for a person or an agent who works on NexKit. After it, you can take an issue, open
+and label a pull request, tell apart your work and NexKit's on this repository, and make a release.
 Issues, pull requests and their links hold the state of this work, never a local note.
 
 ## Issues and pull requests
 
-An issue holds one change, and its pull request carries it out. These rules keep each link between
-them true and each merge easy to review.
+An issue holds one change, and its pull request carries it out.
 
 - A pull request closes at most one issue, with one closing keyword. One that does only part of
   its issue says "Part of #N", lists what is left under *Left for #N*, and writes "#N stays
@@ -19,18 +17,16 @@ them true and each merge easy to review.
   squash-merged. After a squash merge, the next pull request merges `main` into its branch,
   without a rebase, so that its reviewed commits stay, and then targets `main`.
 - A session's next work is the open `hand-made` issues, in a milestone or in none, that no open
-  issue blocks (GitHub's blocked-by), where a blocking issue with an open pull request counts as done and the
-  work stacks on that pull request. Of those, take the lowest number, unless the owner names
-  another.
+  issue blocks (GitHub's blocked-by). A blocking issue with an open pull request counts as done,
+  and the work stacks on that pull request. Take the lowest number, unless the owner names another.
 - A question for the owner is a comment on the issue it concerns, and work goes on with the issues
   that do not depend on it.
-- Code, docs, commits, issues and pull requests are in English. NexKit's docs describe NexKit for
-  any repository and name no product that uses it, except the README's *Built with NexKit* list
-  and the changelog, which may cite a case. Issues, pull requests and code comments may name one
-  as context.
+- Code, commits, issues and pull requests are in English. Issues, pull requests and code comments
+  may name a product that uses NexKit as context. Which products the docs may name is in [Reference
+  pages](writing-docs.md#reference-pages).
 - Every plan and review answers the checklist, `review.checklist` in `.nexkit/config.json`. Each
   item names one doc, the one section of it, or the Agreed decisions, that holds rules a review
-  checks in the diff, and no rule is named by two items. Each says in a sentence what it covers,
+  checks in the diff, and no rule is named by two items. Each says in a sentence what it covers
   and asks the review to check the diff against each of its rules. A new item is due only for such
   a doc that no item names and no test or script checks: a new rule in a doc that an item names adds
   no item, and a rule that a test or a script can check is checked there. An item that only the
@@ -39,9 +35,8 @@ them true and each merge easy to review.
 
 ## Labels and milestones
 
-Milestones group the work by feature and labels say what kind of change it is, so the
-[roadmap](roadmap.md) and a search on GitHub find every piece of a feature, and a milestone holds
-only the work that its feature needs.
+Milestones group the work by feature and labels say its kind, so the [roadmap](roadmap.md) and a
+search on GitHub find every piece of a feature.
 
 - **An issue's milestone follows one test, taken in these steps.**
   1. **The milestone whose roadmap row names what the issue builds,** in its *What it delivers*:
@@ -70,18 +65,17 @@ only the work that its feature needs.
 
 ## NexKit on this repository
 
-NexKit works this repository's issues itself, so a session and NexKit must never work the same
-issue, and NexKit must run a release that has proven itself elsewhere.
+NexKit works this repository's issues itself, so a session and NexKit never work the same issue,
+and NexKit runs only a release that has proven itself elsewhere. The reasons are in
+[D11](decisions/d11-nexkit-works-its-own-issues-on-a-release.md).
 
 - NexKit works this repository's issues itself (`.nexkit/config.json`), pinned to a release, never
   `main`. Autopilot takes every open issue but those labelled `on-hold` or `hand-made`, and merges
   its own pull requests once their checks and review pass.
 - A session outside NexKit takes only `hand-made` issues, those that change `.github/` or
-  `.nexkit/` among them, so the two never work the same issue. It never merges.
+  `.nexkit/` among them. It never merges.
 - No agent pushes a tag or releases: the owner does, and moves the pin to a release only once it
   runs well elsewhere.
-
-The reasons are in [D11](decisions/d11-nexkit-works-its-own-issues-on-a-release.md).
 
 ## Releases
 

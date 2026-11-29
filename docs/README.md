@@ -1,9 +1,8 @@
 # Documentation
 
-This is the map of NexKit's docs. Each topic has one home, and other docs link to it rather than
-repeat it. Start from the reading path below by what you want, then find the page in the tables and
-read only the sections you need. What goes in which doc, and how the docs stay true, is in
-[writing the docs](writing-docs.md).
+This map is for anyone who looks for a doc of NexKit. After it, you know which page to open for
+what you want. Each topic has one home, and other docs link to it. What goes in which doc, and how
+the docs stay true, is in [writing the docs](writing-docs.md).
 
 ## Where to start
 
@@ -16,7 +15,7 @@ read only the sections you need. What goes in which doc, and how the docs stay t
 
 ## Using NexKit
 
-Read by people who set NexKit up on a repository and work with it there.
+For people who set NexKit up on a repository and work with it there.
 
 | Doc | What it holds | Read it when |
 | --- | --- | --- |
@@ -35,12 +34,12 @@ Read by people who set NexKit up on a repository and work with it there.
 | [When a person is needed](needs-a-person.md) | What each stop where NexKit waits for a person means, and what to do | NexKit mentioned you, or `nexkit status` lists an item under *Needs a person* |
 | [Security](security.md) | What NexKit trusts, and for each input it does not, what an attacker could reach, the rule that contains it and the tests that check it | You decide how far to trust an input, or change a job, a token or a secret |
 
-The plugin's skills, under `skills/`, carry out the same tasks step by step: `setup` sets NexKit up,
+The plugin's skills, under `skills/`, carry out these tasks step by step: `setup` sets NexKit up,
 `request` writes issues for it, and `status` says what NexKit is doing.
 
 ## Working on NexKit
 
-Read by people, and agents, who change NexKit itself.
+For people, and agents, who change NexKit itself.
 
 | Doc | What it holds | Read it when |
 | --- | --- | --- |

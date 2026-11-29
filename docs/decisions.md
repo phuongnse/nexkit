@@ -1,9 +1,9 @@
 # Decisions
 
-This page is the index of NexKit's decisions. Each decision has its own file in the `decisions/`
-folder, and the table lists them all with their status.
-[Writing the docs](writing-docs.md#decisions) says what a decision is, what each status means, how a
-superseded decision is listed and when a change needs one.
+This page is for anyone who changes a rule or makes a choice that is costly to undo. After it, you
+can find the decision that shapes a rule, with its status. Each decision has its own file in the
+`decisions/` folder. [Writing the docs](writing-docs.md#decisions) says what a decision is, what each
+status means, how a superseded decision is listed and when a change needs one.
 
 | Decision | Title | Status |
 | --- | --- | --- |

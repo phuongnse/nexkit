@@ -911,9 +911,9 @@ def created_first_states(testcase, keep=()):
 def store_steps(gh, cfg, number, events, policies=None):
     """Store the state that NexKit's own runs store after `events`, which the engine answers in
     turn on item `number`: the stored state, or the `created` first state (`host.created_state`)
-    when none is stored. Each event goes through `host.step`. An `actionFinished` or
-    `actionLost` whose `action` is a `(kind, stage)` tuple names the first pending action of that
-    kind and stage in the state the events before it left; none pending fails the test. The
+    when none is stored. Each event goes through `host.step`. An `actionFinished`, `actionLost`
+    or `actionStarted` whose `action` is a `(kind, stage)` tuple names the first pending action of
+    that kind and stage in the state the events before it left; none pending fails the test. The
     result is written once, at the next revision (2 when nothing was stored), and it is given.
     `policies` default to the configuration's for the item. It never uses NexKit 6's stand-in
     action id, `first_state.RUN_ID`. The last part of removing NexKit 6's import removes the switch
@@ -926,7 +926,9 @@ def store_steps(gh, cfg, number, events, policies=None):
         policies = host.policies(cfg, host.item_profile(cfg, gh.comments(number)))
     for event in events:
         named = event.get("action")
-        if event["kind"] in ("actionFinished", "actionLost") and isinstance(named, tuple):
+        if event["kind"] in ("actionFinished", "actionLost", "actionStarted") and isinstance(
+            named, tuple
+        ):
             kind, stage = named
             ids = [
                 action["id"]

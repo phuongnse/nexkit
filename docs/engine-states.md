@@ -65,6 +65,12 @@ A work item is always in one state. The state document names it, so every decisi
     that fails, forgets them, and the next plan's questions are answered again.
   - A person's comment on a plan that waits, on an item with no change, plans it again, since the
     plan did not hold what the comment says.
+  - A person's comment while the change that a clean plan started has not begun, on an item with no
+    change, cancels it and plans again, and the cancelled round counts nothing. Once the host
+    reports that the change's run began (`actionStarted`), a comment changes nothing. The same
+    holds for a comment from `outside`, a bare request for a plan, a change that a person asked for
+    and one that ran again after an error or a loss. A host that never reports the start plans
+    again on such a comment until the run's result.
 - **A round that stops as blocked.** An implement or fix round that asks questions waits in
   `awaitingApproval` for their answers, and the state keeps the round's questions while they
   wait. One whose change needs paths only a person changes waits for that person
@@ -318,6 +324,7 @@ Three things sit beside the state, never in place of it:
 | `planApproved`, `answered`, `changesRequested`, `changeApproved`, `dropRequested` | A person decides: the plan, its questions, the change, a person-only checklist item or criterion on the change's version, or the end |
 | `actionFinished` | An action ended, with its id, the change version and its result |
 | `actionLost` | An action the host started never reported, with any tokens it is known to have used |
+| `actionStarted` | The run of a pending agent run or checks began, naming the action |
 | `changeObserved` | The host read the change: its version, and whether it conflicts, was merged, became empty or, when it says so, is behind its base or acceptable |
 | `stopped` | The host stops the item, with the outcome |
 | `held`, `released` | A hold was set, with the host's reason, which the engine neither reads nor keeps, or taken off |

@@ -10,6 +10,9 @@
       "$ref": "events/actionLost.schema.json"
     },
     {
+      "$ref": "events/actionStarted.schema.json"
+    },
+    {
       "$ref": "events/answered.schema.json"
     },
     {

@@ -115,6 +115,8 @@ INVARIANTS = {
     "branch kept moving or one only a person clears, waits for a person in `ready`, and one "
     "that an untrusted edit stopped does so with `untrusted`; one that was not accepted fails "
     "the item",
+    "started": "a comment never cancels an agent run or checks whose run the host reported "
+    "began (`actionStarted`)",
 }
 
 # What each agent run spends in a walk: the item's own budget counts it.
@@ -450,6 +452,7 @@ class Walker:
             ["requested", "requested", "planApproved", "answered", "commented"]
             + ["actionFinished"] * 3
             + ["actionLost", "dropRequested", "changeObserved", "tick", "held", "released"]
+            + ["actionStarted"]
             + ["reopened", "changesRequested", "changeApproved", "blockerClosed", "partEnded"]
             + ["stopped", "textChanged", "push", "conflict", "acceptable"]
         )
@@ -459,6 +462,15 @@ class Walker:
             kind = "actionFinished"
         if state["state"] in ("new", "awaitingApproval") and rng.random() < 0.3:
             kind = "requested"
+        # The engine's own go, which a comment may cancel until its run is reported begun.
+        if state["state"] == "working" and any(
+            a["kind"] == "runAgent" and a["stage"] == "implement" for a in state["pending"]
+        ):
+            draw = rng.random()
+            if draw < 0.2:
+                kind = "actionStarted"
+            elif draw < 0.4:
+                kind = "commented"
         # Lost work again and again, and a hold set while its restart waits.
         again = state.get("again") or {}
         if again.get("lost") and rng.random() < 0.4:
@@ -537,6 +549,15 @@ class Walker:
             return {"kind": "blockerClosed", "blocker": blocker, "completed": rng.random() < 0.5}
         if kind == "commented":
             return {"kind": "commented", "by": {"id": "u", "role": rng.choice(ROLES)}}
+        if kind == "actionStarted":
+            runs = [
+                a
+                for a in state["pending"]
+                if a["kind"] in ("runAgent", "runChecks") and not a.get("started")
+            ]
+            if not runs:
+                return None
+            return {"kind": "actionStarted", "action": rng.choice(runs)["id"]}
         if kind == "actionLost":
             if not state["pending"]:
                 return None
@@ -745,6 +766,12 @@ class Walker:
             memory["open"] = {a["id"]: a for a in new["pending"]}
         if new["state"] not in tc.FINAL and any(a["kind"] == "close" for a in new["pending"]):
             flag("outbox", "a close pending on an open item", info)
+        # started
+        if event["kind"] == "commented":
+            begun = {a["id"] for a in state["pending"] if a.get("started")}
+            for action in actions:
+                if action["kind"] == "cancel" and action["action"] in begun:
+                    flag("started", "a comment cancelled a run that began", info)
         attention = new["attention"] or {}
         for action in new["pending"]:
             if action["kind"] == "needPerson":

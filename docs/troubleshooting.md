@@ -160,12 +160,12 @@ admin permission.
 downloads the artifacts of stages that ran, so a stage ran but stopped before its upload
 step, for example because the run was cancelled. Open that stage's log. The run's comment
 and statuses are still set, without that stage's results. See
-[which artifacts each command produces](how-it-works.md#logs-summary-and-artifacts).
+[which artifacts each command produces](logs-and-artifacts.md#download-an-artifact).
 
 **"Artifact not found" on *Download check results* in the `agent` job.** A fix round
 downloads the `nexkit-checks` artifact of the run whose failing checks kept
 [result files](checks.md#result-files-of-failing-checks). Artifacts expire (see [how long NexKit
-keeps them](how-it-works.md#logs-summary-and-artifacts)), so a round started later runs without those files; the step does not fail the round,
+keeps them](logs-and-artifacts.md#download-an-artifact)), so a round started later runs without those files; the step does not fail the round,
 and the *Collect issue context* log says that the prompt has no section about them.
 
 ## Agents

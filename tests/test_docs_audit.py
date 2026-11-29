@@ -85,6 +85,23 @@ class PlanTests(unittest.TestCase):
         self.assertIn(f"[docs/a.md:3]({REPO}/blob/main/docs/a.md#L3)", page_a)
         self.assertIn(f"[nexkit/a.py:7]({REPO}/blob/main/nexkit/a.py#L7), does Y", page_a)
 
+    def test_a_route_finding_is_one_issue_for_its_page(self):
+        findings = [
+            finding(
+                "README.md",
+                "route",
+                "The row 'Find why a run stopped' leads to a page that opens with setup.",
+            ),
+            finding("README.md", "standard"),
+        ]
+        [issue], left = audit.plan(findings, [], "7", REPO)
+        self.assertEqual(left, [])
+        self.assertEqual(issue["title"], "The docs of README.md match the code")
+        self.assertEqual(issue["labels"], ["documentation", "docs-audit"])
+        self.assertEqual(issue["body"].splitlines()[-1], "<!-- docs-audit docs README.md -->")
+        self.assertEqual(issue["body"].count("- [ ] "), 2)
+        self.assertIn("fix the row or the page", issue["body"])
+
     def test_the_first_line_is_nexkits_marker_of_the_run(self):
         [issue], _ = audit.plan([finding()], [], "4242", REPO)
         lines = issue["body"].splitlines()

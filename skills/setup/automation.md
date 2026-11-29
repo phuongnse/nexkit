@@ -19,7 +19,7 @@ workflow's `push` trigger off the default branch, and list it in `merge.after_wo
 
 To run it every few merges, offer `{"workflow": "ci.yml", "every": 5}` in that list. It also needs
 `workflow_dispatch`. Offer it when GitHub delays or drops scheduled runs, or when CI should follow
-the work that lands ([Automatic merge](../../docs/merges-and-waits.md#automatic-merge)).
+the work that lands ([Running a workflow every few merges](../../docs/merges-and-waits.md#run-a-workflow-every-few-merges)).
 
 ## Run CI on a person's pull requests once
 

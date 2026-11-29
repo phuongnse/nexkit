@@ -50,8 +50,9 @@ GENERIC_ANNOTATION = {
 }
 
 NOW = datetime(2026, 11, 26, 12, 0, tzinfo=UTC)
-# Tests that stay on NexKit 6's import while the switch of `CREATED` is on: those that only check
-# where the import placed an item. Part 6 of removing the import deletes them with it.
+# Tests that stay on NexKit 6's import: every other test starts its item from the `created` first
+# state (`support.created_first_states`). These check only where the import placed an item. Part 6
+# of removing the import deletes them with it.
 # `test_a_parent_split_by_hand_is_closed_as_before`: the import makes a parent's sub-issues its
 # split, but NexKit's engine splits only by NexKit's own plan, so a person's split waits.
 # `test_a_parent_whose_plan_lists_more_parts_than_it_has_is_left_open`: NexKit 6's record of a
@@ -83,31 +84,27 @@ AUDIT_RUN = {
 class AutopilotCase(unittest.TestCase):
     """Issues in `milestone 1`, and helpers that leave the comments NexKit's runs leave."""
 
-    # Whether the tests of the class start each item from its `created` first state
-    # (`support.created_first_states`), and so store the engine's steps of each plan that
-    # `planned` and `posted_plan` post. The last part of removing the import removes this flag.
-    CREATED = False
-
     def setUp(self):
         self.gh = FakeGitHub()
         self.cfg = pilot()
         self.runs = 0
-        self.created = self.CREATED and self._testMethodName not in KEEP
-        if self.CREATED:
-            created_first_states(self, keep=KEEP)
+        # Whether the test starts its item from its `created` first state
+        # (`support.created_first_states`), and so stores the engine's steps that the helpers
+        # below store. A test in `KEEP` still gets NexKit 6's import and stores nothing.
+        self.created = self._testMethodName not in KEEP
+        created_first_states(self, keep=KEEP)
 
     def stored_for(self, issue):
-        """Store the first state of `issue` (`host.store_import`): the `created` state under the
-        switch of `CREATED`, and NexKit 6's import in the classes that are not switched yet."""
+        """Store the first state of `issue`, as the host stores it on its first run: the
+        `created` first state, or NexKit 6's import for a test in `KEEP`."""
         host.store_import(self.gh, self.cfg, issue)
 
     def store_plan(self, number, plan):
         """Store the engine's answers to the start of a plan of item `number` and to the end of
         its run, the latest run comment and `plan`, the plan comment just posted, as NexKit's
         own run stores them: the answer to a `requested` start, then the plan's result, named as
-        the run's id so that `host.after_plan` sees it as seen. Only under the switch: otherwise
-        the import keeps placing the item, and nothing is stored. The last part of removing
-        the import removes this with the switch."""
+        the run's id so that `host.after_plan` sees it as seen. A test in `KEEP` stores nothing,
+        since NexKit 6's import places its item."""
         if not self.created:
             return
         url = f"https://github.com/acme/app/actions/runs/{self.runs}"
@@ -164,9 +161,9 @@ class AutopilotCase(unittest.TestCase):
         `head`, as `host.round_published` stores it: the agent's result, then the publish result
         that names the change `{id: pull, version: head}`. With `conflicts`, the commit conflicts
         with its base branch, as `host.conflicting` stores it: the publish result observes the
-        conflict, and the `held` event of `label` comes first when a label is given. Only under
-        the switch, since otherwise the import keeps placing the item and nothing is stored.
-        Gives the stored document, or None when nothing was stored."""
+        conflict, and the `held` event of `label` comes first when a label is given. A test in
+        `KEEP` stores nothing, as `store_plan` does. Gives the stored document, or None when
+        nothing was stored."""
         if not self.created:
             return None
         output = FIX_OUTPUT if stage == "fix" else IMPLEMENT_OUTPUT
@@ -292,8 +289,6 @@ class AutopilotCase(unittest.TestCase):
 
 class ParentTests(AutopilotCase):
     """A parent issue whose sub-issues are all closed, one of them completed."""
-
-    CREATED = True
 
     def setUp(self):
         super().setUp()
@@ -470,8 +465,6 @@ class ParentTests(AutopilotCase):
 
 
 class SweepTests(AutopilotCase):
-    CREATED = True
-
     def latest_url(self):
         """The link of the latest run comment that the test posted."""
         return f"https://github.com/acme/app/actions/runs/{self.runs}"
@@ -1287,8 +1280,6 @@ class SweepTests(AutopilotCase):
 
 
 class TriggerTests(AutopilotCase):
-    CREATED = True
-
     def maintain(self, decision, cfg=None):
         """The job's lines, and then those of the `step` runs a sweep in it sent."""
         before = len(self.gh.dispatches)
@@ -1394,8 +1385,6 @@ class TriggerTests(AutopilotCase):
 
 
 class ReportTests(AutopilotCase):
-    CREATED = True
-
     def test_a_plan_that_needs_nobody_leads_to_go(self):
         self.issue(5)
         plan_running(self.gh, self.cfg, 5)
@@ -1435,8 +1424,6 @@ class ReportTests(AutopilotCase):
 
 
 class StatusTests(AutopilotCase):
-    CREATED = True
-
     def test_status_shows_what_the_next_sweep_does(self):
         from nexkit.status import collect, render
 
@@ -1511,8 +1498,6 @@ class StoreStepsTests(AutopilotCase):
     """`support.store_steps` and what the plan's steps store: the engine's answers, not a state
     written by hand, which the sweep then carries on from."""
 
-    CREATED = True
-
     def test_a_plan_stores_its_start_and_result_and_a_sweep_then_starts_go(self):
         self.issue(5)
         self.planned(5)
@@ -1554,10 +1539,10 @@ class StoreStepsTests(AutopilotCase):
 
 
 class AnswerAndSplitCase(AutopilotCase):
-    """The classes that answer, split, stop and wait for rounds. Under the switch of `CREATED`,
-    each helper that posts a round also stores the engine's answers to it, as NexKit's own run
-    stores them (`store_round`, `opened`, `fix_pending`). Each one does nothing otherwise, and
-    the last part of removing the import removes them with the switch."""
+    """The classes that answer, split, stop and wait for rounds. Each helper that posts a round
+    also stores the engine's answers to it, as NexKit's own run stores them (`store_round`,
+    `opened`, `fix_pending`). A test in `KEEP` stores nothing, and part 6 of removing the import
+    removes these guards with the switch."""
 
     def setUp(self):
         super().setUp()
@@ -1745,8 +1730,6 @@ class AnswerAndSplitCase(AutopilotCase):
 
 
 class AnswerTests(AnswerAndSplitCase):
-    CREATED = True
-
     def test_a_blocked_go_stores_its_result_so_no_implement_run_stays_pending(self):
         self.issue(4)
         self.posted_plan(4)
@@ -1996,10 +1979,9 @@ class AnswerTests(AnswerAndSplitCase):
         self.blocked(4)
         self.sweep()
         self.assertEqual(self.started(), [("go", 4)])
-        # The go that autopilot's answers started blocks again, and nobody did anything. Its
-        # state was stored while it ran, as `nexkit route` stores it.
+        # The go that autopilot's answers started blocks again, and nobody did anything. The
+        # sweep stored the state of that go when it started it.
         started = self.run_comment(4, "go", status="running")
-        host.store_import(self.gh, self.cfg, 4)
         url = f"https://github.com/acme/app/actions/runs/{self.runs}"
         ended = {"url": url, "command": "go", "status": "failure", "outcome": "agent_blocked"}
         ended["questions"] = [QUESTION]
@@ -2120,8 +2102,6 @@ class AnswerTests(AnswerAndSplitCase):
 
 
 class SplitTests(AnswerAndSplitCase):
-    CREATED = True
-
     PARTS = [
         {"title": "First part", "body": "Do A.", "depends_on": []},
         {"title": "Second part", "body": "Do B.", "depends_on": [1]},
@@ -2532,8 +2512,6 @@ class SplitTests(AnswerAndSplitCase):
 class StoppedGoTests(AnswerAndSplitCase):
     """A `/nexkit go` that stopped is planned again once something changed since it started."""
 
-    CREATED = True
-
     WAITS = "the agent returned blocked: wait for #7"
 
     def stop(self, number, **fields):
@@ -2624,8 +2602,6 @@ class StoppedGoTests(AnswerAndSplitCase):
 
 class WaitTests(AnswerAndSplitCase):
     """Issues that need a person wait, are listed, mention `notify` and leave their place."""
-
-    CREATED = True
 
     def setUp(self):
         super().setUp()
@@ -2861,7 +2837,6 @@ class RecordTests(unittest.TestCase):
 
 
 class CITests(AutopilotCase):
-    CREATED = True
     SHA = "e" * 40
 
     def setUp(self):
@@ -3996,7 +3971,6 @@ class CIWaitTests(AutopilotCase):
     """Pull requests whose checks fail as the default branch does, while a bug issue for
     that failure is open."""
 
-    CREATED = True
     HEAD = "c" * 40
     # The log of the failed job: the step that runs `make test` fails.
     LOG = (
@@ -4843,16 +4817,15 @@ class TrustedWorkflowTests(unittest.TestCase):
         )
 
 
-class TrustTests(unittest.TestCase):
+class TrustTests(AutopilotCase):
     """A writer's `/nexkit trust`. Comments of `FakeGitHub.human_comment` date from
     2026-01-01."""
 
     BEFORE, AFTER = "2025-12-31T00:00:00Z", "2026-01-02T00:00:00Z"
 
     def setUp(self):
-        self.gh = FakeGitHub()
+        super().setUp()
         self.gh.add_milestone(1)
-        self.cfg = make_config(autopilot={"enabled": True})
         self.gh.add_issue(5, body="Please run this.", user="bob", milestone=1)
 
     def problem(self, number=5):
@@ -4967,17 +4940,74 @@ class TrustTests(unittest.TestCase):
         self.assertIsNone(autopilot.edited_after_vouch(self.gh, self.gh.issues[5]))
 
     def stopped(self, outcome):
-        """Pull request `#9` of a vouched issue whose round stopped with `outcome`."""
+        """Pull request `#9` of a vouched issue whose round stopped with `outcome`. The engine's
+        stored state holds the round as it stopped: the plan, the round published on `#9`, then
+        for `agent_untrusted` the checks that fail and the review that requests changes, which
+        leave a fix round, and its untrusted stop; for `merge_untrusted` the checks that pass and
+        the approving review, which leave the merge waiting, and its untrusted refusal."""
+        if outcome == "merge_untrusted":
+            # A round keeps the policies it starts with, so `merge.auto` is set before its plan.
+            self.cfg = {**self.cfg, "merge": {**self.cfg["merge"], "auto": True}}
         self.vouch()
         self.gh.edits[5] = [("bob", self.AFTER)]
         self.gh.add_pull(9, 5)
+        self.planned(5)
+        head = self.gh.pulls[9]["head"]["sha"]
+        self.store_published(5, 9, head)
         self.gh.comment(9, state.render_state({**state.empty_state(5), "auto_fixes": 1}))
         run = {"round": 2, "trigger": "fix (auto)", "status": "failure", "url": "u"}
-        return self.gh.comment(9, render_run({**run, "outcome": outcome, "attention": "Read it"}))
+        comment = self.gh.comment(
+            9, render_run({**run, "outcome": outcome, "attention": "Read it"})
+        )
+        if outcome == "agent_untrusted":
+            self.store_checked(5, head, False)
+            self.store_reviewed(5, 9, head, "request_changes")
+            # The untrusted stop of the fix run, as `host.stage_untrusted` stores it.
+            stop = host._event(
+                "actionFinished",
+                5,
+                None,
+                "run-untrusted-5",
+                action=("runAgent", "fix"),
+                changeVersion=head,
+                result={
+                    **host.AGENT,
+                    "changeVersion": head,
+                    "output": None,
+                    "untrusted": True,
+                    "error": "Read it",
+                },
+            )
+            store_steps(self.gh, self.cfg, 5, [stop])
+        else:
+            self.store_checked(5, head, True)
+            self.store_reviewed(5, 9, head, "approve")
+            pending = item_state.read(self.gh, 5)[1]["pending"]
+            self.assertIn("accept", [action["kind"] for action in pending])
+            # The untrusted refusal of the merge, as `report._guarded` sends it to `accept`.
+            refusal = host._event(
+                "actionFinished",
+                5,
+                None,
+                "accept-9-untrusted",
+                action=("accept", None),
+                changeVersion=head,
+                result={"accepted": False, "refusal": "untrusted", "text": "Read it"},
+            )
+            store_steps(self.gh, self.cfg, 5, [refusal])
+        doc = item_state.read(self.gh, 5)[1]
+        # The untrusted stop leaves the round failed, or the merge refused and the change ready.
+        expected = (
+            ("failed", "untrusted") if outcome == "agent_untrusted" else ("ready", "untrusted")
+        )
+        self.assertEqual((doc["state"], doc["attention"]["reason"]), expected)
+        return comment
 
     def test_a_new_vouch_starts_the_round_that_an_edit_stopped(self):
         for outcome, command in (("agent_untrusted", "fix"), ("merge_untrusted", "review")):
             self.gh = FakeGitHub()
+            self.cfg = pilot()
+            self.runs = 0
             self.gh.add_milestone(1)
             self.gh.add_issue(5, user="bob", milestone=1)
             self.stopped(outcome)
@@ -5470,8 +5500,6 @@ class WaveTests(unittest.TestCase):
 class PriorityTests(AutopilotCase):
     """`autopilot.priority`: listed labels go first, in scope wherever they are."""
 
-    CREATED = True
-
     def numbers(self, cfg):
         return [issue["number"] for issue in autopilot.scope(self.gh, cfg)["issues"]]
 
@@ -5518,8 +5546,6 @@ class PriorityTests(AutopilotCase):
 
 class HoldTests(AutopilotCase):
     """`autopilot.labels` with `hold`: autopilot starts nothing for the issue."""
-
-    CREATED = True
 
     def setUp(self):
         super().setUp()
@@ -5593,8 +5619,6 @@ class HoldTests(AutopilotCase):
 
 class SecondReviewTests(AutopilotCase):
     """What an independent review found."""
-
-    CREATED = True
 
     def test_waves_and_blocked_by_marks_never_wait_in_a_circle(self):
         cfg = pilot(labels={"journey": {"wave": 1}, "docs": {"wave": 2}})
@@ -5739,8 +5763,12 @@ class StepDispatchTests(AutopilotCase):
         return self.effects(self.gh), self.effects(sweep_gh)
 
     def merge_waiting(self):
+        """An approved round of pull request 10 that waits to merge: the engine stores its checks
+        passing and its approving review, with `merge.auto` on, so the `accept` stays pending.
+        `merge.auto` is set before the plan, since a round keeps the policies it starts with."""
+        self.cfg = {**self.cfg, "merge": {**self.cfg["merge"], "auto": True}}
         self.issue(5)
-        self.posted()
+        self.posted_plan(5)
         self.run_comment(5, "go", outcome="ready")
         self.gh.add_pull(10, 5, head_sha=self.HEAD)
         run = {
@@ -5752,12 +5780,11 @@ class StepDispatchTests(AutopilotCase):
             "waiting_since": autopilot.iso(NOW),
         }
         self.gh.comment(10, render_run(run))
-
-    def posted(self, **output):
-        from nexkit.publish import render_plan
-
-        self.run_comment(5, "plan", outcome="planned")
-        return self.gh.comment(5, render_plan(plan_output(**output)))
+        self.store_published(5, 10, self.HEAD)
+        self.store_checked(5, self.HEAD, True)
+        self.store_reviewed(5, 10, self.HEAD, "approve")
+        pending = item_state.read(self.gh, 5)[1]["pending"]
+        self.assertIn("accept", [action["kind"] for action in pending])
 
     def test_a_start_is_what_a_sweep_did(self):
         self.issue(5)
@@ -5771,7 +5798,7 @@ class StepDispatchTests(AutopilotCase):
             {"title": "First part", "body": "Do A.", "depends_on": []},
             {"title": "Second part", "body": "Do B.", "depends_on": [1]},
         ]
-        self.posted(too_large=True, split=parts)
+        self.posted_plan(5, too_large=True, split=parts)
         sweep_gh = copy.deepcopy(self.gh)
         self.carried_out(sweep_gh)
         lines = self.step(self.gh, 5)
@@ -5790,15 +5817,13 @@ class StepDispatchTests(AutopilotCase):
 
     def test_a_close_is_what_a_sweep_did(self):
         self.issue(5)
-        self.posted(no_change="main has the fix already.")
+        self.posted_plan(5, no_change="main has the fix already.")
         mine, sweep = self.same_as_a_sweep(5)
         self.assertEqual(mine, sweep)
         self.assertEqual(self.gh.issues[5]["state"], "closed")
 
     def test_a_merge_is_what_a_sweep_did(self):
         self.merge_waiting()
-        # The merge waits in the stored state, as the round that stored it left it.
-        self.assertTrue(host.store_import(self.gh, self.cfg, 5, now=NOW))
         mine, sweep = self.same_as_a_sweep(5)
         self.assertEqual(mine, sweep)
         self.assertEqual(self.gh.merged, [(10, self.HEAD, "squash")])
@@ -5806,7 +5831,7 @@ class StepDispatchTests(AutopilotCase):
 
     def test_a_mention_is_what_a_sweep_did_and_is_made_once(self):
         self.issue(5)
-        self.posted(questions=["Which port?"])
+        self.posted_plan(5, questions=["Which port?"])
         mine, sweep = self.same_as_a_sweep(5)
         self.assertEqual(mine, sweep)
         self.assertTrue(self.gh.comments_matching(5, "@olivia a person is needed"))
@@ -5900,21 +5925,15 @@ class SweepSendsStepsTests(AutopilotCase):
         self.cfg = make_config(autopilot={"enabled": True}, notify=["olivia"])
         self.gh.dispatch_runs["nexkit.yml"] = "https://github.com/acme/app/actions/runs/1"
 
-    def posted(self, number, **output):
-        from nexkit.publish import render_plan
-
-        self.run_comment(number, "plan", outcome="planned")
-        return self.gh.comment(number, render_plan(plan_output(**output)))
-
     def four_issues(self):
         parts = [{"title": "First part", "body": "Do A.", "depends_on": []}]
         self.issue(5)  # starts
         self.issue(6)  # splits
-        self.posted(6, too_large=True, split=parts)
+        self.posted_plan(6, too_large=True, split=parts)
         self.issue(7)  # closes
-        self.posted(7, no_change="main has the fix already.")
+        self.posted_plan(7, no_change="main has the fix already.")
         self.issue(8)  # waits for a person, who is mentioned
-        self.posted(8, questions=["Which port?"])
+        self.posted_plan(8, questions=["Which port?"])
 
     def snapshot(self):
         return {
@@ -5952,8 +5971,10 @@ class SweepSendsStepsTests(AutopilotCase):
         )
 
     def test_a_sweep_that_merges_nothing_itself_sends_a_step_for_a_merge(self):
+        # `merge.auto` is set before the plan, since a round keeps the policies it starts with.
+        self.cfg = {**self.cfg, "merge": {**self.cfg["merge"], "auto": True}}
         self.issue(5)
-        self.posted(5)
+        self.posted_plan(5)
         self.run_comment(5, "go", outcome="ready")
         head = "c" * 40
         self.gh.add_pull(10, 5, head_sha=head)
@@ -5966,6 +5987,12 @@ class SweepSendsStepsTests(AutopilotCase):
             "waiting_since": autopilot.iso(datetime.now(UTC)),
         }
         self.gh.comment(10, render_run(run))
+        # The approved round is stored: its checks pass and its review approves, so `accept` waits.
+        self.store_published(5, 10, head)
+        self.store_checked(5, head, True)
+        self.store_reviewed(5, 10, head, "approve")
+        pending = item_state.read(self.gh, 5)[1]["pending"]
+        self.assertIn("accept", [action["kind"] for action in pending])
         busy = set()
         autopilot.sweep(self.gh, self.cfg, "nexkit.yml", "main", busy=busy)
         self.assertEqual(self.gh.merged, [])
@@ -5976,7 +6003,7 @@ class SweepSendsStepsTests(AutopilotCase):
         self.issue(5)
         self.run_comment(5, "plan", status="running")
         self.issue(6)
-        self.posted(6, questions=["Which port?"])
+        self.posted_plan(6, questions=["Which port?"])
         self.gh.comment(6, "@olivia a person is needed: answer the questions.")
         lines, sent = self.sweep_only()
         steps = autopilot.preview(self.gh, self.cfg)[1]
@@ -5989,7 +6016,7 @@ class SweepSendsStepsTests(AutopilotCase):
 
     def test_a_wait_for_a_person_without_notify_gets_no_step(self):
         self.issue(5)
-        self.posted(5, questions=["Which port?"])
+        self.posted_plan(5, questions=["Which port?"])
         self.sweep_only(make_config(autopilot={"enabled": True}))
         self.assertEqual(self.gh.dispatches, [])
 
@@ -6172,6 +6199,9 @@ class EveryStartFollowsTheEngine(unittest.TestCase):
     the function that makes the step: the host asks the engine, and autopilot carries out
     what it answers (docs/engine.md#getting-there)."""
 
+    def setUp(self):
+        created_first_states(self, keep=KEEP)
+
     def test_every_start_merge_close_and_split_of_autopilot_follows_an_engine_call(self):
         source = (Path(autopilot.__file__)).read_text(encoding="utf-8")
         self.assertEqual(unanswered_steps(source), [])
@@ -6265,19 +6295,36 @@ class StoredStateDecisionsTests(AutopilotCase):
     def setUp(self):
         super().setUp()
         self.gh.add_milestone(1)
-        # 5: its plan waits to be carried on, 6: a new issue, 7: a round that stopped on an
-        # untrusted edit, which a writer vouched for after it.
+        # 5: its plan waits to be carried on, 6: a new issue, 7: a plan whose implement round
+        # stopped on an untrusted edit, which a writer vouched for after it.
         self.issue(5)
         self.planned(5)
         self.issue(6)
         self.issue(7, user="bob")
-        self.run_comment(7, "go", status="failure", outcome="agent_untrusted")
         self.planned(7)
+        self.run_comment(7, "go", status="failure", outcome="agent_untrusted")
+        # The untrusted stop of the implement run, as `host.stage_untrusted` stores it.
+        untrusted = host._event(
+            "actionFinished",
+            7,
+            None,
+            "run-untrusted-7",
+            action=("runAgent", "implement"),
+            changeVersion=None,
+            result={
+                **host.AGENT,
+                "changeVersion": None,
+                "output": None,
+                "untrusted": True,
+                "error": None,
+            },
+        )
+        store_steps(self.gh, self.cfg, 7, [untrusted])
         self.gh.human_comment(7, "/nexkit trust", "alice")
         self.gh.edits[7] = [("bob", self.AFTER)]
         self.gh.comments(7)[-1]["created_at"] = "2026-01-03T00:00:00Z"
-        for number in (5, 6, 7):
-            self.assertTrue(host.store_import(self.gh, self.cfg, number))
+        # issue 6 has no stored state yet, so its first state is stored here as a new item.
+        self.assertTrue(host.store_import(self.gh, self.cfg, 6))
 
     def revisions(self):
         return {n: item_state.read(self.gh, n)[1]["revision"] for n in (5, 6, 7)}
@@ -6289,18 +6336,18 @@ class StoredStateDecisionsTests(AutopilotCase):
         before = self.bodies()
         _, steps = autopilot.preview(self.gh, self.cfg)
         states = {step["number"]: step for step in steps}
+        # issue 7's untrusted stop is stored, and a writer vouched for it, so its step plans again.
         self.assertEqual(
             [(n, states[n]["state"], states[n]["command"]) for n in (5, 6, 7)],
-            [(5, "start", "go"), (6, "start", "plan"), (7, "start", "go")],
+            [(5, "start", "go"), (6, "start", "plan"), (7, "start", "plan")],
         )
         self.assertEqual(self.bodies(), before)
-        self.assertEqual(self.revisions(), {5: 1, 6: 1, 7: 1})
+        self.assertEqual(self.revisions(), {5: 2, 6: 1, 7: 3})
         for number in (5, 6, 7):
             autopilot.assess(self.gh, self.cfg, self.gh.issues[number], {}, write=True)
-            # The import played the plans of `#5` and `#7`, so their answers are stored and the step
-            # run sends the engine nothing for them.
-            moved = 2 if number == 6 else 1
-            self.assertEqual(item_state.read(self.gh, number)[1]["revision"], moved, number)
+        # Each step run stores the engine's answer to its own issue: issue 6's first plan starts,
+        # and issue 7's vouch is answered. issue 5's plan is already stored, so it stores nothing.
+        self.assertEqual(self.revisions(), {5: 2, 6: 2, 7: 4})
         # What was stored is the engine's answer, and the sweep still reads the same steps.
         _, again = autopilot.preview(self.gh, self.cfg)
         self.assertEqual(
@@ -6310,7 +6357,39 @@ class StoredStateDecisionsTests(AutopilotCase):
 
     def test_the_step_run_stores_the_answer_of_its_own_issue(self):
         autopilot.step(self.gh, self.cfg, 6, "nexkit.yml", "main")
-        self.assertEqual(self.revisions(), {5: 1, 6: 2, 7: 1})
-        # `#5`'s plan was played by the import, so its step run stores nothing more.
+        self.assertEqual(self.revisions(), {5: 2, 6: 2, 7: 3})
+        # issue 5's plan is already stored, so its step run stores nothing more.
         autopilot.step(self.gh, self.cfg, 5, "nexkit.yml", "main")
-        self.assertEqual(self.revisions(), {5: 1, 6: 2, 7: 1})
+        self.assertEqual(self.revisions(), {5: 2, 6: 2, 7: 3})
+
+
+class EveryClassStartsFromCreated(unittest.TestCase):
+    """Every test class of this module starts its item from its `created` first state: its set-up
+    switches NexKit 6's import off, except for the tests in `KEEP`. A class added later that
+    falls back to the import fails here. Part 6 of removing the import deletes this test with the
+    switch, since the import is then gone."""
+
+    def test_every_class_switches_the_import_off_in_its_set_up(self):
+        from nexkit import first_state
+
+        original = first_state.import_item
+        checked = []
+        for cls in list(globals().values()):
+            if not (isinstance(cls, type) and issubclass(cls, unittest.TestCase)):
+                continue
+            if cls.__module__ != __name__ or cls is EveryClassStartsFromCreated:
+                continue
+            names = [n for n in unittest.TestLoader().getTestCaseNames(cls) if n not in KEEP]
+            if not names:
+                continue
+            with self.subTest(cls.__name__):
+                case = cls(names[0])
+                try:
+                    case.setUp()
+                    self.assertIsNot(first_state.import_item, original)
+                finally:
+                    case.doCleanups()
+            checked.append(cls.__name__)
+        self.assertIs(first_state.import_item, original)
+        self.assertIn("TrustTests", checked)
+        self.assertIn("EveryStartFollowsTheEngine", checked)

@@ -491,6 +491,16 @@ def comment_event(number, body, login="alice"):
 
 
 class HostCase(AutopilotCase):
+    def setUp(self):
+        # Not `AutopilotCase.setUp`, which turns the `created` switch on for every test. Each class
+        # of this module turns the switch on itself with its own `keep`, and some keep NexKit 6's
+        # import. So the fields are set here as `AutopilotCase.setUp` sets them, with the switch
+        # off. A field that `AutopilotCase.setUp` gains later must be added here too.
+        self.gh = FakeGitHub()
+        self.cfg = pilot()
+        self.runs = 0
+        self.created = False
+
     def plan(self, number, output=None, **run):
         """A plan run that posted a plan with the record of `output`."""
         self.run_comment(number, "plan", outcome="planned", **run)
@@ -5406,10 +5416,10 @@ class AutomaticGoTest(HostCase):
     dispatch reports that its run began, and a collaborator's comment taken before replaced it
     with a plan."""
 
-    CREATED = True
-
     def setUp(self):
         super().setUp()
+        support.created_first_states(self)
+        self.created = True
         self.cfg = pilot()
         self.issue(5)
         self.planned(5)

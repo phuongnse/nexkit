@@ -295,7 +295,7 @@ every open issue in scope, in order, and starts the one command that moves it on
   annotation's title, after the last ` › ` or ` > `, and its file name. A title is cut only
   past GitHub's 256 characters, at a word boundary. The body keeps the full name, file and
   line. A red branch's title names the failures of its latest attempt: one, or up to three
-  of one kind, else how many.
+  of one kind when they are tests, jobs or steps, else how many.
 
   | Failure | Title |
   |---|---|
@@ -310,6 +310,7 @@ every open issue in scope, in order, and starts the one command that moves it on
   | A run with more than five new failures | Run 123 of ci.yml failed in 7 ways at once on main |
   | A red branch | Steps "Lint" and "Unit tests" in ci.yml fail on main |
   | A red branch, failures of several kinds or more than three | ci.yml fails in 4 ways on main |
+  | A red branch, two annotations with only a file and line | ci.yml fails in 2 ways on main |
   | A red branch with no failed job, also when run again | ci.yml does not start on main |
 
   The marker, not the title, ties a failure to its issue, so an issue opened with an
@@ -380,8 +381,9 @@ pull request. So autopilot leaves such issues alone, unless the setting lists th
 "autopilot": {"trusted_workflows": ["docs-audit.yml"]}
 ```
 
-The default is `[]`: no issue that a workflow opens is taken. A listed workflow writes a
-marker as the first line of the issue's text, with its file name and its run:
+The default is `[]`: no issue that a workflow opens is taken. `nexkit doctor` reports each
+listed file that does not exist under `.github/workflows`. A listed workflow writes a marker as
+the first line of the issue's text, with its file name and its run:
 
 ```yaml
 - run: |
@@ -478,8 +480,9 @@ and before the issues for flaky runs.
 - A sweep opens at most five, so that the first one on a repository with old alerts stays
   short; the next sweeps open the rest. It reads the oldest 100 alerts of those severities.
 - A split of such an issue keeps its parts in scope in the same way, without a milestone.
-- The issue holds the advisory's summary as quoted text, and its title holds only the packages
-  and the advisory's id. It asks the agent to ask a person about a package with no patched
+- The issue holds the advisory's summary as quoted text, and its title holds only the packages,
+  the advisory's id and its severity, such as `Dependabot: lodash (GHSA-aaaa-bbbb-cccc, high)`.
+  It asks the agent to ask a person about a package with no patched
   version, so such a plan waits for one.
 - A closed issue does not lead to another for the same alerts, so a fix that an alert
   outlives is not repeated: a day after the issue closed, one comment on it mentions `notify`.

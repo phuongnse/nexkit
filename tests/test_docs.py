@@ -3056,6 +3056,9 @@ CI_TITLE_ROWS = {
             _ci_note("", "src/a.ts", 3),
         ),
     ],
+    "A red branch, two annotations with only a file and line": lambda: [
+        _red_title(_ci_note("", "src/orders.ts", 12), _ci_note("", "src/a.ts", 3)),
+    ],
     "A red branch with no failed job, also when run again": lambda: [_red_title(_ci_start())],
 }
 

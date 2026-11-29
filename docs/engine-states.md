@@ -106,7 +106,7 @@ A work item is always in one state. The state document names it, so every decisi
   left; then a person decides, in `ready` or, by `whenRoundsRunOut`, in `failed`
   (`roundsUsedUp`). The fix round waits while every failing check fails as the base branch
   does, which the checks' result says with the item about that failure, until that failure
-  ends (see *Wait* below); and while a hold is on, until it ends. It is counted when its run is issued, since a round that never runs spends nothing: one that waited (`rounds.due`) runs only
+  ends (see *Wait* below); and while a hold is on, as *Hold* below says. It is counted when its run is issued, since a round that never runs spends nothing: one that waited (`rounds.due`) runs only
   while `fixRounds`, as the host gives it then, has one left, and otherwise a person decides
   (`roundsUsedUp`). A fix round that left the change as it was, having found the cause outside
   it, is followed by no other: what still fails on that version is a person's (`roundsUsedUp`),
@@ -117,7 +117,7 @@ A work item is always in one state. The state document names it, so every decisi
   that fails at the accept (`checkFailed`) leads to a fix round as a failing check of the round
   does, waiting while it fails as the base branch does, which the accept's result says.
 - **Diagnosis rounds.** The checks keep each failing check by a digest of its name and failure
-  signature, at most 300 of them, which 15 checks of 20 shards each reach. When a check of the
+  signature, at most 300 of them. When a check of the
   checks after a fix round fails with the same signature as in the checks before it, the fix round
   did not find its cause, so the next automatic fix round looks into that cause first: its
   `runAgent` names those checks in `diagnose`, the first ten of them, so that its prompt stays focused. The checks after an implement round, a person's push or a
@@ -129,7 +129,7 @@ A work item is always in one state. The state document names it, so every decisi
   engine's answers run again name no check. A fix round that waits for the base branch's failure
   forgets what repeated, since that failure is the base branch's, and a round whose change conflicts
   at its publish runs no checks, so the checks after the next round have none of it to compare with.
-  A hold keeps a diagnosis round back as any fix round, and it diagnoses when it runs. The host's
+  A diagnosis round that a hold keeps back diagnoses when it runs. The host's
   automatic fix request is no such round: it runs, counts and diagnoses under a hold, since the engine already issued that round.
 - **While a fix round waits** for a hold or the base branch, a person's push is checked, and so
   is a person's request for a review; a person's request for a fix runs that fix. The round
@@ -288,17 +288,17 @@ Three things sit beside the state, never in place of it:
   review of a change that conflicts, is taken but that work still waits: the hold wins, and the item
   waits in `checking` until it ends. A hold does not stop a step that runs: a run paused at a usage
   limit or waiting after a transient stop runs again at its tick, since that run already started. A fix round that is due, an accept, a conflict round
-  and the start again of lost work wait until the hold ends, which starts the work again. The host's automatic fix request, which carries out a round the engine already issued, runs and counts under a hold, since that round is already under way.
+  and the start again of lost work wait until the hold ends, which starts the work again.
 - **Wait:** the next step waits for something named: a request to start (`start`); a time, such
   as after a transient stop (`time`); the reset of a usage limit (`usageLimit`); an item that
   blocks it (`blocker`); the parts of a split (`parts`); a failure the base branch has
-  (`baseFailure`); or required checks before a merge (`requiredChecks`), whose first start is
+  (`baseFailure`), which waits on the item about that failure, as the checks' or the accept's result
+  names it; or required checks before a merge (`requiredChecks`), whose first start is
   kept beside the waits, as the bullet on a refused accept above says. Each wait has an id that
   is new each time, and the event that ends it names it. A tick ends only a wait for a time:
   `time`, `usageLimit` or `requiredChecks`. When a blocker, or the item about a base failure, closes, the waits on it end, and an item does not start while a blocker is open. A host names the open items that block a new item when it creates it, and the engine adds one wait for each, as the Events table says. A host
   reports that the base branch passes again, so that its failure is gone though its item is
-  open, as the end of that item too, naming it. A base failure whose record names no item of
-  its own waits on the word "none", since no item's end could end it, so the host ends it the first time it looks. An end that comes before the
+  open, as the end of that item too, naming it. An end that comes before the
   engine recorded a wait on that item changes nothing, so a host sends it again, as a new
   event, each time it finds the item closed or the base passing while a wait on the item
   stands, such as on each sweep. When the last wait or
@@ -313,7 +313,7 @@ Three things sit beside the state, never in place of it:
 | Event | Sent when |
 | --- | --- |
 | `created` | A work item is made, with its kind, its title and text, how deep a part it is, the open items that block it (`blockers`, at most 32, and none for a review-only item), for a part whether its item above already asked for a split (`splitAsked`), who does each stage and, for an item made with a plan, the plan |
-| `textChanged`, `commented` | A work item's text is edited, or a person writes on it, with their role |
+| `textChanged`, `commented` | A work item's text is edited, which changes nothing, or a person writes on it, with their role: `decides`, `writer`, `reader` or `outside` |
 | `requested` | A person or the sweep asks for something: `plan`, `planFromScratch`, `go`, `fix`, `review`, `retry`, `trust` or `start`, with a note, and the item's title and depth again when the host gives them. A fix request with no person that says it is automatic is the host's own automatic fix round: the engine counts and marks it as its own due round. The engine takes `trust` only from a writer on an item that an untrusted edit stopped (the attention of that name), and starts the next command as the rule on an untrusted stop says. For any other `trust` it changes nothing, since whom a host trusts is its own check, as [Hosts](engine-hosts.md#hosts) says |
 | `planApproved`, `answered`, `changesRequested`, `changeApproved`, `dropRequested` | A person decides: the plan, its questions, the change, a person-only checklist item or criterion on the change's version, or the end |
 | `actionFinished` | An action ended, with its id, the change version and its result |
@@ -324,6 +324,13 @@ Three things sit beside the state, never in place of it:
 | `blockerClosed`, `partEnded` | Work that this item waits for ended |
 | `reopened` | A final item was opened again |
 | `tick` | The time of a wait came, naming the wait |
+
+**A person's role.** The host gives each person who acts one role. The engine treats `decides` and
+`writer` as writers. Only a writer's answer that picks the option that only closes the item drops
+it, and only on an item with no change. A `reader`'s answer plans the item again, even when it
+picks that option. Only a writer's `trust` ends an untrusted stop. A comment from `outside` changes
+nothing: it plans nothing again, answers nothing again and keeps the engine's answers. A `reader`
+comments like any other person. A `textChanged` event changes nothing.
 
 ## Actions
 

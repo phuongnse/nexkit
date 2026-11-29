@@ -389,8 +389,8 @@ class HostCase(AutopilotCase):
 
     def plan_stored(self, number, output=None, cfg=None, **run):
         """A plan run that posted its plan, and whose result the engine has taken: the stored
-        state after the plan, as the engine answered the start and then the result. The engine
-        decides with `cfg`, which is the test's own configuration by default."""
+        state after the plan, as the engine answered the start and then the result. `cfg` is the
+        configuration the engine answers with, `self.cfg` when none is given."""
         plan = self.plan(number, output, **run)
         fields = {"what": "start", "by": None, "note": "", "plan": None, "title": "x"}
         requested = host._event("requested", number, None, f"start-{number}-1", **fields)
@@ -1431,10 +1431,13 @@ class DecideTest(HostCase):
 
     def setUp(self):
         super().setUp()
+        support.created_first_states(
+            self, keep=("test_a_seeded_import_holds_the_plan_s_answer_so_after_plan_sends_nothing",)
+        )
         self.cfg = pilot(answer="recommended")
         self.issue(5)
         self.plan(5, {"questions": [ASKED]})
-        # The import plays the plan that is posted, so the state is the plan's run on its way.
+        # The plan's run is on its way: the created state with the plan run pending.
         plan_running(self.gh, self.cfg, 5)
 
     def read(self, number=5):
@@ -1641,9 +1644,8 @@ class DecideTest(HostCase):
 
     def test_with_no_state_comment_a_decision_posts_none(self):
         self.issue(6)
-        self.plan(6)
         before = copy.deepcopy(self.gh.comments(6))
-        step = self.after_plan(6, write=True)
+        step = host.first_plan(self.gh, self.cfg, self.gh.issues[6], {}, {}, write=True)
         self.assertEqual(step["state"], "start")
         self.assertEqual(self.gh.comments(6), before)
         self.assertEqual(self.read(6), (None, None))
@@ -1740,8 +1742,7 @@ class DecideTest(HostCase):
     def test_the_stored_state_alone_decides(self):
         # A plan that waits, which a comment changes: the plan of `#5` is running, and ignores one.
         self.issue(6)
-        self.plan(6, {"questions": [ASKED]})
-        seed(self.gh, make_config(), 6)
+        self.plan_stored(6, {"questions": [ASKED]}, cfg=make_config())
         event = {
             "protocol": 1,
             "kind": "commented",
@@ -1755,8 +1756,8 @@ class DecideTest(HostCase):
         self.assertEqual(stored["recentEvents"][-1], "comment-9")
         self.assertEqual(self.read(6)[1]["recentEvents"][-1], "comment-9")
         self.assertEqual(stored["state"], self.read(6)[1]["state"])
-        # An item with no state comment has the import in memory, and a state that cannot be
-        # read has nothing to decide on.
+        # An item with no state comment has the created state in memory, and a state that cannot
+        # be read has nothing to decide on.
         with mock.patch.object(host, "stored", return_value=(None, None)):
             with self.assertRaises(host.Refused):
                 host.decide(self.gh, self.cfg, 6, {**event, "id": "comment-10"})
@@ -1840,6 +1841,7 @@ class SweepTest(HostCase):
             priority=["urgent", "later"],
             labels={"journey": {"wave": 1}, "docs": {"wave": 2}},
         )
+        support.created_first_states(self)
 
     def sweeps(self, answer):
         return [call.args[1] for call in answer.call_args_list if call.args[1]["call"] == "sweep"]
@@ -1949,6 +1951,22 @@ class FirstPlanTest(HostCase):
 
     HOLD = make_config(autopilot={"enabled": True, "labels": {"on-hold": {"hold": True}}})
 
+    def setUp(self):
+        super().setUp()
+        support.created_first_states(self)
+
+    def decided(self, requests):
+        """`requests` without the steps that build an item's first state in memory
+        (`host.created_state`: its `created` and its `held-<n>-created`)."""
+        return [
+            r
+            for r in requests
+            if r["event"]["kind"] != "created" and not r["event"]["id"].endswith("-created")
+        ]
+
+    def requests(self, number, cfg=None):
+        return self.decided(super().requests(number, cfg))
+
     def test_the_engine_hears_a_start_and_the_plan_runs_on_its_plan_run(self):
         self.issue(5)
         [request] = self.requests(5)
@@ -1986,8 +2004,13 @@ class FirstPlanTest(HostCase):
         for name, found in answers.items():
 
             def answer(name, request, found=found):
-                is_five = request["call"] == "step" and request["event"]["item"] == "5"
-                return found if is_five else ANSWER(name, request)
+                # Only the start of item 5 is refused; its `created` answer builds the first state.
+                is_start = (
+                    request["call"] == "step"
+                    and request["event"]["item"] == "5"
+                    and request["event"]["kind"] == "requested"
+                )
+                return found if is_start else ANSWER(name, request)
 
             with self.subTest(name), mock.patch.object(host.program, "call", side_effect=answer):
                 step = self.step(5)
@@ -2009,12 +2032,12 @@ class FirstPlanTest(HostCase):
         self.assertEqual(self.step(6)["state"], "waits")
         with mock.patch.object(host.program, "call", wraps=ANSWER) as answer:
             autopilot.preview(self.gh, self.HOLD)
-        asked = [request["event"]["item"] for request in asked_step(answer)]
+        asked = [request["event"]["item"] for request in self.decided(asked_step(answer))]
         self.assertEqual(asked, ["7"])
 
     def test_a_document_with_a_hold_or_a_blocker_wait_gets_no_action(self):
         self.issue(5)
-        new = first_state.import_item(self.gh, self.cfg, 5, None)
+        new = host.created_state(self.gh, self.cfg, 5)
         event = host._event(
             "requested", 5, None, "start-5-1", what="start", by=None, note="", plan=None, title=""
         )
@@ -2046,12 +2069,12 @@ class FirstPlanTest(HostCase):
         self.assertEqual(stored["revision"], 2)
         self.assertEqual(runs_of(stored), ["plan"])
 
-    def test_a_start_decides_on_the_import_when_nothing_is_stored_and_stores_nothing(self):
+    def test_a_start_decides_on_the_created_state_when_nothing_is_stored_and_stores_nothing(self):
         issue = self.issue(5)
         with mock.patch.object(host.program, "call", wraps=ANSWER) as answer:
             self.assertEqual(self.first_plan(issue)["state"], "start")
-        [request] = asked_step(answer)
-        self.assertEqual(request["state"], first_state.import_item(self.gh, self.cfg, 5, None))
+        [request] = self.decided(asked_step(answer))
+        self.assertEqual(request["state"], host.created_state(self.gh, self.cfg, 5))
         self.assertIsNone(item_state.read(self.gh, 5)[1])
 
     def test_a_plan_that_failed_before_the_engine_heard_it_starts_again_without_the_engine(self):

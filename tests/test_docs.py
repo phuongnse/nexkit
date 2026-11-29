@@ -55,6 +55,7 @@ HEADING = re.compile(r"^#{1,6} (.+?)\s*$", re.M)
 FENCE = re.compile(r"^```.*?^```", re.M | re.S)
 AGENTS = ROOT / "AGENTS.md"
 README = ROOT / "README.md"
+SETUP_SKILL = ROOT / "skills" / "setup" / "SKILL.md"
 VERSIONS_HEADER = "| Dependency | Supported | Tested |"
 RELEASE_FILES = re.compile(
     r"^- A release pull request sets the version in (.+?),\s+and adds", re.M | re.S
@@ -767,6 +768,26 @@ def people_commands():
     }
 
 
+def named_options(text, bare=None):
+    """(command, option) for each option that a `nexkit COMMAND ...` code span or code-block line
+    of text names, for a command of people_commands(). With bare, each code span that starts with --
+    names an option of the command bare, as (bare, option)."""
+    commands = people_commands()
+    # A code span such as `nexkit init --app-id ID`, and a line of a code block.
+    spans = re.findall(r"`nexkit ([\w-]+)([^`]*)`", text) + re.findall(
+        r"^nexkit ([\w-]+)(.*)$", text, re.M
+    )
+    named = set()
+    for name, rest in spans:
+        if name not in commands:  # a placeholder such as `nexkit COMMAND --help`
+            continue
+        named |= {(name, option) for option in re.findall(r"--[\w-]+", rest)}
+    if bare:
+        for span in re.findall(r"`(--[^`]*)`", text):
+            named |= {(bare, option) for option in re.findall(r"--[\w-]+", span)}
+    return sorted(named)
+
+
 def readme_configuration():
     """The configuration example of the README: its first ```json block after `## Configuration`,
     parsed."""
@@ -842,24 +863,30 @@ class ReadmeTests(unittest.TestCase):
 
     def test_each_nexkit_option_the_readme_names_exists(self):
         commands = people_commands()
-        text = README.read_text()
-        # A code span such as `nexkit init --app-id ID`, and a line of a code block.
-        spans = re.findall(r"`nexkit ([\w-]+)([^`]*)`", text) + re.findall(
-            r"^nexkit ([\w-]+)(.*)$", text, re.M
-        )
-        checked = []
-        for name, rest in spans:
-            if name not in commands:  # a placeholder such as `nexkit COMMAND --help`
-                continue
-            for option in sorted(set(re.findall(r"--[\w-]+", rest))):
-                checked.append((name, option))
-                with self.subTest(command=name, option=option):
-                    self.assertIn(
-                        option,
-                        commands[name],
-                        f"README.md names nexkit {name} {option}, which it lacks",
-                    )
+        checked = named_options(README.read_text())
+        for name, option in checked:
+            with self.subTest(command=name, option=option):
+                self.assertIn(
+                    option,
+                    commands[name],
+                    f"README.md names nexkit {name} {option}, which it lacks",
+                )
         self.assertTrue(checked, "README.md names no option of a nexkit command")
+
+
+class SetupSkillTests(unittest.TestCase):
+    def test_each_nexkit_option_the_setup_skill_names_exists(self):
+        commands = people_commands()
+        # A code span that starts with -- names an option of nexkit init, as the skill's steps do.
+        checked = named_options(SETUP_SKILL.read_text(), bare="init")
+        for name, option in checked:
+            with self.subTest(command=name, option=option):
+                self.assertIn(
+                    option,
+                    commands[name],
+                    f"skills/setup/SKILL.md names nexkit {name} {option}, which it lacks",
+                )
+        self.assertTrue(checked, "skills/setup/SKILL.md names no option of a nexkit command")
 
 
 class OutcomesTests(unittest.TestCase):

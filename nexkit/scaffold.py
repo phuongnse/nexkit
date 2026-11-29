@@ -16,7 +16,7 @@ from . import config as configuration
 from .github import alerts_off
 from .globs import branch_matches
 from .route import BRANCH_PREFIX
-from .runtimes import DECLARED_SECRETS, PROVIDERS
+from .runtimes import DECLARED_SECRETS, DEFAULT_AGENT, PROVIDERS
 
 KIT_REPOSITORY = "phuongnse/nexkit"
 # How the key of an `actions/cache` step that saves an entry by hand starts.
@@ -227,7 +227,7 @@ def init(
         refuse_existing(root)
     raw = {
         "version": 1,
-        "agents": {"claude": dict(configuration.CLAUDE_AGENT)},
+        "agents": {"claude": dict(DEFAULT_AGENT)},
         "agent": "claude",
         "model": model,
         "setup": setup,

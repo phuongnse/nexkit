@@ -1,6 +1,10 @@
+import ast
 import json
+import re
 import unittest
+from pathlib import Path
 
+import nexkit
 from nexkit import config
 from nexkit.runtimes import (
     DECLARED_SECRETS,
@@ -13,6 +17,7 @@ from nexkit.runtimes import (
     unpack_secrets,
 )
 from nexkit.runtimes.base import AgentConfigError, Field, reserved
+from nexkit.runtimes.claude_code import CREDENTIALS
 from tests.support import CLAUDE, OTHER, TEAM, make_config, with_other_runtime
 
 
@@ -21,6 +26,27 @@ class RegistryTests(unittest.TestCase):
         for runtime in RUNTIMES.values():
             self.assertTrue(runtime.label and runtime.version and runtime.program, runtime.name)
             self.assertLessEqual(set(runtime.providers), set(PROVIDERS), runtime.name)
+
+    def test_only_runtimes_name_runtimes_and_providers(self):
+        # D7: what is specific to a CLI or provider lives in nexkit/runtimes/. The agent's own
+        # name, such as `claude`, is the configuration's choice and is not one of these names.
+        names = {
+            *RUNTIMES,
+            *PROVIDERS,
+            *(key for provider in PROVIDERS.values() for key in provider.fields),
+            *CREDENTIALS,
+        }
+        root = Path(nexkit.__file__).parent
+        found = []
+        for path in sorted(root.rglob("*.py")):
+            if "runtimes" in path.relative_to(root).parts[:-1]:
+                continue
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                    for name in sorted(names):
+                        if re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-])", node.value):
+                            found.append(f"{path.relative_to(root.parent)}:{node.lineno} {name}")
+        self.assertEqual(found, [], "only nexkit/runtimes/ may name a runtime or provider")
 
     def test_secret_fields_end_in_secret(self):
         for provider in PROVIDERS.values():

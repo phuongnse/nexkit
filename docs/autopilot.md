@@ -215,8 +215,7 @@ every open issue in scope, in order, and starts the one command that moves it on
   failed there too. The check names them from the JUnit XML files in its `results`, the
   workflow from its failed jobs' error annotations, so with a test reporter that writes
   JUnit files and annotates failures, a pull request that breaks another test in the same
-  script gets its fix round at once. See *Failing checks the default branch has* under
-  [Plan, implement, fix and review](stages.md#stages).
+  script gets its fix round at once. See [Failing checks the default branch has](base-branch.md#failing-checks-the-default-branch-has).
 - **Flaky runs.** A run that passed only when run again, and an older run that failed when
   a newer run had already started, are recorded under each of their failures, on one
   `bug` issue per failure, labelled `nexkit:flaky`, which mentions `notify` and is planned

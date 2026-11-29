@@ -5407,6 +5407,72 @@ class DispatchedTest(HostCase):
             self.dispatch("fix")
         self.assertEqual(asked.call_args_list[0].args[1]["kind"], "requested")
 
+    def replacing(self, replaced):
+        """A patch of `host.decide` that, when the dispatch sends `actionStarted`, first lets a
+        comment's write land (`pend` with a review run, a write at the next revision), as it
+        does between the dispatch's read and its own write. `replaced` gets that state, and then
+        the state that the start's write stored."""
+        real = host.decide
+
+        def decide(gh, cfg, item, event, **options):
+            if event["kind"] != "actionStarted":
+                return real(gh, cfg, item, event, **options)
+            replaced.append(self.pend(engine_run("review", self.HEAD, ident="a9.1")))
+            answer = real(gh, cfg, item, event, **options)
+            replaced.append(item_state.read(self.gh, 5)[1])
+            return answer
+
+        return mock.patch.object(host, "decide", decide)
+
+    def test_a_conflict_round_after_a_replaced_action_decides_on_the_state_the_start_stored(self):
+        before = self.fix_round()
+        replaced = []
+        self.gh.pulls[6]["mergeable"] = False
+        change = {"id": "6", "version": self.HEAD}
+        with (
+            self.replacing(replaced),
+            mock.patch.dict(os.environ, {"GITHUB_RUN_ID": "1001"}),
+            mock.patch.object(host, "_conflict_round", wraps=host._conflict_round) as asked,
+        ):
+            host.command(
+                self.cfg,
+                5,
+                "fix",
+                gh=self.gh,
+                dispatched=True,
+                observe_conflict=True,
+                change=change,
+            )
+        self.assertEqual(asked.call_count, 1)
+        [one, stored] = replaced
+        self.assertEqual(one["revision"], before["revision"] + 1)
+        found = asked.call_args.args[4]
+        self.assertNotEqual(found["revision"], before["revision"])
+        # The state that the start's write read and stored, never the one read before it.
+        self.assertEqual(found, stored)
+        self.assertGreaterEqual(found["revision"], one["revision"])
+
+    def test_a_request_after_a_replaced_action_is_named_from_the_state_the_start_stored(self):
+        before = self.fix_round()
+        replaced = []
+        with (
+            self.replacing(replaced),
+            mock.patch.dict(os.environ, {"GITHUB_RUN_ID": ""}),
+            mock.patch.object(host, "step", wraps=host.step) as asked,
+        ):
+            host.command(
+                self.cfg,
+                5,
+                "fix",
+                gh=self.gh,
+                dispatched=True,
+                change={"id": "6", "version": self.HEAD},
+            )
+        [one, stored] = replaced
+        [request] = [c.args[1] for c in asked.call_args_list if c.args[1]["kind"] == "requested"]
+        self.assertEqual(request["id"], f"dispatch-local-{stored['revision'] + 1}")
+        self.assertNotEqual(request["id"], f"dispatch-local-{before['revision'] + 1}")
+
     def test_no_event_id_is_built_from_the_command(self):
         self.assertNotRegex(Path(host.__file__).read_text(), r'f"command-\{')
 
@@ -5493,6 +5559,38 @@ class AutomaticGoTest(HostCase):
         )
         self.assertNotIn("auto", step)
         self.assertEqual(self.read(), before)
+
+    def test_a_lost_review_or_fix_with_a_pending_plan_is_not_a_replaced_go(self):
+        # Only the go that automatic approval started is replaced by a plan (`on_commented`): a
+        # lost review or fix goes to the engine as a lost command.
+        self.comment()
+        before = self.read()
+        self.assertEqual(before["state"], "planning")
+        for command in ("review", "fix"):
+            with self.subTest(command=command):
+                record = {"command": command, "target": 5, "at": "2026-10-11T04:50:00Z"}
+                fields = {"command": command, "target": 5, "note": "", "remember": {}}
+                fields["basis"] = "b1"
+                with mock.patch.object(host, "step", wraps=host.step) as asked:
+                    step = host.lost_again(
+                        self.gh,
+                        self.cfg,
+                        self.gh.issues[5],
+                        record,
+                        datetime(2026, 10, 11, 12, 0, tzinfo=UTC),
+                        "GitHub never started it",
+                        fields,
+                    )
+                self.assertIn("actionLost", [c.args[1]["kind"] for c in asked.call_args_list])
+                self.assertNotEqual(step.get("reason"), "collaborators commented after the plan")
+                self.assertEqual(step["state"], "start")
+                self.assertEqual(
+                    step["reason"],
+                    f"GitHub never started it, so autopilot starts `/nexkit {command}` once more",
+                )
+                self.assertEqual((step["command"], step["target"]), (command, 5))
+                # Nothing was written: the stored state still holds the plan run.
+                self.assertEqual(self.read(), before)
 
 
 class RoundStoredStateTest(RoundCase):

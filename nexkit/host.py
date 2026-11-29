@@ -2395,7 +2395,9 @@ def command(
     `actionStarted` for it (`dispatch-<run id>-started`), so that no comment cancels it from then
     on, and carries it out only while the stored state still holds it; when a comment taken before
     replaced it, such as the plan that replaces an automatic go, the dispatch falls through to a
-    new request, which the engine refuses, and no agent runs. The engine is asked nothing else.
+    new request, which the engine refuses, and no agent runs. That request, and a conflict round,
+    are decided on the state that the start's write read and stored. The engine is asked nothing
+    else.
     The action is added to `carried`, a list the caller passes, so that
     `diagnosis` reads its checks; the fix run that the engine starts for NexKit's own first
     automatic fix round (below) is added to it too. With nothing pending, a conflict round
@@ -2494,6 +2496,9 @@ def command(
                 if carried is not None:
                     carried.append(action)
                 return starts([action]) or DISPATCHED[what]
+            # A comment replaced the action, so the rest decides on the state that this write
+            # read and stored, not the older one.
+            found = held
         if observe_conflict and what == "fix" and change:
             return _conflict_round(gh, cfg, item, change, found)
         request = {**request, "id": _dispatch_id(found)}
@@ -3992,8 +3997,8 @@ def lost_again(
     with the pull request's head now (`lost-updated-<pull>-<old head>`), so that the loss answers
     the checks of the new head, and the review that starts again finds the update stored. A
     stored state that holds none of these carries out its attention: an `outage` waits for a
-    person. A lost command that is not a plan, whose stored state holds only a pending plan
-    `runAgent`, was replaced by a plan: a person's comment before the engine's own go began made
+    person. A lost `/nexkit go` whose stored state holds only a pending plan
+    `runAgent` was replaced by a plan: a person's comment before the engine's own go began made
     the engine plan again (`on_commented`). The step then starts `/nexkit plan` ("collaborators
     commented after the plan"), counts no loss and sends nothing. The ids hold the stored count:
     `lost-<n>-<count>` and
@@ -4022,7 +4027,7 @@ def lost_again(
     options = {"pull": pull, "found_policies": found, "write": write}
     at = _time(record.get("at")) or usage.iso(now)
     pending = _pending_of(doc, stage)
-    if stage != "plan" and pending and pending["kind"] == "runAgent":
+    if stage == "implement" and pending and pending["kind"] == "runAgent":
         if pending.get("stage") == "plan":
             # A person's comment replaced the engine's own go with a plan (`on_commented`): the
             # lost go is not counted, and autopilot starts the plan that the stored state holds,

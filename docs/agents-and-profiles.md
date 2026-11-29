@@ -57,7 +57,7 @@ refers to, and the plan, implement, fix and review prompts show it in their sect
   nearer issue decides, and the part's own text decides over all. Each step counts when
   the sub-issue is a part NexKit's App filed of that parent, or an issue that someone who
   can write opened, such as a part a person split by hand past the depth autopilot splits
-  to (see [limits on parts](work-without-a-command.md#autopilot)) or an issue a writer put under an epic. An issue
+  to (see [limits on parts](work-without-a-command.md#limits-on-parts)) or an issue a writer put under an epic. An issue
   someone else opened, and one whose text only claims to be a part, reads no issue above,
   and its prompt says so. The text of an issue above counts when NexKit or someone who
   can write wrote it, or a writer vouched for it; a round that NexKit started stops when

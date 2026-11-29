@@ -196,7 +196,7 @@ extra merge commit changes nothing in what it reviews.
 **Conflicts with the base branch.** `/nexkit fix` also brings a pull request that no longer
 merges cleanly back in line with its base branch. There is no separate command. By
 default a person comments `/nexkit fix`; with `conflicts.auto_resolve`, NexKit starts such
-a round by itself (see [Work without a command](work-without-a-command.md#work-without-a-command)).
+a round by itself (see [Resolving conflicts](work-without-a-command.md#resolving-conflicts)).
 
 1. At the start of every fix round, the `agent` job checks with `git merge-tree` whether
    the branch conflicts with the base branch. Only then does it merge the base branch
@@ -255,7 +255,7 @@ checks passed, merge the base branch only on a conflict, so they never bring in 
 changes that nobody asked for.
 
 **Failing checks the default branch has.** While autopilot's `bug` issue for a workflow
-of `merge.after_workflows` or `autopilot.watch_workflows` is open (see [Autopilot](work-without-a-command.md#autopilot)), every pull request
+of `merge.after_workflows` or `autopilot.watch_workflows` is open (see [CI on the default branch](ci-on-the-default-branch.md)), every pull request
 branched from the default branch holds that failure, and a fix round on each would fix it
 again in its own way, or change nothing. So a pull request into the default branch whose
 issue is in autopilot's scope gets no automatic fix round when its failing checks are the

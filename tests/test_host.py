@@ -263,6 +263,15 @@ def stepped(gh, cfg, number, *events, kind="runAgent"):
     return doc
 
 
+def stage_untrusted_stop(gh, cfg, number, stage, pull, run, head=None):
+    """The untrusted stop of item `number`'s `stage` round, stored as `report` stores it
+    (`host.stage_untrusted`), on the state that holds the round's pending run. `run` is the
+    number of the workflow run that stopped it, which names the event, as in `report`."""
+    decision = {"issue": number, "action": stage, "pr": pull, "head": head}
+    with mock.patch.dict(os.environ, {"GITHUB_RUN_ID": str(run)}):
+        return host.stage_untrusted(gh, cfg, decision, "An edit stopped it.", write=True)
+
+
 def conflicting_round(gh, cfg, conflicts=0, number=5, pull=6, version=HEAD):
     """Item `number` after a fix round on `pull` ended on the commit `version`, which conflicts
     with its base branch, as the report leaves it: the agent's result stored
@@ -378,14 +387,15 @@ class HostCase(AutopilotCase):
         record = plan_data_record(output or {})
         return self.gh.comment(number, f"{PLAN_MARKER}\n## Plan\n\nAdd it.\n\n{record}")
 
-    def plan_stored(self, number, output=None, **run):
+    def plan_stored(self, number, output=None, cfg=None, **run):
         """A plan run that posted its plan, and whose result the engine has taken: the stored
-        state after the plan, as the engine answered the start and then the result."""
+        state after the plan, as the engine answered the start and then the result. The engine
+        decides with `cfg`, which is the test's own configuration by default."""
         plan = self.plan(number, output, **run)
         fields = {"what": "start", "by": None, "note": "", "plan": None, "title": "x"}
         requested = host._event("requested", number, None, f"start-{number}-1", **fields)
         result = {**host._result(number, plan, plan_data(plan), run), "action": None}
-        return stepped(self.gh, self.cfg, number, requested, result)
+        return stepped(self.gh, cfg or self.cfg, number, requested, result)
 
     def answered(self, number):
         """Autopilot's answers comment, as it posts one before the plan they start."""
@@ -2086,33 +2096,52 @@ class VouchedTest(HostCase):
 
     AFTER = "2026-01-03T00:00:00Z"
 
+    def setUp(self):
+        super().setUp()
+        support.created_first_states(self)
+
     def stopped_go(self, before=None, command="go"):
         """Issue 5 of `bob`, whose `/nexkit` `command` (`go`, or `plan`, which leaves no plan) an
         untrusted edit stopped, and a writer's newer vouch. `before` runs on the new issue, as the
-        item's first events would. Gives the issue, the stopped run's comment and its marker, and
-        the vouch."""
+        item's first events would. A `go` stops on its stored implement run, which the sweep
+        stores as the untrusted stop. Gives the issue, the stopped run's comment and its marker,
+        and the vouch."""
         self.issue(5, user="bob")
         if before:
             before(self.gh.issues[5])
         if command == "go":
-            self.plan(5)
+            self.plan_stored(5)
         self.gh.human_comment(5, "/nexkit trust", "alice")
         self.gh.edits[5] = [("bob", "2026-01-02T00:00:00Z")]
         self.run_comment(5, command, status="failure", outcome="agent_untrusted")
+        if command == "go":
+            stage_untrusted_stop(self.gh, self.cfg, 5, "implement", None, self.runs)
         vouch = self.gh.human_comment(5, "/nexkit trust", "alice")
         vouch["created_at"] = self.AFTER
         comment, run = list(run_comments(self.gh.comments(5)))[-1]
         return self.gh.issues[5], comment, run, vouch
 
     def stopped_round(self, outcome="agent_untrusted"):
-        """Pull request 9 of issue 5, whose round an untrusted edit stopped, and a newer vouch."""
+        """Pull request 9 of issue 5, whose fix round an untrusted edit stopped, and a newer
+        vouch. The round is stored as it runs, and the untrusted stop is stored after it."""
         self.issue(5, user="bob")
         self.gh.human_comment(5, "/nexkit trust", "alice")
         self.gh.edits[5] = [("bob", "2026-01-02T00:00:00Z")]
         self.gh.add_pull(9, 5)
-        self.gh.comment(9, render_state({**empty_state(5), "auto_fixes": 1}))
+        head = self.gh.pulls[9]["head"]["sha"]
+        doc = host.created_state(self.gh, self.cfg, 5)
+        fixing = {
+            **doc,
+            "state": "fixing",
+            "change": {"id": "9", "version": head},
+            "rounds": {**doc["rounds"], "started": 1, "automatic": True},
+            "pending": [engine_run("fix", head)],
+        }
+        assert item_state.write(self.gh, 5, fixing, (None, None))
         run = {"round": 2, "trigger": "fix (auto)", "status": "failure", "url": "u"}
         self.gh.comment(9, render_run({**run, "outcome": outcome, "attention": "Read it"}))
+        self.runs += 1
+        stage_untrusted_stop(self.gh, self.cfg, 5, "fix", 9, self.runs, head)
         vouch = self.gh.human_comment(5, "/nexkit trust", "alice")
         vouch["created_at"] = self.AFTER
         comment, found = list(run_comments(self.gh.comments(9)))[-1]
@@ -2124,7 +2153,7 @@ class VouchedTest(HostCase):
 
     def test_the_engine_gets_the_stored_state_and_the_vouch_stores_its_plan_run(self):
         issue, comment, run, vouch = self.stopped_go()
-        before = seed(self.gh, self.cfg, 5)[1]
+        before = item_state.read(self.gh, 5)[1]
         self.assertEqual((before["state"], before["attention"]["reason"]), ("failed", "untrusted"))
         with mock.patch.object(host.program, "call", wraps=ANSWER) as answer:
             step = self.vouched(issue, comment, run, write=True)
@@ -2134,12 +2163,11 @@ class VouchedTest(HostCase):
         self.assertEqual(request["event"]["id"], f"comment-{vouch['id']}")
         self.assertEqual(request["event"]["what"], "trust")
         stored = item_state.read(self.gh, 5)[1]
-        self.assertEqual(stored["revision"], 2)
+        self.assertEqual(stored["revision"], before["revision"] + 1)
         self.assertEqual(runs_of(stored), ["plan"])
 
     def test_a_vouch_the_item_s_run_took_starts_the_stored_plan_without_the_engine(self):
         issue, comment, run, vouch = self.stopped_go()
-        seed(self.gh, self.cfg, 5)
         self.vouched(issue, comment, run, write=True)
         stored = item_state.read(self.gh, 5)[1]
         self.assertIn(f"comment-{vouch['id']}", stored["recentEvents"])
@@ -2167,7 +2195,6 @@ class VouchedTest(HostCase):
 
     def test_a_vouch_taken_already_carries_out_the_stored_fix_review_or_wait(self):
         issue, comment, run, vouch = self.stopped_round()
-        seed(self.gh, self.cfg, 5)
         self.vouched(issue, comment, run, pull=9, write=True)
         taken = item_state.read(self.gh, 5)[1]
         name = f"comment-{vouch['id']}"
@@ -2199,7 +2226,6 @@ class VouchedTest(HostCase):
 
     def test_a_vouch_with_nothing_held_waits_for_a_person_with_the_engine_s_reason(self):
         issue, comment, run, vouch = self.stopped_round()
-        seed(self.gh, self.cfg, 5)
         restate(self.gh, 5, recentEvents=[f"comment-{vouch['id']}"], pending=[], attention=None)
         with self.assertRaises(host.Refused):
             self.vouched(issue, comment, run, pull=9)
@@ -2216,6 +2242,10 @@ class VouchedTest(HostCase):
 
 
 class CarriesOnTest(HostCase):
+    def setUp(self):
+        super().setUp()
+        support.created_first_states(self)
+
     def carries_on(self, number, output, cfg):
         decision = {"issue": number, "pr": None, "action": "plan"}
         agent = {"output": output}
@@ -2226,13 +2256,19 @@ class CarriesOnTest(HostCase):
         self.issue(5)
         closing = {"questions": [{**ASKED, "recommended": 3}]}
         self.run_comment(5, "plan", status="running")
+        # Each answer starts from the plan that runs. An answer that is stored changes the state,
+        # so the next one starts from the running plan again.
+        plan_running(self.gh, cfg, 5)
         # An answer that only closes the issue needs a person, whom `report` mentions.
         self.assertFalse(self.carries_on(5, closing, cfg))
+        plan_running(self.gh, cfg, 5)
         self.assertTrue(self.carries_on(5, {"questions": [ASKED]}, cfg))
         self.plan(5, {"questions": [ASKED]})
         self.answered(5)
         self.run_comment(5, "plan", status="running")
+        plan_running(self.gh, cfg, 5, asked=["answers"])
         self.assertFalse(self.carries_on(5, closing, cfg))
+        plan_running(self.gh, cfg, 5, asked=["answers"])
         self.assertFalse(self.carries_on(5, {"questions": [ASKED]}, cfg))
         protected = {"protected_paths": [".github/workflows/ci.yml"]}
         self.assertFalse(self.carries_on(5, protected, cfg))
@@ -2243,6 +2279,7 @@ class CarriesOnTest(HostCase):
             self.issue(child, user="nexkit-acme[bot]", body=f"<!-- nexkit:part {parent} -->\nDo.")
             self.gh.parents[child] = parent
         self.run_comment(4, "plan", status="running")
+        plan_running(self.gh, self.cfg, 4)
         too_large = {"too_large": True, "split": []}
         # At the deepest level a plan that is too large waits for a person.
         self.assertFalse(self.carries_on(4, too_large, self.cfg))
@@ -2268,13 +2305,14 @@ def opened(gh, pull, head=HEAD):
 class ClosingCommandTest(HostCase):
     def setUp(self):
         super().setUp()
+        support.created_first_states(self)
         self.issue(5)
-        self.asked = self.plan(5, {"questions": [{**ASKED, "recommended": 0}]})
-        # As `nexkit route` stores the first state before it routes the item's first event, for
-        # an issue that autopilot did not take: its plan waits for the person's answers. (An
-        # issue it takes is imported with the engine's answer to the plan, which refuses a go
-        # while the plan's questions are open.)
-        seed(self.gh, make_config(), 5)
+        # The plan of an issue that autopilot did not take, as the engine answers it without
+        # autopilot: its plan waits for the person's answers. (An issue it takes is decided
+        # with the engine's answer to the plan, which refuses a go while the plan's questions
+        # are open.)
+        self.plan_stored(5, {"questions": [{**ASKED, "recommended": 0}]}, cfg=make_config())
+        self.asked = [c for c in self.gh.comments(5) if PLAN_MARKER in c["body"]][-1]
 
     def decide(self, body, comment=None, taken=None):
         event = comment_event(5, body)
@@ -2339,19 +2377,32 @@ class ClosingCommandTest(HostCase):
         self.plan(5, {"questions": [{**ASKED, "recommended": 0}]})
         gh.add_pull(6, 5)
         opened(gh, 6)
-        seed(gh, self.cfg, 5)
+        # The item's state holds pull request 6 as its change, as its merge waits for it.
+        store_pending(gh, self.cfg, 5, 6, gh.pulls[6]["head"]["sha"])
         decision = self.decide("/nexkit plan Close the issue")
         self.assertEqual(decision["action"], "none")
         self.assertIn("Pull request #6 is already open for this issue", decision["reason"])
 
     def test_another_note_goes_to_its_round(self):
-        self.assertEqual(self.decide("/nexkit go Keep it")["action"], "implement")
+        # The plan of this class waits for answers, and the engine refuses a go while they are
+        # open. A go on an item with no plan starts its implement round, so the note is decided
+        # on such an item.
+        self.issue(6)
+        comment = self.gh.human_comment(6, "/nexkit go Keep it")
+        event = comment_event(6, comment["body"])
+        event["comment"]["id"] = comment["id"]
+        decision = route(self.gh, "issue_comment", event, cfg=self.cfg)
+        self.assertEqual(decision["action"], "implement")
 
 
 class NoConfigurationTest(HostCase):
     """A command is decided with the configuration's policies: without them `command` and
     `closing_command` raise `Refused` and the engine is not asked. `route._decide` gives the
     configuration error before it comes to that."""
+
+    def setUp(self):
+        super().setUp()
+        support.created_first_states(self)
 
     def test_command_refuses_without_the_configuration(self):
         self.issue(5)
@@ -2381,6 +2432,10 @@ class NoConfigurationTest(HostCase):
 
 
 class PoliciesTest(HostCase):
+    def setUp(self):
+        super().setUp()
+        support.created_first_states(self)
+
     def test_the_policies_follow_the_configuration(self):
         found = host.policies(pilot(answer="recommended"))
         self.assertEqual(
@@ -2543,41 +2598,59 @@ class AfterGoTest(HostCase):
     """What follows a `/nexkit go` that stopped as blocked, with questions, protected paths or
     nothing to answer, is the engine's answer, in NexKit 6's words."""
 
-    def stored(self, number, cfg=None, **run):
-        """A `/nexkit go` that was running when the item's state was stored, as
-        `nexkit route` stores it before the item's first event, and then stopped with the marker
-        `run`. The stored state waits for the implement run, as it does until `report` stores
-        the result. Its run comment, which is the same comment, is returned."""
+    # Tests that still test the import of NexKit 6's work, which the last part of removing the
+    # import deletes with it. Their items start from the import, not from `created`.
+    KEEP = (
+        "test_the_import_of_a_stopped_round_holds_its_result_as_seen",
+        "test_an_imported_round_that_autopilot_s_answers_restart_is_started_by_a_request",
+    )
+
+    def setUp(self):
+        super().setUp()
+        support.created_first_states(self, keep=AfterGoTest.KEEP)
+
+    def stored(self, number, **run):
+        """A `/nexkit go` that was running while the implement run of its item's stored state
+        was pending, and then stopped with the marker `run`. The sweep stores the round's result
+        when it reads the stop, as `settled` shows. Its run comment, which is the same comment,
+        is returned. The round keeps the policies of the plan's stored state (`plan_stored`)."""
         self.runs += 1
         url = f"https://github.com/acme/app/actions/runs/{self.runs}"
         started = {"url": url, "command": "go", "status": "running"}
         comment = self.gh.comment(number, render_run(started, "Running."))
-        host.store_import(self.gh, cfg or self.cfg, number)
+        self.assertEqual(runs_of(item_state.read(self.gh, number)[1]), ["implement"])
         ended = {"url": url, "command": "go", "status": "failure", **run}
         return self.gh.update_comment(comment["id"], render_run(ended, "Done."))
+
+    def settled(self, number, cfg=None):
+        """The state after the sweep's answer to the stopped `/nexkit go` of `number`, which
+        `after_go` stores as the sweep does: the round's result, or what the engine answers to
+        it. Gives the stored state."""
+        self.after_go(number, cfg or self.cfg, write=True)
+        return item_state.read(self.gh, number)[1]
 
     def blocked(self, number, cfg=None, **fields):
         """A plan, then a `/nexkit go` that stopped as blocked with nothing to answer."""
         self.issue(number)
-        self.plan(number)
+        self.plan_stored(number, cfg=cfg)
         run = {"outcome": "agent_blocked", "attention": "It needs a secret.", **fields}
-        return self.stored(number, cfg, **run)
+        return self.stored(number, **run)
 
     def failed(self, number, cfg=None, **fields):
         """A plan, then a `/nexkit go` that failed on an agent error with no pull request."""
         self.issue(number)
-        self.plan(number)
+        self.plan_stored(number, cfg=cfg)
         run = {"outcome": "agent_error", "attention": "The agent crashed.", **fields}
-        return self.stored(number, cfg, **run)
+        return self.stored(number, **run)
 
     def stopped(self, number, asked=(), cfg=None, **fields):
         """A plan, then a `/nexkit go` that stopped as blocked with the questions `asked`, as
         the round's marker keeps them."""
         self.issue(number)
-        self.plan(number)
+        self.plan_stored(number, cfg=cfg)
         found = questions([dict(item) for item in asked])
         run = {"outcome": "agent_blocked", "questions": found, "attention": "Answer them."}
-        return self.stored(number, cfg, **{**run, **fields})
+        return self.stored(number, **{**run, **fields})
 
     def after_go(self, number, cfg=..., write=False):
         """`host.after_go` for the item's latest `/nexkit go`, as the sweep reads it, with the
@@ -2591,16 +2664,18 @@ class AfterGoTest(HostCase):
         return host.after_go(self.gh, cfg, issue, comment, run, found, start, comments, write=write)
 
     def answering(self, number, asked=(), cfg=None, **fields):
-        """A plan, a `/nexkit go` that was blocked, autopilot's answers to it, and the
-        `/nexkit go` they started, which stored its state while it ran: the state asks for
-        `answers`. That round then stopped as blocked with the questions `asked`."""
+        """A plan, a `/nexkit go` that was blocked with the questions `asked`, which the sweep
+        answers under `cfg`, autopilot's answers to it, and the `/nexkit go` they started. That
+        go stored its state while it ran: the state asks for `answers`. That round then stopped
+        as blocked with the same questions."""
         self.issue(number)
-        self.plan(number)
+        self.plan_stored(number, cfg=cfg)
         first = questions([dict(item) for item in asked])
         self.run_comment(number, "go", status="failure", outcome="agent_blocked", questions=first)
+        self.after_go(number, cfg or self.cfg, write=True)
         self.answered(number)
         run = {"outcome": "agent_blocked", "questions": first, "attention": "Answer them."}
-        return self.stored(number, cfg, **{**run, **fields})
+        return self.stored(number, **{**run, **fields})
 
     def test_the_engine_hears_the_round_s_result_then_a_comment_after_it(self):
         self.stopped(5, [{**ASKED, "recommended": 0}])
@@ -2617,21 +2692,25 @@ class AfterGoTest(HostCase):
         self.assertIn("collaborators commented after the stopped", step["reason"])
 
     def test_a_writer_s_closing_comment_is_an_answer_and_a_reader_s_a_comment(self):
-        self.stopped(5, [ASKED])
+        cfg = pilot(answer="recommended")
+        self.stopped(5, [ASKED], cfg)
         self.gh.human_comment(5, "close the issue.", login="bob")
-        self.assertEqual(
-            self.requests(5, pilot(answer="recommended"))[-1]["event"]["kind"], "actionFinished"
-        )
-        step = self.step(5, pilot(answer="recommended"))
+        self.assertEqual(self.requests(5, cfg)[-1]["event"]["kind"], "actionFinished")
+        step = self.step(5, cfg)
         self.assertEqual((step["state"], step["command"]), ("start", "go"))
-        self.gh.human_comment(5, "Close the issue")
-        requests = self.requests(5)
+        # A writer's closing answer to the questions of a round that waits for a person. Item 5
+        # is closed first, since the sweep's requests cover every open item.
+        self.gh.close_issue(5, "completed")
+        self.stopped(6, [ASKED])
+        self.gh.human_comment(6, "close the issue.", login="bob")
+        self.gh.human_comment(6, "Close the issue")
+        requests = self.requests(6)
         self.assertEqual([r["event"]["kind"] for r in requests], ["actionFinished", "answered"])
-        # The answer names the questions that the engine gave the round's result.
-        asked = requests[0]["state"]["pending"][0]["id"]
-        self.assertEqual(requests[1]["event"]["asked"], asked)
+        # The answer names the questions that the engine gave the round's result: the round's run.
+        [run] = [a for a in requests[0]["state"]["pending"] if a["kind"] == "runAgent"]
+        self.assertEqual(requests[1]["event"]["asked"], run["id"])
         self.assertEqual(requests[1]["event"]["answers"], [{"question": 1, "option": 3}])
-        step = self.step(5)
+        step = self.step(6)
         self.assertEqual(
             (step["state"], step["answer"], step["by"]), ("close", "Close the issue", "alice")
         )
@@ -2661,17 +2740,17 @@ class AfterGoTest(HostCase):
     def test_each_answer_the_engine_gives_is_carried_out_in_nexkit_6_s_words(self):
         cfg = pilot(answer="recommended")
         replans = {**ASKED, "question": "Split it?", "recommended": 2, "replans": [2]}
-        self.stopped(5, [replans])
+        self.stopped(5, [replans], cfg)
         step = self.step(5, cfg)
         self.assertEqual((step["command"], step["replan"]), ("plan", True))
         self.assertTrue(step["note"].startswith(autopilot.REPLAN_NOTE))
         closing = {**ASKED, "recommended": 3}
-        self.stopped(6, [closing], no_change="Run 7 passed.")
+        self.stopped(6, [closing], cfg, no_change="Run 7 passed.")
         step = self.step(6, cfg)
         self.assertEqual((step["state"], step["finding"]), ("close", "Run 7 passed."))
-        self.stopped(7, [closing])
+        self.stopped(7, [closing], cfg)
         self.assertEqual(self.step(7, cfg)["reason"], autopilot.CLOSE_UNFOUNDED)
-        self.stopped(8, [ASKED], protected_paths=["a.yml"])
+        self.stopped(8, [ASKED], cfg, protected_paths=["a.yml"])
         self.assertEqual(self.step(8, cfg)["reason"], autopilot.protected_reason(["a.yml"]))
 
     def test_a_blocker_that_closed_after_the_round_plans_again(self):
@@ -2794,7 +2873,8 @@ class AfterGoTest(HostCase):
         self.assertEqual(stored["recentEvents"], [f"run-{self.runs}"])
 
     def test_a_collaborator_s_comment_that_take_stored_after_a_failed_round_starts_the_plan(self):
-        stored = self.imported(5, lambda: None, outcome="agent_error", attention="Crashed.")
+        self.failed(5, attention="Crashed.")
+        stored = self.settled(5)
         self.assertEqual(
             (stored["state"], stored["attention"]["reason"]), ("failed", "roundFailed")
         )
@@ -2813,7 +2893,8 @@ class AfterGoTest(HostCase):
         self.assertIn("collaborators commented after the stopped `/nexkit go`", step["reason"])
 
     def test_an_outsider_s_comment_after_a_failed_round_leaves_it_failed(self):
-        self.imported(5, lambda: None, outcome="agent_error", attention="Crashed.")
+        self.failed(5, attention="Crashed.")
+        self.settled(5)
         self.gh.human_comment(5, "Plan it again.", login="eve", association="NONE")
         self.gh.human_comment(5, "/nexkit plan", login="bob")
         sent, spy = self.spy()
@@ -2822,7 +2903,7 @@ class AfterGoTest(HostCase):
         # Each is the engine's to ignore, since neither is a collaborator's remark.
         self.assertEqual([e["by"]["role"] for e in self.events], ["outside", "outside"])
         taken = item_state.read(self.gh, 5)[1]
-        self.assertEqual((taken["state"], taken["pending"]), ("failed", []))
+        self.assertEqual((taken["state"], runs_of(taken)), ("failed", []))
         sent, spy = self.spy()
         with mock.patch.object(host, "step", spy):
             step = self.after_go(5, write=True)
@@ -2831,15 +2912,8 @@ class AfterGoTest(HostCase):
 
     def test_a_blocked_round_asked_again_is_answered_again_after_a_comment_that_take_stored(self):
         cfg = pilot(answer="recommended")
-        first = questions([ASKED])
-
-        def answered():
-            self.run_comment(5, "go", status="failure", outcome="agent_blocked", questions=first)
-            self.answered(5)
-
-        stored = self.imported(
-            5, answered, cfg, outcome="agent_blocked", questions=first, attention="Answer them."
-        )
+        self.answering(5, [ASKED], cfg)
+        stored = self.settled(5, cfg)
         self.assertEqual(stored["attention"]["reason"], "askedAgain")
         self.gh.human_comment(5, "Keep it, the other one changed.")
         host.take(self.gh, cfg, 5)
@@ -2875,21 +2949,16 @@ class AfterGoTest(HostCase):
         self.assertEqual(sent, [])
 
     def test_a_writer_s_closing_answer_names_the_questions_that_the_stored_state_holds(self):
-        stored = self.imported(
-            5,
-            lambda: None,
-            outcome="agent_blocked",
-            questions=questions([ASKED]),
-            attention="Answer them.",
-        )
+        self.stopped(5, [ASKED])
+        stored = self.settled(5)
         self.gh.human_comment(5, "Close the issue")
         sent, spy = self.spy()
         with mock.patch.object(host, "step", spy):
             step = self.after_go(5)
         self.assertEqual(sent, ["answered"])
         self.assertEqual((step["state"], step["by"]), ("close", "alice"))
-        run = [c for c in self.gh.comments(5) if "actions/runs" in c["body"]][-1]
-        self.assertEqual(stored["questions"]["ref"], str(run["id"]))
+        # The answer names the questions that the stored state holds, the ones the round asked.
+        self.assertEqual(self.events[0]["asked"], stored["questions"]["ref"])
 
     def test_a_writer_s_closing_answer_that_take_stored_as_a_comment_is_still_an_answer(self):
         self.stopped(5, [ASKED])
@@ -2935,9 +3004,9 @@ class AfterGoTest(HostCase):
         self.assertEqual((taken["kind"], taken["by"]["role"]), ("commented", "reader"))
 
     def test_a_blocker_s_close_that_the_stored_state_holds_is_not_sent_again(self):
-        stored = self.imported(5, lambda: None, outcome="agent_error", attention="Crashed.")
-        comment = [c for c in self.gh.comments(5) if "actions/runs" in c["body"]][-1]
+        comment = self.failed(5, attention="Crashed.")
         comment["created_at"] = "2026-01-02T00:00:00Z"
+        self.settled(5)
         self.issue(7, state="closed", reason="completed")
         self.gh.issues[7]["closed_at"] = "2026-01-03T00:00:00Z"
         self.gh.blockers[5] = [7]
@@ -2956,7 +3025,8 @@ class AfterGoTest(HostCase):
         self.assertEqual(item_state.read(self.gh, 5)[1], stored)
 
     def test_a_decision_with_no_configuration_or_no_state_is_refused(self):
-        self.imported(5, lambda: None, outcome="agent_error", attention="Crashed.")
+        self.failed(5, attention="Crashed.")
+        self.settled(5)
         with self.assertRaises(host.Refused):
             self.after_go(5, None)
         with mock.patch.object(host, "stored", return_value=(None, None)):
@@ -2972,13 +3042,16 @@ class AfterGoTest(HostCase):
     def test_the_round_carries_on_as_the_engine_answers_it(self):
         cfg = pilot(answer="recommended")
         self.issue(5)
-        self.stored(5, cfg, outcome="agent_blocked")
+        self.plan_stored(5, cfg=cfg)
+        self.stored(5, outcome="agent_blocked")
         decision = {"issue": 5, "pr": None, "action": "implement"}
 
         def carries_on(*asked, **output):
             agent = {"status": "blocked", "stage": "implement"}
             agent["output"] = {"questions": list(asked), **output}
-            return autopilot.carries_on(self.gh, cfg, decision, "agent_blocked", agent)
+            # The round's result comes from the run that stopped, not from the plan's.
+            with mock.patch.dict(os.environ, {"GITHUB_RUN_ID": str(self.runs)}):
+                return autopilot.carries_on(self.gh, cfg, decision, "agent_blocked", agent)
 
         self.assertTrue(carries_on(ASKED))
         # A wait for a person, the closing answer included, is mentioned by `report`.

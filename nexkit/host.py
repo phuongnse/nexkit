@@ -165,7 +165,9 @@ the wait that follows when that wait is due already, both as one write, and carr
 again, the wait or the person. A loss that the stored state counted already, such as an import's
 `lost` with a `time` wait, sends only that wait's tick once it is due, and before then says when
 autopilot starts the command again and sends nothing. A stored state that holds neither carries
-out its attention, an `outage` that waits for a person. The ids hold the stored count
+out its attention, an `outage` that waits for a person. A lost command that is not a plan, whose
+stored state holds only a pending plan run, was replaced by a plan after a person's comment: the
+step starts `/nexkit plan` and sends nothing. The ids hold the stored count
 (`lost-<n>-<count>`, `lost-tick-<n>-<count>`), so the sweep's preview and the step run send the
 same ones and the engine counts each loss once. The host gives the waits of each loss
 (`lostWaits`): the first only for a start that may run only once more (the record's `once`),
@@ -306,8 +308,12 @@ state's events seen) starts nothing and gets no reply; another command taken in 
 already started a stage refuses it. A dispatch that NexKit sends (its `auto` input names a
 kind) carries out the action that the stored state has pending for it (`_carried`: a `plan` or
 `implement` or `fix` `runAgent`, or the `runChecks` of a review), which the engine already
-decided and stored, and asks the engine nothing and stores nothing, so the same round dispatched
-again is never taken for a duplicate. The action that the import gave to a NexKit 6 run on its
+decided and stored. The run first stores `actionStarted` for that action
+(`dispatch-<run id>-started`) and carries it out only while the stored state still holds it: a
+person's comment taken before the run began may have replaced it, and the dispatch is then a new
+request, which the engine refuses.
+The run asks the engine nothing else, so the same round dispatched again is never taken for a
+duplicate. The action that the import gave to a NexKit 6 run on its
 way (`first_state.RUN_ID`) is never carried out so. The first dispatch of a conflict round with
 nothing pending asks the engine about the conflict instead (`base_moved` with `write`) and
 stores the answer, one more conflict round used, before it starts the round, unless an earlier
@@ -2327,7 +2333,9 @@ def _carried(doc, what):
     carries out, or None: one that `starts` as the stage the command runs. Never the action
     that the import gave to a NexKit 6 run already on its way (`first_state.RUN_ID`), which a
     dispatch decides as a new request, as NexKit 6 did. A review that lost its agent run, which
-    `lost_again` counted, is a `runAgent` of the review stage: `/nexkit review` carries it out."""
+    `lost_again` counted, is a `runAgent` of the review stage: `/nexkit review` carries it out.
+    `command` stores `actionStarted` for the action first and carries it out only while the
+    stored state still holds it."""
     for action in (doc or {}).get("pending") or []:
         if action["id"] == first_state.RUN_ID:
             continue
@@ -2383,8 +2391,12 @@ def command(
     run that already started a stage refuses it.
 
     After those, NexKit's own `dispatched` command (its `auto` input names a kind) carries out the
-    action that the stored state already has pending for it (`_carried`): the engine is not asked
-    again and nothing is stored. The action is added to `carried`, a list the caller passes, so that
+    action that the stored state already has pending for it (`_carried`). The run first stores
+    `actionStarted` for it (`dispatch-<run id>-started`), so that no comment cancels it from then
+    on, and carries it out only while the stored state still holds it; when a comment taken before
+    replaced it, such as the plan that replaces an automatic go, the dispatch falls through to a
+    new request, which the engine refuses, and no agent runs. The engine is asked nothing else.
+    The action is added to `carried`, a list the caller passes, so that
     `diagnosis` reads its checks; the fix run that the engine starts for NexKit's own first
     automatic fix round (below) is added to it too. With nothing pending, a conflict round
     (`observe_conflict`, which `route` sets for the first dispatch of one that no earlier round on
@@ -2472,9 +2484,16 @@ def command(
         comment, found = stored(gh, cfg, item, pull)
         action = _carried(found, what) if dispatched else None
         if action:
-            if carried is not None:
-                carried.append(action)
-            return starts([action]) or DISPATCHED[what]
+            # The run has begun: a person's comment from now on leaves the action as it is. The
+            # engine answers a repeat of this run (a re-run attempt) as unchanged.
+            began = _event(
+                "actionStarted", item, None, f"{_dispatch_id(found)}-started", action=action["id"]
+            )
+            held, _ = decide(gh, cfg, item, began, pull=pull, write=True)
+            if any(one["id"] == action["id"] for one in held["pending"]):
+                if carried is not None:
+                    carried.append(action)
+                return starts([action]) or DISPATCHED[what]
         if observe_conflict and what == "fix" and change:
             return _conflict_round(gh, cfg, item, change, found)
         request = {**request, "id": _dispatch_id(found)}
@@ -3973,7 +3992,11 @@ def lost_again(
     with the pull request's head now (`lost-updated-<pull>-<old head>`), so that the loss answers
     the checks of the new head, and the review that starts again finds the update stored. A
     stored state that holds none of these carries out its attention: an `outage` waits for a
-    person. The ids hold the stored count: `lost-<n>-<count>` and
+    person. A lost command that is not a plan, whose stored state holds only a pending plan
+    `runAgent`, was replaced by a plan: a person's comment before the engine's own go began made
+    the engine plan again (`on_commented`). The step then starts `/nexkit plan` ("collaborators
+    commented after the plan"), counts no loss and sends nothing. The ids hold the stored count:
+    `lost-<n>-<count>` and
     `lost-tick-<n>-<count>`, so that the sweep's preview and the step run send the same ones.
 
     The host gives the engine the waits of this loss (`lostWaits`): all of autopilot's, only the
@@ -3999,6 +4022,23 @@ def lost_again(
     options = {"pull": pull, "found_policies": found, "write": write}
     at = _time(record.get("at")) or usage.iso(now)
     pending = _pending_of(doc, stage)
+    if stage != "plan" and pending and pending["kind"] == "runAgent":
+        if pending.get("stage") == "plan":
+            # A person's comment replaced the engine's own go with a plan (`on_commented`): the
+            # lost go is not counted, and autopilot starts the plan that the stored state holds,
+            # as `_lost_attention` carries out the attention that it holds. The engine decided
+            # that plan when it stored it, so it is not asked again.
+            return _stored_step(
+                issue,
+                "start",
+                "collaborators commented after the plan",
+                command="plan",
+                target=number,
+                note="",
+                basis=fields.get("basis"),
+                remember={},
+                **(extra or {}),
+            )
     action = (pending["kind"], pending.get("stage")) if pending else None
     again = doc.get("again") or {}
     wait = next((w for w in doc.get("waits") or [] if w["for"] == "time"), None)
@@ -4122,6 +4162,12 @@ def lost_again(
         reason = f"{what}, so autopilot starts {shown} {'again' if tries else 'once more'}"
         return autopilot._step(issue, "start", reason, **{**fields, "remember": remember}, **extra)
     return _lost_attention(issue, actions, tries, what, shown, record, *rest)
+
+
+def _stored_step(issue, kind, reason, **fields):
+    """The step `kind` that carries out what the stored state holds, which an earlier run stored
+    from the engine's answer, as `_RoundView.step` carries out an answer."""
+    return autopilot._step(issue, kind, reason, **fields)
 
 
 def _lost_attention(issue, actions, tries, what, shown, record, extra, person, label):

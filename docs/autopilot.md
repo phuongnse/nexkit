@@ -28,7 +28,7 @@ every open issue in scope, in order, and starts the one command that moves it on
 | Its latest plan has no questions and is not too large | Starts `/nexkit go`. |
 | Its latest plan's change needs protected paths (`protected` in the plan's result) | Nothing: the plan comment says a person makes that change by hand, and `notify` is mentioned. `/nexkit go` would only stop when NexKit rejects the change. |
 | Its latest plan finds that no change is needed (`no_change` in the plan), such as an outside failure that has passed since | Closes the issue as completed, with a comment that holds the plan's finding and the run that passed since. |
-| Collaborators commented after the latest plan | Starts `/nexkit plan` again, so the plan holds their changes before `/nexkit go`. |
+| Collaborators commented after the latest plan | Starts `/nexkit plan` again, so the plan holds their changes before the run of `/nexkit go` begins. |
 | Its plan is too large and suggests a split | Creates each part as a sub-issue, in order, with the issue's milestone and labels, marks each part *blocked by* the earlier parts it needs, closes the issue's open NexKit pull request as superseded, and plans the parts that need no other part. |
 | Its plan has questions, and every question has a recommended option | With `answer: "recommended"`: posts the answers for the owner and starts `/nexkit plan` again. |
 | Its last `/nexkit go` or fix round was blocked, and every question has a recommended option | With `answer: "recommended"`: posts the answers and starts `/nexkit go` or `/nexkit fix` with them as the note. |

@@ -5188,16 +5188,51 @@ class DispatchedTest(HostCase):
         with mock.patch.dict(os.environ, {"GITHUB_RUN_ID": run}):
             return route(self.gh, "workflow_dispatch", event, inputs, cfg=self.cfg, **options)
 
+    def started_only(self):
+        """A spy on the engine, as a context manager, that fails any event but `actionStarted`:
+        a dispatch that carries out a pending action reports its start and asks nothing else.
+        It gives the events asked."""
+        seen, real = [], host.step
+
+        def spy(state, event, found_policies):
+            self.assertEqual(event["kind"], "actionStarted", "asked the engine")
+            seen.append(event)
+            return real(state, event, found_policies)
+
+        patched = mock.patch.object(host, "step", spy)
+        patched.seen = seen
+        return patched
+
+    def assert_started(self, stored, *runs):
+        """The state holds `stored`'s pending action marked `started`, and the events of the
+        runs `runs` (`dispatch-<run id>-started`); nothing else of it changed."""
+        doc = item_state.read(self.gh, 5)[1]
+        for name in (f"dispatch-{run}-started" for run in runs):
+            self.assertIn(name, doc["recentEvents"])
+        marked = [{**action, "started": True} for action in stored["pending"]]
+        self.assertEqual(doc["pending"], marked)
+        self.assertEqual(
+            {k: v for k, v in doc.items() if k in ("state", "rounds", "plan")},
+            {k: v for k, v in stored.items() if k in ("state", "rounds", "plan")},
+        )
+
     def test_an_automatic_fix_round_diagnoses_the_checks_of_its_pending_action(self):
         stored = self.fix_round(diagnose=["lint"])
-        with mock.patch.object(host, "step", side_effect=AssertionError("asked the engine")):
+        spy = self.started_only()
+        with spy:
             found = self.dispatch("fix")
             again = self.dispatch("fix", run="1002")
         for each in (found, again):
             self.assertEqual(each["action"], "fix")
             self.assertEqual(each["diagnose"], ["lint"])
-        # Nothing was stored: the dispatch carries the action out and the engine is not asked.
-        self.assertEqual(item_state.read(self.gh, 5)[1], stored)
+        # Each dispatch carries the action out and only reports that its run began.
+        self.assertEqual(
+            [event["id"] for event in spy.seen], ["dispatch-1001-started", "dispatch-1002-started"]
+        )
+        # The engine answers the second as unchanged: the action began already, so it is carried
+        # out again and the second event is not stored.
+        self.assert_started(stored, "1001")
+        self.assertNotIn("dispatch-1002-started", item_state.read(self.gh, 5)[1]["recentEvents"])
 
     def test_a_person_and_a_conflict_round_diagnose_nothing_from_the_pending_action(self):
         self.fix_round(diagnose=["lint"])
@@ -5216,7 +5251,7 @@ class DispatchedTest(HostCase):
         # A round that a person's command stored and `route` refused leaves its action
         # pending. An automatic dispatch still starts `fix`, and diagnoses as NexKit 6 does.
         self.fix_round(by="person", diagnose=[])
-        with mock.patch.object(host, "step", side_effect=AssertionError("asked the engine")):
+        with self.started_only():
             found = self.dispatch("fix")
         self.assertEqual((found["action"], found["diagnose"]), ("fix", ["test"]))
 
@@ -5229,10 +5264,11 @@ class DispatchedTest(HostCase):
         ):
             with self.subTest(command):
                 stored = self.pend(action, id="a2.1")
-                with mock.patch.object(host, "step", side_effect=AssertionError("asked")):
-                    found = self.dispatch(command, on_pull=command != "go")
+                run = f"20{len(command)}"
+                with self.started_only():
+                    found = self.dispatch(command, on_pull=command != "go", run=run)
                 self.assertEqual(found["action"], {"go": "implement"}.get(command, command))
-                self.assertEqual(item_state.read(self.gh, 5)[1], stored)
+                self.assert_started(stored, run)
 
     def test_dispatches_with_nothing_pending_are_new_requests_named_by_their_run(self):
         self.gh.add_issue(7)
@@ -5363,6 +5399,90 @@ class DispatchedTest(HostCase):
 
     def test_no_event_id_is_built_from_the_command(self):
         self.assertNotRegex(Path(host.__file__).read_text(), r'f"command-\{')
+
+
+class AutomaticGoTest(HostCase):
+    """The automatic go that a clean plan left pending (`host.command`, `host.lost_again`): its
+    dispatch reports that its run began, and a collaborator's comment taken before replaced it
+    with a plan."""
+
+    CREATED = True
+
+    def setUp(self):
+        super().setUp()
+        self.cfg = pilot()
+        self.issue(5)
+        self.planned(5)
+
+    def read(self):
+        return item_state.read(self.gh, 5)[1]
+
+    def go(self, run):
+        """NexKit's own dispatch of `/nexkit go` in workflow run `run`: the answer and what it
+        carried out."""
+        carried = []
+        with mock.patch.dict(os.environ, {"GITHUB_RUN_ID": run}):
+            answer = host.command(self.cfg, 5, "go", gh=self.gh, dispatched=True, carried=carried)
+        return answer, carried
+
+    def comment(self):
+        """A collaborator's comment after the plan, which the run of the item's group takes."""
+        now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        self.gh.human_comment(5, "Use port 8080.", at=now)
+        host.take(self.gh, self.cfg, 5)
+
+    def test_a_dispatched_go_stores_its_start_and_carries_the_action_out(self):
+        [pending] = [a for a in self.read()["pending"] if a.get("stage") == "implement"]
+        self.assertNotIn("started", pending)
+        answer, carried = self.go("1001")
+        self.assertEqual(answer, "implement")
+        doc = self.read()
+        self.assertIn("dispatch-1001-started", doc["recentEvents"])
+        [go] = [a for a in doc["pending"] if a.get("stage") == "implement"]
+        self.assertTrue(go["started"])
+        self.assertEqual([a["id"] for a in carried], [pending["id"]])
+        # A comment after the run began leaves the go as it is.
+        self.comment()
+        self.assertEqual(self.read()["state"], "working")
+        self.assertTrue(
+            any(a.get("stage") == "implement" and a["started"] for a in self.read()["pending"])
+        )
+
+    def test_a_dispatched_go_that_a_comment_replaced_is_refused_and_started_nothing(self):
+        self.comment()
+        doc = self.read()
+        self.assertEqual(doc["state"], "planning")
+        self.assertEqual([a["stage"] for a in doc["pending"] if "stage" in a], ["plan"])
+        answer, carried = self.go("1002")
+        self.assertEqual((answer, carried), ("refused", []))
+        self.assertFalse(any("started" in a for a in self.read()["pending"]))
+
+    def test_a_lost_go_that_a_comment_replaced_starts_the_plan_and_sends_nothing(self):
+        self.comment()
+        before = self.read()
+        record = {"command": "go", "target": 5, "at": "2026-10-11T04:50:00Z", "tries": 1}
+        fields = {"command": "go", "target": 5, "note": "", "remember": {}, "basis": "b1"}
+        fields["auto"] = "true"
+        with mock.patch.object(host, "step", wraps=host.step) as asked:
+            step = host.lost_again(
+                self.gh,
+                self.cfg,
+                self.gh.issues[5],
+                record,
+                datetime(2026, 10, 11, 12, 0, tzinfo=UTC),
+                "GitHub never started it",
+                fields,
+                write=True,
+            )
+        self.assertEqual(asked.call_count, 0)
+        self.assertEqual(step["state"], "start")
+        self.assertEqual(step["reason"], "collaborators commented after the plan")
+        self.assertEqual(
+            (step["command"], step["target"], step["note"], step["remember"], step["basis"]),
+            ("plan", 5, "", {}, "b1"),
+        )
+        self.assertNotIn("auto", step)
+        self.assertEqual(self.read(), before)
 
 
 class RoundStoredStateTest(RoundCase):

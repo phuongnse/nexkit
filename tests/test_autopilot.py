@@ -51,23 +51,15 @@ GENERIC_ANNOTATION = {
 
 NOW = datetime(2026, 11, 26, 12, 0, tzinfo=UTC)
 # Tests that stay on NexKit 6's import while the switch of `CREATED` is on: those that only check
-# where the import placed an item, and one that checks a behaviour the engine does not yet give
-# (see its comment below). Part 6 of removing the import deletes them with it.
+# where the import placed an item. Part 6 of removing the import deletes them with it.
 # `test_a_parent_split_by_hand_is_closed_as_before`: the import makes a parent's sub-issues its
 # split, but NexKit's engine splits only by NexKit's own plan, so a person's split waits.
 # `test_a_parent_whose_plan_lists_more_parts_than_it_has_is_left_open`: NexKit 6's record of a
 # plan of 17 parts, cut to ten. The engine never splits more than ten parts: it asks for a plan
 # with fewer, so no engine state holds this split.
-# `test_plans_again_after_collaborators_commented_on_the_plan`: not a placement test. With
-# automatic approval the engine approves a clean plan at once, so a person's comment after it
-# finds the go approved and starts it, where NexKit 6's import leaves the plan awaiting approval
-# and plans again. No engine state holds the plan's re-plan, so the test runs on the import until
-# the follow-up that makes the engine plan again in that case moves it out of `KEEP`. That
-# follow-up is listed under Outside the plan in the pull request.
 KEEP = (
     "test_a_parent_split_by_hand_is_closed_as_before",
     "test_a_parent_whose_plan_lists_more_parts_than_it_has_is_left_open",
-    "test_plans_again_after_collaborators_commented_on_the_plan",
 )
 
 

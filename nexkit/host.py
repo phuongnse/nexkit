@@ -57,8 +57,8 @@ and `asked`). `report` sends the round's result on the stored state,
 which waits for the round's agent run. The sweep sends it only while the stored state still
 waits for that run and does not hold the result's event yet; otherwise it carries out what the
 state holds: a pending run, with autopilot's answers shown when the state says it answered, or the
-wait for a person. A stored round that waits for a `start` instead has autopilot's `requested`
-start, with no person, starts it, as for a blocked `/nexkit go`.
+wait for a person. A stored round that waits for a `start` instead gets autopilot's `requested`
+start, with no person, as for a blocked `/nexkit go`.
 
 It decides the end of a round's wait too, in the sweep: once the label that held back a merge
 or an automatic fix round is gone, a head pushed meanwhile is reviewed, and the fix round runs,
@@ -2323,9 +2323,9 @@ DISPATCHED = {"plan": "plan", "go": "implement", "fix": "fix", "review": "review
 
 def _carried(doc, what):
     """The first action of `doc`'s outbox that NexKit's own dispatch of the command `what`
-    carries out, or None: one that `starts` as the stage the command runs. Never the action
-    A review that lost its agent run, which
-    `lost_again` counted, is a `runAgent` of the review stage: `/nexkit review` carries it out.
+    carries out, or None: one that `starts` as the stage the command runs. A review that lost its
+    agent run, which `lost_again` counted, is a `runAgent` of the review stage: `/nexkit review`
+    carries it out.
     `command` stores `actionStarted` for the action first and carries it out only while the
     stored state still holds it."""
     for action in (doc or {}).get("pending") or []:

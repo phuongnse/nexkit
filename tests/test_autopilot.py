@@ -3531,14 +3531,19 @@ class CITests(AutopilotCase):
         self.sweep(cfg)
         self.assertEqual(len(self.flaky()), 2)
 
-    def test_an_issue_keyed_by_job_and_step_before_keeps_getting_its_records(self):
+    def test_a_bug_issue_the_actions_bot_opened_before_the_app_is_left_alone(self):
+        # NexKit 5.0 and earlier keyed a step's issue by job and step, and opened it as the
+        # Actions bot. Only the App's issues count now, so it gets no record.
         old = autopilot._key("step", "test", "Run tests")
         body = f"{autopilot.CI_FLAKY_PREFIX}ci.yml {old} -->\nRuns of `ci.yml`."
-        issue = self.gh.create_issue('Step "Run tests" of job "test" in ci.yml', body)
+        title = 'Step "Run tests" of job "test" in ci.yml'
+        self.gh.add_issue(900, title, body, user=ACTIONS_BOT)
         self.passed_again(self.ci_run())
         self.sweep()
-        self.assertEqual(self.flaky(), [issue])
-        self.assertEqual(len(self.gh.comments_matching(issue["number"], "runs/50")), 1)
+        self.assertEqual(self.gh.comments_matching(900, "runs/50"), [])
+        opened = [i for i in self.flaky() if i["number"] != 900]
+        self.assertEqual(len(opened), 1)
+        self.assertIn("runs/50", opened[0]["body"])
 
     def test_a_record_counts_however_many_issues_and_pull_requests_came_after_it(self):
         # A bug issue reported the commit and closed hours ago; the run of that commit

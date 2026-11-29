@@ -2933,8 +2933,6 @@ def _job_failure(workflow, job, link, error=""):
     about = f"step `{steps[0]}` failed" + (f" with `{error}`" if error else "")
     return {
         "key": _key("step", steps[0], error),
-        # The key of NexKit 5.0 and earlier, by job and step, which older issues hold.
-        "legacy": _key("step", name, steps[0]),
         "shared": True,
         "step": failed[0],
         "jobs": [job.get("name")],
@@ -3053,12 +3051,11 @@ def _flaky_text(workflow, run, branch, failure, unseen):
 
 def _issue_of(known, failure, state):
     """The `state` ("open" or "closed") issue of a failure: by its key among the issues of
-    its workflow; for a failed step, also among those of every other workflow, and by the
-    key that NexKit 5.0 and earlier gave it, by job and step."""
+    its workflow; for a failed step, also among those of every other workflow."""
     key = failure["key"]
     issue = known[state].get(key)
     if issue is None and failure.get("shared"):
-        issue = known["any_" + state].get(key) or known[state].get(failure.get("legacy"))
+        issue = known["any_" + state].get(key)
     return issue
 
 

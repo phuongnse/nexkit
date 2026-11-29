@@ -71,7 +71,7 @@ Checks, autopilot, and merges and waits have pages of their own: [Configuring ch
 |---|---|---|
 | `version` | `1` | Configuration format. Must be `1`. |
 | `agents` | required | The agents the stages may use: a runtime, a provider, its settings and the names of the secrets it uses. See [Agents](#agents). |
-| `agent` | `"claude"` | The agent for every stage. It must name an agent in `agents`; when you set it, set `model` too. |
+| `agent` | `"claude"` | The agent for every stage. It must name an agent in `agents`, with `model` next to it (see [Agents](#agents)). |
 | `model` | `"sonnet"` | Model for every stage, as the agent's runtime and provider name it. For `claude-code`: an alias (`sonnet`, `opus`, `haiku`) or a full model name. |
 | `effort` | `null` | Reasoning effort for every stage, or `null` for the runtime's default. Each runtime takes its own levels; see [Agents](#agents). |
 | `setup` | `[]` | Shell commands that install dependencies. They run before the agent works and before the checks. A service that a command starts in the background keeps running for the agent or the checks. |
@@ -285,10 +285,9 @@ example a second Claude account for some stages:
 - An agent name is a short lowercase identifier. `runtime` and `provider` are required;
   the other keys are `fallback` (see [Fallback agents](#fallback-agents)) and the
   provider's settings, and unknown keys are rejected.
-- `agent` layers like `model`: `profiles.<profile>.stages.<stage>`, then
-  `stages.<stage>`, then the top-level `agent`. Wherever `agent` is set, at the top level,
-  in a stage or in a profile, `model` must be set next to it, because a model name means
-  something only to its agent.
+- `agent` can be set at the top level, in a stage and in a profile's stage, and layers like
+  `model` (see [Profiles](#profiles)). Wherever `agent` is set, `model` must be set next to
+  it, because a model name means something only to its agent.
 - Each runtime checks the settings of the stages it runs, in every profile. A setting it
   cannot honour, such as an effort level it does not know, is a configuration error.
 
@@ -345,8 +344,12 @@ Anthropic API key behind a Claude subscription:
 - Fallback agents use the same runtime as the agent, because the stage's `model` and
   `effort` are meant for it. Only the stage's agent's own list counts: when `claude-api`
   has a `fallback` too, it applies to the stages that choose `claude-api`.
-- `timeout_minutes` applies to each agent's run, and the job allows for every agent of
-  the list, up to 340 minutes for a stage. The stage's tokens add up every agent's run.
+- Each agent's run gets at most `timeout_minutes`. The stage as a whole gets
+  `timeout_minutes` for each agent of the list, up to 340 minutes for a stage, and a
+  fallback gets only what is left of that. For example, with `timeout_minutes` 200 and one fallback, the
+  fallback gets at most 140 minutes. A fallback with less than a minute left is skipped,
+  and so are the agents after it: the run summary lists it as skipped. The stage's tokens
+  add up every agent's run.
 - A fallback agent's secrets count like any agent's: the job that may run it receives
   them, they count toward the 8 per job, and `nexkit doctor` checks them. A fallback
   whose secret is not set is skipped, and the run summary says so.
@@ -385,10 +388,10 @@ Fix rounds use the `implement` settings. `triage` is a fourth stage, allowed onl
 
 | Key | Meaning |
 |---|---|
-| `agent` | Overrides the top-level `agent`. Needs `model` next to it. |
+| `agent` | Overrides the top-level `agent`, with `model` next to it (see [Agents](#agents)). |
 | `model` | Overrides the top-level `model`. |
 | `effort` | Overrides the top-level `effort`. |
-| `timeout_minutes` | Stop the agent after this long (plan 15, implement 45, review 20 and triage 5 by default; triage at most 30, other stages at most 340). With [fallback agents](#fallback-agents), each agent's run gets this long. |
+| `timeout_minutes` | Stop the agent after this long (plan 15, implement 45, review 20 and triage 5 by default; triage at most 30, other stages at most 340). With [fallback agents](#fallback-agents), each agent's run gets at most this long, within the stage's limit. |
 
 ## Profiles
 
@@ -430,9 +433,11 @@ ones, without choosing by hand on every issue.
 - `stages.triage` sets the agent, model, effort and timeout of the triage call. It
   takes the top-level `agent`, `model` and `effort` unless it sets its own. A profile
   cannot set it, because triage runs before there is a profile.
-- `default_profile` is used when no plan chose a profile: `/nexkit go` without a plan, a
-  plan that chose no profile, and a plan whose triage failed. The cheapest
-  profile is a safe choice, so a failure never costs more.
+- `default_profile` is used when no plan chose a profile and there is none to keep:
+  `/nexkit go` without a plan, a plan that chose no profile, and a first plan whose triage
+  failed. A later plan whose triage fails keeps the previous plan's profile (see
+  [Triage](agents-and-profiles.md#profiles)). The cheapest profile is a safe choice, so a
+  failure never costs more.
 - Write `when` in terms that an issue shows: the parts of the system it touches, how
   clear the request is. Triage reads only the issue and its discussion, not the code.
 
@@ -742,13 +747,6 @@ them in order. See *Labels* under [Autopilot](autopilot.md#autopilot).
 NexKit rejects `max_budget_usd` in every stage and profile stage, because NexKit sets no
 money limit. `timeout_minutes` limits each agent's run instead. Remove the key, and lower
 `timeout_minutes` where a stage needs a tighter limit. See [Stages](#stages).
-
-### Bug issues of earlier releases
-
-Autopilot records each failure on a `bug` issue, as *Flaky runs* under
-[Autopilot](autopilot.md#autopilot) describes. An issue that NexKit 5.0 or earlier opened for
-one job's step keeps getting that job's records. An issue from NexKit 4.3.0, which holds every
-failure of a workflow, gets no new records.
 
 ### Label scope removed in 5.0
 

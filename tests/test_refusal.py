@@ -10,9 +10,10 @@ from nexkit.maintain import maintain
 from nexkit.refusal import codeowners, explain, owners_of
 from nexkit.state import render_run
 from nexkit.status import collect
+from tests import support
 from tests.support import IMPLEMENT_OUTPUT, FakeGitHub, make_config, play_sweep
-from tests.test_host import restate, seed
-from tests.test_report import HEAD, ReportCase, review_result
+from tests.test_host import ACCEPT_ATTENTION, RoundCase, restate, round_stored
+from tests.test_report import HEAD, review_result
 
 # What GitHub answers when a ruleset refuses a merge for a code owner review.
 OWNER_REFUSAL = GitHubError(
@@ -24,6 +25,9 @@ TARGET = {"pr": 6, "base": "main"}
 
 
 class CodeOwnersTests(unittest.TestCase):
+    def setUp(self):
+        support.created_first_states(self, keep=())
+
     def owners(self, text, path):
         return owners_of(codeowners(text), path)
 
@@ -55,6 +59,7 @@ class CodeOwnersTests(unittest.TestCase):
 
 class ExplainTests(unittest.TestCase):
     def setUp(self):
+        support.created_first_states(self, keep=())
         self.gh = FakeGitHub()
         self.gh.add_pull(6, 5)
 
@@ -201,7 +206,11 @@ class ExplainTests(unittest.TestCase):
         self.assertIn("Waiting on code owner review from olivia.", why)
 
 
-class RefusedMergeReportTests(ReportCase):
+class RefusedMergeReportTests(RoundCase):
+    def setUp(self):
+        super().setUp()
+        support.created_first_states(self, keep=())
+
     def test_the_round_and_the_mention_say_what_unblocks_the_merge(self):
         self.candidate()
         self.gh.rules = [
@@ -239,11 +248,12 @@ APPROVAL = {
 }
 
 
-class ApprovedMergeTests(ReportCase):
+class ApprovedMergeTests(RoundCase):
     """A writer's approval, or GitHub's `clean`, merges a pull request it refused."""
 
     def setUp(self):
         super().setUp()
+        support.created_first_states(self, keep=())
         self.cfg = make_config(merge={"auto": True}, notify=["owner"])
         self.candidate()
         self.gh.review_states[6] = {"decision": "REVIEW_REQUIRED"}
@@ -264,13 +274,6 @@ class ApprovedMergeTests(ReportCase):
         """The approval in review `review`, a review of its own, which the item's state has not
         taken, as a second approval of the same pull request is."""
         return {**APPROVED, "review": review}
-
-    def restore(self):
-        """Drop the item's state comment and store the import of what GitHub holds now, for a
-        test that changed the round's records after `setUp` stored the refusal."""
-        [comment] = [c for c in self.gh.issue_comments[5] if item_state.find([c]) != (None, None)]
-        self.gh.issue_comments[5].remove(comment)
-        return seed(self.gh, self.cfg, 5)[1]
 
     def send(self, cfg=None, **fields):
         """The run of an approval, which only sends a `step` into the issue's queue."""
@@ -299,19 +302,30 @@ class ApprovedMergeTests(ReportCase):
             {"command": "step", "number": "5", "note": "approval 6 77", "auto": "false"},
         )
 
-    def test_an_approval_run_sends_nothing_that_would_do_nothing(self):
+    def test_an_approval_on_a_stored_round_sends_only_what_would_merge(self):
         # A round on its way, another outcome, another commit than the head of a ready
-        # round, and a head that moved.
+        # round, and a head that moved. The stored round is ready on HEAD, with no refusal to
+        # answer, as the round that stored it left it.
         row = {"round": 2, "trigger": "fix", "url": "u", "status": "success", "head": HEAD}
+        refused = item_state.read(self.gh, 5)[1]
         self.gh.round_comment(6, 3, HEAD, "failed", outcome="needs_human")
         self.assertIn("its latest round is `needs_human`", self.send()[0])
         self.gh.comment(6, render_run({**row, "outcome": "ready"}, "Ready."))
-        self.restore()
+        restate(
+            self.gh,
+            5,
+            state="ready",
+            pending=[],
+            change={"id": "6", "version": HEAD},
+            attention=None,
+        )
         self.assertIn("it starts nothing", self.send(commit="f" * 40)[0])
         self.gh.comment(6, render_run({**row, "round": 4, "status": "running"}, "Running."))
         self.assertIn("its latest round is `running`", self.send()[0])
         self.assertEqual(self.gh.dispatches, [])
         self.gh.round_comment(6, 5, HEAD, "passed", outcome="merge_refused")
+        # The refusal that the round records is the item's attention again.
+        restate(self.gh, 5, attention=refused["attention"])
         self.assertEqual(self.send(commit=HEAD), ["#6: sent @olivia's approval to #5's queue."])
 
     def test_an_approval_run_whose_dispatch_fails_only_says_so(self):
@@ -545,11 +559,12 @@ class ApprovedMergeTests(ReportCase):
         self.assertIn("@olivia approved the pull request.", self.gh.run_comments(6)[-1]["body"])
 
 
-class CleanMergeSweepTests(ReportCase):
+class CleanMergeSweepTests(RoundCase):
     """Each sweep merges a refused pull request that GitHub now reports as `clean`."""
 
     def setUp(self):
         super().setUp()
+        support.created_first_states(self, keep=())
         self.gh.add_milestone(1)
         self.gh.issues[5]["milestone"] = {"number": 1}
         self.cfg = make_config(merge={"auto": True}, autopilot={"enabled": True})
@@ -591,14 +606,17 @@ class CleanMergeSweepTests(ReportCase):
         self.assertEqual(self.gh.merged, [])
 
 
-class CleanRefusalStoreTests(ReportCase):
+class CleanRefusalStoreTests(RoundCase):
     """A merge that GitHub refuses while it calls the pull request `clean` is stored as refused
     while acceptable, so that the engine does not try that head again."""
+
+    def setUp(self):
+        super().setUp()
+        support.created_first_states(self, keep=())
 
     def refused_while(self, mergeable_state):
         self.cfg = make_config(merge={"auto": True})
         self.candidate()
-        seed(self.gh, self.cfg, 5)
         self.gh.merge_error = GitHubError(405, "At least 1 approving review is required.")
         self.gh.pulls[6]["mergeable_state"] = mergeable_state
         outcome = self.run_report(cfg=self.cfg)
@@ -617,8 +635,12 @@ class CleanRefusalStoreTests(ReportCase):
         self.assertEqual(host.refusal_cleared(self.gh, self.cfg, 5, 6, HEAD, True), "merge")
 
 
-class ReviewFixTests(ReportCase):
+class ReviewFixTests(RoundCase):
     """What an independent review found."""
+
+    def setUp(self):
+        super().setUp()
+        support.created_first_states(self, keep=())
 
     def test_a_protected_path_from_an_agent_mentions_nobody_and_fakes_no_state(self):
         from nexkit.state import STATE_PREFIX, read_state
@@ -649,8 +671,10 @@ class ReviewFixTests(ReportCase):
         self.candidate()
         row = {"round": 1, "trigger": "fix", "url": "u", "status": "success", "head": HEAD}
         self.gh.comment(6, render_run({**row, "outcome": "ready"}, "Ready."))
-        approval = {**APPROVED, "commit": "b" * 40}
         cfg = make_config(merge={"auto": True})
+        # The ready round that the comment records, with its accept for a person to decide.
+        round_stored(self.gh, cfg, 5, 6, HEAD, state="ready", attention=ACCEPT_ATTENTION)
+        approval = {**APPROVED, "commit": "b" * 40}
         lines = maintain(self.gh, approval, cfg, workflow="nexkit.yml", ref="main")
         self.assertIn("the approval is of `bbbbbbb`", lines[0])
         self.assertEqual(self.gh.merged, [])
@@ -696,6 +720,9 @@ class ReviewFixTests(ReportCase):
 
 
 class RulesetTests(unittest.TestCase):
+    def setUp(self):
+        support.created_first_states(self, keep=())
+
     def test_rules_of_one_type_from_several_rulesets_are_joined(self):
         gh = FakeGitHub()
         gh.add_pull(6, 5)
@@ -737,7 +764,11 @@ class RulesetTests(unittest.TestCase):
         self.assertTrue(why.startswith("GitHub requires 2 approving reviews (0 given)"), why)
 
 
-class UnreadHoldTests(ReportCase):
+class UnreadHoldTests(RoundCase):
+    def setUp(self):
+        super().setUp()
+        support.created_first_states(self, keep=())
+
     def test_a_round_that_cannot_read_the_hold_merges_nothing(self):
         self.gh.add_milestone(1)
         self.gh.issues[5]["milestone"] = {"number": 1}

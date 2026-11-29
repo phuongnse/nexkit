@@ -2,7 +2,7 @@ import json
 import unittest
 from unittest import mock
 
-from nexkit import config, first_state, host, item_state
+from nexkit import config, host, item_state
 from nexkit.github import GitHubError
 from nexkit.host import Refused
 from nexkit.route import (
@@ -21,13 +21,16 @@ from nexkit.state import (
     check_fingerprint,
     empty_state,
     passed_checks,
+    plan_data,
     profile_record,
     profile_text,
     render_run,
     render_state,
     setup_fingerprint,
 )
+from tests import support
 from tests.support import APP, BOT_LOGIN, FakeGitHub, make_config, profile_config, with_claude
+from tests.test_host import ACCEPT_ATTENTION, restate, round_stored
 from tests.test_item_state import CREATED
 from tests.test_item_state import step as engine_step
 
@@ -35,6 +38,61 @@ from tests.test_item_state import step as engine_step
 def config_text():
     """A `.nexkit/config.json` that NexKit loads."""
     return json.dumps(with_claude({"checks": [{"name": "test", "run": "true"}], "github_app": APP}))
+
+
+def ready_round(gh, cfg, pull=6, rounds=None):
+    """Store item 5 as a ready round on pull request `pull`, as the round left it. A command that
+    route answers on a stored item stores its answer, and counts its comment as taken, so each
+    command starts from here with no events taken, and no base observation. `rounds` adds to the
+    counts."""
+    return round_stored(
+        gh, cfg, 5, pull, state="ready", recentEvents=[], observed=None, rounds=rounds or {}
+    )
+
+
+def named_by_comment(gh, number, plan):
+    """Name the stored plan of item `number` by its comment `plan`'s id, and the attention that
+    names the plan's questions with it. A `go` names its plan by that id (`host.command`), so the
+    stored plan names it too, as NexKit 6's plan did."""
+    stored = item_state.read(gh, number)[1]
+    old = stored["plan"]["text"]["ref"]
+    fields = {"plan": {**stored["plan"], "text": {"name": "plan", "ref": str(plan["id"])}}}
+    attention = stored.get("attention") or {}
+    if attention.get("ref") == old:
+        fields["attention"] = {**attention, "ref": str(plan["id"])}
+    restate(gh, number, **fields)
+
+
+def stored_plan(gh, cfg, number, plan):
+    """Store item `number` as its plan comment `plan` leaves it: the engine's answer to the request
+    that starts the plan (`start`, or `plan` once a state is stored), unless a plan run is pending,
+    and then the plan's result, which names the plan by the comment (`named_by_comment`)."""
+    stored = item_state.read(gh, number)[1]
+    pending = any(
+        a["kind"] == "runAgent" and a.get("stage") == "plan"
+        for a in (stored or {}).get("pending", [])
+    )
+    events = []
+    if not pending:
+        what = "start" if stored is None else "plan"
+        events.append(
+            host._event(
+                "requested",
+                number,
+                None,
+                f"comment-{plan['id']}",
+                what=what,
+                by=None,
+                note="",
+                plan=None,
+                title=f"Issue {number}",
+            )
+        )
+    run = {"url": f"https://github.com/acme/app/actions/runs/{plan['id']}", "command": "plan"}
+    result = host._result(number, plan, plan_data(plan), {**run, "outcome": "planned"})
+    events.append({**result, "action": ("runAgent", "plan")})
+    support.store_steps(gh, cfg, number, events)
+    named_by_comment(gh, number, plan)
 
 
 def comment_event(number, body, login="alice", on_pull=False, user_type="User", comment_id=7):
@@ -48,10 +106,10 @@ def comment_event(number, body, login="alice", on_pull=False, user_type="User", 
     }
 
 
-def reported(gh, pull, head):
-    """The round that the implement run which opened the NexKit pull request `pull` posts. With
-    none, the item is in its checks, waiting for a round that never reports, and the engine
-    starts no command on it."""
+def reported(gh, cfg, pull, head, number=5):
+    """The round that the implement run which opened the NexKit pull request `pull` posts, and
+    item `number` stored as its `ready` round on that pull request, as the run leaves it: the
+    round comment for the verified commit, and the state with the accept on its way."""
     gh.round_comment(
         pull,
         1,
@@ -62,9 +120,13 @@ def reported(gh, pull, head):
         outcome="ready",
         verdict="approve",
     )
+    round_stored(gh, cfg, number, pull, head, state="ready", attention=ACCEPT_ATTENTION)
 
 
 class ParseCommandTests(unittest.TestCase):
+    def setUp(self):
+        support.created_first_states(self, keep=())
+
     def test_parses_command_and_multiline_note(self):
         self.assertEqual(
             parse_command("/nexkit fix please\nalso this"), ("fix", "please\nalso this")
@@ -76,6 +138,7 @@ class ParseCommandTests(unittest.TestCase):
 
 class PersonsPullRequestTests(unittest.TestCase):
     def setUp(self):
+        support.created_first_states(self, keep=())
         self.gh = FakeGitHub()
         self.cfg = make_config()
         self.gh.add_pull(10, 5, branch="upgrade/nexkit")
@@ -221,22 +284,62 @@ class ClosingAnswerTests(unittest.TestCase):
     """A person's answer that picks the option that only closes the issue."""
 
     def setUp(self):
+        support.created_first_states(self, keep=())
         self.cfg = make_config()
         self.start()
 
     def start(self):
-        """Issue 5 with the questions of a blocked round that wait for answers, stored."""
+        """Issue 5 with the questions of a blocked round that wait for answers, stored: the
+        engine's answers to a start, to the plan and to a `/nexkit go` that stopped as blocked
+        with the questions. The run comments stay, because `closing_command` reads the blocked
+        run's URL from them."""
         self.gh = FakeGitHub()
         self.gh.add_issue(5)
         planned = {"url": "u", "command": "plan", "status": "success", "outcome": "planned"}
         self.gh.comment(5, render_run(planned, "Planned."))
-        self.gh.comment(5, f"{PLAN_MARKER}\n## Plan\n\nAdd it.")
+        plan = self.gh.comment(5, f"{PLAN_MARKER}\n## Plan\n\nAdd it.")
         url = "https://github.com/acme/app/actions/runs/9"
         run = {"url": url, "command": "go", "status": "failure", "outcome": "agent_blocked"}
         self.gh.comment(5, render_run({**run, "questions": [ASKED]}, "Blocked."))
-        # The state that the questions leave: the round waits for their answers.
-        self.assertTrue(host.store_import(self.gh, self.cfg, 5))
+        support.store_steps(self.gh, self.cfg, 5, self.events(plan, planned, run))
+        named_by_comment(self.gh, 5, plan)
         self.next_id = 100
+
+    @staticmethod
+    def events(plan, planned, run):
+        """The engine's answers that leave the questions waiting: the start, the plan's result,
+        a `/nexkit go`, and the blocked result of its implement round."""
+        start = host._event(
+            "requested",
+            5,
+            None,
+            "start-5-1",
+            what="start",
+            by=None,
+            note="",
+            plan=None,
+            title="Issue 5",
+        )
+        planned_result = host._result(5, plan, plan_data(plan), planned)
+        go = host._event(
+            "requested",
+            5,
+            None,
+            "go-5-2",
+            what="go",
+            by=host._person("alice", "writer"),
+            note="",
+            plan="a2.1",
+        )
+        blocked = host._stop_event(
+            5, "run-9", None, host.round_output(run | {"questions": [ASKED]}), False
+        )
+        return [
+            start,
+            {**planned_result, "action": ("runAgent", "plan")},
+            go,
+            {**blocked, "action": ("runAgent", "implement")},
+        ]
 
     def decide(self, body):
         """The decision for a new comment: a command is a request that its run stores, so each
@@ -291,8 +394,7 @@ class ClosingAnswerTests(unittest.TestCase):
         gh = self.gh = FakeGitHub()
         gh.add_issue(5)
         gh.add_pull(6, 5)
-        reported(gh, 6, "a" * 40)
-        self.assertTrue(host.store_import(gh, self.cfg, 5))
+        reported(gh, self.cfg, 6, "a" * 40)
         decision = self.decide(f"/nexkit plan {NOT_REPRODUCED}")
         self.assertEqual(decision["action"], "none")
         self.assertIn("Pull request #6 is already open for this issue", decision["reason"])
@@ -302,11 +404,8 @@ class ClosingAnswerTests(unittest.TestCase):
         gh = self.gh = FakeGitHub()
         gh.add_issue(5)
         gh.add_pull(6, 5)
-        reported(gh, 6, "a" * 40)
-        self.assertTrue(host.store_import(gh, self.cfg, 5))
-        read = item_state.read(gh, 5)
-        failed = {**read[1], "state": "failed", "waits": [], "revision": read[1]["revision"] + 1}
-        self.assertTrue(item_state.write(gh, 5, failed, read))
+        reported(gh, self.cfg, 6, "a" * 40)
+        restate(gh, 5, state="failed", waits=[])
         decision = self.decide("/nexkit plan Split the work")
         self.assertEqual(decision["action"], "plan")
 
@@ -319,7 +418,7 @@ class ClosingAnswerTests(unittest.TestCase):
         asked = [call.args[1] for call in answer.call_args_list if call.args[1]["call"] == "step"]
         self.assertEqual([request["event"]["kind"] for request in asked], ["answered"])
         self.assertEqual(asked[0]["state"], before[1])
-        self.assertEqual(item_state.read(self.gh, 5)[1]["revision"], 1)
+        self.assertEqual(item_state.read(self.gh, 5)[1]["revision"], before[1]["revision"])
 
     def test_a_plan_question_with_a_closing_option_is_answered_the_same_way(self):
         from nexkit.state import plan_data_record
@@ -331,14 +430,14 @@ class ClosingAnswerTests(unittest.TestCase):
         question = {**ASKED, "recommended": 0, "closes": 2}
         del question["closing"]
         record = plan_data_record({"questions": [question]})
-        gh.comment(5, f"{PLAN_MARKER}\n## Plan\n\nAsk.\n\n{record}")
-        self.assertTrue(host.store_import(gh, self.cfg, 5))
+        stored_plan(gh, self.cfg, 5, gh.comment(5, f"{PLAN_MARKER}\n## Plan\n\nAsk.\n\n{record}"))
         decision = self.decide(f"/nexkit plan {NOT_REPRODUCED}")
         self.assertEqual((decision["task"], decision["answer"]), ("close_answer", NOT_REPRODUCED))
 
 
 class TrustCommandTests(unittest.TestCase):
     def setUp(self):
+        support.created_first_states(self, keep=())
         self.gh = FakeGitHub()
         self.gh.add_issue(5, user="bob")
         self.gh.add_pull(6, 5)
@@ -394,6 +493,7 @@ class TrustCommandTests(unittest.TestCase):
 
 class RouteTests(unittest.TestCase):
     def setUp(self):
+        support.created_first_states(self, keep=())
         self.gh = FakeGitHub()
         self.cfg = make_config()
         self.gh.add_issue(5)
@@ -411,15 +511,23 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(go["action"], "implement")
         self.assertEqual(go["actor"], "alice")
 
+    def ready(self, pull=6, rounds=None):
+        """Store item 5 as a ready round on pull request `pull` (`ready_round`)."""
+        return ready_round(self.gh, self.cfg, pull, rounds)
+
     def fix_on_pull(self):
-        return route(
+        """The fix that route answers for pull request 6, which must start one."""
+        self.ready()
+        found = route(
             self.gh, "issue_comment", comment_event(6, "/nexkit fix", on_pull=True), cfg=self.cfg
         )
+        self.assertEqual(found["action"], "fix")
+        return found
 
     def test_fix_gets_the_run_whose_failing_checks_kept_result_files(self):
         self.gh.add_pull(6, 5, head_sha="c" * 40)
-        reported(self.gh, 6, "c" * 40)
-        self.assertNotIn("results_run", self.fix_on_pull())  # no state yet
+        reported(self.gh, self.cfg, 6, "c" * 40)
+        self.assertNotIn("results_run", self.fix_on_pull())  # no files kept yet
         failing = {"name": "e2e", "run": "x", "exit_code": 1, "passed": False, "output": ""}
         state = empty_state(5)
         state["feedback"] = {"head": "c" * 40, "checks": [failing], "run_id": 77}
@@ -428,6 +536,7 @@ class RouteTests(unittest.TestCase):
         state["feedback"]["checks"] = [{**failing, "results": ["test-results"]}]
         self.gh.update_comment(comment["id"], render_state(state))
         self.assertEqual(self.fix_on_pull()["results_run"], 77)
+        self.ready()
         review = route(
             self.gh, "issue_comment", comment_event(6, "/nexkit review", on_pull=True), cfg=self.cfg
         )
@@ -439,13 +548,15 @@ class RouteTests(unittest.TestCase):
 
     def test_only_an_automatic_fix_round_diagnoses_repeated_failures(self):
         self.gh.add_pull(6, 5, head_sha="c" * 40)
-        reported(self.gh, 6, "c" * 40)
+        reported(self.gh, self.cfg, 6, "c" * 40)
         state = empty_state(5)
         state["feedback"] = {"head": "c" * 40, "checks": [], "repeated": ["e2e"]}
         self.gh.comment(6, render_state(state))
 
         def dispatch(auto):
             inputs = {"command": "fix", "number": "6", "auto": auto}
+            # The checks that failed the same way before: the engine's fix round diagnoses them.
+            self.ready(rounds={"repeated": ["e2e"]})
             return route(
                 self.gh, "workflow_dispatch", {"sender": {"login": "x"}}, inputs, cfg=self.cfg
             )
@@ -457,6 +568,7 @@ class RouteTests(unittest.TestCase):
         self.assertNotIn("diagnose", dispatch("false"))
         self.assertNotIn("diagnose", dispatch("conflicts"))
         inputs = {"command": "review", "number": "6", "auto": "true"}
+        self.ready()
         review = route(self.gh, "workflow_dispatch", {}, inputs, cfg=self.cfg)
         self.assertEqual(review["action"], "review")
         self.assertNotIn("diagnose", review)
@@ -483,6 +595,7 @@ class RouteTests(unittest.TestCase):
 
         def decide(command="fix"):
             # As `nexkit route` does once it read the configuration.
+            self.ready()
             event = comment_event(6, f"/nexkit {command}", on_pull=True)
             return skip_unaffected(
                 self.gh, route(self.gh, "issue_comment", event, cfg=self.cfg), cfg
@@ -596,6 +709,7 @@ class RouteTests(unittest.TestCase):
 
     def test_go_refuses_when_pull_request_is_open(self):
         self.gh.add_pull(9, 5)
+        reported(self.gh, self.cfg, 9, "a" * 40)
         decision = route(self.gh, "issue_comment", comment_event(5, "/nexkit go"), cfg=self.cfg)
         self.assertEqual(decision["action"], "none")
         self.assertIn("#9", decision["reason"])
@@ -630,7 +744,7 @@ class RouteTests(unittest.TestCase):
 
     def test_fix_and_review_on_nexkit_pull_request(self):
         self.gh.add_pull(9, 5, head_sha="b" * 40)
-        reported(self.gh, 9, "b" * 40)
+        reported(self.gh, self.cfg, 9, "b" * 40)
         fix = route(
             self.gh,
             "issue_comment",
@@ -642,6 +756,7 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(fix["head"], "b" * 40)
         self.assertEqual(fix["branch"], "nexkit/issue-5")
         self.assertEqual(fix["note"], "rename it")
+        self.ready(9)
         review = route(
             self.gh, "issue_comment", comment_event(9, "/nexkit review", on_pull=True), cfg=self.cfg
         )
@@ -671,7 +786,7 @@ class RouteTests(unittest.TestCase):
 
     def test_changes_requested_review_starts_fix(self):
         self.gh.add_pull(9, 5)
-        reported(self.gh, 9, "a" * 40)
+        reported(self.gh, self.cfg, 9, "a" * 40)
         event = {
             "action": "submitted",
             "review": {
@@ -834,7 +949,7 @@ class RouteTests(unittest.TestCase):
 
     def test_dispatch(self):
         self.gh.add_pull(9, 5)
-        reported(self.gh, 9, "a" * 40)
+        reported(self.gh, self.cfg, 9, "a" * 40)
         event = {"sender": {"login": BOT_LOGIN}}
         decision = route(
             self.gh,
@@ -866,7 +981,7 @@ class RouteTests(unittest.TestCase):
 
     def test_a_pull_request_that_changes_nothing_goes_to_maintain(self):
         self.gh.add_pull(9, 5, head_sha="c" * 40)
-        reported(self.gh, 9, "c" * 40)
+        reported(self.gh, self.cfg, 9, "c" * 40)
         self.gh.on_base.add("c" * 40)
         event = {"sender": {"login": BOT_LOGIN}}
         inputs = {"command": "review", "number": "9", "auto": "true"}
@@ -890,17 +1005,19 @@ class RouteTests(unittest.TestCase):
         # A change of its own, however small, or a comparison GitHub cannot make, is
         # handled as usual.
         self.gh.on_base.clear()
+        self.ready(9)
         self.assertEqual(
             route(self.gh, "workflow_dispatch", event, inputs, cfg=self.cfg)["action"], "review"
         )
         self.gh.compare = mock.Mock(side_effect=GitHubError(500, "Server Error"))
+        self.ready(9)
         self.assertEqual(
             route(self.gh, "workflow_dispatch", event, inputs, cfg=self.cfg)["action"], "review"
         )
 
     def test_dispatch_marks_resumed_and_conflict_rounds(self):
         self.gh.add_pull(9, 5)
-        reported(self.gh, 9, "a" * 40)
+        reported(self.gh, self.cfg, 9, "a" * 40)
         event = {"sender": {"login": BOT_LOGIN}}
         inputs = {"command": "fix", "number": "9", "auto": "true,resume"}
         decision = route(self.gh, "workflow_dispatch", event, inputs, cfg=self.cfg)
@@ -930,16 +1047,18 @@ class RouteTests(unittest.TestCase):
 
     def test_the_review_after_a_branch_update_may_carry_the_approval_over(self):
         self.gh.add_pull(9, 5, head_sha="e" * 40)
-        reported(self.gh, 9, "e" * 40)
+        reported(self.gh, self.cfg, 9, "e" * 40)
         event = {"sender": {"login": BOT_LOGIN}}
         inputs = {"command": "review", "number": "9", "note": "", "auto": "true,carry"}
         # Without an approving review there is nothing to carry over.
+        self.ready(9)
         self.assertNotIn(
             "carry_from", route(self.gh, "workflow_dispatch", event, inputs, cfg=self.cfg)
         )
         state = empty_state(5)
         state["last_review"] = {"round": 1, "head": "a" * 40, "verdict": "approve", "findings": []}
         self.gh.comment(9, render_state(state))
+        self.ready(9)
         decision = route(self.gh, "workflow_dispatch", event, inputs, cfg=self.cfg)
         self.assertEqual(decision["carry_from"], "a" * 40)
         self.assertTrue(decision["auto"])
@@ -947,10 +1066,12 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(auto_input(decision, retry=True), "true,retry,carry")
         # Only that review: not one the branch update did not start, nor a fix round.
         inputs["auto"] = "true"
+        self.ready(9)
         self.assertNotIn(
             "carry_from", route(self.gh, "workflow_dispatch", event, inputs, cfg=self.cfg)
         )
         inputs.update(auto="true,carry", command="fix")
+        self.ready(9)
         self.assertNotIn(
             "carry_from", route(self.gh, "workflow_dispatch", event, inputs, cfg=self.cfg)
         )
@@ -959,6 +1080,7 @@ class RouteTests(unittest.TestCase):
             state["last_review"].update(verdict=verdict, head=head)
             self.gh.comment(9, render_state(state))
             inputs["command"] = "review"
+            self.ready(9)
             self.assertNotIn(
                 "carry_from", route(self.gh, "workflow_dispatch", event, inputs, cfg=self.cfg)
             )
@@ -978,6 +1100,7 @@ class NoConfigurationTests(unittest.TestCase):
     PROBLEM = "agents is required"
 
     def setUp(self):
+        support.created_first_states(self, keep=())
         self.gh = FakeGitHub()
         self.gh.add_issue(5)
         self.gh.add_pull(6, 5)
@@ -1040,6 +1163,7 @@ class TakenCommandTests(unittest.TestCase):
     item's stored state, not by sending its event to the engine a second time."""
 
     def setUp(self):
+        support.created_first_states(self, keep=())
         self.gh = FakeGitHub()
         self.gh.add_issue(7)
         self.cfg = make_config()
@@ -1086,7 +1210,7 @@ class TakenCommandTests(unittest.TestCase):
         waiting = {**self.first, "state": "awaitingApproval"}
         waiting["attention"] = {
             "reason": "approval",
-            "text": first_state.SAYS["approval"],
+            "text": "The plan waits for its approval.",
             "ref": None,
         }
         self.store(waiting)
@@ -1138,13 +1262,14 @@ class EngineStartsTests(unittest.TestCase):
     only as the engine answers it (`host.command`); route keeps the facts only GitHub shows."""
 
     def setUp(self):
+        support.created_first_states(self, keep=())
         self.gh = FakeGitHub()
         self.cfg = make_config()
         # Issue 7 has no pull request, issue 5 has the open one, number 6.
         self.gh.add_issue(5)
         self.gh.add_issue(7)
         self.gh.add_pull(6, 5)
-        reported(self.gh, 6, "a" * 40)
+        reported(self.gh, self.cfg, 6, "a" * 40)
         self.gh.add_pull(10, 8, branch="upgrade/nexkit")
         self.gh.add_issue(8)
 
@@ -1192,9 +1317,13 @@ class EngineStartsTests(unittest.TestCase):
     @staticmethod
     def engine(actions, final=None):
         """An engine that answers `actions` to every event and keeps the state as it got it,
-        or ends it in `final`."""
+        or ends it in `final`. The first state of an item is the engine's own answer to
+        `created`, which is not stubbed."""
+        real = host.step
 
         def step(state, event, policies):
+            if state is None:
+                return real(state, event, policies)
             found = {**state, "state": final or state["state"]}
             return {"state": found, "actions": actions, "changed": True}
 
@@ -1203,10 +1332,13 @@ class EngineStartsTests(unittest.TestCase):
     def test_each_command_starts_the_stage_the_engine_names(self):
         for name, ask, action in self.every_start():
             with self.subTest(name):
+                ready_round(self.gh, self.cfg)
                 self.assertEqual(ask()["action"], action)
 
     def test_an_engine_that_runs_nothing_gives_a_reply_and_no_start(self):
         for name, ask, _ in self.every_start():
+            with self.subTest(name):
+                ready_round(self.gh, self.cfg)
             with self.subTest(name), self.engine([]):
                 found = ask()
                 self.assertEqual(found["action"], "none")
@@ -1221,6 +1353,8 @@ class EngineStartsTests(unittest.TestCase):
             "review": {"kind": "runAgent", "stage": "fix"},
         }
         for name, ask, action in self.every_start():
+            with self.subTest(name):
+                ready_round(self.gh, self.cfg)
             with self.subTest(name), self.engine([other[action]]):
                 found = ask()
                 self.assertEqual((found["action"], found["reply_to"] is None), ("none", False))
@@ -1236,7 +1370,11 @@ class EngineStartsTests(unittest.TestCase):
     def test_the_engine_is_asked_what_the_person_asked(self):
         asked = []
 
+        real = host.step
+
         def step(state, event, policies):
+            if state is None:
+                return real(state, event, policies)
             asked.append((event["kind"], event.get("what"), state["state"], state["itemKind"]))
             return {"state": state, "actions": [], "changed": False}
 
@@ -1268,6 +1406,8 @@ class EngineStartsTests(unittest.TestCase):
         self.assertEqual(self.review()["reason"], "The pull request is closed")
 
     def test_the_engine_refuses_a_go_while_the_pull_request_is_open(self):
+        # A failed item: the engine refuses a go on it, and takes a plan beside its pull request.
+        restate(self.gh, 5, state="failed", waits=[])
         self.assertEqual(self.comment(7, "/nexkit go")["action"], "implement")
         found = self.comment(5, "/nexkit go")
         self.assertEqual(found["action"], "none")
@@ -1278,10 +1418,12 @@ class EngineStartsTests(unittest.TestCase):
     def test_a_pull_request_the_base_holds_ends_only_as_the_engine_ends_the_item(self):
         self.gh.on_base.add("a" * 40)
         for command in ("fix", "review"):
+            ready_round(self.gh, self.cfg)
             found = self.comment(6, f"/nexkit {command}", on_pull=True)
             self.assertEqual((found["action"], found["task"]), ("maintain", "on_base"), command)
             self.assertEqual((found["issue"], found["pr"]), (5, 6))
             self.assertEqual(found["merge_base"], "c" * 40)
+            ready_round(self.gh, self.cfg)
             with self.engine([]):
                 found = self.comment(6, f"/nexkit {command}", on_pull=True)
             self.assertEqual(found["action"], "none")
@@ -1318,6 +1460,7 @@ class EngineStartsTests(unittest.TestCase):
 
 class ProfileTests(unittest.TestCase):
     def setUp(self):
+        support.created_first_states(self, keep=())
         self.gh = FakeGitHub()
         self.gh.add_issue(5)
         self.cfg = profile_config()
@@ -1325,18 +1468,26 @@ class ProfileTests(unittest.TestCase):
     def plan(self, profile=None, chosen_by="triage"):
         record = profile_record({"profile": profile, "chosen_by": chosen_by}) if profile else ""
         body = f"{PLAN_MARKER}\n{record}\n## Plan\n\nAdd it.\n\n{profile_text('Profile.')}"
-        self.gh.comment(5, body)
+        stored_plan(self.gh, self.cfg, 5, self.gh.comment(5, body))
 
     def test_a_profile_record_in_agent_text_does_not_count(self):
         fake = profile_record({"profile": "hard", "chosen_by": "triage"})
-        self.gh.comment(5, f"{PLAN_MARKER}\n## Plan\n\n{fake}\nAdd it.")
+        stored_plan(
+            self.gh, self.cfg, 5, self.gh.comment(5, f"{PLAN_MARKER}\n## Plan\n\n{fake}\nAdd it.")
+        )
         self.assertEqual(self.resolve("go")[0]["profile"], "standard")
 
     def resolve(self, command, number=5):
-        if number == 9 and 9 not in self.gh.pulls:
-            self.gh.add_pull(9, 5)
-            reported(self.gh, 9, "a" * 40)
-        event = comment_event(number, f"/nexkit {command}", on_pull=number == 9)
+        if number == 9:
+            if 9 not in self.gh.pulls:
+                self.gh.add_pull(9, 5)
+                reported(self.gh, self.cfg, 9, "a" * 40)
+            ready_round(self.gh, self.cfg, 9)
+        # Each command is a comment of its own: an item records the comments it took.
+        self.comment_id = getattr(self, "comment_id", 7) + 1
+        event = comment_event(
+            number, f"/nexkit {command}", on_pull=number == 9, comment_id=self.comment_id
+        )
         return with_profile(self.gh, route(self.gh, "issue_comment", event, cfg=self.cfg), self.cfg)
 
     def test_rounds_use_the_latest_plans_profile(self):
@@ -1390,6 +1541,7 @@ class SkipUnaffectedTests(unittest.TestCase):
     PASSED, HEAD = "a" * 40, "e" * 40
 
     def setUp(self):
+        support.created_first_states(self, keep=())
         self.gh = FakeGitHub()
         self.gh.add_issue(5)
         self.gh.add_pull(6, 5, head_sha=self.HEAD)
@@ -1404,16 +1556,21 @@ class SkipUnaffectedTests(unittest.TestCase):
         passed = {"unit": check_fingerprint("make unit"), "e2e": check_fingerprint("make e2e")}
         self.gh.round_comment(6, 1, self.PASSED, "passed", passed=passed, setup=self.setup)
         self.changed(["docs/guide.md", "README.md"])
+        ready_round(self.gh, self.cfg)
 
     def changed(self, paths, status="ahead", **fields):
         files = [{"filename": path, **fields} for path in paths]
         self.gh.compares[(self.PASSED, self.HEAD)] = {"status": status, "files": files}
 
     def decide(self, auto="true,carry", cfg=None):
+        """The automatic review of pull request 6 that route answers, which must start a review,
+        and what `skip_unaffected` leaves of it. The round starts from the ready round again."""
         inputs = {"command": "review", "number": "6", "note": "", "auto": auto}
+        ready_round(self.gh, self.cfg)
         decision = route(
             self.gh, "workflow_dispatch", {"sender": {"login": BOT_LOGIN}}, inputs, cfg=self.cfg
         )
+        self.assertEqual(decision["action"], "review")
         return skip_unaffected(self.gh, decision, cfg or self.cfg)
 
     def test_a_check_now_in_shards_is_never_skipped_by_its_own_name(self):
@@ -1483,11 +1640,13 @@ class SkipUnaffectedTests(unittest.TestCase):
     def test_a_person_or_another_round_runs_every_check(self):
         self.assertNotIn("skipped_checks", self.decide(auto="false"))
         comment = comment_event(6, "/nexkit review", on_pull=True)
+        ready_round(self.gh, self.cfg)
         decision = skip_unaffected(
             self.gh, route(self.gh, "issue_comment", comment, cfg=self.cfg), self.cfg
         )
         self.assertNotIn("skipped_checks", decision)
         inputs = {"command": "fix", "number": "6", "note": "", "auto": "true"}
+        ready_round(self.gh, self.cfg)
         fix = route(
             self.gh, "workflow_dispatch", {"sender": {"login": BOT_LOGIN}}, inputs, cfg=self.cfg
         )
@@ -1527,9 +1686,11 @@ class SkipUnaffectedTests(unittest.TestCase):
     def test_without_unaffected_by_nothing_is_compared(self):
         cfg = make_config(checks=[{"name": "unit", "run": "make unit"}])
         inputs = {"command": "review", "number": "6", "note": "", "auto": "true"}
+        ready_round(self.gh, self.cfg)
         decision = route(
             self.gh, "workflow_dispatch", {"sender": {"login": BOT_LOGIN}}, inputs, cfg=self.cfg
         )
+        self.assertEqual(decision["action"], "review")
         self.gh.compare = mock.Mock(side_effect=AssertionError("compared"))
         decision = skip_unaffected(self.gh, decision, cfg)
         self.assertNotIn("skipped_checks", decision)

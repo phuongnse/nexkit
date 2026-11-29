@@ -163,8 +163,12 @@ name and a reason. It decides in this order:
 The plan then runs with the profile's settings. Triage has its own run summary, with its
 own tokens.
 
-**Triage never stops the plan.** After an error, a timeout or an unknown profile name, the
-plan uses the previous plan's profile, or `default_profile` when there is none, and the
+**Triage stops the plan only at a usage limit.** When triage hits a usage limit and no
+[fallback agent](configuration.md#fallback-agents) is left, the plan does not run, since it
+would stop at the same limit. The run pauses as at any
+[usage limit](merges-and-waits.md#usage-limits), and the command runs again after the
+reset, triage included. After an error, a timeout or an unknown profile name, the plan
+goes on with the previous plan's profile, or `default_profile` when there is none, and the
 plan comment says that triage failed. A profile chosen only as that default is not kept
 on the next re-plan: triage chooses again.
 

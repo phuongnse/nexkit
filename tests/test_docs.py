@@ -13,6 +13,7 @@ import json
 import re
 import tempfile
 import tokenize
+import tomllib
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -56,6 +57,8 @@ HEADING = re.compile(r"^#{1,6} (.+?)\s*$", re.M)
 FENCE = re.compile(r"^```.*?^```", re.M | re.S)
 AGENTS = ROOT / "AGENTS.md"
 README = ROOT / "README.md"
+SETUP_PAGE = DOCS / "setup.md"
+COMMANDS_PAGE = DOCS / "commands.md"
 SETUP_SKILL = ROOT / "skills" / "setup" / "SKILL.md"
 VERSIONS_HEADER = "| Dependency | Supported | Tested |"
 RELEASE_FILES = re.compile(
@@ -82,7 +85,7 @@ CHECKS_EACH_RULE = re.compile(r"\bcheck\b[^.]*?\bagainst (?:each of its rules|it
 # The labels of a kind, from the bullet of the delivery page that names them.
 KIND_LABELS = re.compile(r"label of its kind \(((?:`[\w-]+`(?:, | or )?)+)\)")
 COMMANDS_HEADER = "| Where | Comment | What happens |"
-# The README's *Where* cells, by the place where route.decide reads the command.
+# The Commands page's *Where* cells, by the place where route.decide reads the command.
 PLACES = {"Issue": "issue", "NexKit PR": "pull request", "Your PR": "pull request"}
 LOCAL_COMMANDS_HEADER = "| Command | What it does |"
 COMMAND = re.compile(r"`nexkit ([\w-]+)`")
@@ -562,6 +565,38 @@ class SecurityTests(unittest.TestCase):
             self.assertTrue(TEST_NAME.search(tests), f"{input} names no test")
 
 
+class ReadmeLandingPageTests(unittest.TestCase):
+    def test_the_readme_holds_at_most_700_words(self):
+        count = words(README.read_text())
+        self.assertLessEqual(count, 700, f"README.md has {count} words; the limit is 700")
+
+    def test_the_readme_sections_are_the_landing_page_s(self):
+        text = FENCE.sub("", README.read_text())
+        self.assertEqual(
+            re.findall(r"^## (.+?)\s*$", text, re.M),
+            ["Quick start", "Use it", "Where to go", "Built with NexKit", "License"],
+            "the sections of README.md are not the landing page's, in this order",
+        )
+
+    def test_each_description_of_nexkit_is_the_same(self):
+        pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["description"]
+        plugin = json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text())["description"]
+        market = json.loads((ROOT / ".claude-plugin" / "marketplace.json").read_text())
+        tagline = re.search(r"^\*\*(.+)\*\*$", README.read_text(), re.M)
+        self.assertIsNotNone(tagline, "README.md has no tagline in bold")
+        descriptions = {
+            "pyproject.toml": pyproject,
+            ".claude-plugin/plugin.json": plugin,
+            ".claude-plugin/marketplace.json": market["description"],
+            "the plugin of .claude-plugin/marketplace.json": market["plugins"][0]["description"],
+            "the README's tagline": tagline.group(1),
+        }
+        self.assertNotIn("", descriptions.values())
+        for name, description in descriptions.items():
+            with self.subTest(description=name):
+                self.assertEqual(description, pyproject, f"{name} describes NexKit differently")
+
+
 class AgentsTests(unittest.TestCase):
     def test_agents_md_holds_at_most_800_words(self):
         count = words(AGENTS.read_text())
@@ -623,32 +658,42 @@ class ReadmeVersionsTests(unittest.TestCase):
             "Python for NexKit in the pipeline": ([python], [python]),
             "Python for the `nexkit` CLI on your machine": ([f"{python} or newer"], [python]),
         }
-        rows = {cells[0]: cells for cells in table(README, VERSIONS_HEADER)}
-        self.assertTrue(rows, "README.md has no table of supported versions")
+        rows = {cells[0]: cells for cells in table(SETUP_PAGE, VERSIONS_HEADER)}
+        self.assertTrue(rows, "docs/setup.md has no table of supported versions")
         for name in sorted(set(rows) | set(pins)):
             with self.subTest(row=name):
                 self.assertIn(
-                    name, pins, f"README.md has a row for {name}, which the test does not know"
+                    name, pins, f"docs/setup.md has a row for {name}, which the test does not know"
                 )
-                self.assertIn(name, rows, f"README.md has no row for {name}")
+                self.assertIn(name, rows, f"docs/setup.md has no row for {name}")
                 found = tuple(VERSION.findall(cell) for cell in rows[name][1:3])
                 self.assertEqual(
-                    found, pins[name], f"the versions of {name} in README.md differ from the pins"
+                    found,
+                    pins[name],
+                    f"the versions of {name} in docs/setup.md differ from the pins",
                 )
         claude = " ".join(rows.get("Claude Code", []))
         self.assertIn(
-            "(nexkit/__init__.py)", claude, "the Claude Code row of README.md does not link its pin"
+            "(../nexkit/__init__.py)",
+            claude,
+            "the Claude Code row of docs/setup.md does not link its pin",
         )
         self.assertNotIn(
             nexkit.CLAUDE_CODE,
             claude,
-            "the Claude Code row of README.md repeats the pinned version",
+            "the Claude Code row of docs/setup.md repeats the pinned version",
         )
 
-    def test_every_runner_the_readme_names_is_the_pinned_runner(self):
-        names = set(re.findall(r"ubuntu-\d+\.\d+", README.read_text()))
+    def test_every_runner_the_readme_and_the_setup_page_name_is_the_pinned_runner(self):
+        runner = re.compile(r"ubuntu-\d+\.\d+")
+        names = set(runner.findall(SETUP_PAGE.read_text()))
         self.assertEqual(
-            names, {nexkit.RUNNER}, "README.md names a runner other than nexkit.RUNNER"
+            names, {nexkit.RUNNER}, "docs/setup.md names a runner other than nexkit.RUNNER"
+        )
+        self.assertLessEqual(
+            set(runner.findall(README.read_text())),
+            {nexkit.RUNNER},
+            "README.md names a runner other than nexkit.RUNNER",
         )
 
 
@@ -661,15 +706,13 @@ def release_files():
     )
     text = " ".join(found.group(1).split())
     files = {t for t in re.findall(r"`([^`]+)`", text) if (ROOT / t).is_file()}
-    if "README's `pipx install` line" in text:
-        files.add("README.md")
     return files
 
 
 def files_with_version():
     """The files a release ships that hold nexkit.__version__."""
     pattern = re.compile(rf"(?<![\d.]){re.escape(nexkit.__version__)}(?![\d.])")
-    paths = [ROOT / "pyproject.toml", README]
+    paths = [ROOT / "pyproject.toml", README, SETUP_PAGE]
     for top in ("nexkit", ".claude-plugin", "skills"):
         paths.extend(sorted((ROOT / top).rglob("*")))
     found = set()
@@ -703,13 +746,15 @@ class ReleaseVersionTests(unittest.TestCase):
                     "which docs/delivery.md#releases does not list",
                 )
 
-    def test_the_readme_installs_the_tag_of_the_version(self):
-        lines = [line for line in README.read_text().splitlines() if "pipx install git+" in line]
-        self.assertEqual(len(lines), 1, "README.md needs one `pipx install git+` line")
+    def test_the_setup_page_installs_the_tag_of_the_version(self):
+        lines = [
+            line for line in SETUP_PAGE.read_text().splitlines() if "pipx install git+" in line
+        ]
+        self.assertEqual(len(lines), 1, "docs/setup.md needs one `pipx install git+` line")
         self.assertRegex(
             lines[0],
             rf"@v{re.escape(nexkit.__version__)}(?![\d.])",
-            "the pipx install line of README.md does not install the tag of nexkit.__version__",
+            "the pipx install line of docs/setup.md does not install the tag of nexkit.__version__",
         )
         example = ROOT / "nexkit/protocol/v1/examples/calls/describe.answer.json"
         self.assertEqual(json.loads(example.read_text())["engine"], nexkit.__version__)
@@ -803,17 +848,18 @@ def named_options(text, bare=None):
     return sorted(named)
 
 
-def readme_configuration():
-    """The configuration example of the README: its first ```json block after `## Configuration`,
-    parsed."""
-    text = README.read_text()
-    start = text.index("```json\n", text.index("## Configuration")) + len("```json\n")
+def init_configuration():
+    """The configuration example of the setup page: its first ```json block after
+    `## The configuration nexkit init writes`, parsed."""
+    text = SETUP_PAGE.read_text()
+    start = text.index("```json\n", text.index("## The configuration nexkit init writes"))
+    start += len("```json\n")
     return json.loads(text[start : text.index("\n```", start)])
 
 
 class ReadmeTests(unittest.TestCase):
     def test_the_configuration_example_is_what_nexkit_init_writes(self):
-        block = readme_configuration()
+        block = init_configuration()
         settings = app.settings("nexkit-acme")
         with tempfile.TemporaryDirectory() as tmp:
             with (
@@ -839,31 +885,32 @@ class ReadmeTests(unittest.TestCase):
         self.assertEqual(
             written,
             block,
-            "README.md's configuration example differs from what nexkit init writes",
+            "docs/setup.md's configuration example differs from what nexkit init writes",
         )
 
     def test_the_local_commands_table_lists_each_command_for_people_and_no_other(self):
-        rows = table(README, LOCAL_COMMANDS_HEADER)
-        self.assertTrue(rows, "README.md has no table of local commands")
+        rows = table(COMMANDS_PAGE, LOCAL_COMMANDS_HEADER)
+        self.assertTrue(rows, "docs/commands.md has no table of local commands")
         commands = people_commands()
         listed = {}
         for row in rows:
             match = COMMAND.fullmatch(row[0])
             self.assertIsNotNone(
                 match,
-                f"README.md has the cell {row[0]}; each cell names only `nexkit NAME`, "
+                f"docs/commands.md has the cell {row[0]}; each cell names only `nexkit NAME`, "
                 "and `nexkit COMMAND --help` lists the options",
             )
             listed[match.group(1)] = row
         for name in sorted(commands):
             with self.subTest(command=name):
-                self.assertIn(name, listed, f"README.md has no row for nexkit {name}")
+                self.assertIn(name, listed, f"docs/commands.md has no row for nexkit {name}")
         for name in sorted(listed):
             with self.subTest(row=name):
                 self.assertIn(
                     name,
                     commands,
-                    f"README.md lists nexkit {name}, which the CLI does not define for people",
+                    f"docs/commands.md lists nexkit {name}, which the CLI does not define "
+                    "for people",
                 )
         for name, row in sorted(listed.items()):
             if name not in commands:
@@ -873,20 +920,22 @@ class ReadmeTests(unittest.TestCase):
                     self.assertIn(
                         option,
                         commands[name],
-                        f"README.md's row of nexkit {name} names {option}, which it lacks",
+                        f"docs/commands.md's row of nexkit {name} names {option}, which it lacks",
                     )
 
-    def test_each_nexkit_option_the_readme_names_exists(self):
+    def test_each_nexkit_option_the_readme_and_its_pages_name_exists(self):
         commands = people_commands()
-        checked = named_options(README.read_text())
-        for name, option in checked:
-            with self.subTest(command=name, option=option):
-                self.assertIn(
-                    option,
-                    commands[name],
-                    f"README.md names nexkit {name} {option}, which it lacks",
-                )
-        self.assertTrue(checked, "README.md names no option of a nexkit command")
+        checked = []
+        for page in (README, SETUP_PAGE, COMMANDS_PAGE):
+            for name, option in named_options(page.read_text()):
+                checked.append((name, option))
+                with self.subTest(page=page.name, command=name, option=option):
+                    self.assertIn(
+                        option,
+                        commands[name],
+                        f"{page.relative_to(ROOT)} names nexkit {name} {option}, which it lacks",
+                    )
+        self.assertTrue(checked, "the README and its pages name no option of a nexkit command")
 
 
 class SetupSkillTests(unittest.TestCase):
@@ -1132,11 +1181,11 @@ class MentionsTests(unittest.TestCase):
 
 
 class CommandsTests(unittest.TestCase):
-    def test_the_readme_lists_each_command_the_code_accepts_and_no_other(self):
+    def test_the_commands_page_lists_each_command_the_code_accepts_and_no_other(self):
         code = {("issue", command) for command in (*route.ISSUE_COMMANDS, route.TRUST)}
         code |= {("pull request", command) for command in route.PR_COMMANDS}
-        rows = table(README, COMMANDS_HEADER)
-        self.assertTrue(rows, "README.md has no table of the comment commands")
+        rows = table(COMMANDS_PAGE, COMMANDS_HEADER)
+        self.assertTrue(rows, "docs/commands.md has no table of the comment commands")
         listed = set()
         for row in rows:
             commands = re.findall(r"`/nexkit ([a-z]+)", row[1])
@@ -1146,7 +1195,7 @@ class CommandsTests(unittest.TestCase):
                 self.assertIn(
                     row[0],
                     PLACES,
-                    f"README.md has a command row under {row[0]}; add it to PLACES in "
+                    f"docs/commands.md has a command row under {row[0]}; add it to PLACES in "
                     "tests/test_docs.py",
                 )
                 listed |= {(PLACES[row[0]], command) for command in commands}
@@ -1155,14 +1204,14 @@ class CommandsTests(unittest.TestCase):
                 self.assertIn(
                     (place, command),
                     listed,
-                    f"README.md has no row for /nexkit {command} on the {place}",
+                    f"docs/commands.md has no row for /nexkit {command} on the {place}",
                 )
         for place, command in sorted(listed):
             with self.subTest(place=place, command=command):
                 self.assertIn(
                     (place, command),
                     code,
-                    f"README.md lists /nexkit {command} on the {place}, which "
+                    f"docs/commands.md lists /nexkit {command} on the {place}, which "
                     "nexkit/route.py does not accept",
                 )
 

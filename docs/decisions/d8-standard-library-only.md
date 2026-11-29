@@ -14,7 +14,7 @@ package adds a pin to keep, an install step to run and a supply chain to trust.
 - Lint and test tools are not runtime dependencies. They run only in the checks.
 
 The detail is in [The package](../architecture.md#the-package) and
-[Supported versions](../../README.md#supported-versions).
+[Supported versions](../setup.md#supported-versions).
 
 ## Consequences
 

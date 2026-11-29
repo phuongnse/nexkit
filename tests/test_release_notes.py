@@ -58,6 +58,10 @@ class ReleaseNotesTests(unittest.TestCase):
             "4. Run `nexkit doctor`.\n\n",
         )
         self.assertIn("/plugin install nexkit@nexkit", install)
+        self.assertIn(
+            "https://github.com/phuongnse/nexkit/blob/v2.0.0/docs/setup.md#set-up-by-hand",
+            install,
+        )
         self.assertNotIn("1.0.0", text)
 
     def test_an_entry_without_upgrade_steps_changes_nothing_else(self):

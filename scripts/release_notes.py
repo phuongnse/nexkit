@@ -30,7 +30,8 @@ INSTALL = """## Install
 /plugin install nexkit@nexkit
 ```
 
-Then run `/nexkit:setup` in your repository. See the [README]({readme}) for manual setup."""
+Then run `/nexkit:setup` in your repository. See [Set up by hand](docs/setup.md#set-up-by-hand)
+to set up without the plugin."""
 # A link to a file of the repository, such as `](docs/configuration.md#agents)`.
 RELATIVE_LINK = re.compile(r"\]\((?!https?://|#|mailto:)([^)\s]+)\)")
 ITEM = re.compile(r"^(?:[-*]|\d+\.) ")
@@ -93,8 +94,7 @@ def notes(version, text):
         lines += [" " * len(marker) + line if line else "" for line in item[1:]]
     if not steps:
         lines += ["", "The configuration and the caller's permissions do not change."]
-    readme = f"https://github.com/{KIT_REPOSITORY}#readme"
-    body = "\n\n".join([changes, "\n".join(lines), INSTALL.format(readme=readme)])
+    body = "\n\n".join([changes, "\n".join(lines), INSTALL])
     return absolute(body, tag) + "\n"
 
 

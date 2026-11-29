@@ -50,6 +50,7 @@ from nexkit.state import (
     run_comments,
     run_kinds,
 )
+from tests import support
 from tests.support import (
     BOT_LOGIN,
     FIX_OUTPUT,
@@ -58,6 +59,8 @@ from tests.support import (
     make_config,
     play_resume,
 )
+from tests.test_autopilot import plan_output
+from tests.test_host import engine_run
 
 HEAD = "c" * 40
 NEW_HEAD = "e" * 40
@@ -93,6 +96,7 @@ class ProgressTests(unittest.TestCase):
     """A command shows its run from the start and its outcome where it was given."""
 
     def setUp(self):
+        support.created_first_states(self)
         self.gh = FakeGitHub()
         self.gh.add_issue(5)
         self.gh.add_pull(6, 5, head_sha=HEAD)
@@ -143,6 +147,57 @@ class ProgressTests(unittest.TestCase):
     def stored_state(self, **fields):
         self.gh.comment(6, render_state({**empty_state(5), **fields}))
         return read_state(self.gh.comments(6))
+
+    def store_round(self, action, head=HEAD, auto=False, **rounds):
+        """The state of the round of `action` on its way, as its run stores it before it reports:
+        a plan's `planning` (`support.plan_running`), or the state of the round's stage with its
+        agent run pending, on the pull request's `head`. The counts in `rounds` replace the ones the
+        round starts with, and `auto` marks an automatic round. Nothing is stored when the item has
+        a state already. `RoundCase.store_round` in tests/test_host.py stores the same states."""
+        if item_state.read(self.gh, 5)[1] is not None:
+            return
+        cfg = make_config()
+        if action == "plan":
+            support.plan_running(self.gh, cfg, 5)
+            return
+        state, stage = {"implement": ("working", "implement"), "fix": ("fixing", "fix")}[action]
+        doc = host.created_state(self.gh, cfg, 5)
+        counts = {**doc["rounds"], "started": 1, **rounds}
+        if auto:
+            counts["automatic"] = True
+        doc = {
+            **doc,
+            "state": state,
+            "change": {"id": "6", "version": head},
+            "rounds": counts,
+            "waits": [],
+            "pending": [engine_run(stage, head)],
+        }
+        assert item_state.write(self.gh, 5, doc, (None, None))
+
+    def store_plan_result(self):
+        """The engine's answer to the plan run's result. `report` sends that result only for an
+        issue that autopilot takes, so this test stores the answer itself, as `support.store_steps`
+        does. The state then holds the plan, and a go can start the implement run."""
+        result = {**host.AGENT, "changeVersion": None, "output": host.engine_output(plan_output())}
+        done = host._event(
+            "actionFinished",
+            5,
+            None,
+            host._run_event_id(),
+            action=("runAgent", "plan"),
+            changeVersion=None,
+            result=result,
+        )
+        support.store_steps(self.gh, make_config(), 5, [done])
+
+    def store_go(self):
+        """The state after a writer's `/nexkit go` on the stored plan, which starts the implement
+        run: the engine's answer to the requested go, stored as `support.store_steps` stores it."""
+        plan = (item_state.read(self.gh, 5)[1].get("plan") or {}).get("text", {}).get("ref")
+        by = {"id": "alice", "role": "writer"}
+        request = host._event("requested", 5, None, "go-5-1", what="go", by=by, note="", plan=plan)
+        support.store_steps(self.gh, make_config(), 5, [request])
 
     def test_a_state_write_keeps_what_another_write_stored_since_it_read(self):
         comment_id, state = self.stored_state(auto_fixes=1)
@@ -199,6 +254,7 @@ class ProgressTests(unittest.TestCase):
         self.assertIn("### NexKit `/nexkit plan`", comments[0]["body"])
         self.assertIn(f"⏳ [running]({RUN})", comments[0]["body"])
 
+        self.store_round("plan")
         self.write("nexkit-agent", "result.json", {"status": "done"})
         outcome = self.finish(d, {"published": True, "comment": "https://x/plan"})
         self.assertEqual(outcome["outcome"], "planned")
@@ -230,8 +286,10 @@ class ProgressTests(unittest.TestCase):
         first = decision("plan")
         with self.run_as(77):
             progress.start(self.gh, first)
+            self.store_round("plan")
             self.write("nexkit-agent", "result.json", {"status": "done"})
             self.finish(first, {"published": True, "comment": "https://x/plan"})
+            self.store_plan_result()
         first_body = self.gh.run_comments(5)[0]["body"]
         self.gh.human_comment(5, "/nexkit go")
         second = decision("implement", comment_id=None)  # started by a dispatch
@@ -239,7 +297,7 @@ class ProgressTests(unittest.TestCase):
             progress.start(self.gh, second)
             self.assertEqual(self.gh.run_comments(5)[0]["body"], first_body)
             self.assertIn("⏳", self.gh.comments(5)[-1]["body"])  # right after the command
-            host.store_import(self.gh, make_config(), 5)
+            self.store_go()
             self.candidate(output=IMPLEMENT_OUTPUT)
             outcome = self.finish(second, {"published": True, "pr": 6, "head": HEAD})
         self.assertEqual(outcome["outcome"], "ready")
@@ -280,7 +338,7 @@ class ProgressTests(unittest.TestCase):
     def test_pull_request_round_is_shown_while_running(self):
         d = decision("fix")
         progress.start(self.gh, d)
-        host.store_import(self.gh, make_config(), 5)
+        self.store_round("fix")
         self.assertEqual(self.gh.reactions, [(9, "eyes")])
         self.assertEqual(
             {(s["sha"], s["context"], s["state"], s["target_url"]) for s in self.gh.statuses},
@@ -395,7 +453,9 @@ class ProgressTests(unittest.TestCase):
         self.gh.comment(6, old_body)
         d = decision("fix", comment_id=None, auto=True)
         progress.start(self.gh, d)
-        host.store_import(self.gh, make_config(), 5)
+        # The round on its way is the third. The automatic round before it is counted, as the
+        # pull request's `auto_fixes` counts it.
+        self.store_round("fix", auto=True, started=3, counted=1)
         self.assertIn("### NexKit round 3: fix (auto)", self.gh.comments(6)[-1]["body"])
         self.candidate("request_changes", output=FIX_OUTPUT)
         self.assertEqual(
@@ -436,6 +496,9 @@ class ChangedCommentTests(unittest.TestCase):
     """NexKit's markers count only in a comment of its App that no one else changed."""
 
     URL = "https://github.com/acme/app/actions/runs/9"
+
+    def setUp(self):
+        support.created_first_states(self)
 
     def comment(self, body, editors=None, user=BOT_LOGIN):
         found = {"id": 7, "body": body, "user": {"login": user, "type": "Bot"}}
@@ -498,6 +561,7 @@ class ChangedCommentTests(unittest.TestCase):
 
 class PausedRunTests(unittest.TestCase):
     def setUp(self):
+        support.created_first_states(self)
         self.gh = FakeGitHub()
         self.gh.add_issue(5)
         patcher = mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "acme/app"})
@@ -511,10 +575,40 @@ class PausedRunTests(unittest.TestCase):
             resume.update(auto="retry" if retry == 1 else f"retry:{retry}", retry=retry)
         run = {"url": f"https://x/runs/{run_id}", "command": "plan", "status": "paused"}
         comment = self.gh.comment(number, render_run({**run, "resume": resume}, "⏸️ Paused."))
-        # The run in the item's group stored the item's state when the run paused, which is
-        # what the resume decides on.
-        host.store_import(self.gh, make_config(), number, now=datetime(2026, 1, 1, tzinfo=UTC))
+        # The item's state is stored as the engine stored it when the run paused, which is what
+        # the resume decides on.
+        self.store_paused(number, at, retry)
         return comment
+
+    def store_paused(self, number, at, retry):
+        """The state of a plan that paused until `at` on item `number`, as the engine stored it
+        before the pause: `planning` with the wait that the pause set, `time` after a transient
+        error (`again` counts its retries) and `usageLimit` otherwise. A test may pause an item
+        twice, so nothing is written when a state is stored already."""
+        if item_state.read(self.gh, number)[1] is not None:
+            return
+        doc = host.created_state(self.gh, make_config(), number)
+        wait = {"id": "w1.1", "for": "time" if retry else "usageLimit", "until": at, "on": None}
+        doc.update(state="planning", pending=[], waits=[wait])
+        if retry:
+            doc["again"] = {"transient": retry}
+        assert item_state.write(self.gh, number, doc, (None, None))
+
+    def store_fixing(self, number, pull, head, auto):
+        """The state of item `number` while its fix round on `head` of `pull` runs, as the engine
+        stores it: `fixing` on the pull request's change, with the fix run pending. The round
+        counts the one automatic round before it, and is itself automatic when `auto`."""
+        doc = host.created_state(self.gh, make_config(), number)
+        rounds = {"started": 1, "counted": 1}
+        if auto:
+            rounds["automatic"] = True
+        doc.update(
+            state="fixing",
+            change={"id": str(pull), "version": head},
+            pending=[engine_run("fix", head)],
+            rounds={**doc["rounds"], **rounds},
+        )
+        assert item_state.write(self.gh, number, doc, (None, None))
 
     def test_trigger_labels(self):
         self.assertEqual(progress.trigger({"action": "fix", "auto": True}), "fix (auto)")
@@ -537,7 +631,7 @@ class PausedRunTests(unittest.TestCase):
         self.assertEqual((run_action(new), run_kinds(new)), ("fix", {"auto"}))
         self.assertEqual(run_kinds({**old, "kinds": []}), set())
         # An automatic fix round that NexKit stopped gives its round back, read from them: the
-        # item's stored state, imported from the round on its way, says it was automatic.
+        # item's stored state, which holds the round on its way, says it was automatic.
         head = "c" * 40
         for issue, pull, found, left in ((5, 6, {**old, "kinds": []}, 1), (7, 8, new, 0)):
             self.gh.add_issue(issue)
@@ -545,7 +639,7 @@ class PausedRunTests(unittest.TestCase):
             self.gh.comment(pull, render_state({"version": 2, "issue": issue, "auto_fixes": 1}))
             running = {**found, "status": "running", "head": head, "url": "https://x/runs/9"}
             self.gh.comment(pull, render_run(running, "Running."))
-            host.store_import(self.gh, make_config(), issue, now=datetime(2026, 1, 1, tzinfo=UTC))
+            self.store_fixing(issue, pull, head, auto="auto" in run_kinds(found))
             _give_back(self.gh, make_config(), issue, pull, self.gh.comments(pull), found)
             self.assertEqual(read_state(self.gh.comments(pull))[1]["auto_fixes"], left)
 
@@ -897,6 +991,9 @@ class PausedRunTests(unittest.TestCase):
 
 
 class ReactionTests(unittest.TestCase):
+    def setUp(self):
+        support.created_first_states(self)
+
     def test_failed_reaction_is_reported(self):
         gh = GitHub(repository="acme/app", token="t")
         stderr = io.StringIO()
@@ -910,6 +1007,9 @@ class ReactionTests(unittest.TestCase):
 
 
 class DispatchTests(unittest.TestCase):
+    def setUp(self):
+        support.created_first_states(self)
+
     def test_dispatch_asks_for_the_run_only_when_needed(self):
         gh = GitHub(repository="acme/app", token="t")
         with mock.patch.object(gh, "request", return_value=None) as request:
@@ -932,6 +1032,9 @@ class DispatchTests(unittest.TestCase):
 
 
 class UpToDateRuleTests(unittest.TestCase):
+    def setUp(self):
+        support.created_first_states(self)
+
     def answers(self, rules, protection):
         """A client whose branch rules API returns `rules` and whose classic protection
         returns `protection`, or raises it when it is an error."""
@@ -987,6 +1090,9 @@ class UpToDateRuleTests(unittest.TestCase):
 
 
 class RequiredContextTests(unittest.TestCase):
+    def setUp(self):
+        support.created_first_states(self)
+
     def contexts(self, nodes, api_url=None):
         gh = GitHub(repository="acme/app", token="t", api_url=api_url)
         data = {
@@ -1052,6 +1158,9 @@ class RequiredContextTests(unittest.TestCase):
 
 
 class LatestClosedIssueTests(unittest.TestCase):
+    def setUp(self):
+        support.created_first_states(self)
+
     def test_the_issue_that_closed_last_not_a_pull_request_or_the_latest_updated(self):
         gh = GitHub(repository="acme/app", token="t")
         found = [
@@ -1068,6 +1177,9 @@ class LatestClosedIssueTests(unittest.TestCase):
 
 
 class FitStateTests(unittest.TestCase):
+    def setUp(self):
+        support.created_first_states(self)
+
     def failing(self, name, output, signature="FAIL x"):
         return {
             "name": name,

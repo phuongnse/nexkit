@@ -12,7 +12,7 @@ import os
 import re
 from pathlib import Path
 
-from . import first_state
+from . import protocol
 from .autopilot import (
     LINEAGE,
     PART,
@@ -25,6 +25,7 @@ from .checks import RESULTS_DIR, failing_signatures, results_limit
 from .config import NAME
 from .evidence import EVIDENCE_LIMIT, collect, named_runs, since_text, summary_lines
 from .github import TRUSTED_ASSOCIATIONS, GitHubError
+from .protocol.size import HISTORY, MOST, clip
 from .redact import Redactor
 from .route import parse_command
 from .runlog import write_summary
@@ -38,6 +39,7 @@ from .state import (
     plan_text,
     read_state,
 )
+from .textutil import clip as clip_text
 
 # The section of a NexKit pull request description that `publish.pull_body` writes from the
 # implement result's `outside_plan`.
@@ -688,7 +690,7 @@ def fetch(gh, decision, stage, fix_result=None, results=None, ci=None, cfg=None,
     if decision.get("person") or (stage == "review" and decision.get("pr")):
         _, state = read_state(gh.comments(decision["pr"]))
         change = {"id": str(decision["pr"]), "version": str(decision.get("head") or "")}
-        host["state"] = first_state.for_prompt(
+        host["state"] = for_prompt(
             decision["issue"], change, state, current_fix(decision, fix_result)
         )
         merged = merged_fix(decision, fix_result)
@@ -713,12 +715,162 @@ def fetch(gh, decision, stage, fix_result=None, results=None, ci=None, cfg=None,
             "id": str(decision["pr"]),
             "version": str(saved.get("head") or decision.get("head") or ""),
         }
-        host["state"] = first_state.for_prompt(decision["issue"], change, state)
+        host["state"] = for_prompt(decision["issue"], change, state)
         inputs["checks"]["diagnose"] = diagnosis(decision, saved)
         inputs["discussion"]["change"] = entries(pr_comments)
     if evidence_found:
         inputs["evidence"] = evidence_found
     return inputs, host
+
+
+def _empty(item):
+    """The state document of an item before anything happened to it, at revision 1: the
+    document that the prompt call carries the earlier rounds in."""
+    return {
+        "schemaVersion": 1,
+        "revision": 1,
+        "item": item,
+        "itemKind": "change",
+        "state": "new",
+        "change": None,
+        "observed": None,
+        "attention": None,
+        "hold": False,
+        "waits": [],
+        "pending": [],
+        "actors": {"plan": "engine", "change": "engine", "review": "engine"},
+        "plan": None,
+        "rounds": {
+            "started": 0,
+            "counted": 0,
+            "conflicts": 0,
+            "signatures": [],
+            "findings": [],
+            "criteria": [],
+            "checklist": [],
+        },
+        "used": {
+            "tokens": {"input": 0, "cached": 0, "output": 0},
+            "seconds": 0,
+            "since": None,
+        },
+        "asked": [],
+        "parts": [],
+        "policies": {},
+        "recentEvents": [],
+    }
+
+
+def history(record):
+    """The fix rounds and the last review of the pull request's state comment `record`, as the
+    engine keeps them in `rounds`: {fixes, lastReview}, each only when the record holds one."""
+    found = {}
+    fixes = [fix for fix in map(_fix, record.get("fixes") or []) if fix]
+    if fixes:
+        found["fixes"] = fixes[-MOST["fixes"] :]
+    last = _last_review(record.get("last_review"))
+    if last:
+        found["lastReview"] = last
+    return found
+
+
+def for_prompt(item, change, record, fix=None):
+    """The state document that the prompt call reads the earlier rounds from, for the work
+    item `item` whose change is `change`, {id, version} or None, on the pull request's state
+    comment `record`. It holds the change and the history only. With `fix`, this run's fix
+    round, in the state comment's form {auto, summary, note, cause}, the history ends with it as
+    the newest record: the round that a review after it follows."""
+    doc = _empty(str(item))
+    doc["change"] = change
+    record = record if isinstance(record, dict) else {}
+    if fix:
+        rounds = [
+            entry.get("round")
+            for entry in [*(record.get("fixes") or []), record.get("last_review")]
+            if isinstance(entry, dict)
+        ]
+        number = max([n for n in map(_number, rounds) if n is not None], default=0) + 1
+        record = {**record, "fixes": [*(record.get("fixes") or []), {**fix, "round": number}]}
+    doc["rounds"].update(history(record))
+    return doc
+
+
+def _number(value):
+    """`value` when it is an integer that is not a boolean, else None."""
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _history_text(value, kind):
+    """A text of the state comment's record as the engine keeps it of the history."""
+    return clip_text(value if isinstance(value, str) else "", HISTORY[kind])
+
+
+def _fix(item):
+    """One fix round of the state comment's record as the engine keeps it (`rounds.fixes`), or
+    None for one that names no round."""
+    if not isinstance(item, dict) or _number(item.get("round")) is None:
+        return None
+    fix = {
+        "round": item["round"],
+        "auto": item.get("auto") is True,
+        "diagnosis": item.get("diagnosis") is True,
+        "note": _history_text(item.get("note"), "note"),
+        "summary": _history_text(item.get("summary"), "summary"),
+        "cause": _history_text(item.get("cause"), "cause"),
+    }
+    if isinstance(item.get("failing"), list):
+        fix["failing"] = [
+            {
+                "name": clip(entry.get("name") or "", "check"),
+                "signature": _history_text(entry.get("signature"), "signature"),
+            }
+            for entry in item["failing"]
+            if isinstance(entry, dict)
+        ][: MOST["fixFailing"]]
+    if isinstance(item.get("conflicts"), list):
+        fix["conflicts"] = [
+            clip(name, "path") for name in item["conflicts"] if isinstance(name, str)
+        ][: MOST["fixFailing"]]
+    return fix
+
+
+def _last_review(item):
+    """The last review of the state comment's record as the engine keeps it
+    (`rounds.lastReview`), or None for one that names no round, version or verdict the protocol
+    knows."""
+    if not isinstance(item, dict) or _number(item.get("round")) is None:
+        return None
+    head, verdict = item.get("head"), item.get("verdict")
+    if not isinstance(head, str) or verdict not in ("approve", "request_changes"):
+        return None
+    found = [
+        entry
+        for entry in item.get("findings") or []
+        if isinstance(entry, dict) and entry.get("severity") in ("blocking", "suggestion")
+    ]
+    review = {
+        "round": item["round"],
+        "version": head,
+        "verdict": verdict,
+        "findings": [
+            {
+                "severity": entry["severity"],
+                "location": clip(
+                    protocol.finding_location(
+                        entry["file"] if isinstance(entry.get("file"), str) else "",
+                        _number(entry.get("line")) or 0,
+                    ),
+                    "location",
+                ),
+                "body": _history_text(entry.get("body"), "body"),
+            }
+            for entry in found[: MOST["findings"]]
+        ],
+    }
+    left_out = _number(item.get("left_out"))
+    if left_out and left_out > 0:
+        review["leftOut"] = left_out
+    return review
 
 
 def keep_texts(files, folder):

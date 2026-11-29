@@ -6,12 +6,14 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from nexkit import protocol
 from nexkit.agent import prompt_words, shortened_folders
 from nexkit.checks import run_checks
 from nexkit.context import (
     MAX_LINKED,
     MAX_LINKED_ISSUES,
     RESULTS_LIMIT_TEXT,
+    for_prompt,
     gather,
     keep_texts,
 )
@@ -1429,6 +1431,29 @@ class LongTextTests(unittest.TestCase):
         self.assertIn("The rest was left out.", context["body"])
         self.assertEqual(shortened_text(context), "")
         self.assertEqual(shortened_folders([i["path"] for i in context.get("shortened") or []]), [])
+
+
+class StateForPromptTests(unittest.TestCase):
+    """The state document that the prompt call reads the earlier rounds from."""
+
+    def test_the_state_for_a_prompt_ends_with_this_run_s_fix_numbered_after_the_review(self):
+        fix = {"round": 4, "head": "a" * 40, "auto": False, "summary": "Kept.", "note": "n"}
+        review = {"round": 6, "head": "b" * 40, "verdict": "approve", "findings": []}
+        record = {"fixes": [fix], "last_review": review}
+        change = {"id": "308", "version": "b" * 40}
+        this = {"auto": True, "summary": "Merged.", "note": "", "cause": "Stale."}
+        state = for_prompt(42, change, record, this)
+        self.assertEqual(protocol.check(state, "state.schema.json"), [])
+        self.assertEqual((state["item"], state["change"]), ("42", change))
+        self.assertEqual([f["round"] for f in state["rounds"]["fixes"]], [4, 7])
+        self.assertEqual(state["rounds"]["fixes"][1]["summary"], "Merged.")
+        self.assertEqual(state["rounds"]["lastReview"]["version"], "b" * 40)
+        # Without a fix, or without a marker, the history is the marker's.
+        state = for_prompt(42, change, record)
+        self.assertEqual([f["round"] for f in state["rounds"]["fixes"]], [4])
+        state = for_prompt(42, None, None, this)
+        self.assertEqual([f["round"] for f in state["rounds"]["fixes"]], [1])
+        self.assertNotIn("lastReview", state["rounds"])
 
 
 if __name__ == "__main__":

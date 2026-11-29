@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 from nexkit import agent, cli, protocol
+from nexkit import config as configuration
 from nexkit.config import validate
 from tests.support import (
     CALC,
@@ -95,6 +96,30 @@ class RunActionTests(StageCase):
         self.assertEqual((action["model"], action["changeVersion"]), ("opus", "abc"))
         self.assertEqual(action["budget"]["seconds"], 7 * 60)
         self.assertEqual(action["access"], "read")
+
+    def test_the_whole_action_of_a_run_outside_the_engine_is_pinned(self):
+        cfg = make_config()
+        settings = configuration.stage(cfg, "plan")
+        seconds = 60 * configuration.stage_minutes(cfg, "plan")
+        self.assertEqual(
+            agent.action_for("plan", cfg),
+            {
+                "id": "a1.1",
+                "next": None,
+                "kind": "runAgent",
+                "stage": "plan",
+                "changeVersion": None,
+                "access": "read",
+                "inputs": protocol.stages.INPUTS["plan"],
+                "result": "results/plan.schema.json",
+                "agent": settings["agent"],
+                "model": settings["model"],
+                "effort": settings["effort"],
+                "budget": {"tokens": None, "seconds": seconds},
+                "session": None,
+                "resume": False,
+            },
+        )
 
     def test_a_paused_run_has_a_limit_with_its_reset(self):
         self.claude.configure(**limited(LATER))

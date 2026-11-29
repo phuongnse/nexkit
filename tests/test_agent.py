@@ -9,9 +9,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from nexkit import agent, first_state, program, protocol, runlog
+from nexkit import agent, program, protocol, runlog
 from nexkit.checks import kept_output
-from nexkit.context import ci_input
+from nexkit.context import ci_input, for_prompt
 from nexkit.engine import prompt as engine_prompt
 from nexkit.evidence import since_text
 from nexkit.redact import Redactor
@@ -817,7 +817,7 @@ class StageCase(unittest.TestCase):
         """The record of a review of the pull request, after the review of `reviewed` that
         found `findings`."""
         last = {"round": 1, "head": reviewed, "verdict": "request_changes", "findings": findings}
-        state = first_state.for_prompt(5, {"id": "6", "version": head}, {"last_review": last})
+        state = for_prompt(5, {"id": "6", "version": head}, {"last_review": last})
         item = {**CONTEXT["inputs"]["item"], "change": 6}
         inputs = {"item": item, **({"diff": {"merged": merged}} if merged else {})}
         found = {"previous_head": reviewed, **({"merged": merged} if merged else {})}

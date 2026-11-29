@@ -68,6 +68,23 @@ AUDIT_RUN = {
 }
 
 
+class PartEndTests(unittest.TestCase):
+    """How a closed sub-issue ended, as the engine's `partEnded` takes it."""
+
+    def test_a_sub_issue_ended_as_github_closed_it(self):
+        for issue, ended in (
+            ({"state": "open"}, None),
+            ({"state": "open", "state_reason": "reopened"}, None),
+            ({"state": "closed", "state_reason": "completed"}, "accepted"),
+            ({"state": "closed", "state_reason": None}, "accepted"),
+            ({"state": "closed"}, "accepted"),
+            ({"state": "closed", "state_reason": "not_planned"}, "dropped"),
+            ({"state": "closed", "state_reason": "duplicate"}, "dropped"),
+        ):
+            with self.subTest(issue=issue):
+                self.assertEqual(autopilot.part_end(issue), ended)
+
+
 class AutopilotCase(unittest.TestCase):
     """Issues in `milestone 1`, and helpers that leave the comments NexKit's runs leave."""
 

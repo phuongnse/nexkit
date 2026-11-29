@@ -479,3 +479,6 @@ when a list of what the code defines misses an entry. These rules close each of 
    - `test_the_page_lists_each_action_that_carries_an_item_on_and_no_other`: the actions that carry
      an item on, which [the engine's conformance rule](engine.md#conformance) lists, are those of
      `WORK` in `nexkit/engine/machine.py` and in `tests/test_conformance.py`, and no other.
+   - `test_the_page_lists_each_path_that_starts_the_smoke_test_and_no_other`: the paths that
+     [the smoke test](testing.md#the-smoke-test) lists, and the runtime pins it names, are those
+     that the `decide-smoke-test` job of `ci.yml` watches, and no other.

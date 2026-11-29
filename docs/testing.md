@@ -72,8 +72,9 @@ and fails when the runner's result, or its output, does not fit the protocol's s
 `CLAUDE_CODE_OAUTH_TOKEN` in CI, and costs a real session, so it runs only when a change touches
 what it covers.
 
-Run it when changing `scripts/smoke.py`, `engine/prompts/`, `engine/prompt.py`,
-`textutil.py`, `protocol/stages.py`, `agent.py`, `schema.py`, `runtimes/` or a runtime's pin in `nexkit/__init__.py`.
+Run it when changing `scripts/smoke.py`, `nexkit/engine/prompts/`, `nexkit/engine/prompt.py`,
+`nexkit/textutil.py`, `nexkit/protocol/stages.py`, `nexkit/agent.py`, `nexkit/schema.py`,
+`nexkit/runtimes/` or a runtime's pin in `nexkit/__init__.py`.
 CI runs it on such a pull request from a branch of this repository, never from a fork, because a
 fork's pull request gets no secrets. CI also runs it on the pull request of `update-agents.yml` for
 the runtime it updates. The other pins, of the image's base, the runner and Python, start no smoke

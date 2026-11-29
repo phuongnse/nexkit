@@ -44,7 +44,7 @@ from nexkit.engine import machine, prompt
 from nexkit.runtimes import claude_code
 from tests import test_conformance, walk
 from tests.support import make_config, with_claude
-from tests.test_cli import jobs_of, permissions_of
+from tests.test_cli import jobs_of, permissions_of, run_scripts
 
 ROOT = Path(__file__).resolve().parent.parent
 DOCS = ROOT / "docs"
@@ -186,6 +186,12 @@ WALK_INVARIANTS = re.compile(
     r"`INVARIANTS` in that file says what each one guards, and names them: "
     r"((?:`[\w-]+`(?:, | and )?)+)\."
 )
+CI_WORKFLOW = ROOT / ".github/workflows/ci.yml"
+# The paths that start the smoke test, in docs/testing.md#the-smoke-test, with spaces made one each.
+SMOKE_PATHS = re.compile(
+    r"Run it when changing ((?:`[^`]+`(?:, | or )?)+?)"
+    r" or a runtime's pin in `nexkit/__init__\.py`\."
+)
 ENGINE_PAGE = DOCS / "engine.md"
 # The actions that carry an item on, in the conformance rule of docs/engine.md. The page's
 # whitespace is collapsed first, since the list wraps across lines.
@@ -299,6 +305,69 @@ class WalkInvariantsTests(unittest.TestCase):
         for name in sorted(set(listed) - set(walk.INVARIANTS)):
             with self.subTest(invariant=name):
                 self.fail(f"{page} names {name!r}, which tests/walk.py's INVARIANTS lacks")
+
+
+class SmokeTestPathsTests(unittest.TestCase):
+    def test_the_page_lists_each_path_that_starts_the_smoke_test_and_no_other(self):
+        page = f"docs/{TESTING_PAGE.name}"
+        job_name = "the decide-smoke-test job of ci.yml"
+        job = re.search(r"^  decide-smoke-test:\n((?:    .*\n|\n)*)", CI_WORKFLOW.read_text(), re.M)
+        if job is None:
+            self.fail("ci.yml has no decide-smoke-test job")
+        script = "\n".join(run_scripts(job.group(1)))
+        shared = re.search(r"^\s*shared='([^']+)'", script, re.M)
+        if shared is None:
+            self.fail(f"{job_name} sets no `shared` pattern")
+        changed = re.search(r'grep -qE "([^"]+)" <<< "\$changed"', script)
+        if changed is None:
+            self.fail(f"{job_name} does not grep the changed files for a pattern")
+        pattern = changed.group(1).replace("$shared", shared.group(1))
+        pins_line = next(
+            (n for n in script.splitlines() if "git diff" in n and "nexkit/__init__.py" in n), ""
+        )
+        watched = set(re.findall(r"\^\[\+-\]([A-Z_]+) =", pins_line))
+        pinned = {runtime.pin for runtime in runtimes.RUNTIMES.values()}
+        for name in sorted(pinned - watched):
+            with self.subTest(pin=name):
+                self.fail(f"{job_name} does not watch {name}, which a runtime's pin names")
+        for name in sorted(watched - pinned):
+            with self.subTest(pin=name):
+                self.fail(f"{job_name} watches {name}, which no runtime's pin names")
+        files = sorted(
+            path.relative_to(ROOT).as_posix()
+            for path in ROOT.rglob("*")
+            if path.is_file()
+            and not any(
+                part.startswith(".") or part == "__pycache__"
+                for part in path.relative_to(ROOT).parts
+            )
+        )
+        text = " ".join(TESTING_PAGE.read_text().split())
+        found = SMOKE_PATHS.search(text)
+        if found is None:
+            self.fail(f"{page} does not list the paths that start the smoke test")
+        listed = re.findall(r"`([^`]+)`", found.group(1))
+        for entry in sorted({n for n in listed if listed.count(n) > 1}):
+            with self.subTest(path=entry):
+                self.fail(f"{page} lists {entry!r} more than once")
+        covered = set()
+        for entry in dict.fromkeys(listed):
+            matches = (
+                [f for f in files if f.startswith(entry)]
+                if entry.endswith("/")
+                else ([entry] if entry in files else [])
+            )
+            with self.subTest(path=entry):
+                if not matches:
+                    self.fail(f"{page} lists {entry!r}, which names no file")
+            covered.update(matches)
+        watching = {f for f in files if re.search(pattern, f)}
+        for path in sorted(watching - covered):
+            with self.subTest(file=path):
+                self.fail(f"{page} does not list {path!r}, which {job_name} watches")
+        for path in sorted(covered - watching):
+            with self.subTest(file=path):
+                self.fail(f"{page} lists {path!r}, which {job_name} does not watch")
 
 
 class EngineWorkTests(unittest.TestCase):

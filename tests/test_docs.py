@@ -40,6 +40,7 @@ from nexkit import (
     status,
     textutil,
 )
+from nexkit.engine import cli as engine_cli
 from nexkit.engine import machine, prompt
 from nexkit.protocol import size
 from nexkit.runtimes import claude_code
@@ -200,6 +201,14 @@ ENGINE_WORK = re.compile(
     r"every item that is not final has an action that works on it "
     r"\(((?:`\w+`(?:, | or )?)+)\)"
 )
+ROADMAP_PAGE = DOCS / "roadmap.md"
+# The engine program's calls in the roadmap's *Built so far* paragraph, searched with the
+# page's whitespace collapsed, since the list wraps across lines.
+ROADMAP_CALLS = re.compile(
+    r"Built so far: the protocol's schemas, `nexkit-engine (\w+)`((?:, `\w+`)*(?: and `\w+`)?)"
+)
+# A subcommand in the program's usage: `nexkit-engine {a,b,c}` or `nexkit-engine serve`.
+USAGE_CALLS = re.compile(r"nexkit-engine (?:\{([\w,]+)\}|(\w+))")
 
 
 def anchors(path):
@@ -394,6 +403,30 @@ class EngineWorkTests(unittest.TestCase):
             for name in sorted(set(listed) - set(defined)):
                 with self.subTest(action=name, source=source):
                     self.fail(f"{page} lists {name!r}, which {source} lacks")
+
+
+class RoadmapEngineCallsTests(unittest.TestCase):
+    def test_the_roadmap_lists_each_call_of_the_engine_program_and_no_other(self):
+        # Lines are wrapped, so the page is searched with its spaces made one each.
+        text = " ".join(ROADMAP_PAGE.read_text().split())
+        page = f"docs/{ROADMAP_PAGE.name}"
+        found = ROADMAP_CALLS.search(text)
+        if found is None:
+            self.fail(f"{page} does not list the calls of the engine program")
+        listed = [found.group(1)] + re.findall(r"`(\w+)`", found.group(2))
+        for name in sorted({n for n in listed if listed.count(n) > 1}):
+            with self.subTest(call=name):
+                self.fail(f"{page} lists {name!r} more than once")
+        defined = set()
+        for braces, bare in USAGE_CALLS.findall(engine_cli.USAGE):
+            defined.update(braces.split(",") if braces else [bare])
+        self.assertTrue(defined, "nexkit/engine/cli.py's USAGE names no call")
+        for name in sorted(defined - set(listed)):
+            with self.subTest(call=name):
+                self.fail(f"{page} does not list {name!r}, which nexkit/engine/cli.py's USAGE has")
+        for name in sorted(set(listed) - defined):
+            with self.subTest(call=name):
+                self.fail(f"{page} lists {name!r}, which nexkit/engine/cli.py's USAGE lacks")
 
 
 class DocsMapTests(unittest.TestCase):

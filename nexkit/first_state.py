@@ -470,7 +470,9 @@ class Item:
             return self.after_stop(comment, run, "implement")
         if run.get("status") == FAILURE and outcome != "issue_closed" and not run.get("timed_out"):
             # A round that failed on an error: NexKit 6 plans again after a comment.
-            self.seen(_round_result(self.issue["number"], comment, run), run)
+            from . import host  # host imports this module
+
+            self.seen(host._round_result(self.issue["number"], comment, run), run)
             return self.be("failed", "failed", "roundFailed", run)
         # A time-out of an issue autopilot does not take and an issue that closed with its round
         # are `failed`, so that a comment does not plan them again under `afterFailure`: NexKit 6
@@ -514,12 +516,13 @@ class Item:
         if not self.taken:
             policies["planApproval"] = "person"
         if stage == "implement" and not timed_out:
-            event = _round_result(self.issue["number"], comment, run)
+            event = {**host._round_result(self.issue["number"], comment, run), "action": RUN_ID}
         else:
             output = host.fix_output(run) if stage == "fix" else host.round_output(run)
             name = host._run_event_id(run.get("url"))
             version = (doc["change"] or {}).get("version")
             event = host._stop_event(self.issue["number"], name, version, output, timed_out)
+            event = {**event, "action": RUN_ID}
         self.seen(event, run)
         try:
             found = host.step(doc, event, policies)["state"]
@@ -591,6 +594,7 @@ class Item:
         doc["pending"] = [agent_run("plan", version)]
         doc["asked"] += ["answers"] * autopilot.asked_again(self.comments)
         event = host._result(self.issue["number"], self.plan, self.data, run, self.doc["change"])
+        event = {**event, "action": RUN_ID}
         policies = host.policies(self.cfg, host.item_profile(self.cfg, self.comments))
         try:
             found = host.step(doc, event, policies)
@@ -1076,28 +1080,6 @@ def _working(doc, again):
     if doc["plan"]:
         doc["plan"]["approved"] = True
     return doc
-
-
-def _round_result(number, comment, run):
-    """The end of the `/nexkit go` whose run comment `comment` holds the marker `run`: a
-    blocked round's result, or for any other failed round an agent error, worded from NexKit's
-    own marker and never from agent text."""
-    from .host import AGENT, _event, _run_event_id, round_output  # host imports this module
-
-    if run.get("outcome") == "agent_blocked":
-        result = {**AGENT, "output": round_output(run)}
-    else:
-        text = str(run.get("attention") or "The round failed.")[: LONGEST["reason"]]
-        result = {**AGENT, "error": text, "output": None}
-    return _event(
-        "actionFinished",
-        number,
-        comment.get("created_at"),
-        _run_event_id(run.get("url")),
-        action=RUN_ID,
-        changeVersion=None,
-        result=result,
-    )
 
 
 def agent_run(stage, version):

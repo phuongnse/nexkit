@@ -52,12 +52,19 @@ Python 3.12 or later, for the reasons in [D8](decisions/d8-standard-library-only
 
 `tests/` holds the checks that [Testing](testing.md) describes.
 
+Two composite actions handle the caches that `cache` in `.nexkit/config.json` names, and
+`cache.py` gives both the same keys. [`restore-caches/action.yml`](../.github/actions/restore-caches/action.yml)
+only restores them, in the agent and verify jobs, and never saves. [`cache/action.yml`](../cache/action.yml)
+is the action that a repository's own workflow uses to save them on the base branch, as
+[Caches](configuration.md#caches) says.
+
 ## The workflows and their jobs
 
 Each repository that uses NexKit runs one caller workflow, `nexkit/templates/workflow.yml`, which
 `nexkit init` installs as `.github/workflows/nexkit.yml`. Its `item` job names the work item that
-an event belongs to: an issue with its NexKit pull request, or a person's pull request. It runs
-NexKit's code with no App key and no checkout, and reads only numbers and branch names. Its
+an event belongs to: an issue with its NexKit pull request, or a person's pull request. It checks
+out NexKit's code into `kit` and runs it with no App key and no checkout of the repository. It
+reads only numbers and branch names. Its
 `nexkit` job calls [`pipeline.yml`](../.github/workflows/pipeline.yml), NexKit's reusable workflow,
 in a concurrency group of the item, so one run at a time works on each item, as [One run at a
 time](how-it-works.md#one-run-at-a-time) says.
@@ -84,12 +91,17 @@ every trigger of `maintain`.
 
 ## Tokens and secrets
 
-This section says which token and secrets each job holds. The rules and their reasons, such as that
-a job that runs an agent or repository code holds no write token and no App key, are in [Repository
+This section says which token and secrets each job of the pipeline holds: the jobs of
+`pipeline.yml` and of the two workflows it calls. The rules and their reasons, such as that a job
+that runs an agent or repository code holds no write token and no App key, are in [Repository
 code and CI](security.md#repository-code-and-ci) and [Secrets](security.md#secrets), and
 [D3](decisions/d3-agent-jobs-hold-no-write-token.md) gives the reason. The *Job token* column is the
 job's `permissions:`, which its `GITHUB_TOKEN` gets. The *App token* column is the permissions the
-job asks the App for when it mints a token.
+job asks the App for when it mints a token. NexKit's own repository also runs jobs that maintain
+it, such as releases, pin updates and the docs audit. Those that write use `github.token` and never
+read the App's key, as [D13](decisions/d13-the-pipeline-writes-as-the-app-and-maintenance-jobs-with-the-actions-token.md)
+says. Each such job's `permissions:` is its token, and [Releases](delivery.md#releases) says what
+the release jobs write.
 
 | Workflow | Job | Job token | App token | Secrets |
 |---|---|---|---|---|
@@ -116,8 +128,15 @@ commit. The facts that only this page holds:
   to read Dependabot alerts, only with `autopilot.dependabot` and only for an autopilot sweep.
 - Jobs that run the agent's code restore caches but never save one, so nothing they produce
   reaches later runs.
-- `report`'s token holds `contents: write` in every run, but it uses it only to merge when
-  `merge.auto` is on. It never pushes, and with `merge.auto: false` it never merges.
+- `report`'s token holds `contents: write` in every run, and `report` never pushes with git. It
+  uses the write for three things:
+  - With `merge.auto` on, merging an approved pull request. With `conflicts.auto_resolve` also on,
+    it updates a branch that is behind its base, through GitHub's update-branch call, which adds a
+    merge commit.
+  - Closing a pull request whose base branch already holds its change. A fix round does this
+    whatever `merge.auto` says.
+  - Deleting a NexKit head branch after its pull request merges or closes, when the repository
+    deletes head branches on merge. A branch that another pull request uses stays.
 
 Which secrets a run reads is in [Settings and secrets](configuration.md#settings-and-secrets).
 

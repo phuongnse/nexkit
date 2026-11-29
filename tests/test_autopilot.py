@@ -17,6 +17,7 @@ from nexkit import maintain as maintain_module
 from nexkit.github import GitHubError
 from nexkit.maintain import maintain
 from nexkit.progress import StateMoved
+from nexkit.protocol.size import LONGEST
 from nexkit.report import report
 from nexkit.route import route
 from nexkit.state import ACTIONS_BOT, PLAN_MARKER, render_run
@@ -126,7 +127,9 @@ class AutopilotCase(unittest.TestCase):
             plan=None,
             title=title,
         )
-        result = host._result(number, plan, host.plan_data(plan), run)
+        # A plan of an item whose change is stored, such as a split after a fix round, is on it.
+        change = (found or {}).get("change")
+        result = host._result(number, plan, host.plan_data(plan), run, change=change)
         store_steps(self.gh, self.cfg, number, [start, {**result, "action": ("runAgent", "plan")}])
 
     def issue(self, number, **kw):
@@ -1246,12 +1249,212 @@ class StoreStepsTests(AutopilotCase):
 
 
 class AnswerAndSplitCase(AutopilotCase):
+    """The classes that answer, split, stop and wait for rounds. Under the switch of `CREATED`,
+    each helper that posts a round also stores the engine's answers to it, as NexKit's own run
+    stores them (`store_round`, `opened`, `fix_pending`). Each one does nothing otherwise, and
+    the last part of removing the import removes them with the switch."""
+
     def setUp(self):
         super().setUp()
         self.cfg = pilot(answer="recommended")
 
+    @contextlib.contextmanager
+    def under(self, cfg):
+        """Post under `cfg`, which the helpers store the engine's answers under, as a test that
+        decides with `pilot()` needs its stored state to wait on the questions."""
+        saved, self.cfg = self.cfg, cfg
+        try:
+            yield
+        finally:
+            self.cfg = saved
+
+    def run_url(self, number):
+        """The link of a workflow run, which a round's run comment names."""
+        return f"https://github.com/acme/app/actions/runs/{number}"
+
+    def marker(self, target, comment):
+        """The run marker of the run comment `comment` on item `target`."""
+        return next(
+            r for c, r in state.run_comments(self.gh.comments(target)) if c["id"] == comment["id"]
+        )
+
+    def go_request(self, number, comment):
+        """A writer's `/nexkit go` on the stored plan, which starts the implement run when no
+        implement run is pending, as a person's command does. Gives [] when one is pending."""
+        doc = item_state.read(self.gh, number)[1]
+        if any(a["kind"] == "runAgent" and a.get("stage") == "implement" for a in doc["pending"]):
+            return []
+        plan = (doc.get("plan") or {}).get("text", {}).get("ref")
+        name = f"go-{number}-{comment['id']}"
+        by = {"id": "alice", "role": "writer"}
+        request = host._event(
+            "requested",
+            number,
+            comment.get("created_at"),
+            name,
+            what="go",
+            by=by,
+            note="",
+            plan=plan,
+        )
+        return [request]
+
+    def store_round(self, number, comment, stage="implement", pull=None, cfg=None, timed_out=None):
+        """Store the end of the round whose run comment `comment` is on `pull` (or on `number`),
+        as the round's report stores it: an implement round's result (the blocked output or the
+        error), or a stopped round's result (`host._stop_event`) for a time-out or a fix round. An
+        implement round that is not stored yet first gets its writer's `/nexkit go`. Only under
+        the switch. `cfg` decides, and defaults to the class's configuration."""
+        if not self.created:
+            return
+        cfg = cfg or self.cfg
+        run = self.marker(pull or number, comment)
+        name = host._run_event_id(run.get("url"))
+        timed = bool(run.get("timed_out")) if timed_out is None else timed_out
+        events = self.go_request(number, comment) if stage == "implement" else []
+        if stage == "implement" and not timed:
+            if run.get("outcome") == "agent_blocked":
+                result = {**host.AGENT, "output": host.round_output(run)}
+            else:
+                text = str(run.get("attention") or "The round failed.")[: LONGEST["reason"]]
+                result = {**host.AGENT, "error": text, "output": None}
+            events.append(
+                host._event(
+                    "actionFinished",
+                    number,
+                    comment.get("created_at"),
+                    name,
+                    action=("runAgent", "implement"),
+                    changeVersion=None,
+                    result=result,
+                )
+            )
+        else:
+            doc = item_state.read(self.gh, number)[1]
+            version = (doc["change"] or {}).get("version") if stage == "fix" else None
+            output = host.fix_output(run) if stage == "fix" else host.round_output(run)
+            event = host._stop_event(number, name, version, output, timed)
+            events.append({**event, "action": ("runAgent", stage)})
+        store_steps(self.gh, cfg, number, events)
+
+    def opened(self, issue, pull, cfg=None):
+        """Store the implement round of the go that is the issue's last run comment, and the
+        publish of its commit on `pull`, as the publish job stores them: the state then waits for
+        the checks on the pull request's head. Call it after the pull request is added. Only
+        under the switch."""
+        if not self.created:
+            return
+        cfg = cfg or self.cfg
+        go = [
+            c for c, r in state.run_comments(self.gh.comments(issue)) if r.get("command") == "go"
+        ][-1]
+        name = host._run_event_id(self.marker(issue, go).get("url"))
+        head = self.gh.pulls[pull]["head"]["sha"]
+        result = {
+            **host.AGENT,
+            "changeVersion": head,
+            "output": host.engine_output(IMPLEMENT_OUTPUT),
+        }
+        done = host._event(
+            "actionFinished",
+            issue,
+            None,
+            name,
+            action=("runAgent", "implement"),
+            changeVersion=None,
+            result=result,
+        )
+        seen = {
+            "changeId": str(pull),
+            "version": head,
+            "conflicts": False,
+            "merged": False,
+            "empty": False,
+        }
+        published = {
+            "change": {"id": str(pull), "version": head},
+            "refused": None,
+            "observed": seen,
+        }
+        publish = host._event(
+            "actionFinished",
+            issue,
+            None,
+            f"publish-{pull}-{head}-{name}",
+            action=("publish", "implement"),
+            changeVersion=None,
+            result=published,
+        )
+        store_steps(self.gh, cfg, issue, [*self.go_request(issue, go), done, publish])
+
+    def carries_on_plan(self, decision, agent):
+        """`autopilot.carries_on` after the plan posted last, in the run that its comment links,
+        as `report` runs in that run: the answer is stored under that run's id."""
+        with mock.patch.dict(os.environ, {"GITHUB_RUN_ID": str(self.runs)}):
+            return autopilot.carries_on(self.gh, self.cfg, decision, "planned", agent)
+
+    def unstored_plan(self, number, **output):
+        """A plan run and its comment that no engine answer stores yet: the test's `plan_running`
+        and `carries_on` store the plan's result as the report does. Posted as `posted_plan`."""
+        stored, self.created = self.created, False
+        try:
+            return self.posted_plan(number, **output)
+        finally:
+            self.created = stored
+
+    def fix_pending(self, issue, pull, cfg=None, round=None):
+        """Store the checks of `pull`'s head, which fail, and the review that requests changes, so
+        the state holds one automatic fix round pending, as after a failed round's end. `round`
+        names a later fix round on the same head, so that its ids are new. Only under the switch."""
+        if not self.created:
+            return
+        cfg = cfg or self.cfg
+        head = self.gh.pulls[pull]["head"]["sha"]
+        suffix = f"-{round}" if round else ""
+        checks = {"checks": [host._check("test", False, "test failed")], "baseFailure": None}
+        review = {
+            "verdict": "request_changes",
+            "findings": [{"severity": "blocking", "body": "Fix it."}],
+        }
+        results = [
+            host._event(
+                "actionFinished",
+                issue,
+                None,
+                f"checks-{pull}-{head}{suffix}",
+                action=("runChecks", None),
+                changeVersion=head,
+                result=checks,
+            ),
+            host._event(
+                "actionFinished",
+                issue,
+                None,
+                f"round-review-{pull}-{head}{suffix}",
+                action=("runAgent", "review"),
+                changeVersion=head,
+                result={**host.AGENT, "output": host._review_output(review)},
+            ),
+        ]
+        store_steps(self.gh, cfg, issue, results)
+
 
 class AnswerTests(AnswerAndSplitCase):
+    CREATED = True
+
+    def test_a_blocked_go_stores_its_result_so_no_implement_run_stays_pending(self):
+        self.issue(4)
+        self.posted_plan(4)
+        self.sweep()
+        self.assertEqual(self.started(), [("go", 4)])
+        comment = self.blocked(4, questions=[{**QUESTION, "recommended": 0}])
+        _, doc = item_state.read(self.gh, 4)
+        pending = [
+            a for a in doc["pending"] if a["kind"] == "runAgent" and a["stage"] == "implement"
+        ]
+        self.assertEqual(pending, [])
+        self.assertIn(host._run_event_id(self.marker(4, comment)["url"]), doc["recentEvents"])
+
     def test_answers_recommended_questions_and_plans_again(self):
         self.issue(5)
         self.posted_plan(5, questions=[QUESTION])
@@ -1283,8 +1486,15 @@ class AnswerTests(AnswerAndSplitCase):
         self.posted_plan(5, questions=[QUESTION])
         _, steps = autopilot.preview(self.gh, self.cfg)
         self.assertEqual([s["state"] for s in steps], ["waits", "start"])
-        _, steps = autopilot.preview(self.gh, pilot())  # answer: "never"
-        self.assertEqual([s["state"] for s in steps], ["waits", "waits"])
+        # An item keeps the policies it started with, so the items that wait without answers are
+        # set up under `pilot()`, which answers never.
+        with self.under(pilot()):
+            self.issue(6)
+            self.posted_plan(6, questions=[{**QUESTION, "recommended": 0}])
+            self.issue(7)
+            self.posted_plan(7, questions=[QUESTION])
+        _, steps = autopilot.preview(self.gh, pilot())
+        self.assertEqual([s["state"] for s in steps if s["number"] in (6, 7)], ["waits", "waits"])
         # A number out of range, a boolean or text that is not an option is no recommendation.
         for chosen in (3, -1, True, "80"):
             self.assertIsNone(autopilot.answers(self.cfg, [{**QUESTION, "recommended": chosen}]))
@@ -1296,18 +1506,12 @@ class AnswerTests(AnswerAndSplitCase):
     def test_answers_a_blocked_go_and_a_blocked_fix_round(self):
         self.issue(4)
         self.posted_plan(4)
-        self.run_comment(
-            4,
-            "go",
-            status="failure",
-            outcome="agent_blocked",
-            attention="blocked",
-            questions=[QUESTION],
-        )
+        self.blocked(4, attention="blocked")
         self.issue(5)
         self.posted_plan(5)
         self.run_comment(5, "go", outcome="ready")
         self.gh.add_pull(6, 5)
+        self.opened(5, 6)
         round_ = {
             "round": 2,
             "trigger": "fix",
@@ -1316,7 +1520,9 @@ class AnswerTests(AnswerAndSplitCase):
             "outcome": "agent_blocked",
             "questions": [QUESTION],
         }
-        self.gh.comment(6, render_run(round_))
+        self.fix_pending(5, 6)
+        fix = self.gh.comment(6, render_run(round_))
+        self.store_round(5, fix, stage="fix", pull=6)
         self.sweep()
         self.assertEqual(self.started(), [("go", 4), ("fix", 6)])
         notes = [d["inputs"]["note"] for d in self.gh.dispatches]
@@ -1360,24 +1566,21 @@ class AnswerTests(AnswerAndSplitCase):
         # A sweep follows, for the issues it blocked and the end of the scope.
         self.assertEqual(self.gh.dispatches[-1]["inputs"]["command"], "autopilot")
         # Without `autopilot.answer: "recommended"` a person decides, as for any question.
-        self.issue(5)
-        self.posted_plan(5)
-        self.blocked(5, questions=[CLOSING], no_change=finding)
+        with self.under(pilot()):
+            self.issue(6)
+            self.posted_plan(6)
+            self.blocked(6, questions=[CLOSING], no_change=finding)
         _, steps = autopilot.preview(self.gh, pilot())
-        self.assertEqual([(s["number"], s["state"]) for s in steps], [(5, "waits")])
+        self.assertEqual([(s["number"], s["state"]) for s in steps], [(6, "waits")])
         # With a second question, closing may not be all the agent recommends: a person
         # decides, since autopilot closes an issue only on a round's one recommendation.
-        self.run_comment(
-            5,
-            "go",
-            status="failure",
-            outcome="agent_blocked",
-            questions=[CLOSING, {**QUESTION, "question": "Q2?"}],
-            no_change=finding,
+        self.issue(5)
+        self.posted_plan(5)
+        self.blocked(5, questions=[CLOSING, {**QUESTION, "question": "Q2?"}], no_change=finding)
+        steps = {s["number"]: s for s in autopilot.preview(self.gh, self.cfg)[1]}
+        self.assertEqual(
+            (steps[5]["state"], steps[5]["reason"]), ("waits", autopilot.CLOSE_UNFOUNDED)
         )
-        _, steps = autopilot.preview(self.gh, self.cfg)
-        self.assertEqual([(s["number"], s["state"]) for s in steps], [(5, "waits")])
-        self.assertEqual(steps[0]["reason"], autopilot.CLOSE_UNFOUNDED)
 
     def test_a_finding_whose_recommended_answer_is_not_to_close_does_not_close(self):
         # The agent wrote in `no_change` that there is no finding, and recommends waiting.
@@ -1466,16 +1669,19 @@ class AnswerTests(AnswerAndSplitCase):
         [recorded] = state.questions([CLOSING])
         self.assertEqual(state.questions([recorded]), [recorded])
 
-    def blocked(self, number, questions=(QUESTION,), **fields):
-        return self.run_comment(
+    def blocked(self, number, questions=(QUESTION,), cfg=None, **fields):
+        """A `/nexkit go` that stopped as blocked with `questions`, and its stored result."""
+        fields.setdefault("attention", "the agent is blocked and needs a decision")
+        comment = self.run_comment(
             number,
             "go",
             status="failure",
             outcome="agent_blocked",
-            attention="the agent is blocked and needs a decision",
             questions=list(questions),
             **fields,
         )
+        self.store_round(number, comment, cfg=cfg)
+        return comment
 
     def test_a_round_that_blocks_again_after_autopilots_answer_waits_for_a_person(self):
         from nexkit.status import collect
@@ -1519,11 +1725,19 @@ class AnswerTests(AnswerAndSplitCase):
         self.posted_plan(5)
         self.run_comment(5, "go", outcome="ready")
         self.gh.add_pull(6, 5)
+        self.opened(5, 6)
         round_ = {"trigger": "fix", "status": "failure", "outcome": "agent_blocked"}
-        self.gh.comment(6, render_run({**round_, "round": 2, "url": "u2", "questions": [QUESTION]}))
+        self.fix_pending(5, 6)
+        fix = self.gh.comment(
+            6, render_run({**round_, "round": 2, "url": self.run_url(902), "questions": [QUESTION]})
+        )
+        self.store_round(5, fix, stage="fix", pull=6)
         self.sweep()
         self.assertEqual(self.started(), [("fix", 6)])
-        self.gh.comment(6, render_run({**round_, "round": 3, "url": "u3", "questions": [QUESTION]}))
+        third = self.gh.comment(
+            6, render_run({**round_, "round": 3, "url": self.run_url(903), "questions": [QUESTION]})
+        )
+        self.store_round(5, third, stage="fix", pull=6)
         self.sweep()
         self.assertEqual(self.started(), [("fix", 6)])
         # A round that ran in between, such as one after new commits, is not the answered one.
@@ -1532,6 +1746,8 @@ class AnswerTests(AnswerAndSplitCase):
         # A comment by a person on the issue counts as well.
         self.gh.issue_comments[6].pop()
         self.gh.human_comment(5, "Use the other port.")
+        # The comment's run takes it into the stored state, as `nexkit take` does.
+        host.take(self.gh, self.cfg, 5)
         self.sweep()
         self.assertEqual(self.started(), [("fix", 6), ("fix", 6)])
 
@@ -1599,6 +1815,8 @@ class AnswerTests(AnswerAndSplitCase):
 
 
 class SplitTests(AnswerAndSplitCase):
+    CREATED = True
+
     PARTS = [
         {"title": "First part", "body": "Do A.", "depends_on": []},
         {"title": "Second part", "body": "Do B.", "depends_on": [1]},
@@ -1649,7 +1867,8 @@ class SplitTests(AnswerAndSplitCase):
         from nexkit.state import PLAN_DATA_PREFIX, _encode
 
         data = {"questions": [], "too_large": True, "split": split}
-        self.gh.comment(5, f"{PLAN_MARKER}\n## Plan\n\n{_encode(PLAN_DATA_PREFIX, data)}")
+        plan = self.gh.comment(5, f"{PLAN_MARKER}\n## Plan\n\n{_encode(PLAN_DATA_PREFIX, data)}")
+        self.store_plan(5, plan)
         self.sweep()
         self.sweep()
         self.assertEqual(self.started(), [("plan", 6)])
@@ -1690,14 +1909,7 @@ class SplitTests(AnswerAndSplitCase):
     def test_an_agent_that_ran_out_of_time_leads_to_one_split_plan(self):
         self.issue(5)
         self.posted_plan(5)
-        self.run_comment(
-            5,
-            "go",
-            status="failure",
-            outcome="agent_error",
-            timed_out=True,
-            attention="the run stopped on an error",
-        )
+        self.timed_out(5)
         self.sweep()
         self.assertEqual(self.started(), [("plan", 5)])
         self.assertIn(
@@ -1706,14 +1918,7 @@ class SplitTests(AnswerAndSplitCase):
         # The new plan is not too large, and go runs out of time again: a person decides.
         self.posted_plan(5)
         self.sweep()
-        self.run_comment(
-            5,
-            "go",
-            status="failure",
-            outcome="agent_error",
-            timed_out=True,
-            attention="the run stopped on an error",
-        )
+        self.timed_out(5)
         self.sweep()
         self.assertEqual(self.started(), [("plan", 5), ("go", 5)])
         _, [step] = autopilot.preview(self.gh, self.cfg)
@@ -1724,15 +1929,8 @@ class SplitTests(AnswerAndSplitCase):
         self.posted_plan(5)
         self.run_comment(5, "go", outcome="ready")
         self.gh.add_pull(9, 5)
-        round_ = {
-            "round": 2,
-            "trigger": "fix",
-            "status": "failure",
-            "url": "u",
-            "outcome": "agent_error",
-            "timed_out": True,
-        }
-        self.gh.comment(9, render_run(round_))
+        self.opened(5, 9)
+        self.fix_timed_out(5, 9)
         self.sweep()
         self.assertEqual(self.started(), [("plan", 5)])
         self.posted_plan(5, too_large=True, split=self.PARTS)
@@ -1743,21 +1941,29 @@ class SplitTests(AnswerAndSplitCase):
         self.assertEqual(self.started(), [("plan", 5), ("plan", 10)])
         self.assertEqual(self.gh.deleted, [])  # the repository keeps head branches
 
+    def fix_timed_out(self, issue, pull):
+        """A fix round of `pull` that ran out of time, stored as its result, with the checks and
+        review before it, as the engine has them."""
+        round_ = {
+            "round": 2,
+            "trigger": "fix",
+            "status": "failure",
+            "url": self.run_url(800 + self.runs),
+            "outcome": "agent_error",
+            "timed_out": True,
+        }
+        self.fix_pending(issue, pull)
+        comment = self.gh.comment(pull, render_run(round_))
+        self.store_round(issue, comment, stage="fix", pull=pull)
+
     def timed_out_pull(self):
         """An issue whose pull request's round ran out of time, and the plan it asked for."""
         self.issue(5)
         self.posted_plan(5)
         self.run_comment(5, "go", outcome="ready")
         self.gh.add_pull(9, 5)
-        round_ = {
-            "round": 2,
-            "trigger": "fix",
-            "status": "failure",
-            "url": "u",
-            "outcome": "agent_error",
-            "timed_out": True,
-        }
-        self.gh.comment(9, render_run(round_))
+        self.opened(5, 9)
+        self.fix_timed_out(5, 9)
         self.sweep()
         self.assertEqual(self.started(), [("plan", 5)])
 
@@ -1792,12 +1998,15 @@ class SplitTests(AnswerAndSplitCase):
         self.issue(5)
         self.posted_plan(5, too_large=True, split=self.PARTS)
         self.run_comment(5, "go", outcome="ready")  # a person commented /nexkit go
+        # No `opened`: the engine starts no implement run for a go on a plan that is too large,
+        # so the pull request has no stored change, and the sweep starts nothing.
         self.gh.add_pull(9, 5)
         self.sweep()
         self.assertEqual((self.started(), self.gh.pulls[9]["state"]), ([], "open"))
 
-    def timed_out(self, number):
-        self.run_comment(
+    def timed_out(self, number, store=True):
+        """A `/nexkit go` that ran out of time, and its stored result unless `store` is false."""
+        comment = self.run_comment(
             number,
             "go",
             status="failure",
@@ -1805,6 +2014,9 @@ class SplitTests(AnswerAndSplitCase):
             timed_out=True,
             attention="the run stopped on an error",
         )
+        if store:
+            self.store_round(number, comment)
+        return comment
 
     def part(self, number, parent):
         """A part that autopilot created, as a sub-issue of `parent`."""
@@ -1826,10 +2038,15 @@ class SplitTests(AnswerAndSplitCase):
         self.assertEqual(self.started(), [("plan", 5), ("plan", 6)])
         # The part's own agent runs out of time: it inherits `#5`'s split, so a person decides.
         self.posted_plan(6)
-        self.timed_out(6)
+        self.timed_out(6, store=False)  # `carries_on` stores its result, as the report does
+        self.assertIn("split", item_state.read(self.gh, 6)[1]["asked"])
         decision = {"action": "implement", "issue": 6}
         agent = {"timed_out": True}
-        self.assertFalse(autopilot.carries_on(self.gh, self.cfg, decision, "agent_error", agent))
+        # The part's own run is the last run comment, and the answer is stored under its id.
+        with mock.patch.dict(os.environ, {"GITHUB_RUN_ID": str(self.runs)}):
+            self.assertFalse(
+                autopilot.carries_on(self.gh, self.cfg, decision, "agent_error", agent)
+            )
         self.sweep()
         self.assertEqual(self.started(), [("plan", 5), ("plan", 6)])
         reason = autopilot.person(
@@ -1858,20 +2075,20 @@ class SplitTests(AnswerAndSplitCase):
             {"title": "Fixtures for issue 5", "body": "Do A.", "depends_on": []},
             {"title": "Issue 5.", "body": "Do B.", "depends_on": [1]},
         ]
-        self.posted_plan(5, too_large=True, split=parts)
+        self.unstored_plan(5, too_large=True, split=parts)
         decision = {"action": "plan", "issue": 5}
         agent = {"output": {"too_large": True, "split": parts}}
         plan_running(self.gh, self.cfg, 5)
-        self.assertTrue(autopilot.carries_on(self.gh, self.cfg, decision, "planned", agent))
+        self.assertTrue(self.carries_on_plan(decision, agent))
         self.sweep()
         self.assertEqual(self.started(), [("plan", 5)])
         self.assertEqual(sorted(self.gh.issues), [5])  # no parts created
         note = self.gh.dispatches[0]["inputs"]["note"]
         self.assertEqual(note, autopilot.TITLE_NOTE.format(titles='"Issue 5."'))
         # The new plan repeats the title again: a person decides, and nothing loops.
-        self.posted_plan(5, too_large=True, split=parts)
+        self.unstored_plan(5, too_large=True, split=parts)
         plan_running(self.gh, self.cfg, 5, asked=["titles"])
-        self.assertFalse(autopilot.carries_on(self.gh, self.cfg, decision, "planned", agent))
+        self.assertFalse(self.carries_on_plan(decision, agent))
         self.sweep()
         self.assertEqual((self.started(), sorted(self.gh.issues)), ([("plan", 5)], [5]))
         _, [step] = autopilot.preview(self.gh, self.cfg)
@@ -1889,20 +2106,20 @@ class SplitTests(AnswerAndSplitCase):
 
     def test_a_plan_too_large_without_parts_is_planned_once_more_then_waits(self):
         self.issue(5)
-        self.posted_plan(5, too_large=True)
+        self.unstored_plan(5, too_large=True)
         decision = {"action": "plan", "issue": 5}
         agent = {"output": {"too_large": True, "split": []}}
         plan_running(self.gh, self.cfg, 5)
-        self.assertTrue(autopilot.carries_on(self.gh, self.cfg, decision, "planned", agent))
+        self.assertTrue(self.carries_on_plan(decision, agent))
         self.sweep(pilot())  # without autopilot.answer too
         self.assertEqual(self.started(), [("plan", 5)])
         self.assertEqual(self.gh.dispatches[0]["inputs"]["note"], autopilot.PARTS_NOTE)
         self.sweep()  # nothing changed since: it starts once
         self.assertEqual(self.started(), [("plan", 5)])
         # The new plan suggests no parts again: a person decides, and nothing loops.
-        self.posted_plan(5, too_large=True)
+        self.unstored_plan(5, too_large=True)
         plan_running(self.gh, self.cfg, 5, asked=["parts"])
-        self.assertFalse(autopilot.carries_on(self.gh, self.cfg, decision, "planned", agent))
+        self.assertFalse(self.carries_on_plan(decision, agent))
         self.sweep()
         self.assertEqual(self.started(), [("plan", 5)])
         _, [step] = autopilot.preview(self.gh, self.cfg)
@@ -1924,18 +2141,18 @@ class SplitTests(AnswerAndSplitCase):
             {"title": f"Part {n}", "body": "Do it.", "depends_on": []}
             for n in range(1, state.MAX_PARTS + 2)
         ]
-        self.posted_plan(5, too_large=True, split=many)
+        self.unstored_plan(5, too_large=True, split=many)
         decision = {"action": "plan", "issue": 5}
         agent = {"output": {"too_large": True, "split": many}}
         plan_running(self.gh, self.cfg, 5)
-        self.assertTrue(autopilot.carries_on(self.gh, self.cfg, decision, "planned", agent))
+        self.assertTrue(self.carries_on_plan(decision, agent))
         self.sweep()
         self.assertEqual((self.started(), sorted(self.gh.issues)), ([("plan", 5)], [5]))
         note = autopilot.FEWER_NOTE.format(parts=len(many), most=state.MAX_PARTS)
         self.assertEqual(self.gh.dispatches[0]["inputs"]["note"], note)
-        self.posted_plan(5, too_large=True, split=many)
+        self.unstored_plan(5, too_large=True, split=many)
         plan_running(self.gh, self.cfg, 5, asked=["fewer"])
-        self.assertFalse(autopilot.carries_on(self.gh, self.cfg, decision, "planned", agent))
+        self.assertFalse(self.carries_on_plan(decision, agent))
         self.sweep()
         self.assertEqual((self.started(), sorted(self.gh.issues)), ([("plan", 5)], [5]))
         _, [step] = autopilot.preview(self.gh, self.cfg)
@@ -1952,7 +2169,7 @@ class SplitTests(AnswerAndSplitCase):
     def test_a_plan_whose_record_kept_ten_of_its_parts_is_not_filed_cut(self):
         self.issue(5)
         self.run_comment(5, "plan", outcome="planned")
-        legacy_plan(self.gh, 5, parts=17)
+        self.store_plan(5, legacy_plan(self.gh, 5, parts=17))
         self.sweep()
         self.assertEqual((self.started(), sorted(self.gh.issues)), ([("plan", 5)], [5]))
         note = autopilot.FEWER_NOTE.format(parts=17, most=state.MAX_PARTS)
@@ -1960,15 +2177,16 @@ class SplitTests(AnswerAndSplitCase):
         # Headings and rules in the parts' bodies do not end the count.
         self.issue(20)
         self.run_comment(20, "plan", outcome="planned")
-        legacy_plan(
+        plan = legacy_plan(
             self.gh, 20, parts=12, body="Do {n}.\n\n### Acceptance criteria\n\n---\n- It works."
         )
+        self.store_plan(20, plan)
         self.sweep()
         self.assertEqual(self.gh.sub_issues(20), [])
         # One that had exactly ten parts splits into all ten.
         self.issue(30)
         self.run_comment(30, "plan", outcome="planned")
-        legacy_plan(self.gh, 30, parts=10)
+        self.store_plan(30, legacy_plan(self.gh, 30, parts=10))
         self.sweep()
         self.assertEqual(len(self.gh.sub_issues(30)), 10)
 
@@ -1985,12 +2203,13 @@ class SplitTests(AnswerAndSplitCase):
             for n in (5, 6, 7, 8, 10)
         ]
         self.assertEqual(depths, [0, 1, 2, 3, 0])
-        self.posted_plan(8, too_large=True, split=self.PARTS)
-        self.posted_plan(9)
-        self.timed_out(9)  # no issue above asked for a split, but `#9` is at the limit
+        self.unstored_plan(8, too_large=True, split=self.PARTS)
         decision = {"action": "plan", "issue": 8}
         agent = {"output": {"too_large": True, "split": self.PARTS}}
-        self.assertFalse(autopilot.carries_on(self.gh, self.cfg, decision, "planned", agent))
+        plan_running(self.gh, self.cfg, 8)  # the plan's run waits for its result
+        self.assertFalse(self.carries_on_plan(decision, agent))
+        self.posted_plan(9)
+        self.timed_out(9)  # no issue above asked for a split, but `#9` is at the limit
         self.sweep()
         self.assertEqual(self.started(), [])
         self.assertEqual(sorted(self.gh.issues), [5, 6, 7, 8, 9, 10])
@@ -2008,15 +2227,24 @@ class SplitTests(AnswerAndSplitCase):
 class StoppedGoTests(AnswerAndSplitCase):
     """A `/nexkit go` that stopped is planned again once something changed since it started."""
 
+    CREATED = True
+
     WAITS = "the agent returned blocked: wait for #7"
+
+    def stop(self, number, **fields):
+        """A `/nexkit go` of item `number` that stopped, and its stored result. Its question has no
+        recommendation unless `fields` say otherwise."""
+        fields.setdefault("outcome", "agent_blocked")
+        fields.setdefault("questions", [{**QUESTION, "recommended": 0}])
+        comment = self.run_comment(number, "go", status="failure", attention=self.WAITS, **fields)
+        self.store_round(number, comment)
+        return comment
 
     def stopped(self, number, **fields):
         """A plan, then a `/nexkit go` that stopped, whose question has no recommendation."""
         self.issue(number)
         self.posted_plan(number)
-        fields.setdefault("outcome", "agent_blocked")
-        fields.setdefault("questions", [{**QUESTION, "recommended": 0}])
-        return self.run_comment(number, "go", status="failure", attention=self.WAITS, **fields)
+        return self.stop(number, **fields)
 
     def step(self, number):
         return {s["number"]: s for s in autopilot.preview(self.gh, self.cfg)[1]}[number]
@@ -2042,7 +2270,7 @@ class StoppedGoTests(AnswerAndSplitCase):
         self.posted_plan(5)
         self.sweep()
         self.assertEqual(self.started(), [("plan", 5), ("plan", 6), ("go", 5)])
-        self.run_comment(5, "go", status="failure", outcome="agent_blocked", attention=self.WAITS)
+        self.stop(5, questions=[])
         self.sweep()
         self.assertEqual(self.started(), [("plan", 5), ("plan", 6), ("go", 5)])
         self.assertEqual(self.step(5)["state"], "waits")
@@ -2081,7 +2309,7 @@ class StoppedGoTests(AnswerAndSplitCase):
         self.posted_plan(5)
         self.sweep()
         self.assertEqual(self.started(), [("plan", 5), ("go", 5)])
-        self.run_comment(5, "go", status="failure", outcome="agent_error", timed_out=True)
+        self.stop(5, outcome="agent_error", questions=[], timed_out=True)
         # A second time-out waits for a person, even after a comment.
         self.gh.human_comment(5, "Try again.")
         self.sweep()
@@ -2092,6 +2320,8 @@ class StoppedGoTests(AnswerAndSplitCase):
 class WaitTests(AnswerAndSplitCase):
     """Issues that need a person wait, are listed, mention `notify` and leave their place."""
 
+    CREATED = True
+
     def setUp(self):
         super().setUp()
         self.cfg = make_config(
@@ -2101,10 +2331,12 @@ class WaitTests(AnswerAndSplitCase):
         )
 
     def with_pull(self, issue, pull, **run):
+        """An issue whose implement round opened `pull`, and the round's comment on it."""
         self.issue(issue)
         self.posted_plan(issue)
         self.run_comment(issue, "go", outcome="ready")
         self.gh.add_pull(pull, issue)
+        self.opened(issue, pull)
         row = {"round": 1, "trigger": "implement", "url": f"u{pull}", "status": "success"}
         self.gh.comment(pull, render_run({**row, **run}))
 
@@ -2114,7 +2346,15 @@ class WaitTests(AnswerAndSplitCase):
         head = self.gh.pulls[pull]["head"]["sha"]
         decision = {"action": "fix", "issue": issue, "pr": pull, "head": head, "run_id": "7"}
         progress.start(self.gh, decision)
-        host.store_import(self.gh, self.cfg, issue)
+        self.fix_pending(issue, pull)
+
+    def test_a_pull_request_stores_its_change_and_waits_for_its_checks(self):
+        self.with_pull(5, 9)
+        head = self.gh.pulls[9]["head"]["sha"]
+        _, doc = item_state.read(self.gh, 5)
+        self.assertEqual(doc["change"], {"id": "9", "version": head})
+        checks = [a for a in doc["pending"] if a["kind"] == "runChecks"]
+        self.assertEqual([a.get("changeVersion") for a in checks], [head])
 
     def test_a_pull_request_that_needs_a_person_waits_and_leaves_its_place(self):
         from nexkit.status import collect
@@ -2202,7 +2442,10 @@ class WaitTests(AnswerAndSplitCase):
         agent = {"status": "error", "timed_out": True}
         self.with_pull(5, 9)
         self.fix_runs(5, 9)
-        self.assertTrue(autopilot.carries_on(self.gh, self.cfg, decision, "agent_error", agent))
+        # `report` runs in the fix round's run, `progress` names it as "7", and the answer is
+        # stored under that run's id.
+        with mock.patch.dict(os.environ, {"GITHUB_RUN_ID": "7"}):
+            self.assertTrue(autopilot.carries_on(self.gh, self.cfg, decision, "agent_error", agent))
         round_ = {
             "trigger": "fix",
             "status": "failure",
@@ -2217,8 +2460,15 @@ class WaitTests(AnswerAndSplitCase):
         self.sweep()
         self.assertEqual(self.started(), [("plan", 5), ("fix", 9)])
         self.assertIn("the plan was revised since", self.gh.dispatches[-1]["inputs"]["note"])
-        # That one runs out of time too: now a person decides, and `notify` hears it.
-        self.assertFalse(autopilot.carries_on(self.gh, self.cfg, decision, "agent_error", agent))
+        # That one runs out of time too: now a person decides, and `notify` hears it. The
+        # fix round it stops is pending in the stored state, so the answer decides on that.
+        self.assertTrue(
+            [a for a in item_state.read(self.gh, 5)[1]["pending"] if a["kind"] == "runAgent"]
+        )
+        with mock.patch.dict(os.environ, {"GITHUB_RUN_ID": "8"}):
+            self.assertFalse(
+                autopilot.carries_on(self.gh, self.cfg, decision, "agent_error", agent)
+            )
         self.gh.comment(
             9, render_run({**round_, "round": 3, "url": "f3", "attention": "out of time"})
         )
@@ -2236,7 +2486,9 @@ class WaitTests(AnswerAndSplitCase):
             "outcome": "agent_error",
             "timed_out": True,
         }
-        self.gh.comment(9, render_run({**round_, "round": 2, "url": "f2"}))
+        self.fix_pending(5, 9)
+        fix = self.gh.comment(9, render_run({**round_, "round": 2, "url": self.run_url(902)}))
+        self.store_round(5, fix, stage="fix", pull=9)
         self.sweep()
         self.posted_plan(5, questions=[{**QUESTION, "recommended": 0}])
         self.sweep()

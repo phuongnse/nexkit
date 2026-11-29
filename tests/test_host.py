@@ -1412,11 +1412,20 @@ class RefusedTest(HostCase):
         decision = {"issue": 5, "pr": None, "action": "plan"}
         agent = {"output": {"questions": [ASKED]}}
         cfg = pilot(answer="recommended")
+
+        def restart():
+            # The state stored so far is cleared, so that the plan starts on a new state.
+            self.gh.issue_comments[5] = [
+                c for c in self.gh.comments(5) if item_state.PREFIX not in c["body"]
+            ]
+
         # The plan's run of item 5 is on its way, and its result waits for the engine.
         self.run_comment(5, "plan", status="running")
+        restart()
         plan_running(self.gh, cfg, 5)
         self.assertTrue(autopilot.carries_on(self.gh, cfg, decision, "planned", agent))
         self.plan(5)
+        restart()
         plan_running(self.gh, cfg, 5)
         with mock.patch.object(host.program, "call", side_effect=answer):
             self.assertFalse(autopilot.carries_on(self.gh, cfg, decision, "planned", agent))
@@ -1605,7 +1614,8 @@ class DecideTest(HostCase):
         self.assertEqual(self.read()[1], found["state"])
         # The plan's result is the answer of the plan run that the outbox holds.
         self.assertEqual(event["kind"], "actionFinished")
-        self.assertEqual(event["action"], first_state.RUN_ID)
+        [plan] = [a for a in sent["pending"] if a["kind"] == "runAgent" and a["stage"] == "plan"]
+        self.assertEqual(event["action"], plan["id"])
 
     def test_a_seeded_import_holds_the_plan_s_answer_so_after_plan_sends_nothing(self):
         # The state comment that setUp seeded goes, and `seed` stores the import again, which
@@ -5944,7 +5954,15 @@ class StageStopTest(RoundCase):
         if item_state.read(self.gh, 5)[1] is not None:
             return
         if d["action"] == "plan":
+            # A hold label already on the issue would keep the plan from starting, so the plan
+            # starts first and the label's `held` answer is stored after it.
+            labels = self.gh.issues[5].get("labels") or []
+            self.gh.issues[5]["labels"] = []
             support.plan_running(self.gh, cfg or make_config(), 5)
+            self.gh.issues[5]["labels"] = labels
+            if labels:
+                held = host._event("held", 5, None, "held-5", reason=labels[0]["name"])
+                support.store_steps(self.gh, cfg or make_config(), 5, [held])
         elif d["action"] == "implement" and d.get("pr") is None:
             doc = host.created_state(self.gh, cfg or make_config(), 5)
             doc.update(state="working", pending=[engine_run("implement", None)])
@@ -7685,13 +7703,15 @@ class StoredStopsTest(HostCase):
 
     def hold_kinds(self, seeded_held):
         """The kinds of the events that a usage limit sends, when the item's state is stored
-        with the hold label already on the issue, or before the label came."""
+        with the hold label already on the issue, or before the label came. The label that came
+        during the plan leaves the stored state held: the engine's answer to `held` is stored
+        after the plan, as the host sends it, since a plan never starts on a held item."""
         self.started()
-        if seeded_held:
-            self.hold()
         self.stored()
-        if not seeded_held:
-            self.hold()
+        self.hold()
+        if seeded_held:
+            held = host._event("held", 5, None, "held-5", reason="on-hold")
+            support.store_steps(self.gh, self.cfg, 5, [held])
         with mock.patch.object(host.program, "call", wraps=ANSWER) as answer:
             host.stage_limited(
                 self.gh, self.cfg, self.PLAN, "2026-10-11T04:40:00Z", label="on-hold", write=True

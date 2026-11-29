@@ -54,9 +54,8 @@ job holds, and the plugin are described in [Architecture](docs/architecture.md).
   [D5](docs/decisions/d5-agents-cannot-change-the-pipeline.md).
 - A config key, command or prompt contract changes together with its tests, docs and skills. See
   [How the docs stay correct](docs/writing-docs.md#how-the-docs-stay-correct).
-- `tests/prompts/` is NexKit 6's record of each stage's prompt. Never write it again with
-  `NEXKIT_WRITE_PROMPTS` from today's code. A prompt change edits its golden by hand and says why.
-  See [Which check covers what](docs/testing.md#which-check-covers-what).
+- `tests/prompts/` holds the GitHub host's prompt goldens. A prompt change edits its golden by hand
+  and says why. `NEXKIT_WRITE_PROMPTS=1` writes only a golden that does not exist yet. See [Which check covers what](docs/testing.md#which-check-covers-what).
 - `nexkit/__init__.py` holds every pin the pipeline installs: the agent runtimes, the image's base,
   the runner and Python. Workflows repeat only the runner and Python, as copies a test keeps equal
   to it. Tests use no matrix. `update-agents.yml` and `update-image.yml` each propose an update that

@@ -1,20 +1,5 @@
 # The engine
 
-_Planned for NexKit 7. Built so far: the protocol's schemas, in `nexkit/protocol/`; the engine's
-`step` call with its states, whose decisions are a frame that takes NexKit 6's own rules one group
-at a time, and its `prompt` call, which writes each stage's prompt as NexKit 6 does, as
-`nexkit-engine step` and `nexkit-engine prompt` and over HTTP as `nexkit-engine serve`; its
-`sweep` call, which orders and limits the items that start, as `nexkit-engine sweep`, which
-NexKit 6's autopilot takes its starts from; the
-GitHub host's state comment, its first state as a new work item (`created`), which the first run
-in an open item's concurrency group stores as the item's state comment, and its taking of an item's events
-from their sources (`host.take`), which `route` calls at the start of each run in that group; and
-the GitHub host's decisions, which NexKit 6's autopilot, `route`, `report` and `maintain` take from
-`step` and which store the engine's answer in the item's concurrency group (see
-[getting there](#getting-there) for the decisions that read the stored state); and the GitHub host
-runs the engine only as that program, for `step`, `sweep` and `prompt`, and imports none of its code. The rest of this
-page is not built yet, and NexKit 6 runs as [How it works](how-it-works.md) says._
-
 NexKit 7 splits NexKit into an **engine** that decides what happens to a piece of work, and
 **hosts** that store the work, carry out what the engine decides and show it to people.
 [Hosts](engine-hosts.md#hosts) maps each host onto the engine's words. An application can be a
@@ -488,9 +473,9 @@ adapter's tests and the answers as what its adapter carries out.
   schema version, and a test steps each one with a `tick`: the engine must read it and answer at
   the current version.
 - **Major and minor.** Every message carries the protocol's major version, `"protocol": 1`.
-  Version 1 may change freely until NexKit 7.0 ships; at that release it is 1.0. From then on,
-  each additive change raises the minor version, and every field it adds carries
-  `"x-since": "1.<minor>"` in its schema; a new value of a field is a new major version, below.
+  The release of NexKit 7.0 freezes it as 1.0. From 1.0 on, each additive change raises the
+  minor version, and every field it adds carries `"x-since": "1.<minor>"` in its schema; a new
+  value of a field is a new major version, below.
   `protocol.MINOR` in `nexkit/protocol/` is the one place the minor version lives, and `load`
   leaves `x-since` out, as it does `$comment`.
 - **A test holds each released minor version.** `scripts/protocol_freeze.py` writes the schemas to
@@ -516,92 +501,8 @@ adapter's tests and the answers as what its adapter carries out.
   engine still serves version 1 for one more NexKit major release, so hosts move on their own
   time.
 - **The state document is closed.** Only the engine writes it, so its schema refuses a field it
-  does not name, its copy of the policies included, and, from 7.0 on, a new field is a new schema
+  does not name, its copy of the policies included, and a new field is a new schema
   version of the state document. The one part that stays open is `pending`: each entry is an action as the
   engine answered it, so it follows the action's schema, and a new optional field of an action
   is the protocol's change, not the state's.
 - **A host's first state document is the host's to build.** A host that had a loop of its own builds each open item's document from its records, within the protocol's schema and size (see [the state document](#the-state-document)). The engine then moves the item on from it as from any other.
-
-## Getting there
-
-1. Every decision of the GitHub host decides on the item's stored state document, or on the
-   created first state in memory when none is stored, and stores the engine's
-   answer in the item's group, a row of events as one write. A person's command and a closing
-   command decide on the stored state too. `tests/test_host.py` guards this: it fails any `step`
-   that NexKit's code asks for on another state, which is anything but the stored document, the
-   state the row's previous event gave, or the created state in memory while nothing is stored.
-   The plan's report sends the plan's result to the engine once for every plan of an issue that
-   autopilot takes, a clean plan and one that finds no change too, and stores the answer. Asking
-   what a plan waits for reads the stored state alone and stores nothing. The sweep's and the step
-   run's decision after a plan (`after_plan`) decides on the stored state alone too, and sends the
-   engine only what it has not seen: the plan's result, while the stored state waits for that plan
-   run and has seen neither its result nor a comment after the plan, and a collaborator's comment
-   after the plan that the state has not taken. It then carries out what the stored outbox holds (a
-   close, a split, a start or a wait for a person), and an item that holds nothing to carry out
-   waits for a person with the reason.
-   A blocked or failed `/nexkit go`, a fix round that stopped as blocked and a round that ran out
-   of time decide on the stored document alone, including its `depth` and `asked`: `report` sends
-   the round's result on the state that waits for the round's agent run, and the sweep sends it
-   only while the state still waits for that run and does not hold the result, and otherwise
-   carries out what the state holds.
-   A usage limit, a transient error and a resume that comes due decide on the stored document
-   alone: its pending agent run, its count of runs again and its wait. So does a lost command:
-   it counts the losses from the stored `again.lost`, sends only the tick of a wait that the
-   stored state holds already, and carries out an `outage` that waits for a person. A writer's
-   vouch after an untrusted edit also decides on the stored state: when the item's own run already
-   took it, the step carries out what the stored state holds, and a plan that an untrusted edit
-   stopped, which never reached the engine, starts again. A command that NexKit dispatches first
-   reports `actionStarted` for the action that the stored state has pending for it and carries
-   it out only while the stored state still holds it, and takes its diagnosed checks from that
-   action; with nothing pending, or when a comment replaced the action before, it is a new
-   request on the state that the start's write stored, `dispatch-<run id>`, which for an automatic fix round says so, so that the engine
-   counts it as its own round, and the round takes its diagnosed checks from the fix run that
-   the engine started for it. A fix round that
-   carries out a person's pending fix, and a retried or resumed one with nothing pending,
-   diagnose NexKit 6's repeated checks, as many as the engine diagnoses at most, and ask the
-   engine nothing.
-   The automatic fix rounds that a round's end counts are the stored count alone, and so are a
-   transient review's runs again. The conflict rounds are the stored count. The run of a conflict round that the push run, the
-   schedule or another item's merge dispatches counts it before the round starts. The review that
-   follows a branch update stores the update, and the run that the push run starts after it stopped
-   a counted automatic fix round's checks gives that round's count back. The publish
-   job of an implement or fix round stores the agent's result and the publish result of a commit
-   that does not conflict, in one write, right after it pushes, so that the state waits for the
-   round's checks while they run, and the round's checks and review then decide on the stored
-   state alone: with the checks pending, the checks' result and then the review's go, and with the
-   review's agent pending, as after a usage limit or a transient stop of the review, only the review's
-   result goes. A round whose stored state waits for neither waits for a person with that reason. The `report` finds the round stored, and stores it only when that job could not. The `report` of a round or a merge that an untrusted
-   edit stopped stores that stop too: the round's result says `untrusted`, or the accept is
-   refused as `untrusted`, and the engine answers `failed` or `ready` with attention `untrusted`.
-   The host sends the event that GitHub shows, and carries out the answer in NexKit 6's words,
-   comments and statuses. A start, a merge, a branch update, a close,
-   a cancel or a rerun follows an answer of the engine. `tests/test_answers.py` keeps it so: it
-   reads every module outside `nexkit/engine/` except `nexkit/github.py`, which defines the writes,
-   and fails on a write that no call of the engine comes before. The writes that serve no item are
-   named with their reasons in `NAMED`, the table of `tests/answers.py` that `test_answers.py`
-   imports: the sweep's own dispatch, the workflows on the base branch after
-   a merge, the default branch's CI reruns and the wait dispatch. So are the writes that carry out
-   an answer that an earlier job took from the engine. The detail of each move is in the docstring
-   of `nexkit/host.py`.
-
-   What the host observes stays with it, since only GitHub shows it. The engine decides from
-   these facts, and the host gives them as they are:
-
-   - Which reset a usage limit gives, and what counts as a lost run; the count of losses is the
-     stored one.
-   - Whether a pull request conflicts, is behind or is acceptable, which
-     [the hosts' table](engine-hosts.md#hosts) reads from GitHub's state.
-   - A hold label, a fork, a writer's vouch, an edit after a vouch, a person's own pull request
-     and an unknown command.
-   - Parts that were never filed as sub-issues, and an implement round that still runs.
-
-   Three differences from NexKit 6 are known on purpose. A vouch on a pull request with no
-   automatic fix round left waits for a person, where NexKit 6 started a counted round. A person
-   whose command the engine refuses gets a reply, which NexKit 6 never gave. After a blocked
-   `/nexkit go` whose recommended answer only closes the issue, the report mentions the person
-   and the sweep does not mention them again.
-2. NexKit 7 is released when the GitHub host runs only through the engine. Repositories on
-   NexKit 6 move to it once no NexKit run and no NexKit pull request is open, and each open issue
-   starts again with `/nexkit go`.
-3. An application can then be a host, with its adapter in its own language and, when it keeps
-   its users' keys, its own runner.

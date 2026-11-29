@@ -794,7 +794,7 @@ Read the comment and its history. Then either:
   state comment, the state starts again from nothing, including the count of automatic fix
   rounds, so check that `fix.max_auto_rounds` still bounds what you want. When it is the
   item's `### NexKit state` comment, the next run of the item stores its first state again, as a
-  new work item, and nothing from the old comment or NexKit 6's records is kept. Until then, NexKit takes none of the item's comments,
+  new work item, and nothing from the old comment is kept. Until then, NexKit takes none of the item's comments,
   reviews or labels.
 - Carry the item on yourself with `/nexkit` commands. They ignore the changed comment.
 

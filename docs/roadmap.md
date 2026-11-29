@@ -33,9 +33,8 @@ These features make up NexKit 6, released from 1.0.0 (2026-10-05) to 6.13.1 (202
 Built so far: the protocol's schemas, `nexkit-engine describe`, `step`, `prompt`, `sweep` and
 `serve` and the state document. The GitHub host runs the
 engine only as the `nexkit-engine` program and imports none of its code. It sends the engine every
-decision that moves an item. [The engine](engine.md) says under its title what is built, and
-[Getting there](engine.md#getting-there) gives the detail. Left: NexKit 7.0 is released once the
-GitHub host runs only through the engine, the next step of Getting there.
+decision that moves an item. Left: NexKit 7.0 is released once the GitHub host runs only through
+the engine.
 
 ## Later
 

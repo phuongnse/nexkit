@@ -161,8 +161,7 @@ stores the engine's answers through `item_state.py`.
 
 The engine decides what happens to a work item, and a host carries those decisions out. The GitHub
 host, `nexkit/host.py`, stores the work and its state on GitHub, sends events to the engine, carries
-out the engine's answers and tells people. [The engine](engine.md) describes the whole design, and
-the note under its title tells what is built.
+out the engine's answers and tells people. [The engine](engine.md) describes the whole design.
 
 ```mermaid
 flowchart LR
@@ -195,8 +194,8 @@ environment holds only `PATH`, `PYTHONPATH` and `LANG`, so no token or secret of
 that is missing, crashes or runs past its timeout counts as an engine refusal: the item waits for a
 person, as it does when the engine itself refuses. When the program gives no prompt, the round ends
 with an error result and runs no agent, and triage falls back to its previous or default profile.
-The GitHub host sends only some of its decisions to `step`, and [getting
-there](engine.md#getting-there) lists them.
+The GitHub host sends every decision that moves an item to `step`, and gives it what only GitHub
+shows, as [What the GitHub host observes](engine-hosts.md#what-the-github-host-observes) says.
 
 The `nexkit-engine` program runs the same calls for a host that reads JSON, one request on standard
 input and one answer on standard output. `nexkit-engine serve` answers the same calls over HTTP. The

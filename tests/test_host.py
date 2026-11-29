@@ -3097,8 +3097,9 @@ class AfterGoTest(HostCase):
 class RoundClosingCommandTest(HostCase):
     def setUp(self):
         super().setUp()
+        support.created_first_states(self)
         self.issue(5)
-        self.plan(5)
+        self.plan_stored(5)
         run = {"outcome": "agent_blocked", "questions": questions([{**ASKED, "recommended": 0}])}
         self.asked = self.run_comment(5, "go", status="failure", **run)
 
@@ -3106,8 +3107,14 @@ class RoundClosingCommandTest(HostCase):
         return route(self.gh, "issue_comment", comment_event(5, body), cfg=self.cfg)
 
     def test_a_writer_s_closing_answer_to_a_round_is_the_engine_s_to_close(self):
-        # As `nexkit route` stores the first state before it routes the item's first event.
-        seed(self.gh, self.cfg, 5)
+        # The blocked go round, as the engine stores it: awaiting a person's answer.
+        blocked = {"status": "blocked", "output": {"questions": [{**ASKED, "recommended": 0}]}}
+        with mock.patch.dict(os.environ, {"GITHUB_RUN_ID": "77"}):
+            host.round_carried_on(
+                self.gh, self.cfg, self.gh.issues[5], self.asked, blocked, write=True
+            )
+        before = item_state.read(self.gh, 5)[1]
+        self.assertEqual(before["state"], "awaitingApproval")
         with mock.patch.object(host.program, "call", wraps=ANSWER) as answer:
             decision = self.decide("/nexkit go 3")
         self.assertEqual(
@@ -3118,13 +3125,12 @@ class RoundClosingCommandTest(HostCase):
         kinds = [call.args[1]["event"]["kind"] for call in answer.call_args_list]
         self.assertEqual(kinds, ["answered"])
         call = answer.call_args_list[-1]
-        self.assertEqual(call.args[1]["state"]["questions"]["ref"], str(self.asked["id"]))
-        self.assertEqual(item_state.read(self.gh, 5)[1]["revision"], 1)
+        self.assertEqual(call.args[1]["state"]["questions"]["ref"], before["questions"]["ref"])
+        self.assertEqual(item_state.read(self.gh, 5)[1]["revision"], before["revision"])
 
     def test_an_open_pull_request_keeps_the_issue_for_a_person(self):
         self.gh.add_pull(6, 5)
         opened(self.gh, 6)
-        seed(self.gh, self.cfg, 5)
         decision = self.decide("/nexkit plan Close the issue")
         self.assertEqual(decision["action"], "none")
         self.assertIn("Pull request #6 is already open for this issue", decision["reason"])
@@ -3133,6 +3139,7 @@ class RoundClosingCommandTest(HostCase):
 class PlanWaitsForTest(HostCase):
     def setUp(self):
         super().setUp()
+        support.created_first_states(self)
         self.issue(5)
         plan_running(self.gh, self.cfg, 5)
 
@@ -3220,11 +3227,44 @@ class StoppedTest(HostCase):
     while the round runs, as `nexkit route` stores it, so that it waits for the round's agent;
     a round that the import placed after the upgrade waits for autopilot's start instead."""
 
+    def setUp(self):
+        super().setUp()
+        support.created_first_states(
+            self,
+            keep=(
+                "test_an_imported_fix_round_that_autopilot_answers_waits_for_its_start",
+                "test_an_imported_time_out_starts_the_split_with_autopilot_s_start",
+            ),
+        )
+
+    def planned_run(self, number, cfg):
+        """A plan that the engine has taken, under a run id other than this process's, so that
+        the round which follows it, in the run of this process, is not a repeat of its result."""
+        other = "2" if os.environ.get("GITHUB_RUN_ID") == "1" else "1"
+        with mock.patch.dict(os.environ, {"GITHUB_RUN_ID": other}):
+            return self.plan_stored(number, cfg=cfg)
+
+    def fix_on_its_way(self, number, pull):
+        """Item `number`'s state while its fix round on `pull` runs, as `nexkit route` stores it:
+        `fixing` on the pull request's change, with the run pending and the round started."""
+        rounds = item_state.read(self.gh, number)[1]["rounds"]
+        restate(
+            self.gh,
+            number,
+            state="fixing",
+            change={"id": str(pull), "version": "c" * 40},
+            pending=[engine_run("fix", "c" * 40)],
+            rounds={**rounds, "started": 1},
+        )
+
     def fix_stopped(self, number, pull, asked=(), cfg=None, **fields):
         """A plan, a pull request, and its fix round that stopped with the questions `asked`.
         With `cfg`, the item's state is stored while the round runs, and the round stops after."""
         self.issue(number)
-        self.plan(number)
+        if cfg is None:
+            self.plan(number)
+        else:
+            self.planned_run(number, cfg)
         self.gh.add_pull(pull, number, head_sha="c" * 40)
         self.run_comment(number, "go", outcome="pr_opened")
         found = questions([dict(item) for item in asked])
@@ -3232,7 +3272,7 @@ class StoppedTest(HostCase):
         row.update(head="c" * 40, action="fix")
         running = self.gh.comment(pull, render_run({**row, "status": "running"}, "Running."))
         if cfg is not None:
-            seed(self.gh, cfg, number)
+            self.fix_on_its_way(number, pull)
         row.update(status="failure", outcome="agent_blocked", questions=found)
         self.gh.update_comment(running["id"], render_run({**row, **fields}, "Stopped."))
 
@@ -3240,12 +3280,13 @@ class StoppedTest(HostCase):
         """A plan, then a `/nexkit go` that ran out of time. With `cfg`, the item's state is
         stored while the round runs, and the round stops after."""
         self.issue(number)
-        self.plan(number)
+        if cfg is None:
+            self.plan(number)
+        else:
+            self.planned_run(number, cfg)
         url = f"https://github.com/acme/app/actions/runs/{number}"
         started = {"url": url, "command": "go", "status": "running"}
         comment = self.gh.comment(number, render_run(started, "Running."))
-        if cfg is not None:
-            seed(self.gh, cfg, number)
         ended = {"status": "failure", "outcome": "agent_error", "timed_out": True, **fields}
         self.gh.update_comment(comment["id"], render_run({**started, **ended}, "Done."))
 
@@ -3313,11 +3354,10 @@ class StoppedTest(HostCase):
         self.gh.comment(4, "NexKit autopilot record\n\n" + autopilot.record_marker(record))
         self.issue(5, body="<!-- nexkit:part 4 -->\nPart.", user=BOT_LOGIN)
         self.gh.parents[5] = 4
-        self.plan(5)
+        self.planned_run(5, self.cfg)
         url = "https://github.com/acme/app/actions/runs/5"
         started = {"url": url, "command": "go", "status": "running"}
         comment = self.gh.comment(5, render_run(started, "Running."))
-        seed(self.gh, self.cfg, 5)
         ended = {**started, "status": "failure", "outcome": "agent_error", "timed_out": True}
         self.gh.update_comment(comment["id"], render_run(ended, "Done."))
         request = self.requests(5)[-1]
@@ -3328,7 +3368,7 @@ class StoppedTest(HostCase):
         """The decision of a round of `action`, 'fix' or 'implement', that is running on item
         `number`, whose state is stored while it runs, as `nexkit route` stores it."""
         self.issue(number)
-        self.plan(number)
+        self.planned_run(number, cfg)
         url = f"https://github.com/acme/app/actions/runs/{number}"
         if action == "implement":
             self.gh.comment(number, render_run({"url": url, "command": "go", "status": "running"}))
@@ -3339,8 +3379,8 @@ class StoppedTest(HostCase):
             self.run_comment(number, "go", outcome="pr_opened")
             row = {"round": 2, "trigger": "fix", "url": url, "head": "c" * 40, "action": "fix"}
             self.gh.comment(pull, render_run({**row, "status": "running"}, "Running."))
+            self.fix_on_its_way(number, pull)
             decision = {"issue": number, "pr": pull, "action": "fix", "head": "c" * 40}
-        seed(self.gh, cfg, number)
         return decision
 
     def test_the_round_carries_on_as_the_engine_answers_it(self):
@@ -3375,10 +3415,29 @@ class WaitEndTest(HostCase):
     engine's answer, which the sweep carries out in NexKit 6's words: the fix round that
     waited is counted only when it starts."""
 
-    def waiting(self, used, **fields):
-        """Issue 5's pull request 6, its automatic fix rounds `used`, and a round that waits."""
+    def setUp(self):
+        super().setUp()
+        support.created_first_states(
+            self,
+            keep=("test_an_item_imported_after_its_label_was_gone_starts_the_held_round",),
+        )
+
+    def waiting(self, used, cfg=None, store=True, labels=(), **fields):
+        """Issue 5's pull request 6, its automatic fix rounds `used`, and a round that waits. With
+        `store`, the item's state is the one a plan leaves, and it holds that round as the engine
+        leaves it: `fixing` on the pull request's change, with `used` rounds counted and due, and
+        the wait that `fields` name. The issue carries the `labels` once its plan is stored, and
+        the held event that a label makes is stored with `cfg` as the configuration."""
         self.issue(5)
-        self.plan(5)
+        if store:
+            self.plan_stored(5)
+        else:
+            self.plan(5)
+        # The hold label goes on after the plan: the engine starts nothing for a held item.
+        self.gh.issues[5]["labels"] = [{"name": name} for name in labels]
+        if store and labels:
+            held = host._event("held", 5, None, "held-5-created", reason=labels[0])
+            stepped(self.gh, cfg or self.cfg, 5, held)
         self.run_comment(5, "go", outcome="pr_opened")
         self.gh.add_pull(6, 5, head_sha="c" * 40)
         state = {"version": 2, "issue": 5, "auto_fixes": used, "feedback": None}
@@ -3386,15 +3445,38 @@ class WaitEndTest(HostCase):
             state["ci_wait"] = fields["ci_wait"]
         self.gh.comment(6, render_state(state))
         self.gh.round_comment(6, 1, "c" * 40, "failed", action="fix", kinds=["auto"], **fields)
+        if store:
+            self.store_waiting(used, outcome=fields.get("outcome"), ci_wait=fields.get("ci_wait"))
+
+    def store_waiting(self, used, outcome=None, ci_wait=None):
+        """The state of issue 5 while its fix round waits, written over the state that its plan
+        left, as the engine leaves it: `fixing` on pull request 6, with no run pending and `used`
+        rounds counted."""
+        found = item_state.read(self.gh, 5)
+        change = {"id": "6", "version": "c" * 40}
+        seen = {"changeId": "6", "version": "c" * 40, "conflicts": False}
+        seen.update(merged=False, empty=False)
+        doc = {
+            **found[1],
+            "state": "fixing",
+            "change": change,
+            "observed": seen,
+            "pending": [],
+            "hold": outcome == "held",
+            "revision": found[1]["revision"] + 1,
+        }
+        doc["rounds"] = {**doc["rounds"], "counted": used, "due": True}
+        if ci_wait is not None:
+            wait = {"id": "w1.1", "for": "baseFailure", "until": None, "on": str(ci_wait["bug"])}
+            doc["waits"] = [wait]
+        assert item_state.write(self.gh, 5, doc, found)
 
     HOLD = make_config(autopilot={"enabled": True, "labels": {"on-hold": {"hold": True}}})
 
     def held(self, used, **fields):
-        """`waiting`, with the hold label on the issue while its first state is stored, and gone
+        """`waiting`, with the hold label on the issue while its state is stored, and gone
         after, as the sweep finds it once a person removed the label."""
-        self.waiting(used, **fields)
-        self.gh.issues[5]["labels"] = [{"name": "on-hold"}]
-        seed(self.gh, self.HOLD, 5)
+        self.waiting(used, cfg=self.HOLD, labels=["on-hold"], **fields)
         self.gh.issues[5]["labels"] = []
         return self.HOLD
 
@@ -3416,7 +3498,7 @@ class WaitEndTest(HostCase):
 
     def test_an_item_imported_after_its_label_was_gone_starts_the_held_round(self):
         # The import holds no hold, only autopilot's wait for its start: that is what ends.
-        self.waiting(1, outcome="held", held_back="fix")
+        self.waiting(1, store=False, outcome="held", held_back="fix")
         [request] = self.requests(5)
         event = request["event"]
         self.assertEqual((event["kind"], event["what"], event["by"]), ("requested", "start", None))
@@ -3493,10 +3575,14 @@ def pilot_with(**settings):
     return make_config(autopilot={"enabled": True}, **settings)
 
 
-class CountTest(ReportCase):
+class CountTest(RoundCase):
     """Which rounds count is the engine's: required checks that fail at the merge start a
     counted round or wait, and an automatic fix round that NexKit stopped gives its count
     back."""
+
+    def setUp(self):
+        super().setUp()
+        support.created_first_states(self)
 
     def test_required_checks_that_fail_at_the_merge_follow_the_engine(self):
         cfg = make_config(merge={"auto": True}, fix={"max_auto_rounds": 2})
@@ -3538,7 +3624,7 @@ class CountTest(ReportCase):
             """Store a round on its way: two automatic fix rounds used, the round's own pending
             run, and `rounds` over the stored ones."""
             run = {"id": "a1.1", "next": None, "kind": "runChecks", "changeVersion": head}
-            runs = {None: [], "fix": [first_state.agent_run("fix", head)], "checks": [run]}
+            runs = {None: [], "fix": [engine_run("fix", head)], "checks": [run]}
             rounds = {**first["rounds"], "counted": 2, "automatic": True, **rounds}
             rounds = {key: value for key, value in rounds.items() if value is not None}
             change = {"id": "6", "version": head}
@@ -3562,12 +3648,16 @@ class CountTest(ReportCase):
         self.assertEqual(counts(self.gh, cfg, 5, 6, head, False), 2)
 
 
-class AcceptAnswerTest(ReportCase):
+class AcceptAnswerTest(RoundCase):
     """The answer of GitHub's merge is the engine's: `accept_answer` carries out what it
     answers for the merge's result, whatever the refusal's kind."""
 
     HEAD = "c" * 40
     AT = "2026-11-23T15:01:11Z"
+
+    def setUp(self):
+        super().setUp()
+        support.created_first_states(self)
 
     def answer(self, result, cfg=None, seed=None, **fields):
         """`accept_answer` for the refusal `result`, on a stored state that holds a pending
@@ -3693,8 +3783,11 @@ class AcceptAnswerTest(ReportCase):
         seen = {"changeId": "6", "version": self.HEAD, "conflicts": False}
         seen.update(merged=False, empty=False)
         event = host._event("changeObserved", 5, "2026-11-23T14:00:00Z", "head-6", **seen)
+        cfg = make_config(merge={"auto": True}, fix={"max_auto_rounds": 2})
+        # The first state is stored before the answer's events, as `nexkit route` stores it.
+        host.store_import(self.gh, cfg, 5)
         with mock.patch.object(host, "step", wraps=host.step) as step:
-            end, _ = self.answer("waitingForChecks", before=[event])
+            end, _ = self.answer("waitingForChecks", cfg=cfg, before=[event])
         self.assertEqual(end, "waiting")
         sent = [call.args[1] for call in step.call_args_list]
         self.assertEqual([event["kind"] for event in sent], ["changeObserved", "actionFinished"])
@@ -3719,7 +3812,7 @@ class AcceptAnswerTest(ReportCase):
         with mock.patch.object(host, "step", side_effect=host.Refused("no")):
             with self.assertRaises(host.Refused):
                 self.answer("waitingForChecks")
-        failed = {**first_state.empty("5"), "state": "failed", "waits": []}
+        failed = {**host.created_state(self.gh, make_config(), 5), "state": "failed", "waits": []}
         answer = {"state": failed, "actions": []}
         with mock.patch.object(host, "step", return_value=answer):
             with self.assertRaises(host.Refused):
@@ -3733,6 +3826,10 @@ class ApprovedTest(TestCase):
 
     HEAD = "c" * 40
     OTHER = "d" * 40
+
+    def setUp(self):
+        super().setUp()
+        support.created_first_states(self)
 
     def start(self, outcome, auto, decide=False):
         """Item 5 with the round of pull request 6 that ended as `outcome` posted and the item's
@@ -3756,7 +3853,38 @@ class ApprovedTest(TestCase):
         gh.add_issue(5)
         gh.add_pull(6, 5, head_sha=self.HEAD)
         gh.comment(6, render_run(row, "Done."))
-        seed(gh, cfg, 5)
+        # The round's result is stored as the engine leaves it: `ready` on the pull request's head,
+        # with the attention that a person's approval answers.
+        doc = host.created_state(gh, cfg, 5)
+        seen = {"changeId": "6", "version": self.HEAD, "conflicts": False}
+        seen.update(merged=False, empty=False)
+        attention = {
+            "reason": "accept",
+            "text": "The change passed, and a person decides its accept.",
+            "ref": None,
+        }
+        if outcome == "merge_refused":
+            attention = {"reason": "acceptRefused", "text": "The accept was refused.", "ref": None}
+        elif outcome == autopilot.PULL_CLOSED:
+            attention = {"reason": "reopened", "text": "The pull request was closed.", "ref": None}
+        rounds = {**doc["rounds"], "started": 1}
+        if decide:
+            attention = {
+                "reason": "personChecklistItem",
+                "text": "A person decides a checklist item.",
+                "ref": None,
+            }
+            rounds["checklist"] = ["not_met"]
+        doc = {
+            **doc,
+            "state": "ready",
+            "change": {"id": "6", "version": self.HEAD},
+            "observed": seen,
+            "rounds": rounds,
+            "attention": attention,
+            "waits": [],
+        }
+        assert item_state.write(gh, 5, doc, (None, None))
         return gh, cfg, run
 
     def answer(self, outcome, auto, commit=None, decide=False, **options):
@@ -3855,7 +3983,7 @@ class ApprovedTest(TestCase):
         self.assertEqual(asked_step(answer), [])
 
 
-class MergeDecideTest(ReportCase):
+class MergeDecideTest(RoundCase):
     """A merge decision that runs in the item's group stores the engine's answer at the next
     revision, and one that does not only previews it (`host.decide`)."""
 
@@ -3869,6 +3997,7 @@ class MergeDecideTest(ReportCase):
 
     def setUp(self):
         super().setUp()
+        support.created_first_states(self)
         seed(self.gh, self.CFG, 5)
 
     def read(self):
@@ -4081,13 +4210,13 @@ class MergeDecideTest(ReportCase):
                 self.gh.issue_comments[5] = [
                     c for c in self.gh.comments(5) if not c["body"].startswith("### NexKit state")
                 ]
-                seed(self.gh, cfg, 5)
                 if kind == "waits":
-                    restate(
-                        self.gh, 5, state="accepting", pending=[], observed=None, waits=self.WAITS
-                    )
+                    self.store(pending=[], observed=None, waits=self.WAITS)
                 elif kind:
                     self.store(kind)
+                else:
+                    # A pull request whose round is published: its checks on the head are pending.
+                    self.store_round(cfg=cfg)
                 base = self.read()["revision"]
                 answer()
                 self.assertEqual(self.read()["revision"], base + 1)
@@ -4255,7 +4384,7 @@ class RefusalClearedTest(ReportCase):
         with mock.patch.object(host, "step", wraps=host.step) as step:
             first = host.refusal_cleared(self.gh, cfg, 5, 6, self.HEAD, True, write=True)
             # GitHub refused the merge again, which leaves it to a person once more.
-            text = first_state.SAYS["acceptRefused"]
+            text = "The accept was refused."
             attention = {"reason": "acceptRefused", "text": text, "ref": None}
             restate(self.gh, 5, state="ready", pending=[], attention=attention)
             second = host.refusal_cleared(self.gh, cfg, 5, 6, self.HEAD, True, write=True)

@@ -36,7 +36,7 @@ Sweeps then run by themselves, as [What starts a sweep](work-without-a-command.m
 
 ### What autopilot does with each issue
 
-This table gives the outcome for each state of an open issue in scope, at each sweep. The usual case comes first.
+This table gives the outcome for each state of an open issue in scope, at each sweep.
 
 | The issue | Autopilot |
 |---|---|
@@ -71,7 +71,7 @@ This table gives the outcome for each state of an open issue in scope, at each s
 
 ### Choose the scope
 
-The scope decides which open issues autopilot takes. It never touches an issue outside it.
+The scope decides which open issues autopilot takes, and it never touches one outside.
 
 - **`milestone`** (the default) takes the open issues of the earliest open milestone: by due date, then the oldest, skipping milestones with no issues. When all its issues are closed, autopilot stops there until a person closes the milestone. It never starts the next milestone by itself.
 - **`null`** takes every open issue, in every milestone and without one. Then the *blocked by* relationships alone decide what starts. To hold an issue back, do not open it yet.
@@ -80,10 +80,10 @@ The scope decides which open issues autopilot takes. It never touches an issue o
 
 ### Order issues and steer them with labels
 
-The order decides which ready issue starts first. The settings below change that order, and can make an issue wait or hold.
+The order decides which ready issue starts first. The settings below can change that order, or make an issue wait or hold.
 
 - **Order.** Issues with a label of `autopilot.priority` go first, in the list's order, and an issue with several takes the highest. By default those are NexKit's own issues: `bug` issues for CI failures, then Dependabot advisories, then flaky runs. Then, with `null`, come the issues of each open milestone in the milestone scope's order, then those without one. Each group is oldest first. With `max_parallel`, an earlier milestone's issues start first.
-- **Ready.** An issue is ready when no issue that blocks it (GitHub's *blocked by* relationships) is open. Sub-issue order does not count, and text such as "Depends on #12" is not read. A parent issue is never planned itself: its sub-issues are. Mark *blocked by* only for a real prerequisite, since an unneeded mark only slows the work. Touching the same files is no reason, since NexKit resolves conflicts. The [`request` skill](../skills/request/SKILL.md) has the rules.
+- **Ready.** An issue is ready when no issue that blocks it (GitHub's *blocked by* relationships) is open. Sub-issue order does not count, and text such as "Depends on #12" is not read. A parent issue is never planned itself: its sub-issues are. Mark *blocked by* only for a real prerequisite, since an unneeded mark slows the work. Touching the same files is no reason, since NexKit resolves conflicts. The [`request` skill](../skills/request/SKILL.md) has the rules.
 - **Labels.** Each label is declared once in `autopilot.labels`:
 
   ```json
@@ -97,7 +97,7 @@ The order decides which ready issue starts first. The settings below change that
   }
   ```
 
-  - **`priority`** lists labels, highest first. Ready issues with a listed label go first. A listed label also puts an issue in scope without a milestone, or outside the earliest one, so a person's `bug` issue does not wait behind the milestone. `nexkit init` creates the labels of NexKit's own issues, `nexkit:ci`, `nexkit:dependabot` and `nexkit:flaky`. Each sweep adds them to open NexKit issues that lack them, and until then an issue counts by its marker. The default lists those three. `[]` puts NexKit's issues with the rest.
+  - **`priority`** lists labels, highest first. Ready issues with a listed label go first. A listed label also puts an issue in scope without a milestone, or outside the earliest one, so a person's `bug` issue does not wait behind the milestone. `nexkit init` creates the labels of NexKit's own issues, `nexkit:ci`, `nexkit:dependabot` and `nexkit:flaky`. Each sweep adds them to open NexKit issues that lack them, and until then an issue counts by its marker. `[]` puts NexKit's issues with the rest.
   - **`wave`** is a number, 0 for an issue whose labels set none, and the highest counts. An issue of wave N runs once every issue of a lower wave in its milestone is closed, as each sweep reads. So later issues and the parts of a split count without any *blocked by* mark. Issues of one wave run side by side. An issue never waits for one above it, for one a person marked as *blocked by* it, or for one of its own or a higher wave, so nothing waits in a circle. An issue with a wave and no milestone waits for a person under `null` or with a `priority` label. Otherwise it is outside the scope. `nexkit status` says what each waiting issue waits for.
   - **`hold`** makes autopilot start nothing for an issue with the label: no plan, no `/nexkit go`, no automatic fix or conflict round, and no merge of its pull request. A round already running finishes, also after a transient error or the usage limit, and ends as `held`, with what it kept back. A round that cannot read the label holds too. Removing the label starts a sweep, which takes the issue again and starts what was kept back: the automatic fix round within `fix.max_auto_rounds`, the merge, the conflict round, or `/nexkit review` when the pull request got a new commit or stopped conflicting. A held issue takes no place within `max_parallel`, but a person's own commands still run. `nexkit status` shows it as `held`. The pull request NexKit opens for the issue does not get the label.
   - **Labels never grant trust.** Anyone with triage access can add one, so trust stays with markers, authors and [`/nexkit trust`](#vouching-for-an-issue).
@@ -112,24 +112,24 @@ Autopilot skips a person's approval of the plan, so the issue text drives an imp
 
 `max_parallel` limits how many issues autopilot works on at once. Its default is `null`.
 
-- **`max_parallel`.** An issue counts while a run on it is running or paused, while its pull request is open and needs nobody, and while a command that autopilot started has not run yet. An issue that waits for a person does not count. A bug issue for a CI failure that pull requests wait for, and each of its parts, starts even at the limit, since only it ends their wait. With `null`, every ready issue starts at once. NexKit's conflict rounds (see [Conflicts with the base branch](merges-and-waits.md#conflicts-with-the-base-branch)) keep the pull requests mergeable.
+- **`max_parallel`.** An issue counts while a run on it is running or paused, while its pull request is open and needs nobody, and while a command that autopilot started has not run yet. An issue that waits for a person does not count. A bug issue for a CI failure that pull requests wait for, and each of its parts, starts even at the limit, since only it ends their wait. With `null`, every ready issue starts at once.
 
 ### Let autopilot answer questions
 
 `answer` decides whether autopilot answers questions itself. The default, `never`, leaves every question to a person.
 
 - **Answers.** Plans, and implement and fix rounds that stop as `blocked`, mark the recommended option of each question `(recommended)`. With `answer: "recommended"`, autopilot answers only when every question has one. It posts the answers in a NexKit comment, which the agents read as the owner's discussion. When it answers, or splits an issue, `notify` is not mentioned.
-- **Once in a row.** Autopilot answers once in a row. If the plan or round its answers started asks again, and no person has commented since, it waits for a person.
+- **Once in a row.** If the plan or round its answers started asks again, and no person has commented since, it waits for a person.
 - **Outside action.** The prompts never recommend an option that needs a person to act outside NexKit, such as downloading files, so such a question waits at once. A change that needs protected paths (`protected`) gets no answer and no `/nexkit go`. Only paths that really are protected count.
 - **Closing.** When a blocked `/nexkit go` finds that no change is needed (its `no_change`), and its one question recommends the option that closes the issue (its `closes`), autopilot starts no other round. It closes the issue as completed, with a comment that holds the finding. A round whose recommended answer is to wait or do more is answered like any blocked round.
-- **Replans.** An option that changes the scope, such as splitting the issue or doing other work first, is named in `replans`. A blocked `/nexkit go` that recommends one gets `/nexkit plan` with the answers, and that plan's `/nexkit go` counts as the round its answers started. A blocked fix round with such an option waits for a person. An option that waits for work no issue holds yet is marked as such, so autopilot never waits for an issue that does not exist.
+- **Replans.** An option that changes the scope, such as splitting the issue or doing other work first, is named in `replans`. A blocked `/nexkit go` that recommends one gets `/nexkit plan` with the answers, and that plan's `/nexkit go` counts as the round its answers started. A blocked fix round with such an option waits for a person. An option that waits for work no issue holds yet is marked as such, so autopilot never waits for a missing issue.
 - **Closing option.** An option that only closes the issue closes it as not planned when a person picks it, with `/nexkit go`, `/nexkit plan` or a plain comment. No agent runs. Autopilot never picks it without a round's finding.
 
 The marker comment, the other bots' comments and the counting of replans are in [Answers and splits](work-without-a-command.md#answers-and-splits). [A question without a recommended option, or asked again](needs-a-person.md#a-question-without-a-recommended-option-or-asked-again) says what a person does.
 
 ### Commands autopilot starts
 
-Autopilot starts one command for each state of an issue. It keeps one comment on the issue that names the command it started last, with its note and its run.
+Autopilot starts one command for each state of an issue, and keeps one comment on the issue that names the last command, with its note and run.
 
 A command that did not run, such as one `route` refused, starts again at once, then 30, 60 and 120 minutes after its last start. When the fifth start does not run either, the issue waits for a person. A command that autopilot started, or an automatic round, starts again as the same kind of round. A person's own command waits for a person. [A command starts once](work-without-a-command.md#a-command-starts-once) and [Runs that never end](work-without-a-command.md#runs-that-never-end) give the details. [Replaced sweeps and lost steps](work-without-a-command.md#replaced-sweeps-and-lost-steps) covers a dispatch that names no run.
 
@@ -137,7 +137,7 @@ A command that did not run, such as one `route` refused, starts again at once, t
 
 ### Watch CI on the default branch
 
-Two settings let autopilot watch a workflow that runs on the default branch. `merge.after_workflows` starts the workflow after each merge and has autopilot watch it. `autopilot.watch_workflows` only watches: its runs come from the workflow's own triggers, such as a `schedule`, a `push` or `workflow_dispatch`. Choose the second when a run after every merge mostly repeats work. A run every few hours gives the same watch at a fraction of the runner time:
+Two settings make autopilot watch a workflow on the default branch. `merge.after_workflows` starts the workflow after each merge and has autopilot watch it. `autopilot.watch_workflows` only watches: its runs come from the workflow's own triggers, such as a `schedule`, a `push` or `workflow_dispatch`. Choose the second when a run after every merge mostly repeats work. A run every few hours gives the same watch at a fraction of the runner time:
 
 ```yaml
 # .github/workflows/ci.yml
@@ -182,7 +182,7 @@ An issue for a CI failure says what fails, where, and whether it fails at times 
 - A test is named by the last segment of its annotation's title, after the last ` › ` or ` > `, and by its file name.
 - A title is cut only past GitHub's 256 characters, at a word boundary.
 - A red branch's title names the failures of its latest attempt: one, or up to three of one kind when they are tests, jobs or steps, else how many.
-- A job without a test annotation is named by its first failed step and that step's first error annotation. A step that fails the same way in several jobs or workflows is one failure with one issue.
+- An annotation names a failure by its title, or else by its file and line. The runner's own "Process completed with exit code" names nothing. A job without an annotation that names a failure is named by its first failed step and the message of the job's first error annotation. A step that fails the same way in several jobs or workflows is one failure with one issue.
 
 | Failure | Title |
 |---|---|
@@ -200,13 +200,13 @@ An issue for a CI failure says what fails, where, and whether it fails at times 
 | A red branch, two annotations with only a file and line | ci.yml fails in 2 ways on main |
 | A red branch with no failed job, also when run again | ci.yml does not start on main |
 
-The marker, not the title, ties a failure to its issue, so an issue opened with an older title keeps getting its records.
+The marker, not the title, ties a failure to its issue, so an older title keeps its records.
 
 ### Parts of a split
 
-Parts that autopilot creates are trusted, since they start with a NexKit marker and are sub-issues of a trusted issue. A part whose own plan is too large is split again. [Limits on parts](work-without-a-command.md#limits-on-parts) sets the limits: a part inherits the time-outs of the issues above it, a part titled like its parent gets no part, and parts go at most three levels deep.
+Each part is a sub-issue that takes the issue's milestone and labels, so it runs in the same wave. Parts that autopilot creates are trusted, since they start with a NexKit marker and are sub-issues of a trusted issue. A part whose own plan is too large is split again. [Limits on parts](work-without-a-command.md#limits-on-parts) sets the limits: a part inherits the time-outs of the issues above it, a part titled like its parent gets no part, and parts go at most three levels deep.
 
-After a time-out, the plan says why the round did not finish. For a failure whose cause was not found, the first part is a diagnosis that finds the cause before the change. With profiles, triage chooses that part's profile.
+After a time-out, the plan says why the round did not finish. For a failure whose cause was not found, the first part finds the cause before the change. With profiles, triage chooses that part's profile.
 
 ### Move an issue on by hand
 
@@ -246,7 +246,7 @@ The marker counts only on the first line, so quoted text cannot forge it. The wo
 
 The check proves that the run opened the issue, not what its text says. An implement session reads that text, so list only workflows whose output you would act on unread. An edit of the title or text by anyone but a writer or a workflow of the repository makes autopilot leave the issue alone too. An issue that fails any check waits for a person, and `nexkit status` says which one.
 
-GitHub starts no workflow for an issue opened with `github.token`, so the next sweep takes it: at the hourly schedule, or sooner when a sweep is dispatched (see [Turn on autopilot](#turn-on-autopilot)). Parts of a split of such an issue are trusted like the issue.
+GitHub starts no workflow for an issue opened with `github.token`, so the next sweep takes it: at the hourly schedule, or sooner when a sweep is dispatched. Parts of a split of such an issue are trusted like the issue.
 
 ### Vouching for an issue
 
@@ -273,7 +273,7 @@ Autopilot can turn Dependabot alerts into issues, without a relay of your own:
 "autopilot": {"enabled": true, "dependabot": "high"}
 ```
 
-Each sweep then opens one issue for each advisory of an open alert at or above that severity. It is opened as NexKit's App, in no milestone, with a marker of the advisory id. Its text names the advisory, the packages, their manifests and the patched versions, and mentions `notify`. Autopilot takes it in every scope, whatever `autopilot.priority` lists. It is labelled `nexkit:dependabot`, so with the default `priority` it is planned after the CI `bug` issues and before the flaky-run issues.
+Each sweep then opens one issue for each advisory of an open alert at or above that severity. It is opened as NexKit's App, in no milestone, with a marker of the advisory id. Its text names the advisory, the packages, their manifests and the patched versions, and mentions `notify`. Autopilot takes it in every scope, whatever `autopilot.priority` lists. It is labelled `nexkit:dependabot`.
 
 - An advisory that an open issue marks gets no other issue, whatever its alerts.
 - A sweep opens at most five, so the first sweep on a repository with old alerts stays short. The next sweeps open the rest. It reads the oldest 100 alerts of those severities.
@@ -281,4 +281,4 @@ Each sweep then opens one issue for each advisory of an open alert at or above t
 - The issue holds the advisory's summary as quoted text. Its title holds only the packages, the advisory's id and its severity, such as `Dependabot: lodash (GHSA-aaaa-bbbb-cccc, high)`. The agent asks a person about a package with no patched version, so such a plan waits for one.
 - A closed issue leads to no other for the same alerts, so a fix that an alert outlives is not repeated. A day after it closed, one comment on it mentions `notify`. Reopen the issue or dismiss the alerts. An alert no issue covered, such as one in another manifest, opens a new issue that links the closed one.
 
-This takes the App's *Dependabot alerts: read* permission, which NexKit asks for only in a sweep with this setting and in a token of its own. `nexkit init` does not grant it: add it on the App's settings page and accept it on the installation (see [The GitHub App](configuration.md#the-github-app)). Without the permission, or with alerts turned off for the repository, the sweep opens nothing and the rest of its work goes on. It leaves a `nexkit/dependabot` commit status on the default branch's tip, which `nexkit status` shows under *Needs a person* and `nexkit doctor` reports. Doctor checks the permission with `--app-id ID --app-private-key FILE`. The status belongs to one commit, so a new tip shows nothing until the next sweep looks.
+This takes the App's *Dependabot alerts: read* permission, which NexKit asks for only in a sweep with this setting and in a token of its own. `nexkit init` does not grant it: add it on the App's settings page and accept it on the installation (see [The GitHub App](configuration.md#the-github-app)). Without the permission, or with alerts turned off for the repository, the sweep opens nothing and the rest of its work goes on. It leaves a `nexkit/dependabot` commit status on the default branch's tip. The status turns green once a sweep can read the alerts. `nexkit status` shows the status under *Needs a person*, and `nexkit doctor` reports it. The status belongs to one commit, so on a new tip nothing shows until the next sweep looks. `nexkit doctor` also asks GitHub whether alerts are on, and with `--app-id ID --app-private-key FILE` it checks the permission itself.

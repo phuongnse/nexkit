@@ -105,8 +105,9 @@ of the protocol it speaks (see [versions](#versions)):
 - **`sweep(items, running, limited, policies) -> (starts, waits)`** chooses which waiting work
   items start, and in what order.
 
-All three read no network, no clock and no files but the engine's own prompt templates: the time is
-a field of each event. They hold no secret and never see one. The policies of the host come with
+All three read no network and no clock. Their only files are the engine's own package files: the
+prompt templates and the protocol's schemas, which each request is checked against. The time is a
+field of each event. They hold no secret and never see one. The policies of the host come with
 every call, as the host's configuration reads at that moment, and the state keeps the ones that a
 running round started with, but `lostWaits`, `budgets` and `agents`, which apply as the host gives
 them at each step.
@@ -226,7 +227,7 @@ events and actions](engine-states.md). The runners, the policies a host decides 
   read, and the files with their texts, which the host writes before the agent runs. A host
   that writes them first checks that each path is inside its `texts` folder, and writes none
   when one is not.
-- **Policies.** Beside the host's policies, the call reads two of its own, as its schema names
+- **Policies.** Beside the host's policies, the call reads its own, as its schema names
   them: `checklist`, the items the plan and the review answer; `noChange`, the findings that
   show a plan or implement stage that no change is needed, one to five texts, each with its own
   line breaks, under a bullet that the engine writes and, for the implement stage, after a count
@@ -317,7 +318,11 @@ The protocol is built for delivery at least once, in any order a host's queues g
 - **The host observes the change, and the engine reconciles.** A host does not report what
   happened to a change but what the change is: `changeObserved` gives its version, whether it
   conflicts with what it was made on, and whether it was merged or became empty, as the host
-  reads them while it handles the event. A host sends one whenever something may have changed,
+  reads them while it handles the event. Only when they are true, it also gives whether the
+  change is behind the base it was made on (`behind`) and whether the host's accept of it would
+  be accepted now (`acceptable`). The state keeps both, and they decide when the engine updates a
+  behind branch and when it tries an accept again, as [States](engine-states.md#states) says. A
+  host sends one whenever something may have changed,
   such as a push, a move of the base, a merge or a sweep, and may send one at any time. The state
   keeps the latest observation, and after each event the engine reconciles the item with it,
   even after an event that changes nothing else, so the next observation, or a repeated one,
@@ -375,9 +380,9 @@ The protocol is built for delivery at least once, in any order a host's queues g
   starts afresh when a request is taken or work other than a `wait` finishes. Work that a person
   started, and the rest of that round, which carries `by: "person"` on its actions, waits for a
   person at once when lost, and so does a run of a person's that waits after a usage limit or a
-  transient stop. A lost publish, replace, update, accept or parts creation fails the step, for a
-  person, and so does every lost action that works under the default `lostWaits`, which is
-  empty.
+  transient stop. A lost publish, replace, update, accept or parts creation moves the item to
+  `failed` and asks a person (`outage`), since the engine never repeats such a write on its own.
+  So does every lost agent run or checks run under the default `lostWaits`, which is empty.
 - **The state is an outbox.** Each action the engine answered stays in the state, whole, as
   pending until its result arrives, the engine cancels it, or the host reports it lost. A host
   that crashed between storing the state and carrying out its actions carries out the pending
@@ -422,7 +427,7 @@ count as its own words say, such as "4 items are in progress".
 ## Conformance
 
 `tests/conformance/` holds cases: a state, events in order, and the actions and state each must
-give. They come from the decisions that `tests/test_scenarios.py` plays today. Its scenarios about one host's own work stay as that host's tests.
+give. Each case is a decision of the engine. What one host does on its own, which the engine does not decide, is tested by that host and has no case.
 
 `tests/conformance/sweeps/` holds the cases of the `sweep` call: the items, the running count, the
 limited accounts and the policies, and the exact starts and waits. A test sends each to
@@ -519,9 +524,8 @@ adapter's tests and the answers as what its adapter carries out.
 
 ## Getting there
 
-1. The engine grew inside NexKit 6: decisions moved behind the protocol one by one, and every
-   decision of the loop is now its own. Every decision of the GitHub host decides on the item's
-   stored state document, or on the import in memory when none is stored, and stores the engine's
+1. Every decision of the GitHub host decides on the item's stored state document, or on the
+   import in memory when none is stored, and stores the engine's
    answer in the item's group, a row of events as one write. Only the first import builds a
    document from NexKit 6's markers, as its import reads them. A person's command and a closing
    command decide on the stored state too. `tests/test_host.py` guards this: it fails any `step`
@@ -585,8 +589,8 @@ adapter's tests and the answers as what its adapter carries out.
 
    - Which reset a usage limit gives, and what counts as a lost run, with the six-hour window that
      selects autopilot's record for the import; the count after it is the stored one.
-   - A pull request's `mergeable_state`: `acceptable` for `clean`, `unstable` or `has_hooks`,
-     `behind` and `dirty`.
+   - Whether a pull request conflicts, is behind or is acceptable, which
+     [the hosts' table](engine-hosts.md#hosts) reads from GitHub's state.
    - A hold label, a fork, a writer's vouch, an edit after a vouch, a person's own pull request
      and an unknown command.
    - Parts that were never filed as sub-issues, and an implement round that still runs.
@@ -595,8 +599,7 @@ adapter's tests and the answers as what its adapter carries out.
    automatic fix round left waits for a person, where NexKit 6 started a counted round. A person
    whose command the engine refuses gets a reply, which NexKit 6 never gave. After a blocked
    `/nexkit go` whose recommended answer only closes the issue, the report mentions the person
-   and the sweep does not mention them again. Every existing test passes after each step, and
-   the engine's part of `tests/test_scenarios.py` became the conformance suite.
+   and the sweep does not mention them again.
 
    The GitHub host builds each open item's first document from NexKit 6's markers, open pull
    requests, paused runs and waits included. The import reads NexKit 6's markers only from

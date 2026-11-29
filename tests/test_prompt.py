@@ -1006,6 +1006,18 @@ class PromptInputTests(unittest.TestCase):
         named = {name for row in rows for name in re.findall(r"`(\w+)`", row.split("|")[1])}
         self.assertEqual(named, set(self.defs["inputs"]["properties"]))
 
+    def test_the_policies_bullet_names_each_policy_the_prompt_call_reads(self):
+        # The Policies bullet of docs/engine.md names the call's own policies, so a policy
+        # added to the schema must be named there too.
+        text = (ROOT / "docs" / "engine.md").read_text(encoding="utf-8")
+        section = text.split("### The prompt", 1)[1].split("\n### ", 1)[0]
+        bullet = section.split("- **Policies.**", 1)[1].split("\n- **", 1)[0]
+        policies = self.schema["properties"]["policies"]["properties"]
+        self.assertTrue(policies)
+        for name in policies:
+            with self.subTest(policy=name):
+                self.assertIn(f"`{name}`", bullet)
+
     def fix_state(self, version="v", fixes=None, last=None):
         """The state document of a change whose fix rounds, and last review if `last`, the
         prompt reads. It is the `created` first state of issue 5, as the engine answers it."""

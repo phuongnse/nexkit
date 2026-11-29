@@ -1,10 +1,10 @@
 """NexKit's engine: the loop's decisions as pure calls behind the protocol, as
 docs/engine.md describes. A host sends a JSON request and carries out the answer.
 
-The engine reads no network and no clock. The only files it reads are the protocol's schemas,
-which ship inside the `nexkit` package (`nexkit/protocol/v1/`); `machine.py`, which decides,
-reads none at all. `cli.py` reads only standard input, and `serve.py` only the requests that
-come to it over HTTP.
+The engine reads no network and no clock. The only files it reads are its own package data,
+which ship inside the `nexkit` package: the protocol's schemas (`nexkit/protocol/v1/`) and the
+prompt templates (`nexkit/engine/prompts/`). `machine.py`, which decides, reads none at all.
+`cli.py` reads only standard input, and `serve.py` only the requests that come to it over HTTP.
 """
 
 from __future__ import annotations

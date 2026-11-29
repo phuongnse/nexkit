@@ -168,9 +168,9 @@ class ReportCase(unittest.TestCase):
         """Store the round on its way on item 5, as the engine leaves it after `created`. A plan
         is stored as `plan_running` stores it. A round that published, and a review, are stored
         as `checking` with the checks pending on `head`. Any other round is stored as its stage,
-        with the agent run pending. The state is built from `host.created_state`, not imported
-        from NexKit 6's run comment. Nothing is stored when item 5 already has a state, or when
-        the round is a person's review, which is of pull request 6 and not of item 5."""
+        with the agent run pending. The state is built from `host.created_state`, from no run
+        comment. Nothing is stored when item 5 already has a state, or when the round is a person's
+        review, which is of pull request 6 and not of item 5."""
         d = d or decision()
         cfg = cfg or make_config()
         if d.get("person") or item_state.read(self.gh, 5)[1] is not None:
@@ -221,8 +221,7 @@ class ReportCase(unittest.TestCase):
         is decided on the stored state, which holds the run that is on its way. With `stored`,
         the round on its way is stored just after, as a run in its group does, so that the
         stored state holds the round on its way, and whether it is automatic. The round is
-        stored from the engine's `created` state (`store_round`), not imported from NexKit 6's
-        run comment."""
+        stored from the engine's `created` state (`store_round`), from no run comment."""
         needs = {"review": {"result": needs_review}} if needs_review else {}
         if published:
             needs["publish"] = {
@@ -261,7 +260,7 @@ class ReportCase(unittest.TestCase):
         """A person reopens the merged pull request and its issue for another round, which starts
         its run: the item's state is gone from GitHub with the old round, and the next run in its
         group stores the reopened round on its way from the engine's `created` state
-        (`store_round`), not imported from NexKit 6's run comment."""
+        (`store_round`), from no run comment."""
         self.gh.reopen(6, 5)
         self.forget_state()
         # The new round's run has its own id, which its report keeps: a run that starts twice

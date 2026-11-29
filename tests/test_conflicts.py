@@ -12,7 +12,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
-from nexkit import agent, autopilot, cli, first_state, host, item_state
+from nexkit import agent, autopilot, cli, host, item_state
 from nexkit.github import GitHubError, run_url
 from nexkit.maintain import is_conflicting, maintain, resolve_conflicts, start_conflict_round
 from nexkit.report import _not_up_to_date
@@ -378,7 +378,7 @@ class SupersededTests(unittest.TestCase):
         host.store_created(self.gh, self.cfg, 5)
         comment, held = item_state.read(self.gh, 5)
         carried = [a for a in held["pending"] if a["kind"] == "runChecks"]
-        if not carried or carried[0]["id"] == first_state.RUN_ID:
+        if not carried:
             checks = {"id": "a2.1", "next": None, "kind": "runChecks", "changeVersion": "a" * 40}
             asked = {**held, "revision": held["revision"] + 1, "state": "checking"}
             asked["pending"] = [checks]

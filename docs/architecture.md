@@ -27,7 +27,7 @@ engine's calls as a program that reads JSON on standard input.
 | `state.py` | Pipeline state, kept in comments that the App writes |
 | `progress.py` | Each run in its own comment, posted where the run started |
 | `refusal.py` | Why GitHub refused a merge, and what a person does about it |
-| `item_state.py`, `first_state.py` | Work items' state documents, in App comments, with the cursor of what the host took; the first one, from NexKit 6's markers |
+| `item_state.py` | Work items' state documents, in App comments, with the cursor of what the host took |
 | `host.py`, `program.py` | The GitHub host's calls of the engine's `step` and `sweep`, and its taking of an item's events from their sources; the client that runs the engine program for them and for the agent step's `prompt` |
 | `maintain.py`, `usage.py`, `autopilot.py` | Work after other events; runs paused at a usage limit; autopilot sweeps |
 | `config.py`, `globs.py`, `scaffold.py`, `app.py` | Config schema and path globs; `nexkit init` and `doctor`; the GitHub App |
@@ -150,11 +150,10 @@ which can expire. [How it works](how-it-works.md#state) says what
 each comment holds, and [the state document](engine.md#the-state-document) describes the state the
 engine decides from.
 
-Three modules read and write it. `state.py` keeps the pipeline's state in the App's comments,
+Two modules read and write it. `state.py` keeps the pipeline's state in the App's comments, and
 `item_state.py` keeps each work item's state document in one App comment, together with the cursor
-that names the newest source the host took from GitHub, and `first_state.py` reads the first state
-document from NexKit 6's markers. `progress.py` writes the pipeline's state comment only on the
-state its writer read, and `autopilot.py` does the same for autopilot's record comment. `host.py`
+that names the newest source the host took from GitHub. `progress.py` writes the pipeline's
+state comment only on the state its writer read, and `autopilot.py` does the same for autopilot's record comment. `host.py`
 stores an open item's first state, takes its events from their sources after that cursor and
 stores the engine's answers through `item_state.py`.
 

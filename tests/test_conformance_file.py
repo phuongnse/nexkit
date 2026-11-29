@@ -26,7 +26,7 @@ PROGRAM = f"{shlex.quote(sys.executable)} {shlex.quote(str(ROOT / 'bin' / 'nexki
 
 
 def expected_names():
-    """The cases the folders hold: `fixtures.json` is not one, and the imports stay out."""
+    """The cases the folders hold: `fixtures.json` is not one."""
     names = {path.stem for path in CASES.glob("*.json") if path.name != "fixtures.json"}
     return names | {f"sweeps/{path.stem}" for path in (CASES / "sweeps").glob("*.json")}
 
@@ -81,7 +81,6 @@ class ConformanceFileTest(unittest.TestCase):
         self.assertEqual(sorted(names), sorted(expected_names()))
         self.assertEqual(len(names), len(set(names)))
         self.assertTrue(any(name.startswith("sweeps/") for name in names))
-        self.assertFalse(any(name.startswith("imports/") for name in names))
 
     def test_the_coverage_check_names_a_case_that_was_removed(self):
         document = copy.deepcopy(self.document)

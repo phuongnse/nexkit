@@ -1157,7 +1157,7 @@ def _give_back(gh, cfg, issue, number, comments, run):
     item's own group stores its state. The run that the push run starts in that group, the
     conflict round or the review after the update, stores the give-back (`host.command`,
     `host.base_moved`, on the stored `rounds.automatic`). Whether the round was an automatic one
-    that counts is the stored `rounds.automatic`, which the import marks for a counted automatic
+    that counts is the stored `rounds.automatic`, which the engine marks for a counted automatic
     fix round (`state.counted_fix`); a conflict round, and a retried or resumed one, counts
     toward no automatic fix round here."""
     from .host import Refused, stopped_counts

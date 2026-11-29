@@ -1519,7 +1519,7 @@ class PipelineCommandTests(unittest.TestCase):
             "issue": {"number": 7},
             "comment": {"id": 9, "body": "/nexkit trust", "user": {"login": "alice"}},
         }
-        # The import of the item's first state is not what this test is about.
+        # Storing the item's first state is not what this test is about.
         with mock.patch.object(host, "store_created", return_value=False):
             self.assertEqual(self.run_route("issue_comment", event)["action"], "none")
         [reply] = self.gh.comments(7)
@@ -1537,7 +1537,7 @@ class PipelineCommandTests(unittest.TestCase):
 
     def test_route_hands_closed_issues_to_maintain_only_when_enabled(self):
         event = {"action": "closed", "issue": {"number": 5}}
-        # The import of the item's first state is not what this test is about.
+        # Storing the item's first state is not what this test is about.
         with mock.patch.object(host, "store_created", return_value=False):
             out = self.run_route("issues", event)
         self.assertEqual(out["action"], "none")
@@ -2921,7 +2921,7 @@ class WorkItemGroupTests(unittest.TestCase):
         calls = []
 
         def stored_first(gh, cfg, number, **kwargs):
-            calls.append(("import", number))
+            calls.append(("store", number))
             return False
 
         def take(gh, cfg, number, **kwargs):
@@ -2963,7 +2963,7 @@ class WorkItemGroupTests(unittest.TestCase):
                         # The run is in an item's group: it stores the item's first state, then
                         # takes the item's events, then routes.
                         number = int(item[1])
-                        expected = [("import", number), ("take", number), ("route", None)]
+                        expected = [("store", number), ("take", number), ("route", None)]
                         self.assertEqual(calls, expected, group)
                     else:
                         self.assertEqual(calls, [("route", None)], group)

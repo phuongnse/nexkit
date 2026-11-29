@@ -379,6 +379,39 @@ def part(key, title, needs=()):
     return {"key": key, "title": title, "body": body, "needs": list(needs)}
 
 
+def split_stored(gh, cfg, parent):
+    """The state of `parent` after its split filed its sub-issues on GitHub: `split`, waiting for
+    its parts, with the end of each part that is already closed. The engine answers the
+    `createParts` action with the sub-issues it names, then the end of each closed one. The
+    parent's state is stored first, as `host.created_state` gives it, when none is stored."""
+    subs = gh.sub_issues(parent)[: MOST["split"]]
+    keys = range(1, len(subs) + 1)
+    filing = action("createParts", "a2.1", parts=[part(k, f"Part {k}") for k in keys])
+    if item_state.read(gh, parent)[1] is None:
+        assert item_state.write(gh, parent, host.created_state(gh, cfg, parent), (None, None))
+    # The split leaves no wait of its own: the engine adds the `parts` wait when the filing lands.
+    restate(gh, parent, state="split", pending=[filing], parts=[], waits=[])
+    named = [{"key": k, "item": str(s["number"])} for k, s in zip(keys, subs, strict=True)]
+    filed = host._event(
+        "actionFinished",
+        parent,
+        None,
+        f"filed-{parent}",
+        action=None,
+        changeVersion=None,
+        result={"parts": named},
+    )
+    events = [filed]
+    for sub in subs:
+        if sub["state"] == "closed":
+            how = "dropped" if sub.get("state_reason") not in (None, "completed") else "accepted"
+            end = f"ended-{parent}-{sub['number']}"
+            events.append(
+                host._event("partEnded", parent, None, end, part=str(sub["number"]), state=how)
+            )
+    return stepped(gh, cfg, parent, *events, kind="createParts")
+
+
 def person_needed(reason, ident="a2.1"):
     """The `needPerson` action that the engine leaves in the outbox for `reason`."""
     return action("needPerson", ident, reason=reason, text="A person decides.", ref=None)
@@ -6174,19 +6207,21 @@ class ChangeSeenTest(ReportCase):
                 self.seen(merged=True)
 
 
-class NoChangeFoundTest(ReportCase):
+class NoChangeFoundTest(RoundCase):
     """An implement round that finds no change is needed, and a fix round whose base branch
     already holds its change, close only when the engine ends the item as `noChange`. Both
     decide on the item's stored state alone, which holds the round that is on its way."""
 
     def setUp(self):
         super().setUp()
+        support.created_first_states(self)
         self.cfg = make_config()
 
     def start(self, action="implement"):
         """Start the round and store the item's state, as a run in its group does. An implement
         round runs only while no NexKit pull request is open, so pull request 6 is closed for
-        it."""
+        it. The round's run is the engine's pending action of its stage (`engine_run`), and an
+        implement round has no change yet."""
         os.environ["GITHUB_RUN_ID"] = str(next(self.run_ids))
         if action == "implement":
             self.gh.pulls[6]["state"] = self.gh.issues[6]["state"] = "closed"
@@ -6194,7 +6229,15 @@ class NoChangeFoundTest(ReportCase):
         else:
             d = decision("fix", pr=6, target=6, head=HEAD)
         progress.start(self.gh, d)
-        return seed(self.gh, self.cfg, 5)[1], d
+        if action == "implement":
+            rounds = {**seed(self.gh, self.cfg, 5)[1]["rounds"], "started": 1}
+            pending = [engine_run("implement", None)]
+            fields = {"state": "working", "change": None, "waits": [], "attention": None}
+            doc = restate(self.gh, 5, **fields, pending=pending, rounds=rounds)
+        else:
+            self.store_round(d, self.cfg, published=False)
+            doc = item_state.read(self.gh, 5)[1]
+        return doc, d
 
     def implement(self):
         doc, _ = self.start()
@@ -6278,7 +6321,7 @@ class NoChangeFoundTest(ReportCase):
                     call()
 
 
-class PartEndedTest(ReportCase):
+class PartEndedTest(RoundCase):
     """A part that NexKit merged ends its parent only as the engine decides it on the parent's
     stored state, under `parentEnd`: `close_parent_issues` on gives `whenPartAccepted`, off gives
     `person`. Each test stores the parent's state while its parts are open, as the run that
@@ -6286,17 +6329,18 @@ class PartEndedTest(ReportCase):
 
     def setUp(self):
         super().setUp()
+        support.created_first_states(self)
         self.gh.add_issue(1, title="Epic")
         self.cfg = make_config(close_parent_issues=True)
 
     def parts(self, *numbers):
         """Sub-issues of the parent 1: issue 5 and each of `numbers`, all open, and the
-        parent's state stored as it is while they are."""
+        parent's state stored as its split leaves it while they are."""
         for number in (5, *numbers):
             if number != 5:
                 self.gh.add_issue(number)
             self.gh.parents[number] = 1
-        return seed(self.gh, self.cfg, 1)[1]
+        return split_stored(self.gh, self.cfg, 1)
 
     def close(self, number, reason="completed"):
         self.gh.issues[number].update(state="closed", state_reason=reason)
@@ -6476,11 +6520,15 @@ class PartEndedTest(ReportCase):
         self.assertNotIn("parentEnd", host.policies(make_config()))
 
 
-class MergeFindsTest(ReportCase):
+class MergeFindsTest(RoundCase):
     """`merge_pull` follows the engine's answer to what it finds: a pull request that a person
     merged, a change the base branch holds, and the parent after NexKit's own merge."""
 
     AUTO = make_config(merge={"auto": True})
+
+    def setUp(self):
+        super().setUp()
+        support.created_first_states(self)
 
     def merge(self, cfg=None):
         # The implement round's result fits its schema, so that the stored round is published.
@@ -6488,8 +6536,8 @@ class MergeFindsTest(ReportCase):
         return self.run_report(cfg=cfg or self.AUTO)
 
     def merged_by_person(self):
-        # The item's state was stored while its issue was open.
-        host.store_import(self.gh, self.AUTO, 5)
+        # The round's state was stored while its issue was open, as the run that started it did.
+        self.store_round(cfg=self.AUTO)
         self.gh.issues[5].update(state="closed", state_reason="completed")
         self.gh.pulls[6].update(state="closed", merged=True, merged_by={"login": "olivia"})
 
@@ -6507,7 +6555,7 @@ class MergeFindsTest(ReportCase):
         self.assertIn("refused to decide", outcome["attention"])
 
     def test_a_pull_request_closed_unmerged_is_not_sent_to_the_engine(self):
-        host.store_import(self.gh, self.AUTO, 5)
+        self.store_round(cfg=self.AUTO)
         self.gh.issues[5].update(state="closed", state_reason="not_planned")
         self.gh.pulls[6].update(state="closed", merged=False)
         with mock.patch.object(host, "change_seen") as seen:
@@ -6516,7 +6564,7 @@ class MergeFindsTest(ReportCase):
         seen.assert_not_called()
 
     def test_a_merge_found_while_github_refuses_is_the_engines_too(self):
-        host.store_import(self.gh, self.AUTO, 5)
+        self.store_round(cfg=self.AUTO)
         self.gh.merge_error = GitHubError(405, "Pull Request is not mergeable")
         self.gh.pulls[6].update(state="closed", merged=True, merged_by={"login": "olivia"})
         with mock.patch.object(host, "change_seen", wraps=host.change_seen) as seen:
@@ -6541,16 +6589,19 @@ class MergeFindsTest(ReportCase):
         self.assertEqual(self.gh.pulls[6]["state"], "open")
         self.assertEqual(self.gh.issues[5]["state"], "open")
 
-    def parent(self, *parts):
+    def parent(self, *parts, cfg=None):
+        """The parent 1 with the merged item 5 and each of `parts`, a closed sub-issue, as its
+        split stored them: `split`, with the end of each closed part."""
         self.gh.add_issue(1, title="Epic")
         self.gh.parents[5] = 1
         for number, reason in parts:
             self.gh.add_issue(number, state="closed", reason=reason)
             self.gh.parents[number] = 1
+        return split_stored(self.gh, cfg or self.AUTO, 1)
 
     def test_the_parent_closes_after_the_merge_only_when_the_engine_answers_close(self):
         cfg = make_config(merge={"auto": True}, close_parent_issues=True)
-        self.parent((2, "completed"))
+        self.parent((2, "completed"), cfg=cfg)
         with mock.patch.object(host, "part_ended", return_value="stays") as ended:
             self.assertEqual(self.merge(cfg)["outcome"], "merged")
         self.assertEqual(self.gh.issues[1]["state"], "open")
@@ -6571,7 +6622,7 @@ class MergeFindsTest(ReportCase):
 
     def test_a_parent_that_is_closed_or_has_no_part_to_wait_for_is_left_alone(self):
         cfg = make_config(merge={"auto": True}, close_parent_issues=True)
-        self.parent((2, "completed"))
+        self.parent((2, "completed"), cfg=cfg)
         self.gh.issues[1]["state"] = "closed"
         with mock.patch.object(host, "part_ended") as ended:
             self.assertEqual(self.merge(cfg)["outcome"], "merged")
@@ -6579,7 +6630,7 @@ class MergeFindsTest(ReportCase):
 
     def test_an_engine_that_refuses_the_parent_closes_none_and_says_so(self):
         cfg = make_config(merge={"auto": True}, close_parent_issues=True)
-        self.parent((2, "completed"))
+        self.parent((2, "completed"), cfg=cfg)
         with mock.patch.object(host, "part_ended", side_effect=host.Refused("no")):
             outcome = self.merge(cfg)
         self.assertEqual(outcome["outcome"], "merged")
@@ -6589,16 +6640,20 @@ class MergeFindsTest(ReportCase):
 
     def test_a_parent_with_more_sub_issues_than_a_state_holds_goes_through_the_engine_too(self):
         cfg = make_config(merge={"auto": True}, close_parent_issues=True)
-        self.parent(*[(n, "completed") for n in range(20, 20 + MOST["split"])])
+        self.parent(*[(n, "completed") for n in range(20, 20 + MOST["split"])], cfg=cfg)
         with mock.patch.object(host, "part_ended", wraps=host.part_ended) as ended:
             self.assertEqual(self.merge(cfg)["outcome"], "merged")
         ended.assert_called_once()
         self.assertEqual(self.gh.issues[1]["state"], "closed")
 
 
-class MergeStepTest(ReportCase):
+class MergeStepTest(RoundCase):
     """The sweep's tick of a merge that waits for required checks reviews a head that a person
     pushed meanwhile only when the engine answers that it checks it."""
+
+    def setUp(self):
+        super().setUp()
+        support.created_first_states(self)
 
     def step(self):
         cfg = make_config(merge={"auto": True})
@@ -6637,6 +6692,12 @@ class LostAgainTest(TestCase):
     COMMANDS = (("plan", 5), ("go", 5), ("fix", 6), ("review", 6))
     # The minutes after the last start that the n-th start waits.
     DUE = (0, 30, 60, 120)
+    # The state that each command's round holds while it runs.
+    STATES = {"plan": "planning", "go": "working", "fix": "fixing", "review": "checking"}
+
+    def setUp(self):
+        super().setUp()
+        support.created_first_states(self)
 
     def github(self):
         """A repository with the issue and its pull request, which the item's state is read
@@ -6648,20 +6709,21 @@ class LostAgainTest(TestCase):
 
     def stored(self, gh, command, count=0):
         """Store the state that comes before the loss of `command`: the item waits for the run
-        that it started, with `count` earlier losses of it counted, as the engine and the import
-        leave it."""
-        doc = seed(gh, self.CFG, 5, now=self.NOW)[1]
+        that it started, with `count` earlier losses of it counted, as the engine leaves it. A
+        fix or review round is on pull request 6's head, and its agent run is the engine's
+        pending action of the command's stage (`engine_run`)."""
+        seed(gh, self.CFG, 5, now=self.NOW)
         stage = {"plan": "plan", "go": "implement", "fix": "fix"}.get(command)
-        version = (doc["change"] or {}).get("version") if command in ("fix", "review") else None
+        version = gh.pull(6)["head"]["sha"] if command in ("fix", "review") else None
         fields = {
-            "state": first_state.OF_COMMAND[command],
+            "state": self.STATES[command],
             "change": {"id": "6", "version": version} if version else None,
             "attention": None,
             "waits": [],
             "again": {"lost": count} if count else {},
         }
         if stage:
-            fields["pending"] = [first_state.agent_run(stage, version)]
+            fields["pending"] = [engine_run(stage, version)]
         else:
             run = {"id": first_state.RUN_ID, "next": None, "kind": "runChecks"}
             fields["pending"] = [{**run, "changeVersion": version}]
@@ -6723,7 +6785,8 @@ class LostAgainTest(TestCase):
         self.assertEqual(found["state"], "start")
         lost, tick = [event for _, event, _ in requests]
         self.assertEqual((lost["kind"], lost["at"]), ("actionLost", self.AT))
-        self.assertEqual((lost["tokens"], lost["action"]), (None, "a1.1"))
+        # The loss names the stored run that it ends, not a stand-in id.
+        self.assertEqual((lost["tokens"], lost["action"]), (None, before["pending"][0]["id"]))
         self.assertEqual((lost["id"], tick["id"]), ("lost-5-2", "lost-tick-5-2"))
         self.assertEqual(tick["kind"], "tick")
         self.assertEqual(tick["at"], autopilot.iso(self.NOW + timedelta(hours=2)))
@@ -6773,8 +6836,8 @@ class LostAgainTest(TestCase):
         self.assertIsNone(host._branch_updated(gh, self.CFG, 5, change, state))
 
     def test_the_one_run_that_the_state_holds_is_lost_whatever_its_stage(self):
-        # An imported round that its comment shows as an implement round is started again as a
-        # review, as NexKit 6 does for the round of a pull request.
+        # A round that holds an implement run is started again as a review, as NexKit 6 does for
+        # the round of a pull request.
         gh = self.github()
         self.stored(gh, "go")
         found, requests = self.lost("review", 6, gh=gh, unstored=True, write=True)
@@ -6901,57 +6964,32 @@ class LostAgainTest(TestCase):
         found, sent = self.lost("go", 5, gh=gh, unstored=True, now=later, write=True)
         self.assertEqual((found["state"], sent), ("waits", []))
 
-    def imported(self, now):
-        """The item as the import stores it for an automatic `/nexkit go` whose run ended
-        without a report, which autopilot started twice already: `lost`, its second start
-        waiting for a time."""
+    def test_a_second_loss_waits_for_its_time_and_sends_only_the_tick_once_it_is_due(self):
         gh = self.github()
-        gh.comment(5, render_run({"url": "u", "command": "plan", "status": "success"}, "Done."))
-        gh.comment(5, f"{PLAN_MARKER}\n## Plan\n\nAdd it.")
-        run = {"url": "u2", "command": "go", "status": "failure", "outcome": "lost"}
-        gh.comment(5, render_run({**run, "autopilot": True}, "Done."))
-        record = {"command": "go", "target": 5, "at": self.AT, "tries": 1}
-        gh.comment(5, "NexKit autopilot record\n\n" + autopilot.record_marker(record))
-        doc = seed(gh, self.CFG, 5, now=now)[1]
-        return gh, record, doc
-
-    def test_a_loss_that_the_import_counted_sends_only_the_tick_once_it_is_due(self):
-        gh, record, doc = self.imported(self.NOW)
+        # The first loss is counted, and its second start is what the engine leaves waiting.
+        self.stored(gh, "go", 1)
+        found, sent = self.lost("go", 5, 1, gh=gh, unstored=True, now=self.NOW, write=True)
+        self.assertEqual(found["state"], "active")
+        self.assertEqual([event["kind"] for _, event, _ in sent], ["actionLost"])
+        self.assertIn("again after 12:20 UTC", found["reason"])
+        doc = item_state.read(gh, 5)[1]
         self.assertEqual(doc["again"], {"lost": 2})
         [wait] = doc["waits"]
         self.assertEqual((wait["for"], wait["until"]), ("time", "2099-01-01T12:20:00Z"))
-        fields = {"command": "go", "target": 5, "note": "", "remember": {}}
         before = item_state.read(gh, 5)[1]
-        with mock.patch.object(host, "step", wraps=host.step) as sent:
-            found = host.lost_again(
-                gh,
-                self.CFG,
-                self.ISSUE,
-                record,
-                self.NOW + timedelta(minutes=10),
-                self.WHAT,
-                fields,
-                write=True,
-            )
+        found, sent = self.lost(
+            "go", 5, 1, gh=gh, unstored=True, now=self.NOW + timedelta(minutes=10), write=True
+        )
         self.assertEqual(found["state"], "active")
-        self.assertIn("again after 12:20 UTC", found["reason"])
-        self.assertEqual(sent.call_args_list, [])
+        self.assertEqual(sent, [])
         self.assertEqual(item_state.read(gh, 5)[1], before)
-        with mock.patch.object(host, "step", wraps=host.step) as sent:
-            found = host.lost_again(
-                gh,
-                self.CFG,
-                self.ISSUE,
-                record,
-                self.NOW + timedelta(minutes=30),
-                self.WHAT,
-                fields,
-                write=True,
-            )
+        found, sent = self.lost(
+            "go", 5, 1, gh=gh, unstored=True, now=self.NOW + timedelta(minutes=30), write=True
+        )
         self.assertEqual((found["state"], found["command"]), ("start", "go"))
         self.assertEqual(found["remember"]["tries"], 2)
-        self.assertEqual([call.args[1]["kind"] for call in sent.call_args_list], ["tick"])
-        self.assertEqual(sent.call_args_list[0].args[1]["id"], "lost-tick-5-1")
+        self.assertEqual([event["kind"] for _, event, _ in sent], ["tick"])
+        self.assertEqual(sent[0][1]["id"], "lost-tick-5-1")
         doc = item_state.read(gh, 5)[1]
         self.assertEqual((doc["waits"], doc["again"]), ([], {"lost": 2}))
 

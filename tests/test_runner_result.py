@@ -103,7 +103,10 @@ class AfterReviewTest(RoundCase):
 
 
 class AfterPlanTest(HostCase):
-    CREATED = True
+    def setUp(self):
+        super().setUp()
+        support.created_first_states(self)
+        self.created = True
 
     def report_plan(self, cfg, output, ran=None):
         """`report` after a plan run with this output and `ran` as its `run.json`."""
@@ -178,7 +181,10 @@ class AfterPlanTest(HostCase):
 
 
 class StoppedTest(HostCase):
-    CREATED = True
+    def setUp(self):
+        super().setUp()
+        support.created_first_states(self)
+        self.created = True
 
     def carries_on(self, decision, outcome, ran=RUN, **agent):
         """The stopped round's event and whether autopilot carries on, in a fresh repository.

@@ -4133,7 +4133,7 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(timeless(first), timeless(body("2026-01-01T00:00:01Z", [1, 0])))
         self.assertNotEqual(timeless(first), timeless(body("2026-01-01T00:00:00Z", [2, 0])))
 
-    def test_an_issue_with_nexkit_6_comments_starts_as_new_and_a_writer_s_command_plans_it(self):
+    def test_an_issue_with_nexkit_6_comments_starts_as_new_and_go_is_refused_until_plan(self):
         # Nothing starts the issue on its own: autopilot is off.
         pipe = Pipeline(self, config(autopilot={"enabled": False}), lambda pipe, inputs: {})
         pipe.issue(5)
@@ -4147,8 +4147,16 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual((stored["state"], stored["revision"]), ("new", 1))
         self.assertIsNone(stored["plan"])
         self.assertEqual([wait["for"] for wait in stored["waits"]], ["start"])
-        # The plan comment names no plan of the item, so a writer's `/nexkit plan` starts one.
-        asked = pipe.gh.human_comment(5, "/nexkit plan", login="olivia", at="2026-01-02T00:00:01Z")
+        # The plan comment is not the item's plan, so a writer's `/nexkit go` is refused and the
+        # item stays as it was.
+        went = pipe.gh.human_comment(5, "/nexkit go", login="olivia", at="2026-01-02T00:00:01Z")
+        event = {"action": "created", "issue": {"number": 5}, "comment": went}
+        decision, _ = self.routed(pipe.gh, pipe.cfg, event)
+        self.assertEqual((decision["action"], decision["reply_to"]), ("none", 5))
+        self.assertIn("it starts nothing for '/nexkit go'", decision["reason"])
+        self.assertEqual(item_state.read(pipe.gh, 5)[1]["state"], "new")
+        # A writer's `/nexkit plan` starts the plan.
+        asked = pipe.gh.human_comment(5, "/nexkit plan", login="olivia", at="2026-01-02T00:00:02Z")
         event = {"action": "created", "issue": {"number": 5}, "comment": asked}
         decision, _ = self.routed(pipe.gh, pipe.cfg, event)
         self.assertEqual((decision["action"], decision["comment_id"]), ("plan", asked["id"]))

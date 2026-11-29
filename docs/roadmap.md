@@ -1,10 +1,11 @@
 # Roadmap
 
-NexKit's work is grouped by feature. Each feature has one milestone on GitHub, which holds the
-issues and pull requests that its row below names; the rest, such as a fix of a release or a
-refactor, have only the label of their kind, as [Delivery](delivery.md#labels-and-milestones) says.
-A milestone is open while work on its feature is planned or under way, and closed when its feature
-is done. What each release changed is in the [changelog](../CHANGELOG.md).
+This page is for anyone who needs a feature's milestone or the work under way. After it, you can
+tell what is done, what is in progress and where to follow it. Each feature has one milestone on
+GitHub, open while the feature is planned or under way and closed when it is done. Which issues a
+milestone holds, and the labels of the rest, are in
+[Delivery](delivery.md#labels-and-milestones). What each release changed is in the
+[changelog](../CHANGELOG.md).
 
 ## Done
 
@@ -31,10 +32,9 @@ These features make up NexKit 6, released from 1.0.0 (2026-10-05) to 6.13.1 (202
 | [Engine and hosts](https://github.com/phuongnse/nexkit/milestone/1) | The loop's decisions in one engine that any host runs, as [The engine](engine.md) describes. NexKit 7.0 ships when the GitHub host runs only through it | In progress |
 
 Built so far: the protocol's schemas, `nexkit-engine describe`, `step`, `prompt`, `sweep` and
-`serve` and the state document. The GitHub host runs the
-engine only as the `nexkit-engine` program and imports none of its code. It sends the engine every
-decision that moves an item. Left: NexKit 7.0 is released once the GitHub host runs only through
-the engine.
+`serve` and the state document. The GitHub host runs the engine only as the `nexkit-engine`
+program, imports none of its code and sends it every decision that moves an item. Left: NexKit 7.0
+is released once the GitHub host runs only through the engine.
 
 ## Later
 

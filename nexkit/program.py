@@ -1,4 +1,6 @@
-"""The GitHub host's client of the `nexkit-engine` program (docs/architecture.md#the-engine).
+"""The GitHub host's client of the `nexkit-engine` program.
+
+It follows docs/architecture.md#the-engine-and-its-hosts.
 
 `call` runs `python -P -m nexkit.engine <call>` with the host's own Python and the same
 `nexkit` package, sends one JSON request on standard input and reads one JSON answer, as D12

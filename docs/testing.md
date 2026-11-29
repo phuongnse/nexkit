@@ -1,23 +1,23 @@
 # Testing
 
-This page says how NexKit itself is tested: which check covers what, when each one runs, the rules
-for the tests a change adds, and when a check may take an exception. It is for whoever works on
-NexKit. The commands are in [AGENTS.md](../AGENTS.md#verify), and how a repository that uses NexKit
-runs its own checks is in [the checks page](checks.md).
+This page is for whoever works on NexKit, a person or an agent. After it, you know which check a
+change adds to, which tests it must add, and when a check may take an exception. The commands are
+in [AGENTS.md](../AGENTS.md#verify), and how a repository that uses NexKit runs its own checks is in
+[the checks page](checks.md).
 
 ## Which check covers what
 
-Each check owns one kind of mistake, so a change knows which checks it adds to and which must pass.
-The workflows under `.github/workflows/` run them on pull requests and on `main`, and NexKit's
-rounds on this repository run the commands that `checks` in `.nexkit/config.json` lists.
+Each check owns one kind of mistake. The workflows under `.github/workflows/` run them on pull
+requests and on `main`, and NexKit's rounds on this repository run the commands that `checks` in
+`.nexkit/config.json` lists.
 
 | Check | Where | What it covers |
 | --- | --- | --- |
-| Unit tests | `tests/test_*.py`, run by `python3 -m unittest discover -s tests -t .` | Each module's behaviour, most of it against `FakeGitHub`, with the standard library only. `tests/test_host.py` fails any `step` that NexKit's code asks for on a state that is not the item's stored one, the state the row's previous event gave, or the created state in memory while nothing is stored. `tests/test_cli.py` also reads the workflows and checks which job holds which token and secret, and `tests/test_answers.py` reads every module outside `nexkit/engine/` except `nexkit/github.py`, which defines the writes, and fails on a write that no engine answer comes before, and `tests/test_engine.py` reads every module outside `nexkit/engine/`, and `bin/nexkit`, and fails on an import of the engine |
+| Unit tests | `tests/test_*.py`, run by `python3 -m unittest discover -s tests -t .` | Each module's behaviour, most of it against `FakeGitHub`, with the standard library only. `tests/test_host.py` fails any `step` that NexKit's code asks for on a state that is not the item's stored one, the state the row's previous event gave, or the created state in memory while nothing is stored. `tests/test_cli.py` also reads the workflows and checks which job holds which token and secret. `tests/test_answers.py` reads every module outside `nexkit/engine/` except `nexkit/github.py`, which defines the writes, and fails on a write that no engine answer comes before. `tests/test_engine.py` reads the same modules and `bin/nexkit`, and fails on an import of the engine |
 | Scenarios | `tests/test_scenarios.py` | Autopilot over many rounds and sweeps: every issue in scope is carried on or waits for a person, and budgets count as they should |
 | Conformance | `tests/conformance/` | Each rule of the engine, as a case of events and the actions and state they must give; every policy value, event kind and action kind of the protocol's schemas has a case that plays it; the `sweep` call has its cases in `tests/conformance/sweeps/`; `scripts/conformance.py` writes the cases as one file and plays it against an engine |
-| Prompt goldens | `tests/prompts/` | The GitHub host's prompt goldens: the prompt each stage writes on GitHub. A change to a prompt edits its golden by hand and says why. `NEXKIT_WRITE_PROMPTS=1` writes only a golden that does not exist yet |
-| Application prompt goldens | `tests/app-prompts/`, read by `tests/test_apphost.py` | The plan, implement, fix and review prompts that the application host of `tests/apphost.py` gets from `nexkit-engine serve`, in its own words and workspace texts. Written once with `NEXKIT_WRITE_APP_PROMPTS=1`, which writes only a golden that does not exist yet. A change to a prompt edits them by hand and says why |
+| Prompt goldens | `tests/prompts/` | The prompt each stage writes on the GitHub host. A change to a prompt edits its golden by hand and says why. `NEXKIT_WRITE_PROMPTS=1` writes only a golden that does not exist yet |
+| Application prompt goldens | `tests/app-prompts/`, read by `tests/test_apphost.py` | The plan, implement, fix and review prompts that the application host of `tests/apphost.py` gets from `nexkit-engine serve`, in its own words and workspace texts. Edited by hand like the goldens above, and `NEXKIT_WRITE_APP_PROMPTS=1` writes only a golden that does not exist yet |
 | Agent schemas | `tests/golden/agent-schemas.json`, read by `tests/test_protocol.py` | The result schema each stage gives its agent |
 | Random walks | `tests/walk.py`, a fixed sample in `tests/test_walk.py` | The engine against its invariants. Unit tests play a fixed sample of walks of seed 349 in a few seconds, some with an application's policies, and fail on a broken invariant that `KNOWN` does not list. The script plays longer walks: the `walks` job of `ci.yml` and NexKit's `walks` check play 1,000 of them |
 | Engine mutation check | `tests/mutants.py`, run by hand | Each mutant breaks one rule of the engine in a copy of the tree, and the conformance suite or the walker must see it. `tests/test_mutants.py` checks that each mutant still applies, since the check runs by hand |
@@ -26,7 +26,7 @@ rounds on this repository run the commands that `checks` in `.nexkit/config.json
 | Lint | `scripts/lint.sh` | ruff on the Python code, and actionlint on the workflows |
 | Caches | the jobs `cache-save` and `cache-restore` of `ci.yml` | The composite action `.github/actions/restore-caches`, which the agent and verify jobs run. `cache-save` saves a cache as [caches](configuration.md#caches) says, and `cache-restore` checks that the action finds it and skips a missing one |
 | Plugin | `claude plugin validate --strict .` | The plugin's manifest and skills |
-| Docs | `tests/test_docs.py` | Each check that rule 9 of [how the docs stay correct](writing-docs.md#how-the-docs-stay-correct) lists, one test each. A test compares that list with the file. |
+| Docs | `tests/test_docs.py` | Each check that rule 9 of [how the docs stay correct](writing-docs.md#how-the-docs-stay-correct) lists, one test each. A test compares that list with the file |
 | The engine's image | `release.yml` | The image builds from the pinned base and gives every answer of the [conformance suite](engine.md#conformance) over HTTP. `update-image.yml` proposes a new base, and its pull request needs this check |
 | Code scanning | `codeql.yml` | CodeQL on the Python code and the workflows |
 | Smoke test | `scripts/smoke.py` | Real Claude Code at its pin, as [the smoke test](#the-smoke-test) says |
@@ -46,10 +46,9 @@ mistake. A plan and a review check a change against each of them.
   `outbox`, `carried`, `counts`, `budget`, `give-back`, `due`, `automatic`, `diagnosis`,
   `usage-limit`, `retry`, `lost`, `hold`, `answers`, `questions`, `after-failure`, `split`,
   `parent-end`, `trust`, `start`, `accept-conflict`, `sweep`, `required-checks`, `accept-behind`,
-  `behind-checks`, `accept-again`, `approvals`, `refusals` and `started`. A rule of the GitHub
-  host, which only the host observes, comes with a unit test that fails when that rule is broken. A new
-  workflow job extends `tests/test_cli.py`, which checks which token and secret each job holds. A
-  prompt change edits its golden as the *Prompt goldens* and *Application prompt goldens* rows of
+  `behind-checks`, `accept-again`, `approvals`, `refusals` and `started`. A rule that only the
+  GitHub host observes comes with a unit test that fails when it is broken. A new workflow job
+  extends `tests/test_cli.py`. A prompt change edits its golden, as the *Prompt goldens* rows of
   [the table](#which-check-covers-what) say.
 
 A change that needs an exception to a check follows [Exceptions to a check](#exceptions-to-a-check)
@@ -65,10 +64,10 @@ no fix round for it, and the owner's approval of the reviewed commit accepts it.
 ## The smoke test
 
 The smoke test runs every agent stage against real Claude Code, at the version that
-`nexkit/__init__.py` pins, on a tiny repository. NexKit tests only the versions it pins, with no
-matrix of versions. It exercises the CLI's real flags, event stream and structured results, which
-the unit tests replace with a fake. It runs each stage through [the runner](engine-hosts.md#runners)
-and fails when the runner's result, or its output, does not fit the protocol's schemas. It needs a Claude login or credential,
+`nexkit/__init__.py` pins, on a tiny repository, with no matrix of versions. It exercises the CLI's
+real flags, event stream and structured results, which the unit tests replace with a fake. It runs
+each stage through [the runner](engine-hosts.md#runners) and fails when the runner's result or
+output does not fit the protocol's schemas. It needs a Claude login or credential,
 `CLAUDE_CODE_OAUTH_TOKEN` in CI, and costs a real session, so it runs only when a change touches
 what it covers.
 
@@ -76,12 +75,10 @@ Run it when changing `scripts/smoke.py`, `nexkit/engine/prompts/`, `nexkit/engin
 `nexkit/textutil.py`, `nexkit/protocol/stages.py`, `nexkit/agent.py`, `nexkit/schema.py`,
 `nexkit/runtimes/` or a runtime's pin in `nexkit/__init__.py`.
 CI runs it on such a pull request from a branch of this repository, never from a fork, because a
-fork's pull request gets no secrets. CI also runs it on the pull request of `update-agents.yml` for
-the runtime it updates. The other pins, of the image's base, the runner and Python, start no smoke
-test. Neither does the pull request of `update-image.yml`, which starts CI with no runtime: the
-image's base has its own check, `release.yml`. A ruleset on `main` requires its job,
-`smoke-claude-code`, which GitHub counts as passed when CI skips it. So a pull request from a branch
-of this repository that breaks real Claude Code does not merge.
-
-The reasons for keeping every pin the pipeline installs in one source, and testing only the pinned versions, are in
-[D14](decisions/d14-every-pin-has-one-source.md).
+fork's pull request gets no secrets, and on the pull request of `update-agents.yml` for the runtime
+it updates. The other pins, of the image's base, the runner and Python, start no smoke test, and
+neither does the pull request of `update-image.yml`: the image's base has its own check,
+`release.yml`. A ruleset on `main` requires its job, `smoke-claude-code`, which GitHub counts as
+passed when CI skips it, so a pull request from a branch of this repository that breaks real Claude
+Code does not merge. The reasons for keeping every pin in one source and testing only the pinned
+versions are in [D14](decisions/d14-every-pin-has-one-source.md).

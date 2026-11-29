@@ -175,7 +175,7 @@ Rules that live only in CLAUDE.md or AGENTS.md rely on the agent's memory. `revi
 - **The plan** states how it meets each item, in its *Checklist* section. A plan that leaves an item out is still posted, because the review decides.
 - **The review** answers each item as `met`, `not_met` or `not_applicable`, with its evidence from the diff.
 - **An item not met** requests changes as a blocking finding does, so an automatic fix round addresses it, within `fix.max_auto_rounds`.
-- **An item a person decides**, written `{"text": "...", "person": true}`, is one a fix cannot meet without undoing the change, such as one that accepts a risk. It is marked ⚖️ when not met and starts no fix round of its own, though blocking findings or failing checks beside it still start one. When nothing else blocks, the round ends `ready`, `nexkit/review` fails with "A person decides …", and `notify` hears once. A writer's approval of that commit accepts it. An approval of an older commit does nothing, and a new commit needs a new review and a new approval. See [Plan, implement, fix and review](stages.md#stages).
+- **An item a person decides**, written `{"text": "...", "person": true}`, is one a fix cannot meet without undoing the change, such as one that accepts a risk. It is marked ⚖️ when not met and starts no fix round of its own, though blocking findings or failing checks beside it still start one. When nothing else blocks, the round ends `ready`, `nexkit/review` fails with "A person decides …", and `notify` hears once. A writer's approval of that commit accepts it. An approval of an older commit does nothing, and a new commit needs a new review and a new approval. See [Review](stages.md#review).
 - **A review that leaves an item out** is incomplete: it gives no verdict, nothing merges, `nexkit/review` shows an error, and `/nexkit review` tries again.
 
 Write each item as something an agent can check in the code and change, in at most 300 characters; a list holds at most 20. An item about what agents cannot change, such as an approval, can never be met. An empty list leaves plans and reviews as they are.
@@ -339,7 +339,11 @@ Each job that writes mints its installation token in a step of its own, with [`a
 
 ## Reviewing your own pull requests
 
-NexKit's agents may not change `protected_paths`, so a change to `.github/` or `.nexkit/` is a person's pull request. Comment `/nexkit review` on it from a writer's account. It sets `nexkit/checks` and `nexkit/review` (see *A person's pull request* under [Plan, implement, fix and review](stages.md#stages)).
+NexKit's agents may not change `protected_paths`, so a change to `.github/` or `.nexkit/`,
+such as a NexKit upgrade, is a person's pull request. Comment `/nexkit review` on it, from an
+account with write access. NexKit runs its checks and its review on the head and sets
+`nexkit/checks` and `nexkit/review`, and reviews the protected paths like any other code.
+See [A person's pull request](stages.md#a-persons-pull-request).
 
 A repository whose default-branch rules require those statuses needs no admin bypass: comment the command, read the review, and merge. A new commit needs the command again. The run never pushes, starts a fix round or merges, also with `merge.auto` on.
 

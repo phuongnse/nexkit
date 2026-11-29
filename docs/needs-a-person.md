@@ -71,7 +71,7 @@ runs the command again after each wait of `retry.wait_minutes`. A run that stops
 after the last wait ends as `retry_failed` (see [A run kept stopping on a transient
 error](#a-run-kept-stopping-on-a-transient-error) and [Failure
 handling](failure-handling.md#failure-handling)). When the base branch was force-pushed, the
-same `/nexkit go` implements the plan again on it (see [Pull requests and merges](troubleshooting.md#pull-requests-and-merges)). Otherwise find the cause,
+same `/nexkit go` implements the plan again on it (see [the troubleshooting entry](troubleshooting.md#which-is-no-longer-on-main)). Otherwise find the cause,
 such as a branch rule or a missing App permission, before posting `/nexkit go` again: it runs
 the whole implement round again, and stops the same way while the cause stays.
 
@@ -81,7 +81,7 @@ Answer every question in one comment, one short line each:
 
 - A plan's questions, or those of a blocked `/nexkit go`: with autopilot, comment the
   answers on the issue, without a command; the next sweep plans again with them (see
-  ["Autopilot waits after a `/nexkit go` that was blocked or failed"](troubleshooting.md#agents)). Without
+  ["Autopilot waits after a `/nexkit go` that was blocked or failed"](troubleshooting.md#autopilot-waits-after-a-nexkit-go-that-was-blocked-or-failed)). Without
   autopilot, comment `/nexkit plan <answers>`, or for a blocked `/nexkit go` whose
   answers leave the plan as it is, `/nexkit go <answers>`. An option the comment marks
   *(needs a new plan)*, such as splitting the issue, always takes `/nexkit plan`.
@@ -136,7 +136,7 @@ stop comes often, `fix.max_auto_rounds` may be too low.
 
 The fix round found a cause outside the code, and the checks failed again on the same
 commit (see ["The agent finished without changing any
-files"](troubleshooting.md#agents)). Check the service or registry that the finding names, in the run log.
+files"](troubleshooting.md#the-agent-finished-without-changing-any-files)). Check the service or registry that the finding names, in the run log.
 When it works again, comment `/nexkit review`. When the result files show that the
 failure comes from the code after all, post `/nexkit fix` with that evidence.
 
@@ -187,7 +187,7 @@ after merging the base branch into it.
 ### A round needs a manual merge
 
 The merge the round needs, for a conflict in a protected path, is one NexKit cannot publish,
-so the round stopped before its agent (see [Pull requests and merges](troubleshooting.md#pull-requests-and-merges)):
+so the round stopped before its agent (see [the troubleshooting entry](troubleshooting.md#conflicts-with-main-in-protected-paths)):
 
 1. Merge the base branch into the pull request's branch yourself, in a separate worktree,
    and resolve the conflicts.
@@ -239,7 +239,7 @@ post `/nexkit fix <what to change>`.
 ### The plan's change is in protected paths
 
 NexKit rejects a change to a protected path (see ["The change modifies protected
-paths"](troubleshooting.md#pull-requests-and-merges)). A plan whose change needs one says so under *Needs a
+paths"](troubleshooting.md#the-change-modifies-protected-paths)). A plan whose change needs one says so under *Needs a
 hand-made change*, and autopilot starts no `/nexkit go` for it; a `/nexkit go` or fix
 round that finds it needs one stops as `blocked` with the paths, and autopilot answers
 none of its questions. A person makes the change by hand, exactly as the plan says, in a
@@ -262,7 +262,7 @@ you post `/nexkit go`: it may differ.
 
 ### A usage-limit pause with an unknown reset time
 
-NexKit does not resume it (see the [usage limit entry](troubleshooting.md#agents)). Comment the command
+NexKit does not resume it (see the [usage limit entry](troubleshooting.md#the-agent-stopped-at-the-accounts-usage-limit)). Comment the command
 again after the reset.
 
 ### Every run misses a cache
@@ -296,12 +296,12 @@ cannot show is hard to answer, so reword it.
 NexKit already ran the review again after the waits of `retry.wait_minutes`, after a
 transient error or a review that left no result. The round's comment says why. Comment
 `/nexkit review` to try again, unless it names an authentication error that NexKit does not treat
-as transient: fix the review agent's secret first, since another try stops the same way (see ["The AI review did not complete"](troubleshooting.md#agents)).
+as transient: fix the review agent's secret first, since another try stops the same way (see ["The AI review did not complete"](troubleshooting.md#the-ai-review-did-not-complete)).
 
 ### The automatic merge was refused
 
 The round's comment says why, and NexKit handles the refusals that pass (see
-["Automatic merge was not possible"](troubleshooting.md#pull-requests-and-merges)). While a pull request
+["Automatic merge was not possible"](troubleshooting.md#automatic-merge-was-not-possible)). While a pull request
 waits for required checks (`merge_waiting`), a required check that fails gets an
 automatic fix round and a new commit gets `/nexkit review`, so nobody needs to post
 either. It waits for a person only:
@@ -369,7 +369,7 @@ Read the quoted refusal. When it names a NexKit comment that someone else change
 [A comment of NexKit was changed by someone else](#a-comment-of-nexkit-was-changed-by-someone-else).
 Otherwise comment `/nexkit plan` to plan the issue again, or `/nexkit go` when its plan still
 holds. If that command stops on the same refusal, report a NexKit issue with the refusal, as
-for "NexKit stopped on <exception>" under [Agents](troubleshooting.md#agents).
+for "NexKit stopped on <exception>" under [Agents](troubleshooting.md#nexkit-stopped-on-exception).
 
 ### A command or round did not start
 
@@ -378,7 +378,7 @@ starts once*](work-without-a-command.md#a-command-starts-once) and [*Runs that n
 say. These starts cost no agent time when GitHub creates no job. When the last start does not
 run either, the issue waits for a person, with a reason that says GitHub created no job or
 ended the runs without a report, as in an outage of GitHub Actions (see ["Autopilot does not
-start an issue"](troubleshooting.md#agents)). Read the dispatched run in the Actions tab, or the reply on the
+start an issue"](troubleshooting.md#autopilot-does-not-start-an-issue)). Read the dispatched run in the Actions tab, or the reply on the
 issue or pull request, for why it did not run, such as a refusal by
 `route`, a run cancelled in the queue, or [an outage](https://www.githubstatus.com). Once
 the cause is gone, post the command yourself, once.
@@ -399,7 +399,7 @@ downloading or attaching a run's files. Read the round's *Collect issue context*
 ### Autopilot leaves an issue alone
 
 Run `nexkit status`, which gives the reason (see ["Autopilot does not start an
-issue"](troubleshooting.md#agents)). Autopilot never takes an issue opened by someone without write
+issue"](troubleshooting.md#autopilot-does-not-start-an-issue)). Autopilot never takes an issue opened by someone without write
 access by itself, because its text would drive an implement session. A person with write
 access reads it as untrusted text, and comments
 [`/nexkit trust`](autopilot.md#vouching-for-an-issue) on it when they trust it.

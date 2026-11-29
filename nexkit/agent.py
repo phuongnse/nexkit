@@ -1164,8 +1164,9 @@ def collect_changes(repo, base_commit, out_dir):
 def run_triage(context, cfg, previous, out_dir, *, program=None):
     """Choose the profile for a plan with one agent call that cannot see the repository.
 
-    Triage never stops the plan: after an error or an unknown name, the plan uses the
-    `previous` profile, or `default_profile` when there is none."""
+    Triage stops the plan only at a usage limit: a `paused` result keeps its status, and the
+    agent job pauses the plan until the reset. After an error or an unknown name, the plan
+    uses the `previous` profile, or `default_profile` when there is none."""
     out = Path(out_dir) / "triage"
     out.mkdir(parents=True, exist_ok=True)
     profiles = cfg["profiles"]

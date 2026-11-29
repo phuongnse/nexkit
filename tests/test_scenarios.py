@@ -45,12 +45,13 @@ from nexkit.state import (
     with_run,
 )
 from nexkit.status import collect
-from tests.support import BOT_LOGIN, FIX_OUTPUT, FakeGitHub, make_config
+from tests.support import BOT_LOGIN, FIX_OUTPUT, FakeGitHub, created_first_states, make_config
+from tests.test_host import round_stored, split_stored
 from tests.test_item_state import CREATED, HELD, RELEASED
 from tests.test_item_state import step as engine_step
 
 WORKFLOW = "acme/app/.github/workflows/nexkit.yml@refs/heads/main"
-# The time at which the first import of an item is read, so that two imports are equal.
+# The time at which an item's first state is built, so that two builds of it are equal.
 IMPORTED_AT = datetime(2026, 1, 3, tzinfo=UTC)
 # The jobs of a run in each stage, as GitHub lists them while it runs there.
 STAGES = ["route", "agent", "publish", "verify", "review", "report"]
@@ -173,10 +174,6 @@ class Pipeline:
         self.split_sweeps = set()
         # How many `step` runs GitHub drops from the queue before they run.
         self.lose_steps = 0
-        # The commands whose start stores the item's state, as a run in its group does when the
-        # item has none (`host.store_import`), so that a stop of that round is decided on a stored
-        # state that holds the round on its way. The others decide on the markers alone.
-        self.stored_at = set()
         self.runs = itertools.count(100)
         self.heads = itertools.count(1)
         self.played = []  # (command, number, outcome) for each run
@@ -244,7 +241,7 @@ class Pipeline:
     def take_run(self, number):
         """The start of a run in item `number`'s group, as `nexkit route` makes it
         (`cli._take`): it stores the item's first state when there is none, then takes its
-        events. The import is read at `IMPORTED_AT`. Returns what it printed."""
+        events. The first state is built at `IMPORTED_AT`. Returns what it printed."""
         real = host.store_import
 
         def fixed(gh, cfg, item, now=None):
@@ -434,8 +431,6 @@ class Pipeline:
             self.played.append((inputs["command"], int(inputs["number"]), decision["task"]))
             return
         progress.start(self.gh, decision)
-        if inputs["command"] in self.stored_at:
-            host.store_import(self.gh, self.cfg, decision["issue"], now=IMPORTED_AT)
         if outcome == "stall":
             # The runner was lost: report never ran, and the run's `finish` job starts a
             # sweep that waits for the run to end.
@@ -699,9 +694,9 @@ class ItemGroup:
     run queued while another waits replaces it, so its event is never answered by its own run.
     Each run takes the item's events from their sources as `nexkit route` does at its start
     (`cli._take`, docs/engine-hosts.md#hosts), on a state comment that is already stored, or,
-    with `stored` off, with none, so that the first run stores the item's import. With `routes`,
-    a run that is queued with the comment of its event also routes it (`route`) on what it took,
-    as `nexkit route` does, and `decisions` holds each run's decision."""
+    with `stored` off, with none, so that the first run stores the item's first state. With
+    `routes`, a run that is queued with the comment of its event also routes it (`route`) on what
+    it took, as `nexkit route` does, and `decisions` holds each run's decision."""
 
     NUMBER = 5
 
@@ -885,6 +880,24 @@ def config(**kw):
 
 
 class ScenarioTests(unittest.TestCase):
+    # The tests of the import itself (`stored_import` and `same_item`) keep NexKit 6's import of
+    # open work. The change that removes the import deletes these tests with it.
+    KEPT = (
+        "test_a_plan_waiting_for_approval_is_imported_and_waits_as_before",
+        "test_an_imported_plan_that_a_comment_follows_plays_on_and_stores_the_answer",
+        "test_a_pull_request_in_its_checks_is_imported_and_carries_on_as_before",
+        "test_a_rounds_checks_and_review_are_stored_and_the_stored_count_stops_the_rounds",
+        "test_a_paused_run_is_imported_and_resumes_as_before",
+        "test_a_merge_waiting_for_required_checks_is_imported_and_merges_as_before",
+        "test_a_merge_of_an_issue_with_no_parent_is_stored_as_accepted_with_nothing_pending",
+        "test_a_merge_waiting_for_required_checks_keeps_its_first_wait_and_ends_for_a_person",
+        "test_the_sweep_and_status_only_preview_a_waiting_merge_and_the_step_run_stores_it",
+        "test_a_state_comment_that_someone_else_changed_gets_no_second_one_and_waits_for_a_person",
+    )
+
+    def setUp(self):
+        created_first_states(self, keep=self.KEPT)
+
     def test_an_issue_is_planned_implemented_reviewed_and_merged(self):
         def script(pipe, inputs):
             return plan() if inputs["command"] == "plan" else done()
@@ -2830,7 +2843,6 @@ class ScenarioTests(unittest.TestCase):
             return done(checks=False) if inputs["command"] == "go" else {"agent": found}
 
         pipe = Pipeline(self, config(), script)
-        pipe.stored_at = {"fix"}
         pipe.issue(5)
         self.assertEqual(pipe.play(), [("plan", 5), ("go", 5), ("fix", 6)])
         self.assertEqual(pipe.played[-1][2], "already_on_base")
@@ -3538,15 +3550,15 @@ class ScenarioTests(unittest.TestCase):
         self.assertIn("Its plan lists 3 parts, but it has 2 sub-issues.", mention[0]["body"])
 
     def parts_of_a_parent(self, cfg):
-        """The parent 1 with the completed part 2 and the open part 5, imported into its
-        state, and the part 5 closed as completed after it."""
+        """The parent 1 with the completed part 2 and the open part 5, stored in its split state,
+        and the part 5 closed as completed after it."""
         gh = FakeGitHub()
         gh.add_milestone(1)
         gh.add_issue(1, title="Epic", milestone=1)
         gh.add_issue(2, title="Part", state="closed", reason="completed", milestone=1)
         gh.add_issue(5, title="Part", milestone=1)
         gh.parents.update({2: 1, 5: 1})
-        self.assertTrue(host.store_import(gh, cfg, 1))
+        split_stored(gh, cfg, 1)
         self.assertEqual(item_state.read(gh, 1)[1]["state"], "split")
         gh.close_issue(5, "completed")
         return gh
@@ -3555,6 +3567,7 @@ class ScenarioTests(unittest.TestCase):
         """The `issues: closed` run of the part 5, as the part's group runs it, and the `step`
         run that it sent into the parent's group. Returns the calls that the first made to
         `item_state.apply` and `item_state.write`, and the lines of both."""
+        stored = item_state.read(gh, 1)[1]["revision"]
         calls = []
 
         def spied(real):
@@ -3580,7 +3593,7 @@ class ScenarioTests(unittest.TestCase):
         [step] = [d["inputs"] for d in gh.dispatches if d["inputs"]["command"] == "step"]
         self.assertEqual((step["number"], step["note"]), ("1", "part 5"))
         self.assertEqual(queue_item(gh, "workflow_dispatch", {"inputs": step}), 1)
-        self.assertEqual(item_state.read(gh, 1)[1]["revision"], 1)
+        self.assertEqual(item_state.read(gh, 1)[1]["revision"], stored)
         from tests.support import play_steps
 
         return first, play_steps(gh, cfg)
@@ -3588,15 +3601,16 @@ class ScenarioTests(unittest.TestCase):
     def test_the_last_part_s_close_ends_its_parent_through_the_parent_s_stored_state(self):
         cfg = config(close_parent_issues=True)
         gh = self.parts_of_a_parent(cfg)
+        stored = item_state.read(gh, 1)[1]["revision"]
         first, played = self.close_a_part(gh, cfg)
         self.assertIn("Closed #1 as completed: all its sub-issues are closed.", first)
         self.assertIn("Sent the end of #5 to #1's queue.", first)
         # The step run of the parent's group stores the end, and writes nothing else on GitHub.
         self.assertEqual(played[0], ["Recorded the end of #5 in #1's state: close."])
         _, doc = item_state.read(gh, 1)
-        # The end is revision 2 and the result of the parent's `close` revision 3: the parent is
-        # closed, so no `close` waits in its outbox.
-        self.assertEqual((doc["revision"], doc["state"]), (3, "accepted"))
+        # The end is the revision after the stored one, and the result of the parent's `close` the
+        # one after that: the parent is closed, so no `close` waits in its outbox.
+        self.assertEqual((doc["revision"], doc["state"]), (stored + 2, "accepted"))
         self.assertIn("part-1-5", doc["recentEvents"])
         self.assertFalse(any(action["kind"] == "close" for action in doc["pending"]))
         self.assertEqual(doc["pending"], [])
@@ -3606,10 +3620,11 @@ class ScenarioTests(unittest.TestCase):
     def test_without_close_parent_issues_a_parent_s_stored_end_waits_for_a_person(self):
         cfg = config(close_parent_issues=False)
         gh = self.parts_of_a_parent(cfg)
+        stored = item_state.read(gh, 1)[1]["revision"]
         first, played = self.close_a_part(gh, cfg)
         self.assertNotIn("Closed #1", " ".join(first))
         _, doc = item_state.read(gh, 1)
-        self.assertEqual((doc["revision"], doc["state"]), (2, "split"))
+        self.assertEqual((doc["revision"], doc["state"]), (stored + 1, "split"))
         self.assertIn("part-1-5", doc["recentEvents"])
         self.assertEqual(doc["attention"]["reason"], "splitIncomplete")
         self.assertEqual(gh.issues[1]["state"], "open")
@@ -4501,15 +4516,16 @@ class ScenarioTests(unittest.TestCase):
         self.assertNotEqual(again["id"], comment["id"])
         self.assertEqual(item_state.find([again])[1]["revision"], 1)
 
-    def test_the_first_run_of_an_item_imports_and_a_later_run_answers_a_replaced_command(self):
+    def test_the_first_run_stores_the_first_state_and_a_later_run_answers_a_replaced_command(self):
         group = ItemGroup(self, stored=False)
         self.assertEqual(group.gh.comments(group.NUMBER), [])
         group.queue("first")
-        # The first run stored the import at revision 1, before any comment of a person.
+        # The first run stored the first state at revision 1, before any comment of a person. The
+        # engine answered only the `created` event that made it.
         [comment] = group.gh.comments(group.NUMBER)
         self.assertEqual(group.state()["revision"], 1)
         self.assertIsNone(item_state.since(comment))
-        self.assertEqual(group.answered, [])
+        self.assertEqual(group.answered, ["created-5"])
         # While it runs, a command is posted and its run waits, and a remark's run replaces it.
         asked = group.post("/nexkit plan Keep it short")
         group.queue("asked")
@@ -4531,7 +4547,7 @@ class ScenarioTests(unittest.TestCase):
             with self.subTest(stored=stored):
                 group = ItemGroup(self, stored=stored, routes=True)
                 if not stored:
-                    group.queue("import")
+                    group.queue("first")
                     group.finish()
                 before = group.state()["revision"]
                 asked = group.post("/nexkit plan Keep it short")
@@ -4620,7 +4636,7 @@ class ScenarioTests(unittest.TestCase):
         cfg = make_config(autopilot={"enabled": True})
         gh.add_issue(5)
         gh.add_pull(6, 5)
-        self.assertTrue(host.store_import(gh, cfg, 5))
+        round_stored(gh, cfg, 5, 6)
         gh.pulls[6]["state"] = gh.issues[6]["state"] = "closed"
         before = item_state.read(gh, 5)[1]
         self.assertEqual(before["change"]["id"], "6")
@@ -4690,6 +4706,9 @@ class DispatchedFixRoundsTest(unittest.TestCase):
 
     head = HEAD
 
+    def setUp(self):
+        created_first_states(self)
+
     def read(self):
         return item_state.read(self.gh, 5)
 
@@ -4732,7 +4751,7 @@ class DispatchedFixRoundsTest(unittest.TestCase):
         self.gh.add_issue(5)
         self.gh.add_pull(6, 5, head_sha=self.HEAD)
         self.cfg = make_config(fix={"max_auto_rounds": 3})
-        self.assertTrue(host.store_import(self.gh, self.cfg, 5, now=IMPORTED_AT))
+        round_stored(self.gh, self.cfg, 5, 6)
         ids = []
         for run in (1001, 1002):
             ids.append(self.fail_the_checks(run))
@@ -4767,12 +4786,19 @@ class ConflictRoundsStoredTest(unittest.TestCase):
     EVENT = {"ref": "refs/heads/main", "repository": {"default_branch": "main"}}
 
     def setUp(self):
+        created_first_states(self)
         self.gh = FakeGitHub()
         self.gh.add_issue(5)
         self.gh.add_pull(6, 5, head_sha=self.HEAD)
         self.gh.round_comment(6, 1, self.HEAD, "passed")
         self.cfg = make_config(conflicts={"auto_resolve": True, "max_rounds": 2})
-        self.assertTrue(host.store_import(self.gh, self.cfg, 5, now=IMPORTED_AT))
+        # The round on pull request 6 starts and its checks and review pass, so the item is ready
+        # on the head of the pull request.
+        round_stored(self.gh, self.cfg, 5, 6)
+        found = {"action": "fix", "issue": 5, "pr": 6, "target": 6, "head": self.HEAD}
+        args = (self.gh, self.cfg, found, 6, self.HEAD, self.GREEN, self.REVIEW)
+        with mock.patch.dict(os.environ, {"GITHUB_RUN_ID": "3000"}):
+            self.assertEqual(host.round_ended(*args, write=True)[0], "ready")
         self.head = self.HEAD
 
     def read(self):
@@ -4854,13 +4880,14 @@ class UpdatesStoredTest(unittest.TestCase):
     EVENT = {"ref": "refs/heads/main", "repository": {"default_branch": "main"}}
 
     def setUp(self):
+        created_first_states(self)
         self.gh = FakeGitHub()
         self.gh.add_issue(5)
         self.gh.add_pull(6, 5, head_sha=self.HEAD)
         self.cfg = make_config(
             fix={"max_auto_rounds": 3}, conflicts={"auto_resolve": True, "max_rounds": 2}
         )
-        self.assertTrue(host.store_import(self.gh, self.cfg, 5, now=IMPORTED_AT))
+        round_stored(self.gh, self.cfg, 5, 6)
         # The round's checks fail: an automatic fix round is stored and counts, as `report` does.
         found = {"action": "fix", "issue": 5, "pr": 6, "target": 6, "head": self.HEAD}
         args = (self.gh, self.cfg, found, 6, self.HEAD, self.RED, self.REVIEW)

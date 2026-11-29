@@ -1,10 +1,10 @@
-"""The GitHub host's calls of the engine's `step` (docs/engine.md#getting-there).
+"""The GitHub host's calls of the engine's `step` (docs/engine-hosts.md#hosts).
 
 Every decision that moves an item is the engine's. Each reads the item's stored state document,
 the one in its state comment or, when it has none, the first state in memory that the engine
 answers to `created` (`stored`, `created_state`), sends the event that GitHub shows through
 `decide`, or its events in a row through `decide_all`, stores the engine's answer in the item's
-group and carries out the answer with NexKit 6's code, in NexKit 6's words. The first run of an
+group and carries out the answer in the GitHub host's own words. The first run of an
 item stores that first state (`store_created`). `tests/test_host.py` fails any `step` that
 NexKit's code asks for on another state: anything but the stored document, the state the row's
 previous event gave, or the created state in memory while nothing is stored. After a plan, a
@@ -99,7 +99,7 @@ which the engine answers with `ready` and attention `untrusted`.
 It decides what follows a merge that GitHub refused for a conflict (`report._refused`):
 `accept_answer` sends it as a `conflict` result, and the engine answers a conflict round while
 `conflicts.max_rounds` has one left, counted from the stored `rounds.conflicts`, or a person. The
-host starts the round with `start_conflict_round(left=...)`, which keeps NexKit 6's other reasons
+host starts the round with `start_conflict_round(left=...)`, which keeps the host's other reasons
 not to start one. A pull request found `dirty` only at the end goes as a `conflict` without
 `conflicts.auto_resolve` and as `needsPerson` with it.
 
@@ -121,14 +121,14 @@ the merge while `conflicts.auto_resolve` is on.
 It decides what follows a move of the base branch under an open NexKit pull request (`base_moved`,
 called by `maintain.resolve_conflicts`, `maintain.stop_superseded` and `report._conflicts_after`) on
 the item's stored state alone: the host sends the conflict, and that the branch is behind its base
-when NexKit 6 would update it, and passes no count. Whether a round runs only its checks is the
-stored `runChecks` that the publish job stores (`publish.store_round`), the conflict rounds and
-updates used and the automatic fix rounds counted are the stored `rounds`. The engine starts the
-conflict round, updates the branch, stops the round's checks as `superseded` or waits for a person.
-A hold, NexKit 6's other reasons not to start a round and a conflict round or update that fails to
-start after a stop (`stop_failed`) stay the host's. The push run, the schedule and another item's
-merge only preview that answer, in groups of their own. The conflict round that they dispatch is
-counted by its own run in the item's group (`command`): it sends the same observation with the
+when the base branch's rules want it up to date, and passes no count. Whether a round runs only its
+checks is the stored `runChecks` that the publish job stores (`publish.store_round`), the conflict
+rounds and updates used and the automatic fix rounds counted are the stored `rounds`. The engine
+starts the conflict round, updates the branch, stops the round's checks as `superseded` or waits for
+a person. A hold, the host's other reasons not to start a round and a conflict round or update that
+fails to start after a stop (`stop_failed`) stay the host's. The push run, the schedule and another
+item's merge only preview that answer, in groups of their own. The conflict round that they dispatch
+is counted by its own run in the item's group (`command`): it sends the same observation with the
 answer stored, so that the stored conflict rounds used are current before the round starts, and the
 round starts only when the engine answers one. The review after the push run's update stores the
 observation that the stopped head was behind and then the update's result, so that the stored
@@ -136,8 +136,8 @@ updates used are current too. When the push run stopped the checks of an automat
 counts, the stored state is still `checking` with the round's `rounds.automatic`, and the engine
 gives the round's count back as it stores the answer. A conflict on a stored state that waits, such
 as `fixing` after a round that ended waiting for CI, or `failed` after a failed review, starts no
-conflict round, where NexKit 6 started one at once: a failed item waits for a person, and a due fix
-round merges the base branch itself (`NoConflictRoundAfterAFailedRoundTest`).
+conflict round: a failed item waits for a person, and a due fix round merges the base branch itself
+(`NoConflictRoundAfterAFailedRoundTest`).
 
 It decides when a plan, implement or fix stage runs again after its agent stopped at a usage
 limit or on a transient error (`stage_limited`, `stage_transient`, called by `report`), and when
@@ -172,8 +172,8 @@ step starts `/nexkit plan` and sends nothing. The ids hold the stored count
 (`lost-<n>-<count>`, `lost-tick-<n>-<count>`), so the sweep's preview and the step run send the
 same ones and the engine counts each loss once. The host gives the waits of each loss
 (`lostWaits`): the first only for a start that may run only once more (the record's `once`),
-none for a person's command, so that both wait for a person as in NexKit 6, with no tokens made
-up. What counts as lost stays `autopilot`'s, as does the choice of autopilot's record.
+none for a person's command, so that both wait for a person, with no tokens made up. What
+counts as lost stays `autopilot`'s, as does the choice of autopilot's record.
 
 The three results of a merge (`required_failed`, `accept_answer`, `update_failed`) decide on
 the stored state alone. A result names the pending action that it answers by its id and its
@@ -184,7 +184,7 @@ a person. The ids of the result events include the action's id (`accept-<pr>-<ac
 that the second refusal of the same commit, answering the next `accept`, is not taken for a
 repeat of the first.
 The fix rounds used, the conflict rounds, the updates and the start of the wait for required
-checks are the stored ones, and NexKit 6's counts of them only word a round's comment.
+checks are the stored ones, and the counts in a round's comment only word them.
 
 It decides what the merge finds too (`report.merge_pull`, `autopilot._merge_step`):
 `change_seen` sends a pull request that a person merged first, a change that its base branch
@@ -232,7 +232,8 @@ names those that the fix round `route` starts diagnoses (`diagnosis`): an automa
 NexKit dispatches takes them from the `diagnose` list of the `runAgent` fix that the engine
 started for it, or of its pending one that the stored state holds and the dispatch carries out.
 It asks the engine nothing. A retried or resumed round with nothing pending, and a round that
-carries out a person's pending fix, diagnose NexKit 6's repeated checks, as many as the engine
+carries out a person's pending fix, diagnose the repeated checks that the round's comment
+records, as many as the engine
 diagnoses at most (`DIAGNOSES`). A round whose commit
 conflicts with its base branch starts the round that resolves it, within
 `conflicts.max_rounds`, unless a label holds the issue, which keeps it back until the sweep
@@ -258,22 +259,20 @@ state in memory when none is stored, and refuses with no configuration. It sends
 with no person, named `start-<n>-<revision>` after the stored revision so that a later start is
 never taken for a duplicate, and dispatches `/nexkit plan` only when the engine answers with a plan
 run. When the stored state still holds the plan run, because its report never reached the engine as
-after a plan that failed, the plan starts again, as NexKit 6 plans again, and the engine is not
-asked. NexKit 6's checks of a hold, trust, blockers and waves come first, so the engine is never
-asked for a held or blocked issue.
+after a plan that failed, the plan starts again, and the engine is not asked. The host's checks
+of a hold, trust, blockers and waves come first, so the engine is never asked for a held or
+blocked issue.
 
 It decides what follows a writer's vouch after an untrusted edit stopped a round or a merge
 (`vouched`, called by `autopilot._vouched`): it decides on the item's stored state alone, which
 holds `failed` with attention `untrusted` or, for a merge, `ready`, or on the created state in
-memory when none is stored, and refuses with no configuration. It sends the writer's newer
-`/nexkit trust` as a `requested` `trust`, and starts a plan, an automatic fix round that counts,
-or the checks and review, as the engine answers. When the item's own run already took the vouch
-(`take` stored it), it carries out what the state holds instead of sending it again, and it
-starts the plan run that a stored state still holds after a plan that an untrusted edit stopped,
-as NexKit 6 plans again. A pull request with no automatic fix round left waits for a person,
-where NexKit 6 started a counted round anyway. Every start that
-autopilot makes follows an answer of the engine (`tests/test_autopilot.py` and
-`tests/test_answers.py`).
+memory when none is stored, and refuses with no configuration. It sends the writer's newer `/nexkit
+trust` as a `requested` `trust`, and starts a plan, an automatic fix round that counts, or the
+checks and review, as the engine answers. When the item's own run already took the vouch (`take`
+stored it), it carries out what the state holds instead of sending it again, and it starts the plan
+run that a stored state still holds after a plan that an untrusted edit stopped. A pull request with
+no automatic fix round left waits for a person. Every start that autopilot makes follows an answer
+of the engine (`tests/test_autopilot.py` and `tests/test_answers.py`).
 
 It decides what a writer's approval of a NexKit pull request does too (`approved`, called by
 `maintain.send_approval` and `maintain.merge_approved`): it sends the approval as a `changeApproved`
@@ -290,10 +289,9 @@ answer leaves GitHub as it was.
 It decides which of the issues that may start do, and in what order, too (`sweep`, called by
 `autopilot.preview`): the start steps without a pull request go to the engine's `sweep` call, with
 the issues in progress as `running`, each issue's labels as its tags, its milestone's place in
-due-date order as its group, its wave and whether pull requests wait for it as a bug issue about
-the default branch, and no account at a usage limit. The host says each wait in NexKit 6's
-words, and an engine that refuses the sweep leaves each issue that would start waiting for a
-person.
+due-date order as its group, its wave and whether pull requests wait for it as a bug issue about the
+default branch, and no account at a usage limit. The host says each wait in the GitHub host's own
+words, and an engine that refuses the sweep leaves each issue that would start waiting for a person.
 
 It decides whether a person's command starts its stage, too (`command`, called by
 `route._decide`): a `/nexkit` comment, a *Request changes* review and each dispatch of a
@@ -323,20 +321,22 @@ named `dispatch-<run id>`, decided on the stored state, which a run of the item'
 and marks it automatic as it does its own due round, and its fix run is added to `carried` for
 `diagnosis`; a person's dispatch stays a person's round.
 A command whose own run a newer run replaced starts in the run that ran, when that run's own event
-starts nothing (`route._taken_start`). No document built from NexKit 6's markers decides a
+starts nothing (`route._taken_start`). No document built from GitHub's markers decides a
 command: the stored state does, or the created state in memory when nothing is stored. It
 holds the facts that `route` once read: whether the issue or pull request is open, the latest
 plan, an open pull request and the round that opened it, and the base branch that already holds
 the change, which `command` sends as an observation. The host starts only the stage that the
 engine answers; a change that the engine ends as `noChange` goes to the `on_base` task. An open
 pull request for `/nexkit plan` or `/nexkit go` is the engine's to refuse, and the host says it in
-NexKit 6's words ("Pull request #N is already open"); so is a command on an item whose state does
+the GitHub host's own words ("Pull request #N is already open"); so is a command on an item
+whose state does
 not take it, such as `/nexkit fix` on an item with no change, which `route` refuses with the
 engine's reply. An engine that refuses, or answers another stage, starts nothing, and the
 person gets a reply. A closed issue or pull request, which a state comment outlives, a fork, a
 person's pull request, which takes no `/nexkit fix`, an unknown command and an implement round
 that still runs for a person's command (`route._one_round`) stay host checks: the reply to a
-command on a closed item is NexKit 6's ("The issue is closed", "The pull request is closed"),
+command on a closed item is the GitHub host's own ("The issue is closed", "The pull request is
+closed"),
 given before the engine is asked, and `take` only moves its cursor past such a command or
 *Request changes* review, so that no command changes a closed item's stored state. When the
 configuration did not load, `route._decide` answers a command, a *Request changes* review or a
@@ -363,7 +363,8 @@ Every run in an item's group first stores the item's first state when it has no 
 (`store_created`): an open item's first state as a new work item, at revision 1. It then
 takes the item's events (`take`, both called by `cli._take` from `nexkit route`): it answers every
 comment, review and hold-label change of the item after the cursor in its state comment, oldest
-first (a hold label's adding only when autopilot takes the issue, as NexKit 6 reads it), so that
+first (a hold label's adding only when autopilot takes the issue, as autopilot reads a hold label
+(`autopilot.held`)), so that
 a command whose run a newer one replaced is still answered, and a run whose writes keep losing
 fails and leaves its event for the next run. It passes over a command and a review of
 a closed issue or pull request, which no stage follows. A state comment that someone other than
@@ -403,7 +404,8 @@ the stored outbox (a close, a split, a start, with autopilot's answers when the 
 or a wait for a person). The marks of a new plan are autopilot's record before the answer and the
 stored `asked` after it. A round's checks and review decide on the stored state alone, and the
 counts of automatic fix rounds and of a transient review's runs again are the stored `rounds` and
-`again`, never the round's command or NexKit 6's state comment. The end of a wait is the release
+`again`, never the round's command or the pull request's state comment. The end of a wait is the
+release
 of a stored hold (`_release_row`), autopilot's start for a stored state that waits only to start,
 or, when `take` released the hold already, the stored pending action. Whether a stopped round
 gives its count back is the stored `rounds.automatic` and the pending fix run, never a flag of
@@ -423,7 +425,8 @@ run outside that group only previews: the sweep, `nexkit status`, the push run, 
 and another item's merge, which decide `base_moved` and `stopped_counts` in groups of their own,
 `plan_waits_for`, which asks what a plan waits for under no automatic approval on the stored state
 and stores nothing, and the `resume` run, which only sends the `step`. `diagnosis` reads the
-`diagnose` list of the fix run that the engine answered, or NexKit 6's repeated checks: it asks no
+`diagnose` list of the fix run that the engine answered, or the repeated checks that the round's
+comment records: it asks no
 engine and stores nothing. None of them is an answer of the item, so the conflict round that the
 push run, the schedule or a merge dispatches, the review after a branch update and the give-back of
 a stopped automatic fix round are stored by the run that they start in the item's group (`command`),
@@ -477,7 +480,7 @@ from .state import (
     run_comments,
 )
 
-# A runner's result around a plan: the plan's run ended in NexKit 6, which keeps only its record.
+# A runner's result that spent nothing the host knows: `spent` fills it from `run.json`.
 AGENT = {
     "tokens": None,
     "limit": None,
@@ -842,9 +845,9 @@ def _taken_event(gh, number, pull, comments, holds, one, taken=lambda: True):
     changes, any other event of an issue. `pull` is the item's change, `comments` the item's
     comments and `holds` the labels that hold. `taken` is a function that says whether autopilot
     takes the issue: adding a hold label counts only then, and its name is the event's reason, as
-    NexKit 6 reads one only then (`autopilot.held`). Removing one always counts: the engine ignores
-    `released` while the item is not held, and without it a hold stored while autopilot took the
-    issue could never end. What each event does is the engine's to decide."""
+    autopilot reads one only then (`autopilot.held`). Removing one always counts: the engine
+    ignores `released` while the item is not held, and without it a hold stored while autopilot
+    took the issue could never end. What each event does is the engine's to decide."""
     raw, name, at = one.raw, one.name, one.at
     user = raw.get("user") or {}
     login = user.get("login") or ""
@@ -978,8 +981,9 @@ def take(gh, cfg, number, tries=item_state.TRIES, sleep=time.sleep):
     (docs/engine-hosts.md#hosts). The sources are a writer's `/nexkit` comments, other people's
     comments, a writer's approving or *Request changes* review of the change, and the adding
     of a label of `autopilot.labels` that holds the item: the adding counts only when autopilot
-    takes the issue, as NexKit 6 reads a hold label only then, and the removing always counts. A
-    comment of someone outside the repository's collaborators, or text of a command that is not
+    takes the issue, as autopilot reads a hold label only then (`autopilot.held`), and the removing
+    always counts. A comment of someone outside the repository's collaborators, or text of a
+    command that is not
     taken as one, is sent with the role `outside`, which the engine ignores, as autopilot ignores it
     (`autopilot._commented_after`). A writer's comment that picks the option that only closes the
     issue, on questions that the state holds, is sent as an `answered` event, and so is a writer's
@@ -1173,8 +1177,8 @@ def stored(gh, cfg, number):
 
 
 def _stored_count(state, kept, key):
-    """The stored `rounds[key]` of `state`, or NexKit 6's count `kept` when no state can be
-    read (no configuration, or a read that failed), which is the only count left then."""
+    """The stored `rounds[key]` of `state`, or the count `kept` that the caller gives when no state
+    can be read (no configuration, or a read that failed), which is the only count left then."""
     if state is not None:
         return int((state.get("rounds") or {}).get(key) or 0)
     return max(int(kept or 0), 0)
@@ -1394,7 +1398,8 @@ def after_plan(gh, cfg, issue, plan, run, record, start, comments, pull=None, wr
 
 
 class _PlanView:
-    """What autopilot does for one answer of the engine after a plan, in NexKit 6's words."""
+    """What autopilot does for one answer of the engine after a plan, in the GitHub host's own
+    words."""
 
     def __init__(self, issue, plan, data, run, start, pull, picked, said):
         self.issue, self.plan, self.data, self.run = issue, plan, data or {}, run
@@ -1595,7 +1600,8 @@ def plan_waits_for(output, gh=None, cfg=None, number=None):
     """Why the plan `output` that a run posted waits for a person without automatic approval,
     as the engine's attention names it: `approval`, of a plan that is too large, finds no
     change or is clean, `handMadeChange` or `question`. A plan whose questions name no
-    question still asks, as NexKit 6 reads it. It is decided on the item's stored document
+    question still asks: the host adds one empty question for the engine. It is decided on the
+    item's stored document
     (`decide`), and it never stores: it asks what the plan waits for under no automatic
     approval, which is not the item's own answer. Raises `Refused`: without GitHub, a
     configuration or an item number, where the engine is not asked, and when the engine takes
@@ -1636,7 +1642,7 @@ def first_plan(gh, cfg, issue, record, start, write=False):
     the plan, with no person behind it, named `start-<n>-<revision>` after the stored revision,
     so that a later start is never taken for a duplicate. When the stored state still holds the
     plan run (its report never reached the engine, as after a plan that failed), the plan starts
-    again, as NexKit 6 plans again, and the engine is not asked. Otherwise the plan runs only
+    again, and the engine is not asked. Otherwise the plan runs only
     when the engine answers with a plan run; `start` is the step's fields. `record` is
     autopilot's record, which this decision no longer reads. With `write`, the engine's answer
     is stored (`decide`). Raises `Refused`, with no configuration or no state to decide on."""
@@ -1662,21 +1668,20 @@ VOUCHED = "a writer vouched for it again"
 
 def vouched(gh, cfg, issue, comment, run, record, start, pull=None, write=False):
     """The step after a writer vouched for `issue` again once an untrusted edit stopped the
-    round whose run comment `comment` holds the marker `run` (`autopilot._vouched_again`), as
-    the engine decides it on the item's stored state alone (`stored`, `decide`): the state is
-    `failed` with attention `untrusted` for a round that stopped, or `ready` for a merge that
-    did, and the writer's newer vouch (`autopilot.vouch`) is a
-    `requested` `trust` with role `writer`, named `comment-<id>` as `take` names it. When the
-    item's own run already took that vouch (its name is among the stored recent events), nothing
-    is sent: the step carries out what the state holds (`_vouch_held`), a plan, an automatic fix
-    round that counts, the checks and review, or the wait for a person. So does an issue whose
-    stored state still holds its plan run, since an untrusted edit's stop of a plan never
-    reaches the engine and the engine ignores a vouch there: the plan starts again, as NexKit 6
-    plans again. A plan, a fix round or the checks and review start only when the state or the
+    round whose run comment `comment` holds the marker `run` (`autopilot._vouched_again`), as the
+    engine decides it on the item's stored state alone (`stored`, `decide`): the state is `failed`
+    with attention `untrusted` for a round that stopped, or `ready` for a merge that did, and the
+    writer's newer vouch (`autopilot.vouch`) is a `requested` `trust` with role `writer`, named
+    `comment-<id>` as `take` names it. When the item's own run already took that vouch (its name is
+    among the stored recent events), nothing is sent: the step carries out what the state holds
+    (`_vouch_held`), a plan, an automatic fix round that counts, the checks and review, or the wait
+    for a person. So does an issue whose stored state still holds its plan run, since an untrusted
+    edit's stop of a plan never reaches the engine and the engine ignores a vouch there: the plan
+    starts again. A plan, a fix round or the checks and review start only when the state or the
     engine's answer holds them; a pull request with no automatic round left waits for a person.
-    `record` is autopilot's record, which this decision no longer reads. With `write`, the
-    engine's answer is stored (`decide`). Raises `Refused`, with no configuration or no state to
-    decide on."""
+    `record` is autopilot's record, which this decision no longer reads. With `write`, the engine's
+    answer is stored (`decide`). Raises `Refused`, with no configuration or no state to decide
+    on."""
     number = issue["number"]
     found = autopilot.vouch(gh, issue)
     if found is None or found["id"] <= comment["id"]:
@@ -1730,10 +1735,10 @@ def _vouch_held(doc):
 
 def sweep(cfg, where, starts, issues, running, awaited):
     """The start steps `starts` (no pull request, in `scope`'s order) that start, in the engine's
-    order: its `sweep`, which orders them and keeps them within `autopilot.max_parallel`, with
-    each issue's labels as its tags and its milestone's place in due-date order as its group, and
-    `running` issues in progress (`autopilot.preview`). The others become waits in NexKit 6's
-    words. `issues` maps a number to its issue, and `awaited` a number to the pull requests that
+    order: its `sweep`, which orders them and keeps them within `autopilot.max_parallel`, with each
+    issue's labels as its tags and its milestone's place in due-date order as its group, and
+    `running` issues in progress (`autopilot.preview`). The others become waits in the GitHub host's
+    own words. `issues` maps a number to its issue, and `awaited` a number to the pull requests that
     wait for it as a bug issue about the default branch. An engine that refuses the sweep leaves
     each issue that would start waiting for a person."""
     listed = [m["number"] for m in where.get("milestones") or []]
@@ -1992,7 +1997,7 @@ def _closed_since(gh, issue, comment):
 
 class _RoundView:
     """What autopilot does for one answer of the engine after a blocked `/nexkit go`, in
-    NexKit 6's words."""
+    the GitHub host's own words."""
 
     def __init__(self, issue, run, start, said, picked):
         self.issue, self.run, self.start, self.said, self.picked = issue, run, start, said, picked
@@ -2065,7 +2070,7 @@ def _carries_on(actions):
     """Whether the engine's `actions` after a stopped round start a run or close the issue.
     Any wait for a person, the recommended answer that only closes the issue included, needs
     that person now, so `report` mentions them and the sweep does not (see
-    `docs/engine.md#getting-there`)."""
+    `docs/engine-hosts.md#hosts`)."""
     return any(action["kind"] in ("runAgent", "close") for action in actions)
 
 
@@ -2209,7 +2214,7 @@ def stopped(gh, cfg, issue, run, record, start, comments, pull=None, pull_commen
 
 
 # What a sweep says of a fix round's questions that wait for a person, by the engine's reason,
-# in NexKit 6's words; "" for the round's own attention.
+# in the GitHub host's own words; "" for the round's own attention.
 ROUND_WAITS = {
     "handMadeChange": lambda run: autopilot.protected_reason(protected_of(run)),
     "askedAgain": lambda run: autopilot.REPEATED,
@@ -2407,10 +2412,10 @@ def command(
     and the run it starts is added to `carried`. A person's own dispatch, and any other command with
     nothing pending, is a new request of that name from the person, decided on the stored state
     (`decide`, which stores the answer in the item's group). No closed issue or pull request reaches
-    it: `route._decide` refuses a command on one before, in NexKit 6's words, so that no command
-    changes the stored state of a closed item.
+    it: `route._decide` refuses a command on one before, in the GitHub host's own words, so that
+    no command changes the stored state of a closed item.
 
-    The item's state decides all of it: nothing is built from NexKit 6's markers. `change`,
+    The item's state decides all of it: nothing is built from markers in comments. `change`,
     `{"id", "version"}` of the open pull request, names it where the item has no state comment yet
     (the created state in memory); `plan` is the issue's latest plan comment, which only names the
     plan that a `/nexkit go` was sent for. `empty` says that the change's base branch already holds
@@ -2797,7 +2802,8 @@ def round_ended(
     each answers, so that a second round on the same head, or a second end of the same round in
     one run, is not taken for a repeat. The automatic fix rounds used, the runs again of a
     transient review and the checks of the round before are the stored `rounds` and `again`: the
-    round's command and NexKit 6's state comment count for nothing here. Raises `Refused`."""
+    round's command and the pull request's state comment count for nothing here.
+    Raises `Refused`."""
     number = decision["issue"]
     found = policies(cfg)
     kind, given = review
@@ -3010,8 +3016,7 @@ def conflicting(gh, cfg, decision, pr, head, held, write=False):
     round that resolves the conflict; `held` while a label `held` the issue, which keeps it
     back; or `used_up` when the conflict rounds used leave none, or when
     `conflicts.auto_resolve` is off. `publish` finds a conflict only with it on, so that
-    answer comes only when the configuration changed between the two jobs, where NexKit 6
-    started the round all the same.
+    answer comes only when the configuration changed between the two jobs.
 
     It decides on the stored state alone, and the conflict rounds used are the stored
     `rounds.conflicts`. The label `held` goes first as a `held` event while the stored state is
@@ -3161,21 +3166,20 @@ def base_moved(
     """What follows the move of the base branch under the NexKit pull request `pr` of `issue`,
     whose head is `head`, as the engine decides it from the item's stored state alone
     (`maintain.resolve_conflicts`, `maintain.stop_superseded`, `report._conflicts_after`):
-    `conflicts` says that the head conflicts with the base branch's tip, and `behind` that it
-    lacks the tip while the base branch's rules want pull requests up to date, which only
-    NexKit 6's reading of them says. Whether a round runs only its checks is the stored
-    `runChecks` that the publish job stores (`publish.store_round`), and the conflict rounds
-    used, the updates of the branch used and the automatic fix rounds counted are the stored
-    `rounds`, which `conflicts.max_rounds` limits apart from each other. Returns `round`, the
-    round that resolves the conflict; `update`, an update of the branch; or `waits`, when a
-    person decides or the checks that run go on to their end. A hold is read before, as NexKit
-    6 does. The sweep, the push run and a merge's run each decide in a group of their own, so
-    they never pass `write`: it would store a state that only the item's group may write. The
-    run of the conflict round or of the review after a branch update that they start, in the
-    item's group, passes `write` (`command`), with `name`, the event's id, which is
-    `base-<pr>-<head>` by default, and `found_policies`, which default to the configuration's.
-    When the checks of an automatic fix round that counts are stopped, the engine's cancel of
-    the pending checks gives the count back when the stored `rounds.automatic` says so
+    `conflicts` says that the head conflicts with the base branch's tip, and `behind` that it lacks
+    the tip while the base branch's rules want pull requests up to date, which only the host's
+    reading of those rules says. Whether a round runs only its checks is the stored `runChecks` that
+    the publish job stores (`publish.store_round`), and the conflict rounds used, the updates of the
+    branch used and the automatic fix rounds counted are the stored `rounds`, which
+    `conflicts.max_rounds` limits apart from each other. Returns `round`, the round that resolves
+    the conflict; `update`, an update of the branch; or `waits`, when a person decides or the checks
+    that run go on to their end. A hold is read before. The sweep, the push run and a merge's run
+    each decide in a group of their own, so they never pass `write`: it would store a state that
+    only the item's group may write. The run of the conflict round or of the review after a branch
+    update that they start, in the item's group, passes `write` (`command`), with `name`, the
+    event's id, which is `base-<pr>-<head>` by default, and `found_policies`, which default to the
+    configuration's. When the checks of an automatic fix round that counts are stopped, the engine's
+    cancel of the pending checks gives the count back when the stored `rounds.automatic` says so
     (`machine.give_back`), as `stopped_counts` decides it for the push run's preview. Raises
     `Refused`."""
     version = str(head or pr)
@@ -3203,8 +3207,8 @@ def diagnosis(automatic, repeated, pending=None):
     """The checks that the fix round `route` starts looks into first, as the engine runs that
     round: for an `automatic` round, the `diagnose` list of its `pending` action, the `runAgent`
     fix that the engine started or that the stored state holds and that the dispatch carries out
-    (`command`). A person's round and a conflict round diagnose nothing, as NexKit 6's markers
-    say they are.
+    (`command`). A person's round and a conflict round diagnose nothing: only an automatic round
+    is diagnosed.
 
     Without a `pending` action, such as a retried or resumed round that has none, or with one
     that a person's command stored (`by`) and that no round ran, such as a conflict round that
@@ -3288,7 +3292,7 @@ def required_failed(gh, cfg, issue, pr, wait, write=False):
     they fail as the base branch does, which `wait` names (`autopilot.ci_wait`), or `needs_human`
     when no automatic fix round is left. The result answers the `accept` that the item's stored
     state holds as pending, with its id and change version, and the automatic fix rounds used are
-    the stored ones. NexKit 6 tries a merge only when no label holds the issue. `write` stores the
+    the stored ones. The host tries a merge only when no label holds the issue. `write` stores the
     answer (`decide_all`). Raises `Refused`, also when the stored state holds no pending
     `accept`, and then stores nothing."""
 
@@ -3495,7 +3499,7 @@ def refusal_cleared(gh, cfg, issue, pr, head, acceptable, write=False):
     such as when GitHub would not, or when that head was refused while it was acceptable, so that
     each head is tried once: the stored `refusedAcceptable` says so, which `report._refused` sends
     as an `acceptable` observation before a refusal of a `clean` pull request. The accept policy
-    decides nothing here, as in NexKit 6. The id of the event carries the stored revision
+    decides nothing here. The id of the event carries the stored revision
     (`_revision`). It decides on the stored state alone. `write` stores the answer
     (`decide_all`). Raises `Refused`."""
     head = str(head)
@@ -3552,7 +3556,8 @@ def change_seen(gh, cfg, issue, pr, seen, write=False):
     `accepted` or `noChange` when the item ended, and `review` when the engine checks the
     version that a person pushed, also when the stored state checks that version already and
     waits for its checks to start or has them pending (a held merge whose pull request got a
-    commit), as NexKit 6 starts the review. The id of the event carries the stored revision
+    commit). The host starts the review in both cases. The id of the event carries the
+    stored revision
     (`_revision`). It decides on the stored state alone. `write` stores the answer
     (`decide_all`). Raises `Refused`."""
 
@@ -3576,7 +3581,7 @@ def change_seen(gh, cfg, issue, pr, seen, write=False):
     if not kinds and state["state"] == "checking" and same and starting:
         # The stored state checks that version already and waits for its checks to start, or has
         # them pending since the release of the hold stored the start, as for a held merge whose
-        # pull request got a commit: the host starts them, as NexKit 6 does.
+        # pull request got a commit: the host starts them.
         return "review"
     raise Refused(f"The engine answers {sorted(kinds)} to what the merge found.")
 
@@ -3647,7 +3652,7 @@ def part_ended(gh, cfg, parent, subs, part, state, write=False):
     anything is sent or stored. A parent whose stored state is not `split`, such as one stored
     before it had sub-issues, raises `Refused`: a person decides its end. A completed sub-issue
     beyond the ten that a state holds is not sent either, so the engine may leave the parent to
-    a person where NexKit 6 closed it (`ParentAsksTheEngineTests`). A parent that the engine
+    a person (`ParentAsksTheEngineTests`). A parent that the engine
     already accepted answers `close` with nothing sent.
 
     With `write`, which only the `step` run of the parent's group passes
@@ -3715,7 +3720,7 @@ def stopped_counts(gh, cfg, issue, pr, head, by_host, write=False):
     back when the stored `rounds.automatic` marks it and the stored state still holds its pending
     fix run or checks (`machine.give_back`); a round whose agent stopped by itself keeps it
     (`report._stop_round`, `maintain._give_back`). The count is the stored `rounds.counted`.
-    The host's own stops, and what follows them, stay NexKit 6's, so the host reports one as
+    The host's own stops, and what follows them, stay the host's, so the host reports one as
     `stopped`; no policy decides a stop. With `write`, which only a run of the item's group
     passes, the answer is stored (`decide`); `maintain._give_back` runs in the push run's or the
     sweep's group and never does: it only previews, and the run that the push run starts in the
@@ -3955,7 +3960,7 @@ def resumes(gh, cfg, run, number, now, label=None, write=False):
 def _pending_of(doc, stage):
     """The action of `doc`'s outbox that a lost command of `stage` was running, or None: its
     `runAgent`, and for a review also `runChecks`, since a review runs its checks first. With
-    none of those, the one run that the outbox holds, whatever its stage: NexKit 6 starts a round
+    none of those, the one run that the outbox holds, whatever its stage: the host starts a round
     of a pull request again as a review or a fix, whichever stage the round's comment shows."""
     found = [one for one in doc.get("pending") or [] if one["kind"] in ("runAgent", "runChecks")]
     for one in found:
@@ -3981,8 +3986,8 @@ def lost_again(
     It decides on the stored state alone, and counts the losses from its `again.lost`, never
     from autopilot's record. A stored state that holds the command's pending action, a `runAgent`
     of its stage or `runChecks` for a review, gets `actionLost` at the time of the last start,
-    as the engine measures a wait from the loss and NexKit 6 from that start, and then the tick
-    of its wait when that wait is due already, both as one write. A stored state that counted
+    as the engine measures a wait from the loss, and then the tick of its wait when that wait is
+    due already, both as one write. A stored state that counted
     the loss already, with a `time` wait, gets only the tick of that
     wait once it is due, and before then the step says when autopilot starts the command again
     and nothing is sent. The run that the loss answers is the command's own, or the only run
@@ -4000,7 +4005,7 @@ def lost_again(
 
     The host gives the engine the waits of this loss (`lostWaits`): all of autopilot's, only the
     first for a start that may run only once more (the record's `once`), none for a person's
-    command, so that both wait for a person as in NexKit 6. The agent's tokens are not sent."""
+    command, so that both wait for a person. The agent's tokens are not sent."""
     if cfg is None:
         raise Refused("The configuration did not load, so there is no state to decide a loss on.")
     extra = extra or {}

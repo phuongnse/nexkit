@@ -753,7 +753,7 @@ def validate(raw, *, layered=False):
                         "autopilot.last_in_milestone_label was removed in NexKit 7.0; "
                         f"in autopilot, replace it with {replacement}"
                     )
-                # `null`, as the full example of 6.x showed, sets nothing.
+                # `null` sets nothing, so the key is dropped without an error.
                 value = {k: v for k, v in value.items() if k != "last_in_milestone_label"}
             extra = set(value) - set(DEFAULTS[key])
             if extra:

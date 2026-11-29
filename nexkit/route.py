@@ -745,8 +745,8 @@ def _decide(
     a writer's note that picks the option that only closes the issue is carried out before as
     the engine's close of the issue (`host.closing_command`), with no stage; what stays here are
     the facts that only GitHub shows: an unknown command, a fork, a person's pull request, which
-    takes no `/nexkit fix`, and a closed issue or pull request, which gets NexKit 6's reply before
-    the engine is asked, so that the item's stored state never hears a command on it.
+    takes no `/nexkit fix`, and a closed issue or pull request, which gets the GitHub host's reply
+    before the engine is asked, so that the item's stored state never hears a command on it.
     `cfg` is the configuration, or None when it did not load: then `problem` says why, and
     the reply is the configuration error, in place of the engine's answer, which needs the
     configuration for its policies. `taken` is what `host.take` stored in this run: the answer
@@ -762,7 +762,7 @@ def _decide(
     `retry` or `resumed`), which the engine counts and marks automatic when nothing is pending
     for it (`host.command`). `asked` says that a person's
     comment or *Request changes* review gave the command: on a pull request whose implement round
-    still runs it is refused in NexKit 6's words, before the engine, which refuses it too."""
+    still runs it is refused in the GitHub host's words, before the engine, which refuses it too."""
     from . import host
 
     carried = []
@@ -956,7 +956,7 @@ def _decide(
 
 
 def _refusal(host, command):
-    """The reply to a command that the engine refuses for a reason NexKit 6 never gave."""
+    """The reply to a command the engine refuses for a reason the host's replies do not cover."""
     return host.refused_reason(f"it starts nothing for `/nexkit {command}`")
 
 

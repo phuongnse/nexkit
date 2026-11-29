@@ -628,8 +628,8 @@ def fetch(gh, decision, stage, fix_result=None, results=None, ci=None, cfg=None,
     """(the inputs of `stage`'s prompt, by kind, as the engine's `prompt` reads them; what
     only the GitHub host keeps of the round: an edit nobody vouched for, the names of the
     texts the issue links to that were read, whether a fix round merges a moved base, and the
-    state document that the prompt reads the earlier rounds from, built from NexKit 6's state
-    comment).
+    state document that the prompt reads the earlier rounds from, built from the pull request's
+    state comment).
     See `gather` for the arguments."""
     issue = gh.issue(decision["issue"])
     comments = gh.comments(decision["issue"])

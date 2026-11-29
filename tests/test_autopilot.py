@@ -62,7 +62,8 @@ NOW = datetime(2026, 11, 26, 12, 0, tzinfo=UTC)
 # automatic approval the engine approves a clean plan at once, so a person's comment after it
 # finds the go approved and starts it, where NexKit 6's import leaves the plan awaiting approval
 # and plans again. No engine state holds the plan's re-plan, so the test runs on the import until
-# the owner decides whether the engine should plan again here, which part 6 then follows.
+# the follow-up that makes the engine plan again in that case moves it out of `KEEP`. That
+# follow-up is listed under Outside the plan in the pull request.
 KEEP = (
     "test_a_parent_split_by_hand_is_closed_as_before",
     "test_a_parent_whose_plan_lists_more_parts_than_it_has_is_left_open",
@@ -448,6 +449,14 @@ class SweepTests(AutopilotCase):
         answer = host.step(found, start, policies)["state"]
         if any(a["kind"] == "runAgent" and a.get("stage") == "plan" for a in answer["pending"]):
             store_steps(self.gh, self.cfg, number, [start, *steps])
+            return
+        # The engine starts no plan here, because the go that an earlier plan approved is pending.
+        # Nothing is stored, so the state must hold that go's implement run, or the setup is wrong.
+        pending = answer["pending"]
+        self.assertTrue(
+            any(a["kind"] == "runAgent" and a.get("stage") == "implement" for a in pending),
+            f"no plan starts and no implement run is pending: {pending}",
+        )
 
     def go_ended(self, number, error=None):
         """Store the end of the implement round of the latest run comment of item `number`, as

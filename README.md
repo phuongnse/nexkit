@@ -225,6 +225,7 @@ Caches that your CI saves on the default branch can be restored before `setup`. 
 - [Configuration reference](docs/configuration.md)
 - [The engine](docs/engine.md): the engine and hosts planned for NexKit 7.
 - [Troubleshooting](docs/troubleshooting.md)
+- [When a person is needed](docs/needs-a-person.md): what each stop where NexKit waits for a person means.
 - [Roadmap](docs/roadmap.md): NexKit's features, one milestone each, done and under way.
 - [Changelog](CHANGELOG.md)
 

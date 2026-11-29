@@ -80,7 +80,7 @@ whether to trust that repository; if so, run it again with
 3. **Next actions.** Start with `needs_person`. Each reason starts with what to do; for
    details, find its stop in
    Troubleshooting, [When NexKit waits for a
-   person](../../docs/troubleshooting.md#when-nexkit-waits-for-a-person), and suggest what
+   person](../../docs/needs-a-person.md#when-nexkit-waits-for-a-person), and suggest what
    it says, for example the answers to a plan's questions, `/nexkit fix <instructions>`
    for another round or to answer a blocked conflict, or `/nexkit review` after pushing a
    manual change, also on a person's pull request, such as one for a protected path. For a pull

@@ -21,7 +21,7 @@ Three parts are played around NexKit:
   could not verify, and decide the checklist items that only a person decides. They change what NexKit may not change: the settings in
   `.nexkit/`, the workflow and anything else in `protected_paths`, in pull requests they
   make by hand, which [`/nexkit review`](stages.md#stages) checks and reviews on request.
-  [Troubleshooting](troubleshooting.md#when-nexkit-waits-for-a-person) says
+  [Troubleshooting](needs-a-person.md#when-nexkit-waits-for-a-person) says
   what to do at each stop.
 - **A local agent session:** a Claude Code session with NexKit's plugin, working for the
   person who decides. It writes issues and the *blocked by* relationships between them
@@ -145,7 +145,7 @@ person is needed. It records the reason in the run comment's hidden marker, and 
 it itself, and where to look, such as every question to answer, each checklist item to
 decide with what the review found, or, for a refused merge, the rule and the files a code
 owner reviews (see [What a mention
-says](troubleshooting.md#what-a-mention-says)):
+says](needs-a-person.md#what-a-mention-says)):
 
 | Run result | A person is needed |
 |---|---|
@@ -455,7 +455,7 @@ page](engine-hosts.md#one-event-at-a-time-on-github) says. A state comment whose
 schema refuses, or that cannot be read, stops the item ([D18](decisions/d18-every-change-to-the-state-document-raises-its-schema-version.md)): the runs store and take
 nothing for it and warn, and the item waits for a person. A person who deletes the comment has the
 next run store the item's first state again, as for an item with no state comment. A comment of it
-that someone other than the App changed counts for nothing, and the item waits for a person ([troubleshooting](troubleshooting.md#a-comment-of-nexkit-was-changed-by-someone-else)).
+that someone other than the App changed counts for nothing, and the item waits for a person ([troubleshooting](needs-a-person.md#a-comment-of-nexkit-was-changed-by-someone-else)).
 
 A writer edits the state comment, and autopilot's record comment, only while the comment still
 holds what the writer read: it reads the comment again just before the edit
@@ -494,7 +494,7 @@ These are the outcomes a person meets in run comments and in that output:
 | Outcome | Meaning |
 |---|---|
 | `planned` | A plan run posted its plan. The issue waits for its approval, its answers or a hand-made change. |
-| `ready` | Checks and the AI review passed, and a person decides what follows: the merge, the accepted criteria or the checklist items. See [Troubleshooting](troubleshooting.md). |
+| `ready` | Checks and the AI review passed, and a person decides what follows: the merge, the accepted criteria or the checklist items. See [Troubleshooting](needs-a-person.md#what-a-mention-says). |
 | `merged` | NexKit merged the pull request after checks and review passed. |
 | `auto_fix` | Checks or the AI review found something to fix, and NexKit started an automatic fix round, up to `fix.max_auto_rounds`. |
 | `conflict_fix` | The pull request conflicts with its base branch, and NexKit started a round to resolve the conflict. |
@@ -521,15 +521,15 @@ These are the outcomes a person meets in run comments and in that output:
 | `merge_untrusted` | The same edit stopped a merge. A new `/nexkit trust` starts `/nexkit review`, which merges as usual. |
 | `person_reviewed` | `/nexkit review` checked and reviewed a person's pull request. NexKit changes nothing on it, whatever the round found. See *A person's pull request* under [Stages](stages.md#stages). |
 | `no_change` | An implement round found that no change is needed. The issue closes with its finding, at once or through autopilot's answer (see [Stages](stages.md#stages)). A plan's finding closes it through autopilot. |
-| `agent_blocked` | The agent stopped before it finished: it asked questions, or said in `blocker` why it stopped. A person answers the questions, or reads the reason in the run's comment and answers with a command. See [Troubleshooting](troubleshooting.md). |
-| `agent_error` | The run stopped on an error. Agent errors never retry by themselves, so a person posts the command again. See [Troubleshooting](troubleshooting.md). |
-| `agent_failed` | The agent job ended without a result, so NexKit had nothing to go on. A person posts the command again. See [Troubleshooting](troubleshooting.md). |
-| `publish_failed` | NexKit could not publish the agent's result. See [Troubleshooting](troubleshooting.md). |
-| `review_failed` | The AI review did not complete. A person posts `/nexkit review` again. See [Troubleshooting](troubleshooting.md). |
-| `needs_human` | Checks or the AI review still need attention, and no automatic fix round remains. See [Troubleshooting](troubleshooting.md). |
-| `merge_refused` | GitHub refused the automatic merge. A person decides how to unblock it. See [Troubleshooting](troubleshooting.md). |
-| `retry_failed` | The run stopped on a transient error again after every wait of `retry.wait_minutes`. See [Troubleshooting](troubleshooting.md). |
-| `close_failed`, `on_base_failed` | No change is needed, or the base branch already holds this change, but GitHub refused NexKit's close, or NexKit's engine refused to decide the end. A person closes the issue, or the pull request and its issue. See [Troubleshooting](troubleshooting.md). |
+| `agent_blocked` | The agent stopped before it finished: it asked questions, or said in `blocker` why it stopped. A person answers the questions, or reads the reason in the run's comment and answers with a command. See [Troubleshooting](needs-a-person.md#what-a-mention-says). |
+| `agent_error` | The run stopped on an error. Agent errors never retry by themselves, so a person posts the command again. See [Troubleshooting](needs-a-person.md#what-a-mention-says). |
+| `agent_failed` | The agent job ended without a result, so NexKit had nothing to go on. A person posts the command again. See [Troubleshooting](needs-a-person.md#what-a-mention-says). |
+| `publish_failed` | NexKit could not publish the agent's result. See [Troubleshooting](needs-a-person.md#what-a-mention-says). |
+| `review_failed` | The AI review did not complete. A person posts `/nexkit review` again. See [Troubleshooting](needs-a-person.md#what-a-mention-says). |
+| `needs_human` | Checks or the AI review still need attention, and no automatic fix round remains. See [Troubleshooting](needs-a-person.md#what-a-mention-says). |
+| `merge_refused` | GitHub refused the automatic merge. A person decides how to unblock it. See [Troubleshooting](needs-a-person.md#what-a-mention-says). |
+| `retry_failed` | The run stopped on a transient error again after every wait of `retry.wait_minutes`. See [Troubleshooting](needs-a-person.md#what-a-mention-says). |
+| `close_failed`, `on_base_failed` | No change is needed, or the base branch already holds this change, but GitHub refused NexKit's close, or NexKit's engine refused to decide the end. A person closes the issue, or the pull request and its issue. See [Troubleshooting](needs-a-person.md#what-a-mention-says). |
 
 The reasons are in [D1](decisions/d1-state-lives-only-on-github.md).
 

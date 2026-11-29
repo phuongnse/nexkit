@@ -305,7 +305,7 @@ same step and sends it again.
   which the comment marks; a person who picks it, with `/nexkit go` or `/nexkit plan` or
   with autopilot in a plain comment, has NexKit close the issue as not planned, with no
   agent run (see
-  [Troubleshooting](troubleshooting.md#a-question-without-a-recommended-option-or-asked-again)). A recommended option is
+  [Troubleshooting](needs-a-person.md#a-question-without-a-recommended-option-or-asked-again)). A recommended option is
   one NexKit can carry
   out itself, a change to the plan or the code; the prompts never recommend one that
   needs a person to act outside NexKit, such as downloading files or granting access.

@@ -89,9 +89,11 @@ def conflict_rounds_used(rounds):
 
 
 RUN_LABELS = {RUNNING: "running", PAUSED: "paused", CONTINUED: "continued"}
-# Where the docs say what a person does at each stop.
+# The troubleshooting page, which says how to fix an agent's secrets.
 TROUBLESHOOTING = "https://github.com/phuongnse/nexkit/blob/main/docs/troubleshooting.md"
-PROTECTED_ENTRY = f"{TROUBLESHOOTING}#the-plans-change-is-in-protected-paths"
+# Where the docs say what a person does at each stop.
+NEEDS_A_PERSON = "https://github.com/phuongnse/nexkit/blob/main/docs/needs-a-person.md"
+PROTECTED_ENTRY = f"{NEEDS_A_PERSON}#the-plans-change-is-in-protected-paths"
 MAX_QUESTIONS = 10
 
 

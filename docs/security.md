@@ -87,7 +87,7 @@ of these hold:
   that, by its edit history, no one else ever changed, even if the App edited it again afterwards.
   A changed comment's markers count for nothing, and autopilot leaves the issue and its pull
   request to a person (see [A comment of NexKit was changed by someone
-  else](troubleshooting.md#a-comment-of-nexkit-was-changed-by-someone-else)). NexKit reads the edit
+  else](needs-a-person.md#a-comment-of-nexkit-was-changed-by-someone-else)). NexKit reads the edit
   history only of the comments of bots that were edited, with the read-only token every job holds.
 - **It stands where NexKit writes it.** A record, such as the state of a pull request, a run's or
   autopilot's record, a plan's record and the markers that end a CI report, counts only where it

@@ -66,6 +66,7 @@ VERSION = re.compile(r"ubuntu-\d+\.\d+|\d+\.\d+(?:\.\d+)?(?: or newer)?")
 ARCH = DOCS / "architecture.md"
 HOW_IT_WORKS_PAGE = DOCS / "how-it-works.md"
 TROUBLESHOOTING_PAGE = DOCS / "troubleshooting.md"
+NEEDS_A_PERSON_PAGE = DOCS / "needs-a-person.md"
 MENTIONS_HEADER = "| Outcome | `@owner a person is needed: …` | It also names |"
 STAGES = DOCS / "stages.md"
 SECURITY = DOCS / "security.md"
@@ -1094,8 +1095,8 @@ def mention_texts():
 
 class MentionsTests(unittest.TestCase):
     def test_the_mention_table_lists_each_outcome_that_needs_a_person_and_no_other(self):
-        rows = table(TROUBLESHOOTING_PAGE, MENTIONS_HEADER)
-        self.assertTrue(rows, "docs/troubleshooting.md has no mention table")
+        rows = table(NEEDS_A_PERSON_PAGE, MENTIONS_HEADER)
+        self.assertTrue(rows, "docs/needs-a-person.md has no mention table")
         listed = {name for row in rows for name in re.findall(r"`([a-z_]+)`", row[0])}
         # `pull_closed` and `retry_waiting` are reasons that `nexkit status` and autopilot give,
         # which the table lists beside the outcomes `ready` and `paused`.
@@ -1107,26 +1108,26 @@ class MentionsTests(unittest.TestCase):
         }
         for name in sorted(code):
             with self.subTest(outcome=name):
-                self.assertIn(name, listed, f"docs/troubleshooting.md has no row for {name}")
+                self.assertIn(name, listed, f"docs/needs-a-person.md has no row for {name}")
         for name in sorted(listed):
             with self.subTest(row=name):
                 self.assertIn(
                     name,
                     code,
-                    f"docs/troubleshooting.md lists {name}, which needs no person",
+                    f"docs/needs-a-person.md lists {name}, which needs no person",
                 )
 
     def test_each_row_says_what_the_code_writes_in_the_mention(self):
-        cells = {row[0]: row[1] for row in table(TROUBLESHOOTING_PAGE, MENTIONS_HEADER)}
+        cells = {row[0]: row[1] for row in table(NEEDS_A_PERSON_PAGE, MENTIONS_HEADER)}
         for label, fragments in mention_texts().items():
             with self.subTest(row=label):
-                self.assertIn(label, cells, f"docs/troubleshooting.md has no mention row {label}")
+                self.assertIn(label, cells, f"docs/needs-a-person.md has no mention row {label}")
                 for fragment in fragments:
                     with self.subTest(row=label, text=fragment):
                         self.assertIn(
                             fragment,
                             cells[label],
-                            f"the row {label} of docs/troubleshooting.md lacks the code's text",
+                            f"the row {label} of docs/needs-a-person.md lacks the code's text",
                         )
 
 

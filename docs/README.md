@@ -11,7 +11,7 @@ read only the sections you need. What goes in which doc, and how the docs stay t
 | --- | --- | --- |
 | Understand NexKit | The [README](../README.md) | [How it works](how-it-works.md) and the [roadmap](roadmap.md) |
 | Set NexKit up on a repository | [Set up a repository](../README.md#set-up-a-repository) in the README, or the `setup` skill | The [configuration reference](configuration.md), [The GitHub App](configuration.md#the-github-app) first |
-| Find why a run stopped or waits | [Troubleshooting](troubleshooting.md) | [When a run fails](failure-handling.md#failure-handling) |
+| Find why a run stopped or waits | [Troubleshooting](troubleshooting.md) and [When a person is needed](needs-a-person.md) | [When a run fails](failure-handling.md#failure-handling) |
 | Work on NexKit | [AGENTS.md](../AGENTS.md) | [Architecture](architecture.md), [security](security.md), [Delivery](delivery.md), [testing](testing.md), [writing the docs](writing-docs.md), [the engine](engine.md) and the [roadmap](roadmap.md) |
 
 ## Using NexKit
@@ -29,7 +29,8 @@ Read by people who set NexKit up on a repository and work with it there.
 | [Checks](checks.md) | The checks of a repository: slow, parallel and sharded checks, result files, evidence from CI runs, skipping work | You set or change a check |
 | [Autopilot](autopilot.md) | Autopilot's scope, order, labels, trust and answers, CI on the default branch, issues from a workflow, `/nexkit trust`, Dependabot advisories | You turn autopilot on or change what it takes |
 | [Merges and waits](merges-and-waits.md) | Automatic merge, parent issues, mentions, conflicts with the base branch, usage limits and transient errors | You let NexKit merge, or change how it waits and whom it tells |
-| [Troubleshooting](troubleshooting.md) | What each stop and wait means, and what to do | A run failed, stopped or waits for a person |
+| [Troubleshooting](troubleshooting.md) | Setup, commands and runs, agents, and pull requests and merges: what to do when they fail | A run failed or stopped, or setup or a command does not work |
+| [When a person is needed](needs-a-person.md) | What each stop where NexKit waits for a person means, and what to do | NexKit mentioned you, or `nexkit status` lists an item under *Needs a person* |
 | [Security](security.md) | What NexKit trusts, and for each input it does not, what an attacker could reach, the rule that contains it and the tests that check it | You decide how far to trust an input, or change a job, a token or a secret |
 
 The plugin's skills, under `skills/`, carry out the same tasks step by step: `setup` sets NexKit up,

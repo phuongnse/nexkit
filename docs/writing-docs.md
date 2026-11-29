@@ -15,7 +15,7 @@ Each kind of content has one home. Write a fact in its home and link to it from 
 | What NexKit is, what it adds around an agent, how to install it | The [README](../README.md) |
 | How NexKit behaves on a repository: commands, jobs, stages, state, failure handling | [How it works](how-it-works.md) and the pages it links: [stages](stages.md), [work without a command](work-without-a-command.md), [agents and profiles](agents-and-profiles.md) and [failure handling](failure-handling.md) |
 | Every setting, its default and what it does | The [configuration reference](configuration.md) and its pages for [checks](checks.md), [autopilot](autopilot.md) and [merges and waits](merges-and-waits.md) |
-| Why a run stopped or waits, and what to do | [Troubleshooting](troubleshooting.md) |
+| Why a run stopped or waits, and what to do | [Troubleshooting](troubleshooting.md) and [When a person is needed](needs-a-person.md) |
 | The engine, its protocol and its hosts | [The engine](engine.md) and its pages of [states, events and actions](engine-states.md) and [runners, policies and hosts](engine-hosts.md) |
 | How NexKit is built: modules, workflows and jobs, tokens and secrets | [Architecture](architecture.md) |
 | What NexKit trusts, and the rule that contains each input it does not | [Security](security.md) |
@@ -105,7 +105,7 @@ A reference page describes how NexKit behaves, as it is, and the agreed work tha
 command](work-without-a-command.md), [agents and profiles](agents-and-profiles.md) and [failure
 handling](failure-handling.md)), the [configuration reference](configuration.md) and the pages split
 from it ([checks](checks.md), [autopilot](autopilot.md) and [merges and
-waits](merges-and-waits.md)), [troubleshooting](troubleshooting.md), [the engine](engine.md) and the
+waits](merges-and-waits.md)), [troubleshooting](troubleshooting.md) and the page split from it ([when a person is needed](needs-a-person.md)), [the engine](engine.md) and the
 pages split from it ([states, events and actions](engine-states.md) and [runners, policies and
 hosts](engine-hosts.md)) and [security](security.md) are reference pages.
 
@@ -326,7 +326,7 @@ when a list of what the code defines misses an entry. These rules close each of 
      delivery page](delivery.md#labels-and-milestones) lists each label the code creates and,
      besides the labels of a kind, no other.
    - `test_the_mention_table_lists_each_outcome_that_needs_a_person_and_no_other`: the mention table
-     of [troubleshooting](troubleshooting.md#what-a-mention-says) lists each outcome that needs a
+     of [troubleshooting](needs-a-person.md#what-a-mention-says) lists each outcome that needs a
      person and no other.
    - `test_each_row_says_what_the_code_writes_in_the_mention`: each row of that mention table gives
      the code's text for what to do and why.

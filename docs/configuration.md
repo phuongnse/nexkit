@@ -300,8 +300,7 @@ test in CI.
 | `claude-code` | `anthropic` | `low`, `medium`, `high`, `xhigh`, `max` |
 
 Every runtime reports the tokens of its runs in the same form, which the run summary and
-the run comments show; see [Logs, summary and
-artifacts](how-it-works.md#logs-summary-and-artifacts).
+the run comments show; see [Tokens](logs-and-artifacts.md#tokens).
 
 | Provider | Settings | Secret |
 |---|---|---|
@@ -475,7 +474,7 @@ plan's profile.
   with its input and the first and last 20 lines of its output. `"none"` prints one line
   per message and per tool call, without output.
 
-Both are redacted either way. [How it works](how-it-works.md#logs-summary-and-artifacts)
+Both are redacted either way. [Read a run's logs and artifacts](logs-and-artifacts.md)
 shows what the log, run summary and artifacts contain and what is redacted.
 
 ## Secrets

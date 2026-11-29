@@ -1,7 +1,7 @@
 # How NexKit works
 
 This page says who does what, how a run is built from jobs, what you see during a run, where the
-logs go, where the state lives and what to decide about security. Four more pages follow from it:
+state lives and what to decide about security. Five more pages follow from it:
 
 - [Plan, implement, fix and review](stages.md): the stages of a run, from the plan to the merge.
 - [Work NexKit starts by itself](work-without-a-command.md): events that start a run, autopilot
@@ -9,6 +9,8 @@ logs go, where the state lives and what to decide about security. Four more page
 - [Agents and profiles](agents-and-profiles.md): which agent runs each stage, and the profiles that
   choose them.
 - [When a run fails](failure-handling.md): what NexKit does about each failure, and what it retries.
+- [Read a run's logs and artifacts](logs-and-artifacts.md): the log, the run summary, the artifacts
+  and what is redacted from them.
 
 ## Who does what
 
@@ -92,7 +94,7 @@ Some other events start a run too; they run only `route` and `maintain` (see
 | `publish` | plan, go, fix | Posts the plan, or applies the patch, rejects protected paths, commits, pushes and opens the pull request. When the base branch moved while the agent worked, it merges the base branch's tip after the round's commit if the base branch's rules want pull requests up to date, and finds with git whether that tip conflicts with the commit (see [Stages](stages.md#stages)). For go and fix, then stores the round's results in the item's state comment, so that the state waits for the round's checks while they run. Never executes repository code. |
 | `shards` | go, fix, review, with [sharded checks](checks.md#parallel-checks) | Runs the `count` of each sharded check on the published commit, before `setup`, and gives `verify` the matrix of its shards, each a check of its own with `NEXKIT_SHARD=k/N`. In an automatic review, also leaves out the shards whose `unaffected_by` lists every path changed since they passed with the same N, from git. A `count` that fails or prints no number from 1 to `max` fails its check, and no shard of it runs. |
 | `verify` | go, fix, review | Restores the [caches](configuration.md#caches), then runs `setup` and the checks on the published commit, and keeps the result files of the checks that failed. With [`parallel_checks`](checks.md#parallel-checks), one such job runs for each check job, at once. Skipped, with the review, for a published commit that conflicts with the base branch, and by itself when `route` skipped every check. |
-| `combine` | go, fix, review, with `parallel_checks` | Joins the results of the check jobs into the one `nexkit-checks` artifact that the review, `report` and the next fix round read, and writes each check job's time to the [run summary](#logs-summary-and-artifacts), from the Actions API. Never checks out or executes repository code. |
+| `combine` | go, fix, review, with `parallel_checks` | Joins the results of the check jobs into the one `nexkit-checks` artifact that the review, `report` and the next fix round read, and writes each check job's time to the [run summary](logs-and-artifacts.md#the-run-summary), from the Actions API. Never checks out or executes repository code. |
 | `review` | go, fix, review | A fresh agent session with read-only access reviews the diff against the plan, the discussion, the check results and the previous review round. After NexKit brought an approved pull request up to date with its base branch, it first checks with git whether the approval [carries over](stages.md#stages). When it does, no agent runs. Otherwise the review agent runs as usual. |
 | `report` | plan, go, fix, review | Sets commit statuses, posts the review, shows the outcome in the run's comment, starts the next automatic round or asks for a person. With `merge.auto`, merges an approved pull request, closes its issue, deletes its branch when the repository deletes head branches on merge, and starts the `merge.after_workflows` that are due on the base branch. Never checks out or executes repository code. |
 | `maintain` | issue and milestone events, pushes to the default branch, finished runs of other workflows, the schedule, the `resume`, `autopilot` and `step` dispatches, `/nexkit trust`, a writer's approval of a NexKit pull request, a writer's `/nexkit plan` or `/nexkit go` that picks the option that only closes the issue, a command on a pull request whose base branch already holds its change, and a command NexKit started that `route` refused. The full list is `TASKS` in `nexkit/maintain.py`. | Work that follows an event rather than a command: closing a parent issue, resuming a command paused at the usage limit or one that waits to run again after a transient error, starting a round for a pull request that conflicts with its base branch, stopping a round whose checks a move of the base branch left without a purpose, merging a pull request after a writer's approval, in the issue's queue, closing an issue as not planned when a writer's answer picks the option that only closes it, closing a pull request that its base branch already holds, with its issue, answering `/nexkit trust`, an [autopilot](work-without-a-command.md#autopilot) sweep, which also deletes the branches of closed work when the repository deletes head branches on merge (see *Branches of closed work* under [Stages](stages.md#stages)), or one issue's autopilot step. Runs no agent, and never checks out or executes repository code. |
@@ -266,149 +268,6 @@ backstop, for workflows installed before the `item` job, whose runs may overlap:
 A hidden marker in each run comment holds the run's URL, so `report` edits the comment its
 own run started. If that comment was deleted, `report` posts a new one.
 
-## Logs, summary and artifacts
-
-The run link opens the Actions run. The `agent` and `review` jobs show what the agent does
-while it works.
-
-**Log.** One line `· text` (first 240 characters) per message from the agent, and one line
-`! text` per notice from the CLI or NexKit, such as a move to a fallback agent: "! The
-`claude` agent stopped at its usage limit; running the implement stage on `claude-api`".
-Each tool call is a collapsible group, printed when its result arrives:
-
-```text
-[03:12 #14] ▸ Bash scripts/e2e.sh --timeout 600       <- group title; expand for the rest
-  Input:
-  command: scripts/e2e.sh --timeout 600
-  description: Run the end-to-end tests
-
-  Result: error
-  <first and last 20 lines of the output, at most 4,000 characters>
-Warning: Bash failed: 2 tests failed
-```
-
-The title has the time since the agent started, the turn number, the tool and a short
-detail. Inside are the input (long values, such as a file's new content, are shortened the
-same way as the output), whether the result is an error, and the output. A failed tool
-call also adds a warning annotation with its first line. A call still running when the
-session ends shows `no result`. Tool output is printed between `::stop-commands::` markers
-with a random token, so text from the repository or the agent cannot set outputs, add
-masks or create annotations. The model's thinking is never printed. With
-`log.tool_output: "none"` the log has one line per message and per tool call instead
-(`▸ Tool detail`, 200 characters).
-
-**Run summary.** When failing checks name result files, the `verify` job's summary says
-how many it kept and lists the paths that were not found and the files that the size limit
-left out. At the end of the `agent` and `review` jobs, the run's summary page shows
-the stage and a one-row table of its result (done, blocked, paused or error), duration, the
-tokens when the stage has a count, and the verdict for a review. Below it are the agent that
-ran the stage, with its runtime, provider and model, the profile with profiles, and when the
-stage moved to a [fallback agent](configuration.md#fallback-agents), a table of every agent's
-run with its model, result (`usage limit`, or `skipped` and why), duration, and tokens when
-any agent's run has a count. Then come why the
-stage stopped, for a fix round that merged the base branch the files that had conflicts,
-the files changed (including what the merge brought), each command the agent ran and
-whether it failed, and for a review the findings.
-
-With [`parallel_checks`](checks.md#parallel-checks), the `combine` job's summary
-shows the round's checks as a whole, from the Actions API and each job's `checks.json`: a
-line with the run's time so far, how long it waited before its first job started, and the
-time from the first check job's start to the last one's end; then one row per check job,
-longest first, with its result, its time and how much of it its checks ran (without
-`setup` and the cache restore). A job that ended last without being the first row, as
-after waiting for a runner, is marked with how late it started. A job that failed, was
-cancelled or uploaded no result is listed too, with what happened; a job whose checks `route` all skipped ran on no runner and has no row. When
-the Actions API cannot be read, the summary says why and the times are `N/A`.
-
-```text
-### NexKit check jobs
-
-The run so far: **29m 07s**; waited **11m 51s** before its first job started; check jobs: **15m 50s** from the first start to the last end.
-
-| Check job | Result | Time | Checks |
-|---|---|---|---|
-| `e2e-4` | passed | 15m 13s | 14m 02s |
-| `integration-5` (ended last: started 6m 40s late) | passed | 9m 10s | 7m 31s |
-| `test-2` | 1 of 3 failed | 8m 56s | 6m 50s |
-| `smoke-1` | cancelled, no result | 5m 49s | N/A |
-```
-
-```text
-### NexKit review: done
-
-| Result | Duration | Tokens | Verdict |
-|---|---|---|---|
-| done | 3m 41s | 1.24M in (1.1M cached), 15.2k out | approve |
-
-**Agent:** review `claude` (`claude-opus-5-5`), claude-code on anthropic
-```
-
-The run comment on the issue or pull request names the agent and model of each stage that
-ran, in the same format as the summary and the plan comment's profile line: "**Agents:**
-triage `claude` (`claude-opus-5-5`) · plan `claude-api` (`claude-opus-5-5`) after `claude`
-(`claude-opus-5-5`) hit its usage limit".
-
-**Tokens** are the one usage number, counted the same way for every runtime: input (cached
-input included), the cached part of it, and output (reasoning included), over every model
-the run used. Each runtime converts what its CLI reports. NexKit shows no cost: runtimes
-do not all report one, and on a subscription it is not what you pay. A count is shown only
-when it is known, and a total, such as a stage that moved to a fallback agent or a round's
-implement and review, only when every run in it has a count. `N/A` shows where a value is
-missing: in a round's Tokens cell in its run comment, in a fallback table row whose run has no
-count, and in other empty cells such as a review's verdict. The run summary has no Tokens
-column when its stage has no count.
-
-**Artifacts,** kept 14 days:
-
-| Artifact | Contains |
-|---|---|
-| `nexkit-agent`, `nexkit-review` | `prompt.md` (the exact prompt), `context.json`, `texts/` (each whole text the prompt [shortened or left out](agents-and-profiles.md#agents), and the whole kept output of each failing check it shows), `result.json`, `run.json` (the [runner's](engine-hosts.md#runners) result, built from the redacted `result.json`), `changes.patch` (implement and fix), and with `transcript` on: `transcript.jsonl` (the CLI's event stream, including thinking) and `transcript.md` (the conversation in order: the agent's text, the CLI's notices, tool calls and results shortened as in the log, without thinking). A plan with profiles adds `triage/` with the triage call's `prompt.md` and transcripts; its result is in the plan's `result.json`, and the runner's in `triage/run.json`. A fallback agent's transcripts are in `agent-<name>/` (for triage, `triage/agent-<name>/`). |
-| `nexkit-checks` | `checks.json`: each check's command, exit code, the last 12,000 characters of its output (`output`) and the first 20 lines before them that report a failure (`failure_lines`, when there are any). `results/<check>/`: the files that each failing check names in [`results`](checks.md#result-files-of-failing-checks), text files redacted, at most 50 MB per round; with [`parallel_checks`](checks.md#parallel-checks), at most the larger of each job's even share of 50 MB and 25 MB per job. The next fix round's `agent` job downloads this artifact. With [`parallel_checks`](checks.md#parallel-checks), each check job uploads its own part as `nexkit-checks-<job>`, with `checked.json`, the commit it checked, and `combine` joins them into this one. |
-
-Each stage that runs uploads its artifact, even when it fails. `report` downloads only the
-artifacts of the stages that ran:
-
-| Command | Artifacts `report` reads |
-|---|---|
-| `plan` | `nexkit-agent` |
-| `go`, `fix` (and automatic rounds) | `nexkit-agent`; `nexkit-checks` and `nexkit-review` once a commit was published |
-| `review` | `nexkit-checks` when a check ran; `nexkit-review` once the checks finished or were all skipped |
-
-A skipped stage adds no annotation. An *Artifact not found* error on `report` means a stage
-ran but stopped before its upload, for example because it was cancelled; `report` still
-sets the statuses and edits the comment without that stage's results.
-
-### What is redacted
-
-Everything NexKit prints or stores from the agent's session passes through one function,
-`nexkit/redact.py`: log lines, both transcripts, `result.json`, `run.json`, the run summary and the
-output of `setup` in the agent job. The text files that failing checks keep in `results`
-pass through it too; binary files are kept as they are. It replaces with `***`:
-
-- the values of every agent secret (see [Secrets](configuration.md#secrets)), of
-  `GITHUB_TOKEN`, which holds the App's token in the jobs that write, and of every
-  environment variable whose name contains
-  `TOKEN`, `SECRET`, `KEY`, `PASSWORD` or `CREDENTIAL` (values of 8 characters or more),
-  also URL-encoded or base64-encoded;
-- Anthropic keys (`sk-ant-…`), OpenAI keys (`sk-…`, `sk-proj-…`, `sk-svcacct-…`,
-  `sk-admin-…`), GitHub tokens (`ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_`),
-  JWTs (`eyJ…`), `Authorization:` and `Bearer` header values and PEM private key blocks
-  (`-----BEGIN … PRIVATE KEY-----`);
-- `password=` and `pwd=` values in connection strings and the password in
-  `scheme://user:password@host`, in any case.
-
-Git SHAs, UUIDs, hashes and other ordinary text stay as they are. Since `result.json` is
-redacted, so are plans, pull request text and review findings published from it. The patch
-is never changed.
-
-Redaction is best-effort. It cannot recognise every secret: a value split across lines,
-transformed in another way, or not shaped like a known token passes through. GitHub masks
-exact secret values in job logs, but not in artifacts. **On a public repository, anyone
-signed in to GitHub can read the logs and download the artifacts**, so keep real secrets out
-of the agent's environment, and consider `"transcript": false` there, which stops writing
-both transcripts. The real protection stays the job separation: the jobs that run agents
-have no write token and no credentials besides the agents'.
-
 ## State
 
 All state is on GitHub: the plan comment (with profiles, a hidden record of its profile on
@@ -545,7 +404,7 @@ These are the choices that remain with whoever runs NexKit on a repository.
   expensive profile. Requests in the issue do not count as a person's request, and the plan comment
   shows the profile before anyone comments `/nexkit go`.
 - Logs and artifacts can show anything the agent saw, and redaction is best-effort (see
-  [What is redacted](#what-is-redacted)). On a public repository treat them as public, and consider
+  [What is redacted](logs-and-artifacts.md#what-is-redacted)). On a public repository treat them as public, and consider
   `transcript` and `log.tool_output` ([Logs and
   transcripts](configuration.md#logs-and-transcripts)).
 - Add to `protected_paths` the paths no agent may change, beyond `.github/` and `.nexkit/`, which

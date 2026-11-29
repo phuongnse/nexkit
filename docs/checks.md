@@ -106,8 +106,7 @@ in several jobs at once, and a round takes about as long as its slowest job plus
   one job: one `nexkit/checks` status, one `checks.json` with every check in the order of
   `checks`, the failing checks' result files under `results/<check>/`, and the same fix
   prompt. It runs no repository code. Its run summary has each check job's result and
-  time, and marks the job the run waited for (see [Logs, summary and
-  artifacts](how-it-works.md#logs-summary-and-artifacts)).
+  time, and marks the job the run waited for (see [The run summary](logs-and-artifacts.md#the-run-summary)).
 - A `setup` that fails in one job counts as a failed check, as with one job, and that
   job's checks do not run. A job that ended without a result, for example because its
   runner was lost, fails each of its checks, and the review does not run.
@@ -178,7 +177,7 @@ failure.
   exist are skipped. A passing check keeps nothing, and neither does a check without
   `results`.
 - Text files pass through the same redaction as the agent's output (see
-  [What is redacted](how-it-works.md#what-is-redacted)). Binary files, such as zip files
+  [What is redacted](logs-and-artifacts.md#what-is-redacted)). Binary files, such as zip files
   and images, are kept as they are: the `verify` job holds no secrets that could end up in
   them. Links are not followed, and a path that leads out of the repository is skipped.
 - A round whose checks run in one job keeps at most 50 MB of result files, in the order
@@ -199,7 +198,7 @@ failure.
   default branch has* under [Plan, implement, fix and review](stages.md#stages)).
 
 The artifact can be downloaded by anyone who can read the run, like the rest of NexKit's
-logs and artifacts (see [What is redacted](how-it-works.md#what-is-redacted)).
+logs and artifacts (see [What is redacted](logs-and-artifacts.md#what-is-redacted)).
 
 ### Evidence from CI runs
 

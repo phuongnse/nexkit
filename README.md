@@ -42,7 +42,7 @@ plugin, see [Set up by hand](docs/setup.md#set-up-by-hand).
 
 | You want to | Read |
 |---|---|
-| Use NexKit | [How it works](docs/how-it-works.md) and [Commands](docs/commands.md) |
+| Use NexKit | [How it works](docs/how-it-works.md), [Commands](docs/commands.md) and [a run's logs and artifacts](docs/logs-and-artifacts.md) |
 | Run it on a repository | [Set up a repository](docs/setup.md) and the [configuration reference](docs/configuration.md) |
 | Find why a run stopped | [Troubleshooting](docs/troubleshooting.md) and [When a person is needed](docs/needs-a-person.md) |
 | Work on NexKit | [AGENTS.md](AGENTS.md) and [the docs map](docs/README.md) |

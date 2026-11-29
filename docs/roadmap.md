@@ -31,7 +31,7 @@ These features make up NexKit 6, released from 1.0.0 (2026-10-05) to 6.13.1 (202
 | [Engine and hosts](https://github.com/phuongnse/nexkit/milestone/1) | The loop's decisions in one engine that any host runs, as [The engine](engine.md) describes. NexKit 7.0 ships when the GitHub host runs only through it | In progress |
 
 Built so far: the protocol's schemas, `nexkit-engine describe`, `step`, `prompt`, `sweep` and
-`serve`, the state document and its import from NexKit 6's markers. The GitHub host runs the
+`serve` and the state document. The GitHub host runs the
 engine only as the `nexkit-engine` program and imports none of its code. It sends the engine every
 decision that moves an item. [The engine](engine.md) says under its title what is built, and
 [Getting there](engine.md#getting-there) gives the detail. Left: NexKit 7.0 is released once the

@@ -26,7 +26,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
-from nexkit import autopilot, cli, first_state, host, item_state, progress, state
+from nexkit import autopilot, cli, host, item_state, progress, state
 from nexkit.checks import check_matrix
 from nexkit.github import GitHubError
 from nexkit.maintain import maintain, paused_runs, within_reach
@@ -3003,7 +3003,6 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(change, {"id": "6", "version": head})
         [checks] = [a for a in pending if a["kind"] == "runChecks"]
         self.assertEqual((checks["kind"], checks["changeVersion"]), ("runChecks", head))
-        self.assertNotEqual(checks["id"], first_state.RUN_ID)
         # The report found the round stored: no publish result, and no result of the agent.
         ids = [event["id"] for event in sent]
         self.assertTrue(ids)

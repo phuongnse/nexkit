@@ -897,8 +897,7 @@ def store_steps(gh, cfg, number, events, policies=None):
     or `actionStarted` whose `action` is a `(kind, stage)` tuple names the first pending action of
     that kind and stage in the state the events before it left; none pending fails the test. The
     result is written once, at the next revision (2 when nothing was stored), and it is given.
-    `policies` default to the configuration's for the item. It never uses NexKit 6's stand-in
-    action id, `first_state.RUN_ID`."""
+    `policies` default to the configuration's for the item."""
     from nexkit import host, item_state
 
     found = item_state.read(gh, number)

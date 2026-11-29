@@ -136,10 +136,10 @@ TITLE = "Cache the results"
 APPLICATION = 0.15
 # The share of walks that start from the example of an item that accepts.
 ACCEPTING = 0.2
-# The share of those that an import left waiting to start, which no event of a walk makes.
+# The share of those that a stored state left waiting to start, which no event of a walk makes.
 HELD = 0.2
-# The share that start from the example of a new item that waits to start, as the import builds
-# it, and for a blocker too, which a walk from a created item reaches only by its own events.
+# The share that start from the example of a new item that waits to start, and for a blocker too,
+# which a walk from a created item reaches only by its own events.
 NEW = 0.1
 # The share that start from the example of a split whose parts end, which a walk from a new item
 # reaches only through a plan that splits.
@@ -1629,7 +1629,7 @@ class Walker:
             path = self.tc.EXAMPLES / "state" / "accepting.json"
             state = json.loads(path.read_text())
             if rng.random() < HELD:
-                # An import leaves a round that a hold or a blocker kept back waiting to
+                # A stored state may leave a round that a hold or a blocker kept back waiting to
                 # start, on a change that may conflict.
                 state["waits"] = [{"id": "w1.1", "for": "start", "until": None, "on": None}]
                 state["pending"] = []

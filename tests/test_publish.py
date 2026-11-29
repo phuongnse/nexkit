@@ -8,7 +8,7 @@ from contextlib import redirect_stderr
 from pathlib import Path
 from unittest import mock
 
-from nexkit import agent, cli, first_state, gitutil, host, item_state
+from nexkit import agent, cli, gitutil, host, item_state
 from nexkit.github import GitHubError
 from nexkit.gitutil import GitError, merge_tree
 from nexkit.publish import PublishError, identity, publish, pull_body, render_plan, store_round
@@ -1145,7 +1145,6 @@ class StoreRoundTests(unittest.TestCase):
         [checks] = doc["pending"]
         self.assertEqual(checks["kind"], "runChecks")
         self.assertEqual(checks["changeVersion"], self.NEW)
-        self.assertNotEqual(checks["id"], first_state.RUN_ID)
         self.assertEqual(doc["rounds"]["fixed"], self.NEW)
 
     def test_a_fix_round_that_changed_nothing_stores_the_head_it_checks_again(self):

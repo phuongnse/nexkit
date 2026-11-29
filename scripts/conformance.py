@@ -6,7 +6,7 @@
 
 `build` writes every case of `tests/conformance/` and `tests/conformance/sweeps/` as one JSON
 file (`nexkit/protocol/v1/conformance.schema.json`): each case by name, with its whole requests in
-order and the exact text of the answer the engine gives. The cases in `imports/` stay out.
+order and the exact text of the answer the engine gives.
 
 `check` sends each request of the file to an engine and prints each answer that differs. With
 `--url` it sends `POST URL/<call>`. With `--program` it runs `COMMAND <call>` and writes the

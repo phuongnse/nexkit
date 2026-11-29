@@ -22,7 +22,6 @@ from nexkit import (
     autopilot,
     cli,
     engine,
-    first_state,
     host,
     item_state,
     maintain,
@@ -263,8 +262,7 @@ def stage_untrusted_stop(gh, cfg, number, stage, pull, run, head=None):
         return host.stage_untrusted(gh, cfg, decision, "An edit stopped it.", write=True)
 
 
-# The attention that the import gave an open pull request whose checks passed and whose accept a
-# person decides.
+# The attention of an open pull request whose checks passed and whose accept a person decides.
 ACCEPT_ATTENTION = {
     "reason": "accept",
     "text": "The change passed, and a person decides its accept.",
@@ -273,12 +271,12 @@ ACCEPT_ATTENTION = {
 
 
 def round_stored(gh, cfg, number=5, pull=6, head=None, state="checking", pending=None, **fields):
-    """Store item `number` with its round on the NexKit pull request `pull`, as the import built
-    an open pull request: a change on its head (`head`, or the pull request's own head commit),
-    the round started, no waits, and `state` (`checking` by default, with its checks pending). The
-    document is the stored state, or `host.created_state` when none is stored, and it is written
-    at revision 1 when nothing was stored, else at the next revision. `pending` is the outbox,
-    given or set by `state`, and `rounds` in `fields` adds to the counts. Gives the document."""
+    """Store item `number` with its round on the NexKit pull request `pull`: a change on its
+    head (`head`, or the pull request's own head commit), the round started, no waits, and `state`
+    (`checking` by default, with its checks pending). The document is the stored state, or
+    `host.created_state` when none is stored, and it is written at revision 1 when nothing was
+    stored, else at the next revision. `pending` is the outbox, given or set by `state`, and
+    `rounds` in `fields` adds to the counts. Gives the document."""
     read = item_state.read(gh, number)
     doc = read[1] or host.created_state(gh, cfg, number)
     head = head or gh.pull(pull)["head"]["sha"]
@@ -531,7 +529,7 @@ class HostCase(AutopilotCase):
 
 class RoundCase(ReportCase):
     """A NexKit pull request whose round is on its way when `run_report` runs. The state of the
-    round is stored first, as the import stored it: `checking` with the checks pending after a
+    round is stored first: `checking` with the checks pending after a
     round that published, or the stage that the round runs. The report then runs on that state."""
 
     STAGE_STATES = {"implement": ("working", "implement"), "fix": ("fixing", "fix")}
@@ -1108,8 +1106,7 @@ class TakeTest(TestCase):
         self.assertEqual(self.state()["revision"], revision + 1)
 
     def test_what_is_older_than_the_state_comment_counts_as_taken(self):
-        # The import that built the first document read a command that came before it, so
-        # of the comment's own second only a later comment is taken.
+        # Of the comment's own second only a later comment is taken.
         gh = FakeGitHub()
         gh.add_issue(42)
         second = "2026-01-01T00:00:00Z"
@@ -2897,8 +2894,8 @@ class AfterGoTest(HostCase):
         self.assertIn("#7, which blocked it, closed after the stopped", step["reason"])
 
     def imported(self, number, ends, cfg=None, **run):
-        """A plan, a `/nexkit go` that stopped with the marker `run`, and the state that the
-        import stores for it, which `ends` adds to before the item's first event: a run that
+        """A plan, a `/nexkit go` that stopped with the marker `run`, and the state stored
+        for it, which `ends` adds to before the item's first event: a run that
         started before the upgrade, or an issue that no run of the group has seen."""
         self.issue(number)
         self.plan(number)
@@ -3229,7 +3226,7 @@ class StoppedTest(HostCase):
     """What follows a fix round that stopped as blocked, and a round that ran out of time, is
     the engine's answer on the item's stored state, in NexKit 6's words. The state is stored
     while the round runs, as `nexkit route` stores it, so that it waits for the round's agent;
-    a round that the import placed after the upgrade waits for autopilot's start instead."""
+    a stored round that waits only to start waits for autopilot's start instead."""
 
     def planned_run(self, number, cfg):
         """A plan that the engine has taken, under a run id other than this process's, so that
@@ -4358,7 +4355,7 @@ class RoundEndTest(RoundCase):
 
     def test_a_person_s_own_pull_request_is_a_review_only_item(self):
         self.gh.add_pull(7, 0, head_sha=HEAD, branch="feature/x")
-        # The person's pull request is its own item, stored with its change as the import built it.
+        # The person's pull request is its own item, stored with its change.
         round_stored(self.gh, make_config(), 7, pull=7)
         self.candidate(checks_pass=False)
         d = decision("review", issue=7, pr=7, target=7, head=HEAD, person=True)
@@ -4683,10 +4680,10 @@ class DiagnosisTest(HostCase):
         self.gh.comment(6, render_state(state))
         found, fixes = {}, {}
         for auto in ("true", "conflicts", "false"):
-            # Each command starts from the same round, as the import of the open pull request
-            # built it, with the checks that repeat: the engine's fix run takes its diagnosis from
-            # them. A command stores the engine's answer, which would leave the next one a pending
-            # action, so the item's state is stored again first.
+            # Each command starts from the same round of the open pull request, with the checks
+            # that repeat: the engine's fix run takes its diagnosis from them. A command stores
+            # the engine's answer, which would leave the next one a pending action, so the item's
+            # state is stored again first.
             self.gh.issue_comments[5] = []
             round_stored(
                 self.gh,
@@ -5153,12 +5150,13 @@ class DispatchedTest(HostCase):
         for call in asked.call_args_list:
             self.assertNotIn("automatic", call.args[1])
 
-    def test_the_imports_run_on_its_way_is_decided_as_a_new_request(self):
-        self.fix_round(id=first_state.RUN_ID, diagnose=["lint"])
-        self.assertIsNone(host._carried(item_state.read(self.gh, 5)[1], "fix"))
-        with mock.patch.object(host, "step", wraps=host.step) as asked:
-            self.dispatch("fix")
-        self.assertEqual(asked.call_args_list[0].args[1]["kind"], "requested")
+    def test_a_pending_fix_run_named_a1_1_is_carried_out(self):
+        self.fix_round(id="a1.1", diagnose=["lint"])
+        carried = host._carried(item_state.read(self.gh, 5)[1], "fix")
+        self.assertEqual(carried["id"], "a1.1")
+        with self.started_only():
+            found = self.dispatch("fix")
+        self.assertEqual(found["diagnose"], ["lint"])
 
     def replacing(self, replaced):
         """A patch of `host.decide` that, when the dispatch sends `actionStarted`, first lets a
@@ -6773,7 +6771,7 @@ class LostAgainTest(TestCase):
         if stage:
             fields["pending"] = [engine_run(stage, version)]
         else:
-            run = {"id": first_state.RUN_ID, "next": None, "kind": "runChecks"}
+            run = {"id": "a2.1", "next": None, "kind": "runChecks"}
             fields["pending"] = [{**run, "changeVersion": version}]
         return restate(gh, 5, **fields)
 

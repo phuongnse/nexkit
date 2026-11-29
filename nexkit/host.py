@@ -36,9 +36,9 @@ collaborator's comment or a blocker's close that the stored state holds (its id 
 seen, because `take` stored it) is not sent again, and a writer's closing answer names the
 question reference that the state holds. When nothing is left to send, the step carries out what
 the stored state holds: a pending run, with autopilot's answers shown when the state says it
-answered, a close, or the wait for a person with the attention's reason. An imported round that
-autopilot's answers restart has no run pending, so autopilot's `requested` start, with no
-person, starts it.
+answered, a close, or the wait for a person with the attention's reason. A stored round with no
+run pending and a `start` wait, which autopilot's answers restart, gets autopilot's `requested`
+start, with no person.
 
 And it decides what follows a round's checks and review on a NexKit pull request (`report`):
 the review's verdict and criteria, an automatic fix round within `fix.max_auto_rounds`, counted,
@@ -53,12 +53,12 @@ the issue's scope is a person's; and what follows an implement or fix round that
 time: one plan that splits the issue, unless the issue asked before, a parent asked, or it is a
 part at the deepest level. These decisions (`stopped`, `stop_carried_on`) read the item's stored
 state alone, which holds the round's depth and a split that an issue above it asked for (`depth`
-and `asked`, as the import stores them). `report` sends the round's result on the stored state,
+and `asked`). `report` sends the round's result on the stored state,
 which waits for the round's agent run. The sweep sends it only while the stored state still
 waits for that run and does not hold the result's event yet; otherwise it carries out what the
 state holds: a pending run, with autopilot's answers shown when the state says it answered, or the
-wait for a person. A round that the import placed after the upgrade waits for a `start` instead,
-and autopilot's `requested` start, with no person, starts it, as for a blocked `/nexkit go`.
+wait for a person. A stored round that waits for a `start` instead has autopilot's `requested`
+start, with no person, starts it, as for a blocked `/nexkit go`.
 
 It decides the end of a round's wait too, in the sweep: once the label that held back a merge
 or an automatic fix round is gone, a head pushed meanwhile is reviewed, and the fix round runs,
@@ -94,7 +94,7 @@ first, so that the engine checks it, or a person decides when none was read or i
 the round checked; the last refusal after the base branch kept moving through the host's quick
 tries; the checks before the merge, an issue closed or unreadable; and any other refusal GitHub
 gives that only a person clears. An issue edited after a vouch goes as an `untrusted` refusal,
-which the engine answers with `ready` and attention `untrusted`, as the import does.
+which the engine answers with `ready` and attention `untrusted`.
 
 It decides what follows a merge that GitHub refused for a conflict (`report._refused`):
 `accept_answer` sends it as a `conflict` result, and the engine answers a conflict round while
@@ -163,8 +163,8 @@ stored state alone and counts the losses from its `again.lost`, never from autop
 It sends `actionLost` at the time of the last start on the pending action that the stored state
 holds for the command (a `runAgent` of its stage, or `runChecks` for a review), and the tick of
 the wait that follows when that wait is due already, both as one write, and carries out the start
-again, the wait or the person. A loss that the stored state counted already, such as an import's
-`lost` with a `time` wait, sends only that wait's tick once it is due, and before then says when
+again, the wait or the person. A loss that the stored state counted already, with a `time`
+wait, sends only that wait's tick once it is due, and before then says when
 autopilot starts the command again and sends nothing. A stored state that holds neither carries
 out its attention, an `outage` that waits for a person. A lost command that is not a plan, whose
 stored state holds only a pending plan run, was replaced by a plan after a person's comment: the
@@ -238,8 +238,8 @@ conflicts with its base branch starts the round that resolves it, within
 `conflicts.max_rounds`, unless a label holds the issue, which keeps it back until the sweep
 finds the label gone (`conflicting`, `conflicts_released`). `conflicting` decides on the stored
 state alone: the publish result of the conflicting commit answers the stored `publish` that the
-round's report left pending, and for a NexKit 6 round that the import placed in its checks the
-conflict goes as an observation of the head instead. When an implement or fix round
+round's report left pending, and for a stored state with no `publish` pending the conflict goes
+as an observation of the head instead. When an implement or fix round
 ends, its publish job stores the agent's result and then the publish result in one write
 right after it pushes the commit (`publish.store_round`, `round_published`), each only while the
 stored state has that action pending, except the publish result of a commit that conflicts,
@@ -250,11 +250,7 @@ publish job could not. The checks and the review are then decided on the stored 
 which says what goes next: with `runChecks` pending, a hold, then the checks' result, then the
 review's; with the review's agent pending, as after a usage limit or a transient stop of the
 review, only the review's result, since the engine took the checks already; with neither, or with
-no state, the round is refused and waits for a person with that reason. A round that the import
-already placed in its checks stores nothing new. Its conflicting commit is an observation on the
-stored state, where a hold on the issue makes the engine cancel the running checks and leaves the
-round to a person (`conflicting` raises `Refused`). The import places a NexKit 6 round whose run
-is in its check jobs there too.
+no state, the round is refused and waits for a person with that reason.
 
 It decides the start of the first plan of a new issue too (`first_plan`, called by
 `autopilot._first_plan`): it decides on the item's stored document (`decide`), or on the created
@@ -313,8 +309,7 @@ decided and stored. The run first stores `actionStarted` for that action
 person's comment taken before the run began may have replaced it, and the dispatch is then a new
 request, which the engine refuses.
 The run asks the engine nothing else, so the same round dispatched again is never taken for a
-duplicate. The action that the import gave to a NexKit 6 run on its
-way (`first_state.RUN_ID`) is never carried out so. The first dispatch of a conflict round with
+duplicate. The first dispatch of a conflict round with
 nothing pending asks the engine about the conflict instead (`base_moved` with `write`) and
 stores the answer, one more conflict round used, before it starts the round, unless an earlier
 round on the same base commit ended (`route._conflicts_tried`); a resumed or retried round was
@@ -400,10 +395,7 @@ count is current when the next decision reads it.
 
 The plan's `report` sends the plan's result once for every plan of an issue that autopilot takes,
 naming the plan run that the stored outbox holds (`pending_id`) and echoing its change version,
-and stores the answer, whatever it is. The import of a finished plan of such an issue, with no
-collaborator's comment after it, plays that result through the engine under the item's own
-policies (`first_state.Item.play_plan`), so the stored state already holds the answer: its outbox,
-such as the implement run of a clean plan, and the plan run's id among the events seen. The sweep
+and stores the answer, whatever it is. The sweep
 and the step run (`after_plan`) send the engine only what it has not seen: the plan's result
 while the stored state waits for that plan run and has seen neither its result nor a comment after
 the plan, and a collaborator's comment after the plan that the state has not taken, and carry out
@@ -412,7 +404,7 @@ or a wait for a person). The marks of a new plan are autopilot's record before t
 stored `asked` after it. A round's checks and review decide on the stored state alone, and the
 counts of automatic fix rounds and of a transient review's runs again are the stored `rounds` and
 `again`, never the round's command or NexKit 6's state comment. The end of a wait is the release
-of a stored hold (`_release_row`), autopilot's start for an import made after the label was gone,
+of a stored hold (`_release_row`), autopilot's start for a stored state that waits only to start,
 or, when `take` released the hold already, the stored pending action. Whether a stopped round
 gives its count back is the stored `rounds.automatic` and the pending fix run, never a flag of
 its caller, and a round whose result `stop_carried_on` stored in the same run sends nothing more,
@@ -460,7 +452,7 @@ import os
 import re
 import time
 
-from . import autopilot, first_state, item_state, program, protocol, usage
+from . import autopilot, item_state, program, protocol, usage
 from . import config as configuration
 from .checks import failing_signatures
 from .github import TRUSTED_ASSOCIATIONS, GitHubError
@@ -1673,7 +1665,7 @@ def vouched(gh, cfg, issue, comment, run, record, start, pull=None, write=False)
     round whose run comment `comment` holds the marker `run` (`autopilot._vouched_again`), as
     the engine decides it on the item's stored state alone (`stored`, `decide`): the state is
     `failed` with attention `untrusted` for a round that stopped, or `ready` for a merge that
-    did, as the import gives it, and the writer's newer vouch (`autopilot.vouch`) is a
+    did, and the writer's newer vouch (`autopilot.vouch`) is a
     `requested` `trust` with role `writer`, named `comment-<id>` as `take` names it. When the
     item's own run already took that vouch (its name is among the stored recent events), nothing
     is sent: the step carries out what the state holds (`_vouch_held`), a plan, an automatic fix
@@ -1946,9 +1938,8 @@ def after_go(gh, cfg, issue, comment, run, record, start, comments, write=False)
 
 def _restart(doc, number):
     """Autopilot's `requested` start of the round that the stored state `doc` of work item
-    `number` waits to start, or None. An imported round that autopilot's answers or its split
-    restart has no run pending, only a `start` wait, in `working`, `planning` or `fixing`
-    (`first_state.Item.after_stop`)."""
+    `number` waits to start, or None. A stored round that autopilot's answers or its split
+    restart has no run pending, only a `start` wait, in `working`, `planning` or `fixing`."""
     if doc["state"] not in ("working", "planning", "fixing"):
         return None
     if any(a["kind"] == "runAgent" for a in doc["pending"]):
@@ -1973,7 +1964,7 @@ def _with_answers(actions, doc):
 def _held(doc):
     """What the stored state `doc` holds for autopilot to carry out, as the engine's actions:
     its pending run, with autopilot's answers shown when it answered, or its pending close; a
-    change that ends as `noChange` closes as completed, which the import keeps no close for;
+    change that ends as `noChange` closes as completed;
     otherwise the wait for a person that its attention names. None when it holds nothing."""
     for action in doc["pending"]:
         if action["kind"] == "runAgent":
@@ -2152,8 +2143,8 @@ def stopped(gh, cfg, issue, run, record, start, comments, pull=None, pull_commen
     stored `asked` and `depth` say a person decides. It sends only what that state does not hold
     yet: the round's result, while the state still waits for that stage's agent run and does not
     have the result's event among its recent events (`report` stores it otherwise). Then, when
-    the state waits to start a round that autopilot's answers or its split restart, as an
-    imported one does, autopilot's `requested` start; otherwise the step carries out what the
+    the state waits to start a round that autopilot's answers or its split restart,
+    autopilot's `requested` start; otherwise the step carries out what the
     state holds (`_held`). `comments` and `pull_comments` are not read any more, and `record`
     only for the words of a time-out's wait. `start` is what a command that the step starts
     begins from. With `write`, which only the run of the item's group passes, the engine's
@@ -2333,14 +2324,11 @@ DISPATCHED = {"plan": "plan", "go": "implement", "fix": "fix", "review": "review
 def _carried(doc, what):
     """The first action of `doc`'s outbox that NexKit's own dispatch of the command `what`
     carries out, or None: one that `starts` as the stage the command runs. Never the action
-    that the import gave to a NexKit 6 run already on its way (`first_state.RUN_ID`), which a
-    dispatch decides as a new request, as NexKit 6 did. A review that lost its agent run, which
+    A review that lost its agent run, which
     `lost_again` counted, is a `runAgent` of the review stage: `/nexkit review` carries it out.
     `command` stores `actionStarted` for the action first and carries it out only while the
     stored state still holds it."""
     for action in (doc or {}).get("pending") or []:
-        if action["id"] == first_state.RUN_ID:
-            continue
         reviews = action["kind"] == "runAgent" and action.get("stage") == "review"
         if (starts([action]) or ("review" if reviews else None)) == DISPATCHED[what]:
             return action
@@ -2663,12 +2651,11 @@ def round_published(gh, cfg, decision, pr, head, agent, ran, conflicts):
     result. The publish job calls it first, right after it pushes the commit. The report's call
     then finds the round stored and sends nothing: the stored state waits for the round's
     checks on `head`, with one `runChecks` that the engine gave an id. Each result is sent only
-    while the stored state has that action pending, so that a round the import already placed
-    in its checks sends nothing. True when the stored state then has `runChecks` pending on
-    `head`: the checks and the review decide on it alone (`round_ended`), and a conflicting
-    commit decides on the stored state too (`conflicting`). False when nothing was sent, or the
-    engine did not answer so, which warns; the round's end then finds a stored state that waits
-    for no checks and leaves the round to a person. Raises `Refused`."""
+    while the stored state has that action pending. True when the stored state then has `runChecks`
+    pending on `head`: the checks and the review decide on it alone (`round_ended`), and a
+    conflicting commit decides on the stored state too (`conflicting`). False when nothing was
+    sent, or the engine did not answer so, which warns; the round's end then finds a stored state
+    that waits for no checks and leaves the round to a person. Raises `Refused`."""
     if cfg is None or decision.get("action") not in ("implement", "fix"):
         return False
     if not isinstance(agent, dict) or not isinstance(agent.get("output"), dict):
@@ -2684,15 +2671,9 @@ def round_published(gh, cfg, decision, pr, head, agent, ran, conflicts):
         if action["kind"] == "runAgent" and action.get("stage") == stage
     ]
     if not running:
-        # The publish job stored the round already: one `runChecks` on `head` that the engine
-        # gave an id, not the import's.
+        # The publish job stored the round already: one `runChecks` on `head`.
         checks = [a for a in doc.get("pending") or [] if a["kind"] == "runChecks"]
-        return (
-            not conflicts
-            and len(checks) == 1
-            and checks[0].get("changeVersion") == head
-            and checks[0].get("id") != first_state.RUN_ID
-        )
+        return not conflicts and len(checks) == 1 and checks[0].get("changeVersion") == head
     run = _run_event_id()
     result = {**spent(ran), "changeVersion": head, "output": engine_output(agent["output"])}
     events = [
@@ -3039,11 +3020,11 @@ def conflicting(gh, cfg, decision, pr, head, held, write=False):
     cancels the checks that run and answers no round, so the host raises `Refused` and leaves
     the round to a person. The conflict answers the `publish` that the round's report
     left pending: `round_published` stored the agent's result only, so the publish result of the
-    conflicting commit is sent here. A stored state with no `publish` of the stage pending, as
-    for a NexKit 6 round that the import placed in its checks, gets the conflict as an
-    observation of the head instead (`changeObserved`), as `base_moved` sends it. The engine
-    then leaves its checks pending when no conflict round is left, and the host does not decide
-    for it: that raises `Refused`, which leaves the round to a person, as it does for a hold.
+    conflicting commit is sent here. A stored state with no `publish` of the stage pending
+    gets the conflict as an observation of the head instead (`changeObserved`), as
+    `base_moved` sends it. The engine then leaves its checks pending when no conflict round is
+    left, and the host does not decide for it: that raises `Refused`, which leaves the round to a
+    person, as it does for a hold.
     With `write`, which only `report` passes, the answer is stored (`decide_all`). Raises
     `Refused`."""
     number = decision["issue"]
@@ -3116,10 +3097,9 @@ def conflicts_released(gh, cfg, issue, pull, run, head, conflicts, write=False):
 def _release_row(issue, pull, version):
     """The event that ends a hold on `issue`'s pull request `pull`, whose round ran on `version`,
     as a function of the stored document (`decide_all`), since what the stored state holds says
-    which it is: `released` while it holds the item, autopilot's start `requested` when an
-    import made after the label was gone left only the wait for it (`first_state.Item.held_back`),
-    and none when `take` stored the removal already, so that the pending action is carried out and
-    the engine takes no second release."""
+    which it is: `released` while it holds the item, autopilot's start `requested` when the
+    stored state waits only to start, and none when `take` stored the removal already, so that
+    the pending action is carried out and the engine takes no second release."""
 
     def row(state):
         if state is None:
@@ -3596,8 +3576,7 @@ def change_seen(gh, cfg, issue, pr, seen, write=False):
     if not kinds and state["state"] == "checking" and same and starting:
         # The stored state checks that version already and waits for its checks to start, or has
         # them pending since the release of the hold stored the start, as for a held merge whose
-        # pull request got a commit (`first_state.Item.held_back`): the host starts them, as
-        # NexKit 6 does.
+        # pull request got a commit: the host starts them, as NexKit 6 does.
         return "review"
     raise Refused(f"The engine answers {sorted(kinds)} to what the merge found.")
 
@@ -3977,8 +3956,7 @@ def _pending_of(doc, stage):
     """The action of `doc`'s outbox that a lost command of `stage` was running, or None: its
     `runAgent`, and for a review also `runChecks`, since a review runs its checks first. With
     none of those, the one run that the outbox holds, whatever its stage: NexKit 6 starts a round
-    of a pull request again as a review or a fix, whichever stage the round's comment shows, and
-    an imported round on its way is stored as that stage."""
+    of a pull request again as a review or a fix, whichever stage the round's comment shows."""
     found = [one for one in doc.get("pending") or [] if one["kind"] in ("runAgent", "runChecks")]
     for one in found:
         if one["kind"] == "runAgent" and one.get("stage") == stage:
@@ -4005,7 +3983,7 @@ def lost_again(
     of its stage or `runChecks` for a review, gets `actionLost` at the time of the last start,
     as the engine measures a wait from the loss and NexKit 6 from that start, and then the tick
     of its wait when that wait is due already, both as one write. A stored state that counted
-    the loss already, such as an import's `lost` with a `time` wait, gets only the tick of that
+    the loss already, with a `time` wait, gets only the tick of that
     wait once it is due, and before then the step says when autopilot starts the command again
     and nothing is sent. The run that the loss answers is the command's own, or the only run
     that the state holds. A review that a branch update started, whose update the state still

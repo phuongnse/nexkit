@@ -454,7 +454,7 @@ The cases are short forms that only the test runner reads. `python3 scripts/conf
 writes the cases of both folders as one JSON file that anyone can read. It names the protocol's
 version and NexKit's version. Each case has its name and its requests in order. A sweep case's name
 starts with `sweeps/`. Each request is whole and comes with the exact text of the engine's
-answer, a refusal's included. The cases in `tests/conformance/imports/` stay out, since an import is one host's work and not a call of the engine. The file fits
+answer, a refusal's included. The file fits
 `nexkit/protocol/v1/conformance.schema.json`. It is not committed, because it is large and carries
 NexKit's version. Build it when you need it, or take the suite of the version you pin: each release
 attaches the file that its image passed as `nexkit-engine-conformance-<version>.json`, which
@@ -587,8 +587,8 @@ adapter's tests and the answers as what its adapter carries out.
    What the host observes stays with it, since only GitHub shows it. The engine decides from
    these facts, and the host gives them as they are:
 
-   - Which reset a usage limit gives, and what counts as a lost run, with the six-hour window that
-     selects autopilot's record for the import; the count after it is the stored one.
+   - Which reset a usage limit gives, and what counts as a lost run; the count of losses is the
+     stored one.
    - Whether a pull request conflicts, is behind or is acceptable, which
      [the hosts' table](engine-hosts.md#hosts) reads from GitHub's state.
    - A hold label, a fork, a writer's vouch, an edit after a vouch, a person's own pull request
@@ -600,75 +600,8 @@ adapter's tests and the answers as what its adapter carries out.
    whose command the engine refuses gets a reply, which NexKit 6 never gave. After a blocked
    `/nexkit go` whose recommended answer only closes the issue, the report mentions the person
    and the sweep does not mention them again.
-
-   The GitHub host builds each open item's first document from NexKit 6's markers, open pull
-   requests, paused runs and waits included. The import reads NexKit 6's markers only from
-   NexKit's App, each only where NexKit writes it. The change's
-   observation is what NexKit 6 knows of the open pull request: its head commit, and whether it
-   conflicts or was merged when GitHub said so; none when there is no pull request. A part of a
-   split is imported with how many levels of parts it is below the issue first split, so a part at
-   the deepest level whose plan is too large waits for a person. Autopilot's answers are kept in
-   `asked` only while the plan or round they started is on its way: a person's comment, or a run
-   that reported and changed the item, ends them. A `/nexkit go` that stopped as blocked is placed
-   where the engine puts the round's result, under the GitHub host's policies, and automatic
-   approval applies only to an issue autopilot takes. Its questions wait for answers, with the
-   ones that only a new plan carries out kept, and a change that needs protected paths waits for a
-   person whatever the round asks. A round with nothing to answer fails, one whose only question
-   recommends closing with a finding that no change is needed ends in `noChange`, and one that the
-   engine refuses fails for a person. A fix round of an issue autopilot takes that stopped as
-   blocked is placed the same way, and so is a round, a `/nexkit go` or a fix round, that ran out
-   of time, which the engine answers with the plan that asks for a split, or with `failed` for a
-   part that is at the deepest level or whose issue already asked. Answers that the engine would
-   give, and that split plan, leave the plan or round they start waiting for the sweep to start
-   it. The plan that autopilot asked for after a pull request's round ran out of time is imported
-   with `supersede`, so its split withdraws the pull request. A split that an issue above the
-   item asked for is imported into `asked`, so a part that runs out of time again waits for a
-   person. An issue autopilot does not take keeps a time-out in `failed` and a blocked fix round
-   waiting for answers. A finished plan of an issue autopilot takes, with no collaborator's comment
-   after it, is imported as the engine's answer to the plan's result, played under the item's own
-   policies: its outbox holds what follows the plan, such as the implement run of a clean plan, and
-   the plan run's id is among the events seen, so the result is never sent again. Any other
-   finished plan waits for its approval, its answers or a hand-made change. A NexKit 6 run on its
-   way, or a command that autopilot started and that
-   has not run yet, becomes the action the engine waits for. A run keeps the count of its runs again after a transient error when it is one
-   (`again.transient`, as a paused one does). Either keeps autopilot's count of lost starts
-   (`again.lost`, and `again.once` when the record says the start runs once more), from the record
-   of the same command and target started within six hours. An automatic fix round on its way, with a count, is marked
-   `rounds.automatic`, so that a stop gives its count back. A run paused at a usage limit, or until
-   it runs again after a transient stop, becomes a wait with its time, the second keeping the
-   count of runs again, unless NexKit 6 would no longer resume it, which fails for a person; an automatic run that ended without a report waits
-   to start again, later each time. A merge that waits for required checks is `accepting` with that
-   wait and, when NexKit 6 recorded when they first had not passed (`waiting_since`), with that
-   time as `checksSince`, so that their end counts from the same moment, and a round that waits
-   for a failure the base branch has is `fixing` with that wait. An
-   item without a pull request that a lower wave of its milestone holds back waits for each open
-   issue of that wave as for a blocker, read once at the import; an issue opened later in the
-   wave is not waited for. A
-   round that a hold label kept back is in the state of the step it kept back, held, or waiting to
-   start once the label is gone; a conflict round waits in its checks, where the conflict policy
-   applies with its count, and a fix round that a hold or a base failure kept back waits to be
-   issued (`rounds.due`), counted when it starts or left to a person when none is left then.
-   The checks that NexKit 6 found failing the same way before and after the last fix round are
-   kept for the next automatic fix round to diagnose (`rounds.repeated`). So are the failing
-   checks of NexKit 6's state comment (`rounds.failing`), which the checks after the next fix
-   round compare with, as NexKit 6 compares them. The fix records and the last review of NexKit 6's
-   state comment are imported with NexKit 6's round numbers, which count every run on the pull
-   request, so the engine numbers the rounds after them from the next number. The version a fix
-   round published
-   (`rounds.fixed`) is not imported, since every imported fix round in its agent still publishes
-   and the engine sets it then. A round whose run is in its check jobs (`shards`, `verify`,
-   `combine`) is imported waiting for its checks on the pull request's head, and its report
-   sends the checks' result on that stored state; a counted automatic fix round of it is marked automatic
-   (`rounds.automatic`), so that a stop gives its count back.
-   What a round decided on its head keeps that head as the change's version, and a head pushed
-   since is in the observation, so the engine checks it before it goes on. A run that waits to run again runs its own command again, and a lost round
-   runs a fix round's command or a review, as NexKit 6 does; autopilot's record of tries counts
-   only for the same command and target within six hours, and allows one start more once the
-   agent ran. Once stored, the count is the state's `again.lost`: a later loss counts from it, and
-   the six-hour window only selects which record the import reads. Each imported item is one the engine moves on from: a case in
-   `tests/conformance/imports/` takes a NexKit 6 situation in, gives the state document out, and
-   sends the events that carry the item on from there.
 2. NexKit 7 is released when the GitHub host runs only through the engine. Repositories on
-   NexKit 6 move to it with the usual upgrade steps, and the GitHub host imports their open work.
+   NexKit 6 move to it once no NexKit run and no NexKit pull request is open, and each open issue
+   starts again with `/nexkit go`.
 3. An application can then be a host, with its adapter in its own language and, when it keeps
    its users' keys, its own runner.

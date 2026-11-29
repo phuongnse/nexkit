@@ -201,6 +201,9 @@ The runtimes and providers that NexKit supports and tests today are:
 |---|---|---|
 | `claude-code` | `anthropic` | `low`, `medium`, `high`, `xhigh`, `max` |
 
+Every runtime reports the tokens of its runs in the same form, which the run summary and
+the run comments show; see [Tokens](logs-and-artifacts.md#tokens).
+
 | Provider | Settings | Secret |
 |---|---|---|
 | `anthropic` | none | Exactly one of `oauth_token_secret`, the secret that holds a Claude subscription token from `claude setup-token`, and `api_key_secret`, the secret that holds an Anthropic API key. Claude Code receives it under its own variable, whatever the secret's name. |
@@ -282,8 +285,15 @@ Profiles let a repository use cheaper models on easy issues and stronger ones on
 
 ## Logs and transcripts
 
+```json
+"transcript": false,
+"log": {"tool_output": "none"}
+```
+
 - `transcript`: `false` stops writing the transcripts, so the artifacts hold only the prompt, context, result and patch. Consider it for a public repository: anyone signed in to GitHub can download artifacts for 14 days.
 - `log.tool_output`: `"truncated"` (default) prints each tool call as a collapsible group, with its input and the first and last 20 lines of its output. `"none"` prints one line per message and tool call, without output.
+
+Both are redacted either way. [Read a run's logs and artifacts](logs-and-artifacts.md) shows what the log, run summary and artifacts contain and what is redacted.
 
 ## Secrets
 

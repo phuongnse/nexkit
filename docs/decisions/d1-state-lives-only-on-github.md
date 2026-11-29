@@ -14,7 +14,7 @@ of its own to hold that state.
   statuses, and in the Actions artifacts of NexKit's own runs.
 - An artifact can expire. A later run that reads one treats it as optional, and carries on
   without the detail it held. How long artifacts are kept is in
-  [How it works: Logs, summary and artifacts](../how-it-works.md#logs-summary-and-artifacts).
+  [Read a run's logs and artifacts: Download an artifact](../logs-and-artifacts.md#download-an-artifact).
 - Nothing outside GitHub holds state that a later run needs.
 - A write of a state that several runs share must come from the state that its writer read, so a
   stale copy cannot replace a newer one. These are the pipeline's state comment, autopilot's

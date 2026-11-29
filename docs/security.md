@@ -42,7 +42,7 @@ and never lets it decide what NexKit does next.
   The App may push workflow changes only when a merge brings them from the base branch, since
   `publish` rejects any such edit by an agent.
 - **Redact what a session prints or stores** with `nexkit/redact.py`, as [What is
-  redacted](how-it-works.md#what-is-redacted) says. Redaction is best-effort, so the rules below
+  redacted](logs-and-artifacts.md#what-is-redacted) says. Redaction is best-effort, so the rules below
   that keep secrets out of the agent's reach are the real protection.
 - **Print tool output with workflow commands stopped,** so a line of output cannot act as a command
   of the runner.

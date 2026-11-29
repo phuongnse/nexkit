@@ -14,8 +14,10 @@ succeeds. Help the user write issues that one session can finish and test.
 2. **Size it.** A good issue changes one behaviour, touches a handful of files and can be
    verified by the project's tests. If the idea is bigger, split it into parts, each useful
    on its own. Prefer several small issues over one large one. Order the parts so that
-   each one leaves the default branch working when it merges alone, because each part
-   merges as soon as it is done. The order you list them in is not a dependency; step 5
+   each one leaves the default branch working when it merges alone, because parts merge
+   one by one: by themselves only with `merge.auto`
+   ([Automatic merge](../../docs/merges-and-waits.md#automatic-merge)), otherwise as a
+   person merges each pull request. The order you list them in is not a dependency; step 5
    says when one part waits for another.
 
 3. **Write each issue** with:
@@ -145,13 +147,17 @@ succeeds. Help the user write issues that one session can finish and test.
 9. **Start the pipeline.** With autopilot on, the user does nothing for an issue that
    autopilot takes: it plans the issue as soon as nothing blocks it, starts `/nexkit go` on
    a plan that needs nobody, and the user does not comment `/nexkit plan`. Autopilot leaves
-   two kinds of issue alone, and a person starts each:
-   - one that someone without write access opened: `nexkit status` lists it under
-     *Needs a person*. A writer who has read it comments `/nexkit trust`
+   some issues alone, and a person starts each:
+   - one it does not trust, such as one opened by someone without write access, one opened
+     by a workflow that `autopilot.trusted_workflows` does not list
+     ([Issues from a workflow](../../docs/autopilot.md#issues-from-a-workflow)), or one whose
+     title or text someone other than a writer, NexKit's App or a repository workflow
+     edited. `nexkit status` lists it under *Needs a person* with the reason. A writer who
+     has read it comments `/nexkit trust`
      ([Vouching for an issue](../../docs/autopilot.md#vouching-for-an-issue));
    - one with a label that `autopilot.labels` gives `"hold": true`: a person removes the label.
 
    Without autopilot, and only if the user wants to,
    comment `/nexkit plan` on each issue that nothing blocks
    (`gh issue comment <n> --body "/nexkit plan"`). The plan appears as a comment; a
-   collaborator reviews it and comments `/nexkit go` to implement it.
+   person with write access reviews it and comments `/nexkit go` to implement it.

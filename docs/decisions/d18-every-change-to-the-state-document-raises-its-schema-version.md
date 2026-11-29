@@ -24,7 +24,10 @@ The detail is in [Versions](../engine.md#versions) and [State](../how-it-works.m
 
 - Each change to the state document carries a step and goldens for the version it leaves.
 - A stored item always moves on to the current version, and none of what it held is lost.
-- A comment whose document is broken needs a person, who deletes it or repairs it by hand.
+- A comment whose document is broken needs a person, who deletes it. The next run then stores the
+  item's state again, as for an item with no state comment. An edit by hand cannot repair it: a
+  state comment that someone other than the App changed counts for nothing, and the item keeps
+  waiting for a person ([troubleshooting](../troubleshooting.md#a-comment-of-nexkit-was-changed-by-someone-else)).
 
 ## Alternatives
 

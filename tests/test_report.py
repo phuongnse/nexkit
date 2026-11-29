@@ -1,4 +1,5 @@
 import contextlib
+import copy
 import io
 import itertools
 import json
@@ -42,12 +43,28 @@ from tests.support import (
     FakeGitHub,
     interpret_claude,
     make_config,
+    plan_running,
     prompt_texts,
     store_pending,
 )
 
 HEAD = "c" * 40
 WORKFLOW = "acme/app/.github/workflows/nexkit.yml@refs/heads/main"
+ROOT = Path(__file__).resolve().parents[1]
+GOLDEN_STATES = {
+    "plan": "planning.json",
+    "implement": "working.json",
+    "fix": "fixing.json",
+    "review": "reviewing.json",
+}
+
+
+def engine_run(stage, version, ident="a2.1"):
+    """The `runAgent` that the engine leaves pending for `stage`, as its golden state of that
+    stage holds it, on the change `version` and named `ident`."""
+    golden = ROOT / "tests" / "golden" / "state" / "v1" / GOLDEN_STATES[stage]
+    [run] = [a for a in json.loads(golden.read_text())["pending"] if a["kind"] == "runAgent"]
+    return {**copy.deepcopy(run), "changeVersion": version, "id": ident}
 
 
 def decision(action="implement", **kw):
@@ -145,6 +162,49 @@ class ReportCase(unittest.TestCase):
         if review is not False:
             self.write("nexkit-review", "result.json", review or review_result())
 
+    def store_round(self, d=None, cfg=None, head=HEAD, published=True):
+        """Store the round on its way on item 5, as the engine leaves it after `created`. A plan
+        is stored as `plan_running` stores it. A round that published, and a review, are stored
+        as `checking` with the checks pending on `head`. Any other round is stored as its stage,
+        with the agent run pending. The state is built from `host.created_state`, not imported
+        from NexKit 6's run comment. Nothing is stored when item 5 already has a state, or when
+        the round is a person's review, which is of pull request 6 and not of item 5."""
+        d = d or decision()
+        cfg = cfg or make_config()
+        if d.get("person") or item_state.read(self.gh, 5)[1] is not None:
+            return
+        if d["action"] == "plan":
+            plan_running(self.gh, cfg, 5)
+            return
+        doc = host.created_state(self.gh, cfg, 5)
+        rounds = {**doc["rounds"], "started": 1}
+        if d.get("auto"):
+            rounds["automatic"] = True
+        change = {"id": "6", "version": head}
+        if d["action"] == "implement" and d.get("pr") is None and not published:
+            # An implement round with no pull request has no change yet.
+            state, change, pending = "working", None, [engine_run("implement", None)]
+        elif published or d["action"] == "review":
+            state = "checking"
+            pending = [{"id": "a2.1", "next": None, "kind": "runChecks", "changeVersion": head}]
+        else:
+            state = {"fix": "fixing", "implement": "working"}[d["action"]]
+            pending = [engine_run(d["action"], head)]
+        doc = {
+            **doc,
+            "state": state,
+            "change": change,
+            "rounds": rounds,
+            "waits": [],
+            "pending": pending,
+        }
+        retry = d.get("retry")
+        if isinstance(retry, int) and not isinstance(retry, bool) and retry >= 1:
+            # A run again after a transient error counts the runs again it has made, as
+            # the engine keeps them (`again.transient`).
+            doc["again"] = {"transient": min(retry, 10)}
+        assert item_state.write(self.gh, 5, doc, (None, None))
+
     def run_report(
         self,
         d=None,
@@ -157,8 +217,10 @@ class ReportCase(unittest.TestCase):
     ):
         """With `start`, the stage is started first, as the run of a stage that stops is: a stop
         is decided on the stored state, which holds the run that is on its way. With `stored`,
-        the item's state is stored just after, as a run in its group does (`host.store_import`),
-        so that the stored state holds the round on its way, and whether it is automatic."""
+        the round on its way is stored just after, as a run in its group does, so that the
+        stored state holds the round on its way, and whether it is automatic. The round is
+        stored from the engine's `created` state (`store_round`), not imported from NexKit 6's
+        run comment."""
         needs = {"review": {"result": needs_review}} if needs_review else {}
         if published:
             needs["publish"] = {
@@ -168,11 +230,11 @@ class ReportCase(unittest.TestCase):
         self.started_run = None
         if start or stored:
             progress.start(self.gh, d or decision())
-        if published or stored:
-            # A run in the item's group stores the item's first state before it reports
+        if published or stored or start:
+            # A run in the item's group stores the round on its way before it reports
             # (`cli._take`): a merge answers the `accept` that it holds. A stage that stops
             # starts first instead (`start`), so that its stored state holds its run.
-            host.store_import(self.gh, cfg or make_config(), 5)
+            self.store_round(d, cfg, head, published)
         return report(
             self.gh,
             d or decision(),
@@ -189,8 +251,8 @@ class ReportCase(unittest.TestCase):
     def reopened(self, cfg, d=None):
         """A person reopens the merged pull request and its issue for another round, which starts
         its run: the item's state is gone from GitHub with the old round, and the next run in its
-        group imports the item again from the markers (`host.store_import`), which holds the
-        round on its way."""
+        group stores the reopened round on its way from the engine's `created` state
+        (`store_round`), not imported from NexKit 6's run comment."""
         self.gh.reopen(6, 5)
         for comment in list(self.gh.issue_comments[5]):
             if item_state.PREFIX in comment["body"]:
@@ -200,7 +262,8 @@ class ReportCase(unittest.TestCase):
         self.started_run = str(next(self.run_ids))
         os.environ["GITHUB_RUN_ID"] = self.started_run
         progress.start(self.gh, d or decision())
-        host.store_import(self.gh, cfg, 5)
+        # The round is on the head its decision names, as its run comment does.
+        self.store_round(d, cfg, head=(d or {}).get("head") or HEAD, published=False)
 
 
 class EditedIssueTests(ReportCase):
@@ -663,6 +726,7 @@ class ReportTests(ReportCase):
     def test_a_transient_error_runs_again_after_growing_waits_then_waits_for_a_person(self):
         cfg = make_config(notify=["olivia"])
         errors = ["API Error: 529 overloaded", "Connection error", "API Error: 500", "ETIMEDOUT"]
+        paused = None
         for tries, (error, wait) in enumerate(zip(errors, (15, 30, 60, None), strict=True)):
             self.write(
                 "nexkit-agent",
@@ -670,9 +734,15 @@ class ReportTests(ReportCase):
                 {"status": "error", "error": error, "transient": True},
             )
             before = datetime.now(UTC)
+            if paused:
+                # The wait of the paused run ends, as `maintain.resume_one` ends it: the engine
+                # runs the stage again, and the command runs on that round.
+                resumed = parse_iso(paused["resume"]["at"])
+                self.assertTrue(host.resumes(self.gh, cfg, paused, 5, resumed, write=True))
             d = decision(note="Use the cache.", **({"retry": tries} if tries else {}))
             outcome = self.run_report(d=d, cfg=cfg, published=False, start=True)
             run = self.gh.run_comments(5)[-1]
+            paused = run["run"]
             if wait is None:
                 break
             # Paused until the wait has passed; only the run that waits for it starts now.

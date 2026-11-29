@@ -37,6 +37,10 @@ Everything NexKit writes on GitHub, it writes as the repository's
 [GitHub App](configuration.md#the-github-app). The reasons are in
 [D13](decisions/d13-the-pipeline-writes-as-the-app-and-maintenance-jobs-with-the-actions-token.md).
 
+NexKit's [engine](engine.md) decides every step of the loop. The GitHub host observes GitHub, stores
+the state, carries out the engine's answers and shows them to people. What only GitHub shows is
+listed in [What the GitHub host observes](engine-hosts.md#what-the-github-host-observes).
+
 NexKit carries the work on by itself wherever these docs say it does: automatic fix and
 conflict rounds, runs again after growing waits after a transient error, and with autopilot its plans,
 answers and splits, a new plan once a stopped `/nexkit go` has an answer, more starts,
@@ -444,7 +448,7 @@ current format and reads that one from then on.
 On each open issue, and on each person's pull request that gets a non-approving review or a
 `/nexkit` command, the App also keeps one `### NexKit state` comment, which the first run of the
 item posts. It holds the engine's state document and its revision. The first run of an open item stores
-the engine's answer to a new work item (`created`) as that document, and NexKit 6's comments set none of it. The runs of the item take its comments, reviews and hold labels from after that
+the engine's answer to a new work item (`created`) as that document. It is built from GitHub's facts alone. The runs of the item take its comments, reviews and hold labels from after that
 comment, a hold label's adding only when autopilot takes the issue. Every decision that moves the item reads this document and stores the engine's answer in it.
 While no comment is stored, it decides on that first state in memory, as [the GitHub host's
 page](engine-hosts.md#one-event-at-a-time-on-github) says. A state comment whose document the current

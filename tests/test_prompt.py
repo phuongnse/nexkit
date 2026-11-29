@@ -1,15 +1,13 @@
 """`nexkit-engine prompt` writes each stage's prompt from the texts the host fetched
-(docs/engine.md#the-engine), and the prompts an agent gets on GitHub stay NexKit 6's.
+(docs/engine.md#the-engine).
 
 Each case sets up an issue on GitHub, and a checkout where a stage needs one, and builds
 its prompt twice: as the GitHub host does in a round (`context.gather`, then
 `agent.run_stage` or `agent.run_triage`, which send one `prompt` request through
 `agent.prompt_call`), and with the engine's `prompt` call on that request. Both must equal the
-prompt NexKit 6 wrote for the case,
-kept in `tests/prompts/`. Those files are NexKit 6's record, written by its code at f9b83c7
-before the prompts moved: never write them again with NEXKIT_WRITE_PROMPTS from this code. Set
-it only to add a case's file, from NexKit 6's code. A change to a prompt edits its file by hand
-and says why.
+case's golden in `tests/prompts/`, the GitHub host's prompt goldens. A change to a prompt edits
+its golden by hand and says why. NEXKIT_WRITE_PROMPTS=1 writes only a golden that does not
+exist yet.
 """
 
 import contextlib
@@ -47,7 +45,6 @@ from tests.test_serve import send, server
 
 ROOT = Path(__file__).resolve().parent.parent
 PROMPTS = ROOT / "tests" / "prompts"
-WRITE = os.environ.get("NEXKIT_WRITE_PROMPTS") == "1"
 # Fixed dates, so each commit, and the hashes the prompts show, is the same in every run.
 DATES = {"GIT_AUTHOR_DATE": "2026-01-01T00:00:00Z", "GIT_COMMITTER_DATE": "2026-01-01T00:00:00Z"}
 SHOWN_ROOT = "/nexkit-test"
@@ -253,7 +250,8 @@ def case_fix(world):
                 ]
             },
         },
-        # NexKit 6 records the review beside the checks it fed to the fix round.
+        # The pull request's state comment records the review beside the checks it fed to the
+        # fix round.
         last_review={
             "round": 3,
             "head": HEAD,
@@ -643,19 +641,21 @@ class Round:
         )
 
 
-def golden(name, text):
-    """The prompt NexKit 6 wrote for the case `name`; with WRITE, `text` becomes it."""
-    path = PROMPTS / f"{name}.md"
-    if WRITE and text is not None:
-        PROMPTS.mkdir(exist_ok=True)
+def golden(name, text, folder=None):
+    """The GitHub host's golden prompt of the case `name`; with NEXKIT_WRITE_PROMPTS=1 a
+    missing one is written from `text`, once. An existing golden is never written again."""
+    folder = folder or PROMPTS
+    path = folder / f"{name}.md"
+    if os.environ.get("NEXKIT_WRITE_PROMPTS") == "1" and text is not None and not path.exists():
+        folder.mkdir(exist_ok=True)
         path.write_text(text, encoding="utf-8")
     return path.read_text(encoding="utf-8")
 
 
-class NexKit6PromptTests(unittest.TestCase):
-    """A GitHub round writes the prompts NexKit 6 wrote."""
+class GitHubPromptTests(unittest.TestCase):
+    """A GitHub round writes the prompts of the GitHub host's goldens."""
 
-    def test_every_case_writes_nexkit_6s_prompt(self):
+    def test_every_case_writes_its_golden_prompt(self):
         for name, case in CASES.items():
             with self.subTest(name):
                 world = World(self)
@@ -665,18 +665,31 @@ class NexKit6PromptTests(unittest.TestCase):
                 # The round writes its prompt from one request.
                 self.assertEqual(len(round.sent), 1)
 
-    def test_a_session_asked_again_for_its_result_gets_nexkit_6s_prompt(self):
+    def test_a_session_asked_again_for_its_result_gets_its_golden_prompt(self):
         for stage, wrong in AGAIN.items():
             with self.subTest(stage):
                 text = prompt.result_prompt(stage, wrong)
                 self.assertEqual(text, golden(f"result-again-{stage}", text))
 
+    def test_the_golden_helper_writes_a_missing_golden_once(self):
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder) / "goldens"
+            with mock.patch.dict(os.environ, {"NEXKIT_WRITE_PROMPTS": "1"}):
+                self.assertEqual(golden("plan", "first", folder), "first")
+                self.assertEqual(golden("plan", "second", folder), "first")
+            self.assertEqual((folder / "plan.md").read_text(encoding="utf-8"), "first")
+            with mock.patch.dict(os.environ):
+                os.environ.pop("NEXKIT_WRITE_PROMPTS", None)
+                with self.assertRaises(FileNotFoundError):
+                    golden("review", "text", folder)
+                self.assertFalse((folder / "review.md").exists())
+
 
 class PromptCallTests(unittest.TestCase):
-    """`nexkit-engine prompt` writes, from the texts a GitHub round fetched, the prompt that
-    NexKit 6 wrote, and names the files that a round writes."""
+    """`nexkit-engine prompt` writes, from the texts a GitHub round fetched, the prompt of the
+    GitHub host's golden, and names the files that a round writes."""
 
-    def test_every_case_writes_nexkit_6s_prompt(self):
+    def test_every_case_writes_its_golden_prompt(self):
         for name, case in CASES.items():
             with self.subTest(name):
                 world = World(self)
@@ -698,7 +711,7 @@ class PromptCallTests(unittest.TestCase):
                 linked = written.get("linked") or {}
                 self.assertEqual(answer["notRead"], linked.get("skipped") or [])
 
-    def test_a_session_asked_again_for_its_result_gets_nexkit_6s_prompt(self):
+    def test_a_session_asked_again_for_its_result_gets_its_golden_prompt(self):
         for stage, wrong in AGAIN.items():
             with self.subTest(stage):
                 request = {

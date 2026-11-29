@@ -195,8 +195,8 @@ environment holds only `PATH`, `PYTHONPATH` and `LANG`, so no token or secret of
 that is missing, crashes or runs past its timeout counts as an engine refusal: the item waits for a
 person, as it does when the engine itself refuses. When the program gives no prompt, the round ends
 with an error result and runs no agent, and triage falls back to its previous or default profile.
-The GitHub host sends only some of its decisions to `step`, and [getting
-there](engine.md#getting-there) lists them.
+The GitHub host sends every decision that moves an item to `step`, and gives it what only GitHub
+shows, as [What the GitHub host observes](engine-hosts.md#what-the-github-host-observes) says.
 
 The `nexkit-engine` program runs the same calls for a host that reads JSON, one request on standard
 input and one answer on standard output. `nexkit-engine serve` answers the same calls over HTTP. The

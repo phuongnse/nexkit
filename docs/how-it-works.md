@@ -89,7 +89,7 @@ Each run gets its own comment, which `route` posts and `report` edits with the o
 | Ready, with `merge.auto` off | yes |
 | Ready, with an acceptance criterion the review could not verify | yes, also with `merge.auto` on |
 | Ready, with a checklist item not met that a person decides | yes, also with `merge.auto` on; their approval merges |
-| GitHub refused the automatic merge | yes, unless the refusal passes by itself ([Failure handling](failure-handling.md#failure-handling)). A person's part, such as a code owner's approval, is enough: NexKit then merges, or with autopilot once GitHub reports the pull request as mergeable ([Automatic merge](merges-and-waits.md#automatic-merge)) |
+| GitHub refused the automatic merge | yes, unless the refusal passes by itself ([Failure handling](failure-handling.md#failure-handling)). A person's part, such as a code owner's approval, is enough: NexKit then merges, or with autopilot once GitHub reports the pull request as mergeable ([Merge after a person's part](merges-and-waits.md#merge-after-a-persons-part)) |
 | Merged, or an automatic fix or conflict round started | no |
 | The round's commit conflicts with the base branch, and no conflict round is left to start (`conflicting`) | yes |
 | Paused at the usage limit, resuming by itself | no |

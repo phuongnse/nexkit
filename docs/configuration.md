@@ -55,7 +55,7 @@ A complete configuration with every key at its default, except `agents`, `setup`
 }
 ```
 
-Write only the keys you change. In an object such as `merge`, the keys you leave out keep their defaults.
+Write only the keys you change; in an object such as `merge`, the keys you leave out keep their defaults.
 
 Checks, autopilot, and merges and waits have their own pages: [Configuring checks](checks.md), [Configuring autopilot](autopilot.md) and [Merges, conflicts and waits](merges-and-waits.md).
 
@@ -67,7 +67,7 @@ Checks, autopilot, and merges and waits have their own pages: [Configuring check
 |---|---|---|
 | `version` | `1` | Configuration format. Must be `1`. |
 | `agents` | required | The agents the stages may use, with their runtime, provider and secrets. See [Agents](#agents). |
-| `agent` | `"claude"` | The agent for every stage. It must name an entry of `agents`, with `model` next to it (see [Agents](#agents)). |
+| `agent` | `"claude"` | The agent for every stage. It must name an entry of `agents` (see [Agents](#agents)). |
 | `model` | `"sonnet"` | Model for every stage, as its runtime names it: for `claude-code`, an alias (`sonnet`, `opus`, `haiku`) or a full name. |
 | `effort` | `null` | Reasoning effort for every stage; `null` is the runtime's default. See [Agents](#agents). |
 | `setup` | `[]` | Shell commands that install dependencies, run before the agent and the checks. A service one starts in the background keeps running for both. |
@@ -85,7 +85,7 @@ Checks, autopilot, and merges and waits have their own pages: [Configuring check
 |---|---|---|
 | `fix.max_auto_rounds` | `2` | Repair rounds NexKit may start by itself per pull request, from 0 to 10. Rounds people request do not count. See [Diagnosis rounds](failure-handling.md#diagnosis-rounds). |
 | `merge.auto` | `false` | Merge (squash) when every check passes and the AI review approves. See [Automatic merge](merges-and-waits.md#automatic-merge). |
-| `merge.after_workflows` | `[]` | Workflow files, such as `["ci.yml"]`, started on the base branch after each merge, each listed once. `{"workflow": "ci.yml", "every": 5}` starts one after every 5 merges, from 1 to 1000. See [Automatic merge](merges-and-waits.md#automatic-merge). |
+| `merge.after_workflows` | `[]` | Workflow files, such as `["ci.yml"]`, started on the base branch after each merge, each listed once. `{"workflow": "ci.yml", "every": 5}` starts `ci.yml` once 5 commits have reached the base branch since its latest run on the base branch, from 1 to 1000. See [Automatic merge](merges-and-waits.md#automatic-merge). |
 | `conflicts.auto_resolve` | `false` | Start a fix round by itself when a NexKit pull request conflicts with its base branch. See [Conflicts with the base branch](merges-and-waits.md#conflicts-with-the-base-branch). |
 | `conflicts.max_rounds` | `3` | Those rounds per pull request, from 1 to 10, apart from `fix.max_auto_rounds`. |
 | `usage_limit.resume` | `true` | Run the same command again after the usage limit resets. See [Usage limits](merges-and-waits.md#usage-limits). |
@@ -112,14 +112,14 @@ Checks, autopilot, and merges and waits have their own pages: [Configuring check
 | `limits.setup_timeout_minutes` | `30` | Time each `setup` command may take, from 1 to 120. |
 | `limits.max_patch_mb` | `5` | Largest change an implement or fix round may publish, in megabytes, from 1 to 50. |
 | `protected_paths` | `[".github/", ".nexkit/"]` | Path prefixes the agent may not change. Both defaults are required; you may add more. |
-| `review.checklist` | `[]` | Rules that every plan and review answers one by one. `{"text": …, "person": true}` marks one that a person decides. See [Review checklist](#review-checklist). |
+| `review.checklist` | `[]` | Rules that every plan and review answers one by one. `{"text": …, "person": true}` marks one a person decides. See [Review checklist](#review-checklist). |
 | `transcript` | `true` | Write the agent's transcripts (`transcript.jsonl`, `transcript.md`) into the `nexkit-agent` and `nexkit-review` artifacts. See [Logs and transcripts](#logs-and-transcripts). |
 | `log` | `{"tool_output": "truncated"}` | How the agent and review jobs print tool calls. See [Logs and transcripts](#logs-and-transcripts). |
 | `github_app` | none, required | The App NexKit acts as: its `slug` (in `github.com/apps/<slug>`), and the secrets that hold its id (`app_id_secret`) and private key (`private_key_secret`). See [The GitHub App](#the-github-app). |
 
 ## Caches
 
-Without caches, every agent and `verify` job installs dependencies from scratch. With them, both restore each entry before `setup`, so `setup` adds only what changed. NexKit **only restores**; your workflow on the base branch saves.
+Without caches, every agent and `verify` job installs dependencies from scratch. With them, both restore each entry before `setup`, so `setup` adds only what changed. NexKit **only restores**.
 
 ```json
 "cache": [
@@ -138,7 +138,7 @@ For each entry, NexKit looks up this key, or else restores the newest cache whos
 nexkit-<runner.os>-<name>-<hashFiles(key_files)>
 ```
 
-A workflow of your repository on the base branch saves the caches with NexKit's action, which reads the entries from `.nexkit/config.json`. Add one step after the checkout and before your setup, at the tag your NexKit workflow uses:
+Your base-branch workflow saves the caches with NexKit's action, which reads the entries from `.nexkit/config.json`. Add one step after the checkout and before your setup, at the tag your NexKit workflow uses:
 
 ```yaml
 - uses: actions/checkout@v4
@@ -152,15 +152,15 @@ The action saves each entry at the end of a successful job when its key had no c
 - The job runs on the runner that [supported versions](setup.md#supported-versions) names, or on `ubuntu-latest`.
 - With the checkout in a folder, name it with `repo:`. On a schedule, give the default branch with `base: main`, or the action only restores.
 
-`nexkit doctor` reports a ✗ when `cache` is set and no workflow saves the caches. A hand-written `actions/cache` step that repeats an entry exactly also works, and a workflow with a key that starts with `nexkit-<runner.os>-` passes doctor, which suggests the action instead.
+`nexkit doctor` reports a ✗ when `cache` is set and no workflow saves the caches. A hand-written `actions/cache` step that repeats an entry exactly also works, and a key that starts with `nexkit-<runner.os>-` passes doctor, which suggests the action instead.
 
 NexKit never saves a cache itself: its agent and `verify` jobs run code the agent wrote, in the base branch's cache scope, where a saved cache would reach your CI too (see [Tokens and secrets](architecture.md#tokens-and-secrets)).
 
-A miss is not a failure: a missing cache, or a restore that fails, never fails a run. The *Restore caches* step lists each entry as restored, restored from an older key, or missed.
+A miss is not a failure: neither a missing cache nor a failed restore fails a run. The *Restore caches* step lists each entry as restored, restored from an older key, or missed.
 
 ## Review checklist
 
-Rules every pull request must meet, such as that docs change with the code, rely on the agent's memory when they live only in CLAUDE.md or AGENTS.md. `review.checklist` turns each rule into a question that needs an answer:
+Rules every pull request must meet, such as docs that change with the code, rely on the agent's memory when they live only in CLAUDE.md or AGENTS.md. `review.checklist` turns each rule into a question that needs an answer:
 
 ```json
 "review": {
@@ -172,13 +172,13 @@ Rules every pull request must meet, such as that docs change with the code, rely
 }
 ```
 
-- **The plan** states how it meets each item, in its *Checklist* section.
+- **The plan** states how it meets each item, in its *Checklist* section. A plan that leaves an item out is still posted, because the review decides.
 - **The review** answers each item as `met`, `not_met` or `not_applicable`, with its evidence from the diff.
 - **An item not met** requests changes as a blocking finding does, so an automatic fix round addresses it, within `fix.max_auto_rounds`.
-- **An item a person decides**, written `{"text": "...", "person": true}`, is one a fix cannot meet without undoing the change, such as one that accepts a risk. It is marked ⚖️ when not met and starts no fix round. When nothing else blocks, the round ends `ready`, `nexkit/review` fails with "A person decides …", and `notify` hears once. A writer's approval of that commit accepts it, and an approval of an older commit does nothing. See [Plan, implement, fix and review](stages.md#stages).
-- **A review that leaves an item out** is incomplete: nothing merges, `nexkit/review` shows an error, and `/nexkit review` tries again.
+- **An item a person decides**, written `{"text": "...", "person": true}`, is one a fix cannot meet without undoing the change, such as one that accepts a risk. It is marked ⚖️ when not met and starts no fix round of its own, though blocking findings or failing checks beside it still start one. When nothing else blocks, the round ends `ready`, `nexkit/review` fails with "A person decides …", and `notify` hears once. A writer's approval of that commit accepts it. An approval of an older commit does nothing, and a new commit needs a new review and a new approval. See [Plan, implement, fix and review](stages.md#stages).
+- **A review that leaves an item out** is incomplete: it gives no verdict, nothing merges, `nexkit/review` shows an error, and `/nexkit review` tries again.
 
-Write each item as something an agent can check in the code and change, in at most 300 characters; a list holds at most 20. An item that names the doc holding a kind of rules keeps the list short. An item about what agents cannot change, such as an approval, can never be met. An empty list leaves plans and reviews as they are.
+Write each item as something an agent can check in the code and change, in at most 300 characters; a list holds at most 20. Naming the doc that holds a kind of rules keeps the list short. An item about what agents cannot change, such as an approval, can never be met. An empty list leaves plans and reviews as they are.
 
 ## Agents
 
@@ -191,24 +191,23 @@ An agent is a **runtime**, the CLI that runs the tool loop, paired with a **prov
 }
 ```
 
-- An agent name is a short lowercase identifier. `runtime` and `provider` are required. The other keys are `fallback` (see [Fallback agents](#fallback-agents)) and the provider's settings. Unknown keys are rejected.
+- An agent name is a short lowercase identifier. `runtime` and `provider` are required. The other keys are `fallback` (see [Fallback agents](#fallback-agents)) and the provider's settings.
 - `agent` can be set at the top level, in a stage or in a profile's stage. Wherever it is set, `model` must be set next to it, since a model name means something only to its agent.
-- Each runtime checks the settings of every stage it runs, in every profile. A setting it cannot honour, such as an effort level it does not know, is a configuration error.
+- Each runtime checks the settings of every stage it runs, in every profile. A setting it cannot honour, such as an unknown effort level, is a configuration error.
 
-The runtimes and providers that NexKit supports and tests today are:
+The runtimes and providers that NexKit supports and tests are:
 
 | Runtime | Providers | `effort` |
 |---|---|---|
 | `claude-code` | `anthropic` | `low`, `medium`, `high`, `xhigh`, `max` |
 
-Every runtime reports the tokens of its runs in the same form, which the run summary and
-the run comments show; see [Tokens](logs-and-artifacts.md#tokens).
+Every runtime counts tokens the same way; see [Tokens](logs-and-artifacts.md#tokens).
 
 | Provider | Settings | Secret |
 |---|---|---|
 | `anthropic` | none | Exactly one of `oauth_token_secret`, the secret that holds a Claude subscription token from `claude setup-token`, and `api_key_secret`, the secret that holds an Anthropic API key. Claude Code receives it under its own variable, whatever the secret's name. |
 
-`claude-code` reports usage limits, so its runs pause at one or move to a fallback; see [Usage limits](merges-and-waits.md#usage-limits).
+`claude-code` reports usage limits; see [Usage limits](merges-and-waits.md#usage-limits).
 
 ### Fallback agents
 
@@ -221,19 +220,19 @@ An agent can name other agents that take over at a usage limit, such as an Anthr
 }
 ```
 
-- A stage starts on its own agent. Only when that run stops at a usage limit does it start again, from the beginning, on the next agent of `fallback`. Every run starts on the agent itself again. When every agent is at its limit, the run pauses until the earliest reset (see [Usage limits](merges-and-waits.md#usage-limits)).
+- A stage starts on its own agent. Only a usage limit on that run starts it again, from the beginning, on the next agent of `fallback`. Each later run starts on the agent itself. When every agent is at its limit, the run pauses until the earliest reset (see [Usage limits](merges-and-waits.md#usage-limits)).
 - Nothing else moves to a fallback: an error, a timeout or a `blocked` result ends the stage as usual.
 - Before implement or fix starts again, NexKit resets the checkout to the setup baseline, or in a fix round to the base branch merge with its conflicts, dropping what the agent at its limit changed.
 - Fallbacks use the same runtime. Only the stage's own agent's list counts.
-- Each agent's run gets at most `timeout_minutes`. The stage gets `timeout_minutes` for each agent in the list, up to 340 minutes for a stage, and a fallback gets only what is left: with `timeout_minutes` 200 and one fallback, at most 140 minutes. A fallback with less than a minute left is skipped, and so are the agents after it.
+- Each agent's run gets at most `timeout_minutes`. The stage gets `timeout_minutes` for each agent in the list, up to 340 minutes for a stage, and a fallback gets only what is left: with `timeout_minutes` 200 and one fallback, at most 140 minutes. A fallback with under a minute left is skipped, as are the agents after it.
 - A fallback's secrets count toward the 8 per job, and `nexkit doctor` checks them. A fallback whose secret is unset is skipped, and the run summary says so.
 - `fallback` is a non-empty list of other agents, each named once. It is rejected for a runtime that does not report usage limits.
 
-The run comment names each stage's agent and model, for example "**Agents:** implement `claude-api` (`claude-sonnet-5-5`) after `claude` (`claude-sonnet-5-5`) hit its usage limit · review `claude` (`claude-opus-5-5`)".
+The run comment names each stage's agent and model, for example "**Agents:** implement `claude-api` (`claude-sonnet-5-5`) after `claude` hit its usage limit · review `claude` (`claude-opus-5-5`)".
 
 ### Settings and secrets
 
-A provider declares its secret settings: keys, and anything that identifies your account, such as an endpoint. The configuration holds only each secret's name, in a key that ends in `_secret`. Names may not start with `GITHUB_` or `NEXKIT_`, except the `github_app` secrets, such as `NEXKIT_APP_ID`, which are NexKit's own. A value that is not a secret name, such as a key pasted into the configuration, is rejected. `nexkit doctor` checks that each secret is set and that the workflow passes it. See [Secrets](security.md#secrets).
+A provider declares its secret settings: keys, and anything that identifies your account, such as an endpoint. The configuration holds only each secret's name, in a key ending in `_secret`. Names may not start with `GITHUB_` or `NEXKIT_`, except the `github_app` secrets, such as `NEXKIT_APP_ID`. Values that are not secret names, such as a key pasted into the configuration, are rejected. `nexkit doctor` checks that each secret is set and that the workflow passes it. See [Secrets](security.md#secrets).
 
 ## Stages
 
@@ -249,14 +248,14 @@ Each stage can set its own agent, model, effort and timeout. Fix rounds use the 
 
 | Key | Meaning |
 |---|---|
-| `agent` | Overrides the top-level `agent`, with `model` next to it (see [Agents](#agents)). |
+| `agent` | Overrides the top-level `agent` (see [Agents](#agents)). |
 | `model` | Overrides the top-level `model`. |
 | `effort` | Overrides the top-level `effort`. |
 | `timeout_minutes` | Stop the agent after this long: plan 15, implement 45, review 20 and triage 5 by default; triage at most 30, other stages at most 340. |
 
 ## Profiles
 
-Profiles let a repository use cheaper models on easy issues and stronger ones on hard issues, without choosing by hand.
+Profiles let a repository use cheaper models on easy issues and stronger ones on hard issues, picked for each issue.
 
 ```json
 "stages": {
@@ -264,24 +263,24 @@ Profiles let a repository use cheaper models on easy issues and stronger ones on
 },
 "default_profile": "standard",
 "profiles": {
-  "standard": {"when": "Clear spec, one layer, follows an existing pattern.", "stages": {"plan": {"model": "claude-opus-5-5"}, "implement": {"model": "claude-sonnet-5-5"}}},
-  "hard": {"when": "Touches security or access control, storage schema or execution.", "stages": {"plan": {"model": "claude-fable-5-1"}, "implement": {"model": "claude-opus-5-5", "timeout_minutes": 60}}}
+  "standard": {"when": "Clear spec, one layer.", "stages": {"plan": {"model": "claude-opus-5-5"}, "implement": {"model": "claude-sonnet-5-5"}}},
+  "hard": {"when": "Touches security or access control.", "stages": {"plan": {"model": "claude-fable-5-1"}, "implement": {"model": "claude-opus-5-5", "timeout_minutes": 60}}}
 }
 ```
 
 - A profile name is a short lowercase identifier. Its `when` text tells triage which issues belong in it. Optional `stages` takes the keys of the top-level `stages`, for `plan`, `implement` and `review`.
 - Settings are layered: the top-level `agent`, `model` and `effort`, then `stages.<stage>`, then `profiles.<profile>.stages.<stage>`. What a profile leaves out comes from `stages`.
 - `stages.triage` takes the top-level `agent`, `model` and `effort` unless it sets its own. A profile cannot set it, because triage runs before there is a profile.
-- `default_profile` is used when no plan chose a profile and there is none to keep: `/nexkit go` without a plan, a plan that chose none, and a first plan whose triage failed. A later plan whose triage fails keeps the previous plan's profile (see [Triage](agents-and-profiles.md#profiles)). The cheapest profile is a safe choice, as a failure then costs least.
+- `default_profile` is used when no plan chose a profile and none is kept: `/nexkit go` without a plan, a plan that chose none, and a first plan whose triage failed. A later plan whose triage fails keeps the previous plan's profile (see [Triage](agents-and-profiles.md#profiles)). The cheapest profile is a safe choice, since a failure costs least.
 - Write `when` in terms an issue shows: the system parts it touches and how clear the request is. Triage reads only the issue and its discussion.
 
 ### Writing profiles
 
-- Order the profiles by risk and novelty: the costlier a mistake, the stronger the profile.
+- Order profiles by risk and novelty: the costlier a mistake, the stronger the profile.
 - Keep the cheap profile's `when` narrow, naming only work the repository already does. Anything else goes to the stronger profile.
 - Make plan and review at least as strong as implement.
-- Say in `when` what a mistake would cost, not where the code is. Name no files or milestones: they go stale.
-- Compare each profile's failures: a cheap profile that fails more often than a stronger one has a `when` text that is too wide.
+- Say in `when` what a mistake would cost, not where the code is. Name no files or milestones; they go stale.
+- Compare failures per profile: a cheap profile that fails more often than a stronger one has a `when` that is too wide.
 
 ## Logs and transcripts
 
@@ -293,15 +292,15 @@ Profiles let a repository use cheaper models on easy issues and stronger ones on
 - `transcript`: `false` stops writing the transcripts, so the artifacts hold only the prompt, context, result and patch. Consider it for a public repository: anyone signed in to GitHub can download artifacts for 14 days.
 - `log.tool_output`: `"truncated"` (default) prints each tool call as a collapsible group, with its input and the first and last 20 lines of its output. `"none"` prints one line per message and tool call, without output.
 
-Both are redacted either way. [Read a run's logs and artifacts](logs-and-artifacts.md) shows what the log, run summary and artifacts contain and what is redacted.
+Both are redacted either way. See [Read a run's logs and artifacts](logs-and-artifacts.md) for what the log, run summary and artifacts hold.
 
 ## Secrets
 
-`.github/workflows/nexkit.yml` passes `secrets: inherit`, as `nexkit init` writes it, so the pipeline reads each agent's secrets by the names in `.nexkit/config.json`. A job gets only the secrets of the agents its stages use, at most 8 per job (see [Secrets](security.md#secrets) and [Tokens and secrets](architecture.md#tokens-and-secrets)). An older workflow that lists secrets one by one can pass only `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`, `NEXKIT_APP_ID` and `NEXKIT_APP_PRIVATE_KEY`; `nexkit doctor` says when an agent or the App needs `secrets: inherit`.
+`nexkit init` writes `secrets: inherit` into `.github/workflows/nexkit.yml`, so the pipeline reads each agent's secrets by the names in `.nexkit/config.json`. A job gets only the secrets of the agents its stages use, at most 8 per job (see [Secrets](security.md#secrets) and [Tokens and secrets](architecture.md#tokens-and-secrets)). An older workflow that lists secrets one by one can pass only `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`, `NEXKIT_APP_ID` and `NEXKIT_APP_PRIVATE_KEY`; `nexkit doctor` says when an agent or the App needs `secrets: inherit`.
 
 | Secret | Required | Used by |
 |---|---|---|
-| The names an agent's `*_secret` keys give | for each agent a stage uses; a fallback agent without its secret is skipped | Agent and review jobs, for that agent's stages. For `anthropic`: the subscription token (`claude setup-token`) or the API key. |
+| The names an agent's `*_secret` keys give | for each agent a stage uses | Agent and review jobs, for that agent's stages. For `anthropic`: the subscription token (`claude setup-token`) or the API key. |
 | The names `github_app` gives, such as `NEXKIT_APP_ID` and `NEXKIT_APP_PRIVATE_KEY` | yes | The step of each job that mints its write token, and nothing else. See [The GitHub App](#the-github-app). |
 
 ## The GitHub App
@@ -314,9 +313,9 @@ Other repositories need the key set by hand, since GitHub shows a key only once.
 
 1. Install the App on the repository, at `https://github.com/apps/<slug>/installations/new`.
 2. Open the App's settings page, `https://github.com/settings/apps/<slug>` (or `https://github.com/organizations/<org>/settings/apps/<slug>`). The App ID is under *About*, and *Generate a private key* under *Private keys*. Do not use the installation page, `https://github.com/settings/installations/<id>`, which shows neither.
-3. Run `nexkit init --app-id ID --app-private-key FILE`, which checks that the App is installed and sets both secrets.
+3. Run `nexkit init --app-id ID --app-private-key FILE`, which checks that the App is installed and sets both secrets. An App can hold several private keys, so a new one leaves the other repositories working.
 
-An organization can set both as organization secrets once, then run `nexkit init --app-slug SLUG` in each repository. If either secret is missing, that command stops before it writes anything, and prints the links and command above.
+An organization can set both as organization secrets once, then run `nexkit init --app-slug SLUG` in each repository. If either secret is missing, that command stops before it writes anything and prints the links and command above. When GitHub cannot say whether the secrets exist, it goes on, and `nexkit doctor` checks them later.
 
 Each job asks for only the permissions it uses:
 
@@ -333,20 +332,20 @@ Each job asks for only the permissions it uses:
 
 Each job that writes mints its installation token in a step of its own, with [`actions/create-github-app-token`](https://github.com/actions/create-github-app-token). [Tokens and secrets](architecture.md#tokens-and-secrets) lists the token each job holds. A job that runs an agent or repository code holds neither the key nor a token. The `agent` and `review` jobs read with `github.token`, so the workflow file still grants read permissions.
 
-`nexkit doctor` checks the settings, the secrets and the App's permissions. Only the App can ask where it is installed, so `nexkit doctor --app-id ID --app-private-key FILE` also checks the App and its installation; without it, doctor says it could not tell.
+`nexkit doctor` checks the settings, the secrets and the App's permissions. Only the App can say where it is installed, so `nexkit doctor --app-id ID --app-private-key FILE` also checks its installation; without that option, doctor says it could not tell. A run without `github_app`, or one that gets no token, stops at its start and says what to do.
 
 - **Your CI runs what agents wrote.** NexKit's pushes start your `pull_request` and `push` workflows on code an agent wrote. Give them only what they need, with `permissions:` or a read-only default under *Settings → Actions → General*, as for a contributor's pull request. Their secrets are reachable from that code.
-- **Comments of the Actions bot.** NexKit counts only what its App wrote and no one else changed, so what the Actions bot wrote proves nothing. See [The Actions bot](security.md#the-actions-bot).
+- **Comments of the Actions bot.** NexKit counts only what its App wrote and no one else changed, so the Actions bot's comments prove nothing. See [The Actions bot](security.md#the-actions-bot).
 
 ## Reviewing your own pull requests
 
-NexKit's agents may not change `protected_paths`, so a change to `.github/` or `.nexkit/`, such as a NexKit upgrade, is a person's pull request. Comment `/nexkit review` on it from a writer's account. It sets `nexkit/checks` and `nexkit/review` (see *A person's pull request* under [Plan, implement, fix and review](stages.md#stages)).
+NexKit's agents may not change `protected_paths`, so a change to `.github/` or `.nexkit/` is a person's pull request. Comment `/nexkit review` on it from a writer's account. It sets `nexkit/checks` and `nexkit/review` (see *A person's pull request* under [Plan, implement, fix and review](stages.md#stages)).
 
-A repository whose default-branch rules require those statuses needs no admin bypass: comment the command, read the review, and merge. A new commit needs the command again. The command works only on a branch of this repository, and it never pushes, starts a fix round or merges, also with `merge.auto` on. The checks and `setup` come from the default branch.
+A repository whose default-branch rules require those statuses needs no admin bypass: comment the command, read the review, and merge. A new commit needs the command again. The run never pushes, starts a fix round or merges, also with `merge.auto` on.
 
 ### CI that runs the same checks
 
-Many CI workflows run on every push, as the only check of a person's branch. With `/nexkit review`, the commands of `checks` then run twice there: in CI and in NexKit's `verify`. `nexkit doctor` names each workflow whose `run` steps call a `checks` command and whose `push` trigger reaches branches other than the default and `nexkit/`, or whose `pull_request` trigger runs for pulls into the default branch. Let it run on the default branch only, and on a pull request only when it changes the workflow itself:
+Many CI workflows run on every push, as the only check of a person's branch. With `/nexkit review`, the `checks` commands then run twice: in CI and in NexKit's `verify`. `nexkit doctor` names each workflow whose `run` steps call a `checks` command and whose `push` trigger reaches branches other than the default and `nexkit/`, or whose `pull_request` trigger runs for pulls into the default branch. Let it run on the default branch only, and on a pull request only when it changes the workflow itself:
 
 ```yaml
 on:
@@ -356,7 +355,7 @@ on:
     paths: [.github/workflows/ci.yml]
 ```
 
-When the default branch's rules require that workflow's jobs, require `nexkit/checks` and `nexkit/review` instead. A workflow that runs other commands than `checks` (a deployment, say) needs no change, nor does a CodeQL scan (`github/codeql-action`).
+When the default branch's rules require that workflow's jobs, require `nexkit/checks` and `nexkit/review` instead. A workflow that runs other commands than `checks`, such as a deployment, needs no change, nor does a CodeQL scan (`github/codeql-action`).
 
 ## Workflow file
 
@@ -377,7 +376,7 @@ With those settings off, these events start short runs that end at once, so remo
 
 The first job, `item`, names each run's work item: `nexkit item`, at the release tag, with a read-only token and no App key. `nexkit doctor` reports a workflow without it, as its runs may overlap.
 
-To upgrade, change three refs to the new tag: the `uses:` ref, `nexkit_ref` and the `ref:` of the `item` job's checkout. Or rerun `nexkit init --force --kit-ref vX.Y.Z` and restore your config (see [the upgrade steps](#upgrading-from-earlier-releases)). `nexkit doctor` reports a problem when the refs differ, and mentions a newer release without failing.
+To upgrade, change the three refs that [the upgrade steps](#upgrading-from-earlier-releases) name, or rerun `nexkit init --force --kit-ref vX.Y.Z` and restore your config. `nexkit doctor` reports a problem when the refs differ, and mentions a newer release without failing.
 
 NexKit's pull requests come from `nexkit/issue-<number>` branches. The job's `if:` lets a *Request changes* review or an approval start a run only on a `nexkit/` branch. A `/nexkit` comment gets through on any pull request, and `route` says what it does there.
 
@@ -385,9 +384,9 @@ NexKit's pull requests come from `nexkit/issue-<number>` branches. The job's `if
 
 A person makes the upgrade in one pull request, as the workflow file and `.nexkit/` are protected:
 
-1. Read the notes and changelog of every release after the pinned one; each lists its own upgrade steps.
+1. Read the notes and changelog of every release after the pinned one; each lists its upgrade steps.
 2. Pin the `uses:` ref, `nexkit_ref` and the `ref:` of the `item` job's checkout in the workflow file to the new tag.
-3. Compare this page's tables and sections at the old and new ref, and set each new key or value the repository has a value for, such as its own CI workflow or artifact names.
+3. Compare this page's tables and sections at the old and new ref, and set each new key or value the repository needs, such as its own CI workflow or artifact names.
 4. Check that the workflow file grants every permission the release asks for.
 5. Run `nexkit doctor` in the checkout of that pull request's branch, and fix every ✗ line. It runs the release the workflow now pins (see [Local commands](commands.md#local-commands)).
 6. Comment [`/nexkit review`](#reviewing-your-own-pull-requests) on the pull request, which checks and reviews it.
@@ -398,7 +397,7 @@ A configuration from an earlier release that no longer fits is rejected, with wh
 
 NexKit now writes only as a [GitHub App](#the-github-app), so an existing repository needs one to upgrade. Runs of the new release stop at their start without it, and `publish.push_token_secret` is refused.
 
-Do this between rounds. NexKit no longer reads earlier releases' comments: an issue with a plan is planned again, a pull request starts its automatic rounds afresh, and a run under way is not picked up. Close the bug issues that autopilot opened as the Actions bot; the next failure opens a new one. Do not close the parts an earlier release created: each holds planned work and an open pull request on its `nexkit/issue-<n>` branch. `nexkit status` lists each one under *Needs a person*, and [`/nexkit trust`](autopilot.md#vouching-for-an-issue) on it makes autopilot carry it on. Each part needs its own comment, also when a writer opened its parent.
+Do this between rounds. NexKit no longer reads earlier releases' comments: a planned issue is planned again, a pull request starts its automatic rounds afresh, and a run under way is not picked up. Close the bug issues that autopilot opened as the Actions bot; the next failure opens a new one. Do not close the parts an earlier release created: each holds planned work and an open pull request on its `nexkit/issue-<n>` branch. `nexkit status` lists each one under *Needs a person*, and [`/nexkit trust`](autopilot.md#vouching-for-an-issue) on it makes autopilot carry it on. Each part needs its own comment, also when a writer opened its parent.
 
 1. Create the App once per owner. Run `nexkit init --force` in a clone and let it create the App, then restore your `.nexkit/config.json` and workflow file and keep only the new `github_app` block. By hand, create an App with the [permissions above](#the-github-app), no webhook, and *Only on this account*, and generate a private key.
 2. Install the App on the repository.
@@ -416,7 +415,7 @@ Do this between rounds. NexKit no longer reads earlier releases' comments: an is
 5. In the workflow file, `permissions:` may shrink to `contents`, `issues`, `pull-requests`, `actions` and `checks`, all `read`, as `nexkit init` writes it. A workflow that lists secrets one by one passes `NEXKIT_APP_ID` and `NEXKIT_APP_PRIVATE_KEY`.
 6. Delete what the App makes unnecessary: the `NEXKIT_PUSH_TOKEN` secret and the personal token behind it, each `nexkit-sweep` job, the workaround that left NexKit's branches out of your CI, and *Allow GitHub Actions to create and approve pull requests* if nothing else needs it.
 7. Add the App to the bypass list of any rule that the Actions token passed by another way, and check the rules that restrict who may push.
-8. Expect more of your own CI: pushes and pull requests by NexKit now start it. Workflows you listed in `merge.after_workflows` also start from a merge when they have a `push` trigger for the default branch, so remove one of the two. `nexkit doctor` names each such workflow by `branches`, by a `branches-ignore` that leaves the default branch out, or by no filter.
+8. Expect more of your own CI: pushes and pull requests by NexKit now start it. A workflow listed in `merge.after_workflows` also starts from a merge when it has a `push` trigger for the default branch, so remove one of the two. `nexkit doctor` names each such workflow by `branches`, by a `branches-ignore` that leaves the default branch out, or by no filter.
 
 ### Wave labels replace the last-in-milestone label in 7.0
 
@@ -426,19 +425,19 @@ NexKit 6.x could hold an issue until the rest of its milestone closed, with `aut
 "autopilot": {"labels": {"<label>": {"wave": 1}}}
 ```
 
-Issues with that label then run side by side, so give one a higher wave to order them. See *Labels* under [Autopilot](autopilot.md#autopilot).
+Issues with that label then run side by side, so a higher wave orders them. See *Labels* under [Autopilot](autopilot.md#autopilot).
 
 ### Money limits removed
 
-NexKit rejects `max_budget_usd` in every stage and profile stage, because it sets no money limit. Remove the key, and lower `timeout_minutes`, which limits each agent's run, where a stage needs a tighter limit. See [Stages](#stages).
+NexKit rejects `max_budget_usd` in every stage and profile stage, since it sets no money limit. Remove the key, and lower `timeout_minutes`, which limits each agent's run, where a stage needs a tighter limit. See [Stages](#stages).
 
 ### Label scope removed in 5.0
 
-NexKit 4.x could limit autopilot to the open issues with one label (`"scope": "label"` with `autopilot.label`). NexKit 5.0 rejects both and says what to set instead. `"label": null`, as the full example of 4.x showed, is still accepted and does nothing. Set `autopilot.scope` to `null`, which takes every open issue and lets the *blocked by* relationships order the work, or to `"milestone"`, and remove `autopilot.label`. Issues for CI failures no longer get a scope label.
+NexKit 4.x could limit autopilot to the open issues with one label (`"scope": "label"` with `autopilot.label`). NexKit 5.0 rejects both and says what to set instead. `"label": null`, as the full example of 4.x showed, is still accepted and does nothing. Set `autopilot.scope` to `null`, which takes every open issue ordered by *blocked by* relationships, or to `"milestone"`, and remove `autopilot.label`. Issues for CI failures no longer get a scope label.
 
 ### Codex removed in 4.0
 
-NexKit 4.0 supports and tests only Claude Code, so an agent with `"runtime": "codex"` or `"provider": "azure-openai"` is rejected. Remove such agents from `agents`, and give the stages and profiles that chose them a Claude agent and model, such as `"review": {"agent": "claude", "model": "claude-opus-5-5"}`, or drop `agent`. The Azure secrets are no longer read; delete them when nothing else uses them.
+NexKit 4.0 supports and tests only Claude Code, so an agent with `"runtime": "codex"` or `"provider": "azure-openai"` is rejected. Remove such agents from `agents`, and give each stage or profile that chose one a Claude agent and model, such as `"review": {"agent": "claude", "model": "claude-opus-5-5"}`, or drop `agent`. The Azure secrets are no longer read; delete them unless something else uses them.
 
 ### Agents are declared
 

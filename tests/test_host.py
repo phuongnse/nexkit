@@ -1,6 +1,7 @@
 """The GitHub host's calls of the engine: what follows a plan is the engine's answer, which
-autopilot and `route` carry out in NexKit 6's words. The decisions store their answer in the
-item's group, on the item's stored state (docs/engine.md#getting-there). A guard on the engine's
+autopilot and `route` carry out in the GitHub host's words. The decisions store their answer in
+the item's group, on the item's stored state
+(docs/engine-hosts.md#one-event-at-a-time-on-github). A guard on the engine's
 answer, active for the whole module, fails any `step` that NexKit's code asks for on another
 state: the item's stored one, the state that the row's previous event gave, or the created
 state in memory while nothing is stored."""
@@ -85,9 +86,9 @@ ASKED = {
 }
 
 
-# The guard of docs/engine.md#getting-there: a `step` that NexKit's code asks for gets only the
-# item's stored state, the state the previous event of its row returned, or the created state in
-# memory while nothing is stored.
+# The guard of docs/engine-hosts.md#one-event-at-a-time-on-github: a `step` that NexKit's code
+# asks for gets only the item's stored state, the state the previous event of its row returned,
+# or the created state in memory while nothing is stored.
 REAL_REPLY = engine.reply
 REAL_CREATED = host.created_state
 STEP_CODE = host.step.__code__
@@ -752,7 +753,7 @@ class AfterPlanTest(HostCase):
         self.assertEqual(self.gh.pulls[9]["state"], "closed")
         self.assertTrue(self.gh.comments_matching(9, "Superseded by"))
 
-    def test_each_reason_the_engine_waits_for_is_said_in_nexkit_6_s_words(self):
+    def test_each_reason_the_engine_waits_for_is_said_in_the_github_host_s_words(self):
         self.issue(5)
         self.plan(5)
         self.stored()
@@ -1146,7 +1147,7 @@ class TakeTest(TestCase):
 
 class CreatedStateTest(TestCase):
     """The first state of an item as the engine answers `created` (`host.created_state`): only
-    GitHub's facts about the item set it, never NexKit 6's comments on it."""
+    GitHub's facts about the item set it, never the run comments, plan or autopilot record on it."""
 
     LABELS = {"journey": {"wave": 1}, "docs": {"wave": 2}}
 
@@ -1161,7 +1162,7 @@ class CreatedStateTest(TestCase):
         gh.comment(2, render_run({**run, "outcome": "agent_error", "timed_out": True}, "Ran."))
         return gh, make_config(autopilot={"enabled": True, "scope": None})
 
-    def test_an_issue_with_nexkit_6_comments_is_stored_as_new_and_waits_for_its_blockers(self):
+    def test_an_issue_with_earlier_run_comments_is_stored_as_new_and_waits_for_its_blockers(self):
         cfg = make_config(autopilot={"enabled": True, "scope": None, "labels": self.LABELS})
         gh = FakeGitHub()
         gh.add_issue(40, milestone=1, labels=["journey"])
@@ -1260,7 +1261,7 @@ class StoreCreatedTest(TestCase):
         self.assertEqual(self.gh.comments(42), [])
 
     def test_a_state_comment_the_schema_refuses_stops_the_item(self):
-        # The document as NexKit 6.13.1 stored it: a finding at `file` and `line`, the plan's
+        # A document in an older shape: a finding at `file` and `line`, the plan's
         # `protectedPaths` and the money spent.
         golden = Path(__file__).resolve().parent / "golden" / "state" / "v1"
         old = json.loads((golden / "reviewing-with-findings.json").read_text())
@@ -1893,7 +1894,7 @@ class DecideTest(HostCase):
 
 class SweepTest(HostCase):
     """The start steps of `autopilot.preview` go through the engine's `sweep`, which orders and
-    limits them, and the host words its answer as NexKit 6 did."""
+    limits them, and the host words its answer itself."""
 
     def setUp(self):
         super().setUp()
@@ -2661,7 +2662,7 @@ class PoliciesTest(HostCase):
 
 class AfterGoTest(HostCase):
     """What follows a `/nexkit go` that stopped as blocked, with questions, protected paths or
-    nothing to answer, is the engine's answer, in NexKit 6's words."""
+    nothing to answer, is the engine's answer, in the GitHub host's words."""
 
     def stored(self, number, **run):
         """A `/nexkit go` that was running while the implement run of its item's stored state
@@ -2791,7 +2792,7 @@ class AfterGoTest(HostCase):
         step = self.step(5, cfg)
         self.assertEqual((step["state"], step["command"]), ("start", "go"))
 
-    def test_each_answer_the_engine_gives_is_carried_out_in_nexkit_6_s_words(self):
+    def test_each_answer_the_engine_gives_is_carried_out_in_the_github_host_s_words(self):
         cfg = pilot(answer="recommended")
         replans = {**ASKED, "question": "Split it?", "recommended": 2, "replans": [2]}
         self.stopped(5, [replans], cfg)
@@ -3165,7 +3166,8 @@ class PlanWaitsForTest(HostCase):
     def test_a_plan_that_finds_no_change_or_asks_blank_questions_names_a_person_s_step(self):
         found = {"questions": [], "no_change": "The base branch has it."}
         self.assertEqual(self.waits(found), NO_CHANGE_PLAN)
-        # Questions that name no question still ask, as NexKit 6 reads them.
+        # A question with no text still asks for answers: the reason names
+        # `/nexkit plan <answers>`.
         reason = self.waits({"questions": [{"question": ""}]})
         self.assertIn("/nexkit plan <answers>", reason)
 
@@ -3178,7 +3180,7 @@ class PlanWaitsForTest(HostCase):
 
 class AfterRoundTest(RoundCase):
     """What follows a round's checks and review on a NexKit pull request is the engine's
-    answer, which `report` carries out in NexKit 6's words."""
+    answer, which `report` carries out in the GitHub host's words."""
 
     def test_the_engine_hears_the_checks_then_the_review(self):
         self.candidate(checks_pass=False)
@@ -3224,7 +3226,7 @@ class AfterRoundTest(RoundCase):
 
 class StoppedTest(HostCase):
     """What follows a fix round that stopped as blocked, and a round that ran out of time, is
-    the engine's answer on the item's stored state, in NexKit 6's words. The state is stored
+    the engine's answer on the item's stored state, in the GitHub host's words. The state is stored
     while the round runs, as `nexkit route` stores it, so that it waits for the round's agent;
     a stored round that waits only to start waits for autopilot's start instead."""
 
@@ -3295,7 +3297,7 @@ class StoppedTest(HostCase):
         self.assertEqual((step["state"], step["command"], step["target"]), ("start", "fix", 6))
         self.assertEqual(step["answers"], [{"question": ASKED["question"], "answer": "Keep it"}])
 
-    def test_each_wait_after_a_fix_round_is_said_in_nexkit_6_s_words(self):
+    def test_each_wait_after_a_fix_round_is_said_in_the_github_host_s_words(self):
         cfg = pilot(answer="recommended")
         replans = {**ASKED, "closes": 0, "recommended": 2, "replans": [2]}
         self.fix_stopped(5, 6, [replans], cfg)
@@ -3383,7 +3385,7 @@ class StoppedTest(HostCase):
 
 class WaitEndTest(HostCase):
     """The end of a round's wait for a hold label or for the base branch's failure is the
-    engine's answer, which the sweep carries out in NexKit 6's words: the fix round that
+    engine's answer, which the sweep carries out in the GitHub host's words: the fix round that
     waited is counted only when it starts."""
 
     def waiting(self, used, cfg=None, store=True, labels=(), **fields):
@@ -3452,7 +3454,7 @@ class WaitEndTest(HostCase):
         self.assertEqual((state["rounds"]["counted"], state["rounds"]["due"]), (1, True))
         step = self.step(5, cfg)
         self.assertEqual((step["state"], step["command"], step["count"]), ("start", "fix", True))
-        # `fix.max_auto_rounds` lowered while it waited: a person decides, as NexKit 6 does.
+        # `fix.max_auto_rounds` lowered while it waited: a person decides.
         step = self.step(5, self.lowered(cfg))
         self.assertEqual(step["state"], "waits")
         self.assertIn("it has no automatic fix rounds left", step["reason"])
@@ -4502,7 +4504,7 @@ class RoundEndTest(RoundCase):
 
 class ManyChecksTest(RoundCase):
     """The checks that repeat are found however many checks a pull request runs, and a
-    diagnosis round looks into the first ten, as in NexKit 6."""
+    diagnosis round looks into the first ten, which the protocol's `DIAGNOSES` sets."""
 
     def checks(self, failing, count=40):
         return [
@@ -4915,8 +4917,8 @@ class DispatchedTest(HostCase):
         self.cfg = make_config(fix={"max_auto_rounds": 3})
         self.issue(5)
         self.gh.add_pull(6, 5, head_sha=self.HEAD)
-        # The pull request's NexKit 6 state comment repeats `test`, which a stored round that
-        # diagnoses `lint` must not follow.
+        # The pull request's state comment from an earlier run repeats `test`, which a stored
+        # round that diagnoses `lint` must not follow.
         state = {**empty_state(5), "feedback": {"head": self.HEAD, "repeated": ["test"]}}
         self.gh.comment(6, render_state(state))
         opened(self.gh, 6, self.HEAD)
@@ -5009,7 +5011,7 @@ class DispatchedTest(HostCase):
 
     def test_a_pending_action_of_a_persons_command_is_not_the_automatic_rounds(self):
         # A round that a person's command stored and `route` refused leaves its action
-        # pending. An automatic dispatch still starts `fix`, and diagnoses as NexKit 6 does.
+        # pending. An automatic dispatch still starts `fix`, and diagnoses what repeated.
         self.fix_round(by="person", diagnose=[])
         with self.started_only():
             found = self.dispatch("fix")
@@ -5581,7 +5583,7 @@ class RoundDecideTest(RoundCase):
         self.store(counted=0)
         self.assertEqual(after(), "auto_fix")
 
-    def test_nexkit_6_s_count_is_used_only_when_no_state_can_be_read(self):
+    def test_the_given_count_is_used_only_when_no_state_can_be_read(self):
         self.assertEqual(host._stored_count(None, 3, "counted"), 3)
         self.assertEqual(host._stored_count(None, -1, "counted"), 0)
         self.assertEqual(host._stored_count(self.read()[1], 3, "counted"), 0)
@@ -5819,9 +5821,8 @@ class BaseMovedStoredTest(RoundCase):
         self.assertEqual(self.read()["rounds"]["conflicts"], 2)
 
     def test_a_conflict_on_a_round_waiting_for_the_base_branch_starts_no_conflict_round(self):
-        # The deliberate difference from NexKit 6, which started a conflict round at once after
-        # an implement round that ended waiting for CI: the stored state is `fixing` with a
-        # wait for the base branch's failure, and a conflict there waits, as the engine's rules
+        # A base-branch move decides on the stored state alone. The stored state is `fixing` with
+        # a wait for the base branch's failure, and a conflict there waits, as the engine's rules
         # say. A fix round that is due merges the base branch itself.
         wait = {"id": "w1.1", "for": "baseFailure", "until": None, "on": "none"}
         doc = self.read()
@@ -5835,10 +5836,8 @@ class BaseMovedStoredTest(RoundCase):
 
 
 class NoConflictRoundAfterAFailedRoundTest(RoundCase):
-    """The deliberate differences from NexKit 6: a base-branch move decides on the
-    stored state alone, so a round that failed, one whose run was lost and one that started a
-    next round that never ran start no conflict round, where NexKit 6's markers let the sweep
-    start one."""
+    """A base-branch move decides on the stored state alone, so a round that failed, one whose
+    run was lost and one that started a next round that never ran start no conflict round."""
 
     def setUp(self):
         super().setUp()
@@ -6730,8 +6729,8 @@ class MergeStepTest(RoundCase):
 
 class LostAgainTest(TestCase):
     """A command that autopilot started and that was lost starts again, waits, or waits for a
-    person as the engine decides on the item's stored state, with NexKit 6's words, due times and
-    counts. The count of losses is the stored `again.lost`, never autopilot's record."""
+    person as the engine decides on the item's stored state, with the GitHub host's words, due
+    times and counts. The count of losses is the stored `again.lost`, never autopilot's record."""
 
     CFG = make_config(autopilot={"enabled": True})
     NOW = datetime(2099, 1, 1, 12, 0, tzinfo=UTC)
@@ -6882,8 +6881,7 @@ class LostAgainTest(TestCase):
         self.assertIsNone(host._branch_updated(gh, self.CFG, 5, change, state))
 
     def test_the_one_run_that_the_state_holds_is_lost_whatever_its_stage(self):
-        # A round that holds an implement run is started again as a review, as NexKit 6 does for
-        # the round of a pull request.
+        # A round that holds an implement run is started again as a review.
         gh = self.github()
         self.stored(gh, "go")
         found, requests = self.lost("review", 6, gh=gh, unstored=True, write=True)

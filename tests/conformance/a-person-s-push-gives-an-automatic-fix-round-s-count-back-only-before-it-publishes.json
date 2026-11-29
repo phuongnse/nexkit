@@ -186,7 +186,7 @@
       "expect": {
         "rounds.counted": 1
       },
-      "note": "A person's push while the round's agent works gives its count back: the same round runs again, as NexKit 6 does when the publish fails (`BranchMovedError`)."
+      "note": "A person's push while the round's agent works gives its count back: the same round runs again, since its change never reached the branch."
     },
     {
       "event": {
@@ -278,7 +278,7 @@
         "rounds.counted": 2,
         "change.version": "v5"
       },
-      "note": "A person's push after the round published keeps its count, as NexKit 6's `_head_moved` does: its change stays under the push, and the push's checks judge it."
+      "note": "A person's push after the round published keeps its count: its change stays under the push, and the push's checks judge it."
     }
   ]
 }

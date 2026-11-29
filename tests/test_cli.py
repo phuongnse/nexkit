@@ -515,7 +515,8 @@ class InitDoctorTests(unittest.TestCase):
             "as 'nexkit init' writes it (see docs/troubleshooting.md)"
         )
         self.assertNotIn((False, old), scaffold.doctor(self.root))
-        # NexKit 6.3 and earlier: two groups, one for the issue and one for its pull request.
+        # Workflows that 6.3 and earlier releases wrote: two groups, one for the issue and one for
+        # its pull request.
         before = re.sub(r"(?s)\n  item:\n.*?\n  nexkit:\n    needs: item\n", "\n  nexkit:\n", text)
         before = before.replace("needs.item.outputs.item", "github.event.issue.number")
         path.write_text(before)
@@ -611,7 +612,7 @@ class InitDoctorTests(unittest.TestCase):
         path.write_text(json.dumps(cfg))
         ok = (True, "An approval merges a pull request whose merge GitHub refused")
         self.assertIn(ok, scaffold.doctor(self.root))
-        # The condition of NexKit 6.1 and earlier lets only *Request changes* through.
+        # The condition that 6.1 and earlier releases wrote lets only *Request changes* through.
         workflow = self.root / ".github/workflows/nexkit.yml"
         text = workflow.read_text()
         old = "github.event.review.state == 'changes_requested' &&"

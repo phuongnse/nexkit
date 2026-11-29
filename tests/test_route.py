@@ -53,7 +53,7 @@ def ready_round(gh, cfg, pull=6, rounds=None):
 def named_by_comment(gh, number, plan):
     """Name the stored plan of item `number` by its comment `plan`'s id, and the attention that
     names the plan's questions with it. A `go` names its plan by that id (`host.command`), so the
-    stored plan names it too, as NexKit 6's plan did."""
+    stored plan names it too."""
     stored = item_state.read(gh, number)[1]
     old = stored["plan"]["text"]["ref"]
     fields = {"plan": {**stored["plan"], "text": {"name": "plan", "ref": str(plan["id"])}}}
@@ -1391,7 +1391,7 @@ class EngineStartsTests(unittest.TestCase):
             ],
         )
 
-    def test_the_engine_refuses_a_closed_issue_or_pull_request_in_nexkit_6_s_words(self):
+    def test_the_engine_refuses_a_closed_issue_or_pull_request_in_the_github_host_s_words(self):
         self.gh.close_issue(7)
         for command in ("plan", "go"):
             found = self.comment(7, f"/nexkit {command}")
@@ -1410,7 +1410,7 @@ class EngineStartsTests(unittest.TestCase):
         found = self.comment(5, "/nexkit go")
         self.assertEqual(found["action"], "none")
         self.assertIn("Pull request #6 is already open for this issue", found["reason"])
-        # A plan starts over beside the pull request, as in NexKit 6.
+        # A plan starts over beside the pull request.
         self.assertEqual(self.comment(5, "/nexkit plan")["action"], "plan")
 
     def test_a_pull_request_the_base_holds_ends_only_as_the_engine_ends_the_item(self):

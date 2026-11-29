@@ -6145,7 +6145,7 @@ def unanswered_steps(source, kinds=STEPS):
 class EveryStartFollowsTheEngine(unittest.TestCase):
     """Autopilot starts a command, merges, closes and splits only after an answer of the engine, in
     the function that makes the step: the host asks the engine, and autopilot carries out
-    what it answers (docs/engine.md#getting-there)."""
+    what it answers (docs/engine-hosts.md#one-event-at-a-time-on-github)."""
 
     def test_every_start_merge_close_and_split_of_autopilot_follows_an_engine_call(self):
         source = (Path(autopilot.__file__)).read_text(encoding="utf-8")

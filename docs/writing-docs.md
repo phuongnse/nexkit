@@ -286,6 +286,11 @@ when a list of what the code defines misses an entry. These rules close each of 
    - `test_the_code_names_no_milestone_issue_or_pull_request`: no comment or docstring of the Python
      files of `nexkit/`, `scripts/`, `bin/` and `tests/` names a milestone, an issue or a pull
      request outside a code span, as [References in the code](#references-in-the-code) says.
+   - `test_no_file_names_an_earlier_release_outside_the_history`: no file of the repository outside
+     `.git/` names an earlier major release of NexKit by its number, or bounds a rule by the release
+     of 7.0 or by protocol 1.0, outside `CHANGELOG.md`, the *Done* section of [the roadmap](roadmap.md)
+     and [Upgrading from earlier releases](configuration.md#upgrading-from-earlier-releases), as
+     [D16](decisions/d16-the-engine-assumes-no-host-and-no-kind-of-change.md) says.
    - `test_the_supported_versions_table_gives_the_pins_of_the_code`: the supported versions table of
      [the README](../README.md#supported-versions) matches the pins in `nexkit/__init__.py`.
    - `test_every_runner_the_readme_names_is_the_pinned_runner`: each `ubuntu-NN.NN` in [the

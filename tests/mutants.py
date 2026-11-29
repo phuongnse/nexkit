@@ -7,8 +7,8 @@ usage: python3 tests/mutants.py [--walks N] [--jobs J] [NAME ...]
 Each mutant replaces one piece of code under `nexkit/engine/` or `nexkit/protocol/`, which must
 occur exactly once. For each, it plays the conformance suite (`tests.test_conformance` and
 `tests.test_sweep`) and `tests/walk.py` on the copy, prints what each saw, and exits 1 when
-neither saw the mutant. A change to an engine rule adds mutants of its rules here, before
-NexKit 7.0 and after it. It takes a few minutes, so no CI job runs it.
+neither saw the mutant. A change to an engine rule adds mutants of its rules here. It takes a
+few minutes, so no CI job runs it.
 """
 
 import argparse
@@ -29,16 +29,16 @@ FOLDERS = ("nexkit/engine/", "nexkit/protocol/")
 SUITE = ["tests.test_conformance", "tests.test_sweep"]
 
 MUTANTS = {
-    # A person's comment cancels the engine's own go even after the host reported its run
-    # began (`actionStarted`).
+    # A go whose run has begun (`actionStarted`) stays, so a person's comment cannot cancel it.
+    # The conformance suite and the walker see it.
     "comment-cancels-a-started-go": {
         "path": MACHINE,
         "old": """                and not action.get("started")
 """,
         "new": "",
     },
-    # A fix round held back, or waiting for the base branch, starts without reading
-    # `fixRounds` as the host gives it now.
+    # A fix round held back, or waiting for the base branch, starts only while `fixRounds`
+    # allows it. The conformance suite and the walker see it.
     "held-round-ignores-fixRounds": {
         "path": MACHINE,
         "old": """        if rounds["counted"] >= self.p["fixRounds"]:
@@ -48,9 +48,7 @@ MUTANTS = {
         "new": """        if self.stop_for_budget():""",
     },
     # A round whose checks or review judged it stays `automatic`, so a later stop could give
-    # its count back. Only the walker sees it: the GitHub host builds no document
-    # of its own, it starts each call from a fresh one, and no call sends a stop after
-    # a round's checks or review judged it, so a flag kept by mistake never reaches GitHub.
+    # its count back. Neither check sees it yet.
     "judged-round-keeps-automatic": {
         "path": MACHINE,
         "old": """        rounds = self.s["rounds"]
@@ -60,8 +58,8 @@ MUTANTS = {
         "new": """        rounds = self.s["rounds"]
 """,
     },
-    # A person's push after a fix round published gives its count back, where NexKit 6 keeps
-    # it. No host sends pushes yet, so only the walker sees it.
+    # A person's push after a fix round published keeps that round's count. The conformance
+    # suite sees it.
     "push-gives-back-a-published-round": {
         "path": MACHINE,
         "old": """            if self.state != "fixing":
@@ -69,25 +67,29 @@ MUTANTS = {
         "new": """            if False:
 """,
     },
-    # A counting rule: any stopped work gives a count back, automatic or not.
+    # Only an automatic fix round that stopped gives its count back, not any stopped work.
+    # The conformance suite and the walker see it.
     "give-back-any": {
         "path": MACHINE,
         "old": """        if work and rounds.pop("automatic", None):""",
         "new": """        if work and (rounds.pop("automatic", None) or rounds["counted"]):""",
     },
-    # Checks compare with the round before even when no fix round came between.
+    # Checks compare with the round before only when a fix round came between them. The
+    # conformance suite and the walker see it.
     "compare-without-a-fix-round": {
         "path": MACHINE,
         "old": """after_fix = rounds.pop("fixed", None) == self.version""",
         "new": """rounds.pop("fixed", None); after_fix = True""",
     },
-    # Every fix round diagnoses what repeated, a person's and a conflict round too.
+    # Only an automatic fix round diagnoses what repeated; a person's and a conflict round do
+    # not. The conformance suite and the walker see it.
     "every-fix-round-diagnoses": {
         "path": MACHINE,
         "old": """fields = {"diagnose": repeated[:DIAGNOSES] if diagnose else []}""",
         "new": """fields = {"diagnose": repeated[:DIAGNOSES]}""",
     },
-    # A hold no longer keeps a conflict round back.
+    # A hold keeps a conflict round back until the hold ends. The conformance suite and the
+    # walker see it.
     "hold-ignored-on-conflict": {
         "path": MACHINE,
         "old": """        if self.s["hold"] and policy != "person":
@@ -96,19 +98,22 @@ MUTANTS = {
         "new": "",
     },
     # Each of the following came from an independent review.
-    # A stopped automatic fix round never gives its count back.
+    # A stopped automatic fix round gives its count back. The conformance suite and the walker
+    # see it.
     "no-give-back": {
         "path": MACHINE,
         "old": """if work and rounds.pop("automatic", None):""",
         "new": """if work and rounds.pop("automatic", None) and False:""",
     },
-    # One conflict round more than `conflictRounds`.
+    # A conflict round starts only while fewer than `conflictRounds` have run. The conformance
+    # suite and the walker see it.
     "conflict-rounds-plus-one": {
         "path": MACHINE,
         "old": """return self.s["rounds"]["conflicts"] < self.p["conflictRounds"]""",
         "new": """return self.s["rounds"]["conflicts"] <= self.p["conflictRounds"]""",
     },
-    # A conflict at the merge always waits for a person, whatever the policy and the rounds left.
+    # A conflict at the merge under `resolve` or `redo` starts a conflict round, not a wait for
+    # a person. The conformance suite and the walker see it.
     "conflict-at-the-accept-always-a-person": {
         "path": MACHINE,
         "old": """        elif result["refusal"] == "conflict":
@@ -119,8 +124,8 @@ MUTANTS = {
             self.need("acceptRefused", result["text"] or "The accept was refused.")
 """,
     },
-    # An update is counted with the conflict rounds, not apart from them. The host sends
-    # no update's result to the engine when it succeeds, so only the walker sees it.
+    # An update is counted apart from the conflict rounds. The conformance suite and the walker
+    # see it.
     "updates-counted-as-conflict-rounds": {
         "path": MACHINE,
         "old": """        rounds["updates"] = rounds.get("updates", 0) + 1
@@ -128,14 +133,15 @@ MUTANTS = {
         "new": """        rounds["conflicts"] += 1
 """,
     },
-    # A branch behind its base ends the six hours of a merge that waits for required checks,
-    # where NexKit 6 keeps trying it under `conflicts.auto_resolve`.
+    # A branch behind its base is exempt from the six hours of a merge that waits for required
+    # checks, so it keeps being tried. The conformance suite sees it.
     "behind-exception-to-the-six-hours-dropped": {
         "path": MACHINE,
         "old": """if checks and self.checks_waited() and not self.behind_exempt():""",
         "new": """if checks and self.checks_waited():""",
     },
-    # Under `person`, a branch behind its base is updated, where NexKit 6 leaves it to a person.
+    # Under `person`, a branch behind its base waits for a person, not an update. The
+    # conformance suite and the walker see it.
     "person-updates-a-branch-behind": {
         "path": MACHINE,
         "old": """            if self.p["conflicts"] == "person":
@@ -144,14 +150,15 @@ MUTANTS = {
             elif self.update_left():""",
         "new": """            if self.update_left():""",
     },
-    # An automatic fix request that NexKit dispatches starts as a person's round: not counted,
-    # not marked automatic, and no diagnosis.
+    # An automatic fix request starts as an automatic round: counted, marked automatic, and
+    # diagnosed. The conformance suite and the walker see it.
     "automatic-request-counts-nothing": {
         "path": MACHINE,
         "old": """            if event.get("automatic"):""",
         "new": """            if False:""",
     },
-    # A judged round's next fix round starts even under a hold.
+    # A judged round's next fix round waits under a hold. The conformance suite and the walker
+    # see it.
     "hold-ignored-on-fix": {
         "path": MACHINE,
         "old": """            elif not self.s["hold"]:
@@ -159,31 +166,35 @@ MUTANTS = {
         "new": """            else:
                 self.issue_fix()""",
     },
-    # A diagnosis round skips the first check that repeated.
+    # A diagnosis round includes the first check that repeated. The conformance suite sees it.
     "diagnosis-skips-the-first": {
         "path": MACHINE,
         "old": """fields = {"diagnose": repeated[:DIAGNOSES] if diagnose else []}""",
         "new": """fields = {"diagnose": repeated[1:DIAGNOSES] if diagnose else []}""",
     },
-    # Checks compare by name only, not by the way they fail.
+    # A failed check's key includes the text of its failure, not only its name. The conformance
+    # suite sees it.
     "failure-key-name-only": {
         "path": SIZE,
         "old": """found = f"{name}\\n{text}".encode("utf-8", "surrogatepass")""",
         "new": """found = f"{name}".encode("utf-8", "surrogatepass")""",
     },
-    # The wait for required checks never ends.
+    # The wait for required checks ends after six hours. The conformance suite and the walker
+    # see it.
     "required-checks-never-end": {
         "path": MACHINE,
         "old": """and now - began > CHECKS_END""",
         "new": """and False""",
     },
-    # It ends at six hours, not after them.
+    # The wait ends only once more than six hours have passed. The conformance suite and the
+    # walker see it.
     "required-checks-end-at-six-hours": {
         "path": MACHINE,
         "old": """now - began > CHECKS_END""",
         "new": """now - began >= CHECKS_END""",
     },
-    # Each refusal starts the six hours again.
+    # Only the first refusal on a version starts the six hours. The conformance suite and the
+    # walker see it.
     "required-checks-start-again-at-each-refusal": {
         "path": MACHINE,
         "old": """            if not since or since["version"] != self.version:
@@ -191,7 +202,8 @@ MUTANTS = {
         "new": """            if True:
                 self.s["checksSince"]""",
     },
-    # The start outlives the item's stay in `accepting`, so a new version keeps it.
+    # The start ends when the item leaves `accepting`, so a new version starts the six hours
+    # afresh. Only the walker sees it.
     "required-checks-start-kept-across-a-new-version": {
         "path": MACHINE,
         "old": """        if name != "accepting":
@@ -199,8 +211,7 @@ MUTANTS = {
         "new": """        if False:
             self.s.pop("checksSince", None)""",
     },
-    # The count of runs after a transient stop is not started afresh by a new run. Only
-    # the walker sees it: no GitHub path sends a transient result to the engine yet.
+    # A new run starts the count of runs after a transient stop afresh. Only the walker sees it.
     "transient-count-never-resets": {
         "path": MACHINE,
         "old": """            self.forget_retries()
@@ -208,26 +219,29 @@ MUTANTS = {
         "new": """            pass
         self.s["rounds"]["started"]""",
     },
-    # One wait of `retryWaits` is never used.
+    # Every wait of `retryWaits` is used before the item waits for a person. The conformance
+    # suite and the walker see it.
     "transient-one-wait-short": {
         "path": MACHINE,
         "old": """        if count >= len(waits):""",
         "new": """        if count >= len(waits) - 1:""",
     },
-    # A hold keeps back a run that waited for a time or a usage limit, where NexKit 6's resume
-    # reads no hold label.
+    # A hold does not keep back a run paused at a time or a usage limit: it runs again at its
+    # tick. The conformance suite and the walker see it.
     "tick-under-hold-waits": {
         "path": MACHINE,
         "old": """        self.resume(hold=not paused)""",
         "new": """        self.resume()""",
     },
-    # A run again after a transient stop counts as a new round.
+    # A run again after a transient stop does not count as a new round. The conformance suite
+    # and the walker see it.
     "transient-run-again-counts": {
         "path": MACHINE,
         "old": """        return self.run(stage, again=True, diagnose=automatic)""",
         "new": """        return self.run(stage, again=False, diagnose=automatic)""",
     },
-    # A merge refused because the head moved tries the accept again, where it waits for a person.
+    # A merge refused because the head moved waits for a person, not a new accept. The
+    # conformance suite and the walker see it.
     "head-moved-tries-again": {
         "path": MACHINE,
         "old": """        elif result["refusal"] in ("transient", "headMoved", "needsPerson"):""",
@@ -235,23 +249,22 @@ MUTANTS = {
             self.do("accept", changeVersion=self.version, by="engine")
         elif result["refusal"] in ("transient", "needsPerson"):""",
     },
-    # A refusal after the base branch kept moving waits for the required checks, as if they
-    # had not passed.
+    # A refusal after the base branch kept moving needs a person, not a wait for the required
+    # checks. The conformance suite and the walker see it.
     "transient-waits-for-checks": {
         "path": MACHINE,
         "old": """        elif result["refusal"] == "waitingForChecks":""",
         "new": """        elif result["refusal"] in ("waitingForChecks", "transient"):""",
     },
-    # A refusal only a person clears fails the item, where it is the person's to carry on.
-    # Only the walker sees it: the host reads a person's turn from the answer's
-    # notice, which a failed item gives too.
+    # A refusal only a person clears waits for that person, not a failed item. The conformance
+    # suite and the walker see it.
     "needs-person-fails": {
         "path": MACHINE,
         "old": """        elif result["refusal"] == "notAccepted":""",
         "new": """        elif result["refusal"] in ("notAccepted", "needsPerson"):""",
     },
-    # The count of lost work is not started afresh when work finishes, so a later loss finds
-    # the waits used up. Only the walker sees it: no GitHub path sends a loss to the engine yet.
+    # The count of lost work starts afresh when work finishes, so a later loss gets its waits
+    # again. The conformance suite and the walker see it.
     "lost-count-never-resets": {
         "path": MACHINE,
         "old": """            self.forget_lost()
@@ -259,22 +272,22 @@ MUTANTS = {
         "new": """            pass
         # The round of a person's work""",
     },
-    # A hold does not keep back the restart of lost work at its tick, where autopilot's sweep
-    # skips held issues.
+    # A hold keeps back the restart of lost work at its tick. The conformance suite sees it.
     "lost-restart-ignores-hold": {
         "path": MACHINE,
         "old": """            and not restart
 """,
         "new": "",
     },
-    # A lost run whose agent ran starts as often as the waits allow, not only once more.
+    # A lost run whose agent ran starts once more, not as often as the waits allow. The
+    # conformance suite sees it.
     "lost-once-ignored": {
         "path": MACHINE,
         "old": """        if count >= (min(1, len(waits)) if once else len(waits)):""",
         "new": """        if count >= len(waits):""",
     },
-    # A person's lost work starts again as the engine's own does, where NexKit 6's
-    # `_reportless` waits for a person.
+    # A person's lost work waits for a person, not a new start. The conformance suite and the
+    # walker see it.
     "lost-person-restarts": {
         "path": MACHINE,
         "old": """        if action.get("by") == "person":
@@ -282,7 +295,7 @@ MUTANTS = {
         if action["kind"] == "runAgent":""",
         "new": """        if action["kind"] == "runAgent":""",
     },
-    # Lost work waits as long as the last wait, not the next.
+    # Lost work waits for the next wait, not the last. The conformance suite sees it.
     "lost-waits-shifted": {
         "path": MACHINE,
         "old": """        if waits[count] == 0:
@@ -294,7 +307,8 @@ MUTANTS = {
             return
         until = _later(self.at, waits[-1])""",
     },
-    # A transient stop waits as long as the last wait, not the next.
+    # A transient stop waits for the next wait, not the last. The conformance suite and the
+    # walker see it.
     "transient-waits-shifted": {
         "path": MACHINE,
         "old": """            self.run_again(stage)
@@ -304,19 +318,14 @@ MUTANTS = {
             return
         until = _later(self.at, waits[-1])""",
     },
-    # A split parent ends whatever `parentEnd` says, where NexKit 6 closes a parent only with
-    # `close_parent_issues`. The host sends `person` without it, so the merge's parent
-    # close differs on GitHub.
+    # A split parent ends only as `parentEnd` says. The conformance suite and the walker see it.
     "parent-end-ignores-the-policy": {
         "path": MACHINE,
         "old": """        elif self.p["parentEnd"] == "whenPartAccepted":""",
         "new": """        elif True:""",
     },
-    # A change that became empty ends the item as accepted, not as `noChange`, so the host
-    # closes no pull request on its base branch.
-    # A split of an item with a change leaves it open, with no action that withdraws it. The
-    # host refuses it, so on GitHub the issue waits for a person, where NexKit 6 splits it and
-    # closes its pull request.
+    # A split of an item with a change withdraws that change, so no pull request stays open for
+    # it. The conformance suite sees it.
     "split-keeps-the-change": {
         "path": MACHINE,
         "old": """            self.do(
@@ -326,6 +335,8 @@ MUTANTS = {
             )""",
         "new": """            pass""",
     },
+    # A change that became empty ends the item as `noChange`, not as accepted, since the change
+    # landed another way. The conformance suite sees it.
     "an-emptied-change-is-accepted": {
         "path": MACHINE,
         "old": """        elif observed["empty"]:
@@ -333,8 +344,8 @@ MUTANTS = {
         "new": """        elif observed["empty"]:
             self.move("accepted")""",
     },
-    # A person's comment no longer plans again an item that failed for nothing. The
-    # sweep of NexKit 6 does, and the walker sees it.
+    # A person's comment plans again an item that failed for nothing. The conformance suite and
+    # the walker see it.
     "failure-comment-ignored": {
         "path": MACHINE,
         "old": """        if self.fails_for_nothing():
@@ -343,49 +354,47 @@ MUTANTS = {
         if self.unstarted_go() is not None:""",
         "new": """        if self.unstarted_go() is not None:""",
     },
-    # An item with a change fails for nothing too and is planned again by a comment.
-    # On GitHub an issue's `/nexkit go` never has a change, so only the walker sees it.
+    # An item with a change is not planned again by a comment after it failed for nothing. The
+    # conformance suite and the walker see it.
     "failure-ignores-change": {
         "path": MACHINE,
         "old": """            and not self.s["change"]
             and (self.s["attention"] or {}).get("reason") in (""",
         "new": """            and (self.s["attention"] or {}).get("reason") in (""",
     },
-    # An implement round that failed on an error is no longer planned again by a comment or a
-    # blocker's close. NexKit 6 plans it again, so both checks see it.
+    # An implement round that failed on an error is planned again by a comment or a blocker's
+    # close. The conformance suite and the walker see it.
     "failure-round-failed-ignored": {
         "path": MACHINE,
         "old": """.get("reason") in ("blocked", "roundFailed")""",
         "new": """.get("reason") == "blocked\"""",
     },
-    # A refused accept is tried again for a version that was refused while it was observed
-    # acceptable, where NexKit 6 never tries that head again. Both checks see it: the
-    # host sends `refused_clean` as `refusedAcceptable`.
+    # A refused accept is not tried again for a version that was refused while observed
+    # acceptable. The conformance suite and the walker see it.
     "refused-acceptable-version-is-tried-again": {
         "path": MACHINE,
         "old": """            and self.s.get("refusedAcceptable") != self.version
 """,
         "new": "",
     },
-    # A trust from anyone but a writer vouches too. The host sends only a writer's, so
-    # only the walker sees it.
+    # Only a writer's trust vouches for an untrusted stop. The conformance suite and the walker
+    # see it.
     "vouch-ignores-the-role": {
         "path": MACHINE,
         "old": """            or by["role"] not in WRITERS
 """,
         "new": "",
     },
-    # A writer's trust vouches on any stop, not only an untrusted one. The host builds
-    # only untrusted stops, so only the walker sees it.
+    # A writer's trust vouches only for an untrusted stop, not for any stop. The conformance
+    # suite and the walker see it.
     "vouch-ignores-the-attention": {
         "path": MACHINE,
         "old": """            or (self.s["attention"] or {}).get("reason") != "untrusted"
 """,
         "new": "",
     },
-    # The vouched fix round runs without counting, so it goes past `fixRounds` when none is
-    # left. NexKit 6 counts it, but the host counts only when it starts the round, so
-    # only the walker sees it.
+    # A vouched fix round is counted, so it does not go past `fixRounds`. The conformance suite
+    # and the walker see it.
     "vouch-fix-round-is-not-counted": {
         "path": MACHINE,
         "old": """            if not self.s["hold"]:
@@ -397,8 +406,8 @@ MUTANTS = {
                 self.run("fix")
         elif self.state == "ready":""",
     },
-    # An item with no change is not planned again by a writer's vouch, so the issue waits
-    # for a person on GitHub, where NexKit 6 plans it.
+    # A writer's trust plans again an item that failed with no change. The conformance suite
+    # sees it.
     "vouch-plans-nothing-for-an-item-with-no-change": {
         "path": MACHINE,
         "old": """        if self.state == "failed" and not self.s["change"]:
@@ -410,7 +419,8 @@ MUTANTS = {
         elif self.state == "failed":
             # The round that stopped""",
     },
-    # A stopped merge starts a fix round after a writer's vouch instead of its checks and review.
+    # A stopped merge runs its checks again after a writer's vouch, not a fix round. The
+    # conformance suite and the walker see it.
     "vouch-starts-a-fix-for-a-stopped-merge": {
         "path": MACHINE,
         "old": """            self.move("checking")
@@ -428,8 +438,7 @@ MUTANTS = {
 
     def takes_request""",
     },
-    # A new item's start plans nothing, so the issue waits for a person on GitHub, where
-    # NexKit 6 plans it.
+    # A start of a free new item plans it. The conformance suite and the walker see it.
     "new-start-plans-nothing": {
         "path": MACHINE,
         "old": """            if state == "new" and not self.s["hold"]:
@@ -437,59 +446,58 @@ MUTANTS = {
         "new": """            if state == "new" and not self.s["hold"]:
                 return False""",
     },
-    # A held new item starts too. The GitHub host never sends a held document, as
-    # NexKit 6's checks stop a held issue first, so only the walker sees it.
+    # A held new item does not start. The conformance suite and the walker see it.
     "held-new-item-starts": {
         "path": MACHINE,
         "old": """if state == "new" and not self.s["hold"]:""",
         "new": """if state == "new":""",
     },
-    # A start ignores a blocker wait, so a blocked new item plans. The GitHub host never
-    # sends a blocked document, as NexKit 6's checks stop a blocked issue first, so only the
-    # walker sees it.
+    # A start waits for each blocker to close, so a blocked new item does not plan. The
+    # conformance suite and the walker see it.
     "start-ignores-a-blocker-wait": {
         "path": MACHINE,
         "old": """ or not self.waiting("start") or self.waiting("blocker"):""",
         "new": """ or not self.waiting("start"):""",
     },
-    # The sweep orders by group before priority, so an item of a later group with a priority
-    # tag no longer goes first.
+    # The sweep starts items by priority before group, so a priority tag goes first. The
+    # conformance suite and the walker see it.
     "sweep-key-group-before-priority": {
         "path": SWEEP,
         "old": "return (rank, group is None, group or 0, wave, position)",
         "new": "return (group is None, group or 0, rank, wave, position)",
     },
-    # An awaited item waits for a place at the limit like any other, so the bug issue that pull
-    # requests wait for does not start beyond `max_parallel`.
+    # An awaited item starts beyond `max_parallel`, so the issue that pull requests wait for is
+    # not held back. The conformance suite and the walker see it.
     "sweep-awaited-waits-at-the-limit": {
         "path": SWEEP,
         "old": 'elif full and not item.get("awaited", False):',
         "new": "elif full:",
     },
-    # Checks that run on a branch behind its base stop and update it past `conflictRounds`,
-    # where NexKit 6 leaves them to their end.
+    # Checks on a branch behind its base stop and update it only while updates are left under
+    # `conflictRounds`. The conformance suite and the walker see it.
     "behind-in-checks-ignores-the-updates-left": {
         "path": MACHINE,
         "old": """            and self.update_left()
             and any(a["kind"] == "runChecks" for a in self.s["pending"])""",
         "new": """            and any(a["kind"] == "runChecks" for a in self.s["pending"])""",
     },
-    # Checks that run on a branch behind its base stop and update it under `person`, where
-    # NexKit 6 never starts one without `conflicts.auto_resolve`.
+    # Checks on a branch behind its base do not stop and update it under `person`. The
+    # conformance suite sees it.
     "behind-in-checks-ignores-person": {
         "path": MACHINE,
         "old": """            and self.p["conflicts"] != "person"
             and self.update_left()""",
         "new": """            and self.update_left()""",
     },
-    # A run's budget is its stage's, not capped by what is left of the item's. Only the walker
-    # sees it: the GitHub host sends no item budget.
+    # A run's budget is capped by what is left of the item's budget. The conformance suite and
+    # the walker see it.
     "item-budget-uncapped": {
         "path": MACHINE,
         "old": """                if left is not None and (budget[key] is None or left < budget[key]):""",  # noqa: E501
         "new": """                if False:""",
     },
-    # An agent run starts on an item whose own budget is spent. Only the walker sees it.
+    # No agent run other than a plan starts on an item whose own budget is spent. Only the
+    # walker sees it.
     "item-budget-spent-run-starts": {
         "path": MACHINE,
         "old": """        if stage != "plan" and self.stop_for_budget():
@@ -497,15 +505,15 @@ MUTANTS = {
 """,
         "new": "",
     },
-    # A person's approval accepts a change under any accept policy, not only `autoWhenPassed`,
-    # where NexKit 6 merges only with `merge.auto`.
+    # An approval under `person` does not change a change that waits for its accept. The
+    # conformance suite and the walker see it.
     "approval-accepts-under-person": {
         "path": MACHINE,
         "old": """            or self.p["accept"] != "autoWhenPassed"
 """,
         "new": "",
     },
-    # A new item's blockers add no wait.
+    # Each open blocker of a new item adds a wait. The conformance suite sees it.
     "created-drops-blockers": {
         "path": MACHINE,
         "old": """        for blocker in dict.fromkeys(event.get("blockers") or []):
@@ -513,7 +521,7 @@ MUTANTS = {
 """,
         "new": "",
     },
-    # A part whose item above asked for a split asks again.
+    # A new part keeps the split that its item above asked for. The conformance suite sees it.
     "created-drops-splitAsked": {
         "path": MACHINE,
         "old": """        if event.get("splitAsked") and "split" not in self.s["asked"]:
@@ -521,16 +529,16 @@ MUTANTS = {
 """,
         "new": "",
     },
-    # An approval of another version accepts a change that waits for its accept, where NexKit 6
-    # merges a ready round only on the head that passed.
+    # An approval of another version does not accept a change that waits for its accept. The
+    # conformance suite sees it.
     "approval-of-another-version-accepts": {
         "path": MACHINE,
         "old": """            or (reason == "accept" and event["changeVersion"] != self.version)
 """,
         "new": "",
     },
-    # A person's fix or review request is refused on a ready item, so no command starts a
-    # round on a NexKit pull request, where NexKit 6 starts it.
+    # A person's fix or review request is taken on a ready item. The conformance suite sees
+    # it.
     "request-refused-on-a-ready-item": {
         "path": MACHINE,
         "old": """        if self.state in states:
@@ -540,9 +548,9 @@ MUTANTS = {
             return True
         busy =""",
     },
-    # A start resumes a blocked item's work when its change is observed conflicting, where a
-    # blocker keeps the item waiting whatever its change shows. The case
-    # `a-start-keeps-a-blocked-item-waiting-whatever-its-change-shows` sees it.
+    # A blocker keeps a start waiting whatever the change shows, even a conflict. The
+    # conformance suite sees it, in the case
+    # `a-start-keeps-a-blocked-item-waiting-whatever-its-change-shows`.
     "start-resumes-a-blocked-item-on-a-conflict": {
         "path": MACHINE,
         "old": """or not self.waiting("start") or self.waiting("blocker"):
@@ -552,9 +560,8 @@ MUTANTS = {
             if self.waiting("blocker") and not (self.observed() or {}).get("conflicts"):
                 return False""",
     },
-    # A round that ran out of time asks for a plan without `supersede`, so the plan of an item
-    # with a change that is split does not withdraw that change. The conformance cases
-    # that name a timed-out fix round in their titles see it.
+    # A round that ran out of time asks for a plan that supersedes its change, so a split
+    # withdraws it. The conformance suite sees it, in the cases that name a timed-out fix round.
     "timed-out-change-asks-no-supersede": {
         "path": MACHINE,
         "old": """            if self.s["change"] and "supersede" not in self.s["asked"]:""",

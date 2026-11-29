@@ -143,7 +143,7 @@ why.
 Every fix round's prompt also lists the pull request's earlier fix rounds, from the state
 comment: for each, whether it was automatic or requested by a person, its note, the fix
 agent's summary and cause, and the checks that still failed after it, each with its
-failure signature (see [Failure handling](failure-handling.md#failure-handling)). The agent is told not to
+failure signature (see [Diagnosis rounds](failure-handling.md#diagnosis-rounds)). The agent is told not to
 repeat a change that did not help. Besides `summary`, a fix result has `cause`: the cause
 of the failures the round addressed and the evidence that shows it, such as trace, log or
 output lines, or an empty string, and `cause_outside`: whether that cause lies outside the

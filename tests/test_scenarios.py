@@ -1094,6 +1094,59 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(played[2:], [("plan", 5), ("go", 5)])
         self.assertEqual(pipe.gh.issues[5]["state"], "closed")
 
+    def test_a_comment_before_the_go_begins_plans_again_and_the_first_go_runs_no_agent(self):
+        gos = []
+
+        def now():
+            return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                return plan()
+            gos.append(inputs)
+            if len(gos) == 1:
+                # A collaborator comments after the plan, before the first go's run begins.
+                pipe.gh.human_comment(5, "Use port 8080.", at=now())
+            return done()
+
+        pipe = Pipeline(self, config(), script)
+        pipe.issue(5)
+        self.assertEqual(pipe.play(), [("plan", 5), ("go", 5), ("plan", 5), ("go", 5)])
+        # The comment replaced the go with a plan, so the first go was refused and ran no agent.
+        self.assertIn("starts nothing", pipe.played[1][2])
+        self.assertEqual(len(pipe.gh.pulls), 1)
+        self.assertEqual(pipe.played[3][2], "merged")
+        self.assertEqual(pipe.gh.issues[5]["state"], "closed")
+
+    def test_a_comment_while_the_go_runs_leaves_the_go_running_to_its_merge(self):
+        during = []
+
+        def now():
+            return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        def working(pipe):
+            # The agent works: the stored state holds the run as started, and a collaborator
+            # comments. The comment is taken in the item's group at once.
+            pipe.gh.human_comment(5, "Use port 8080.", at=now())
+            pipe.take_run(5)
+            doc = item_state.read(pipe.gh, 5)[1]
+            during.append(
+                (
+                    doc["state"],
+                    [(a["stage"], a.get("started")) for a in doc["pending"] if "stage" in a],
+                )
+            )
+
+        def script(pipe, inputs):
+            return plan() if inputs["command"] == "plan" else {**done(), "working": working}
+
+        pipe = Pipeline(self, config(), script)
+        pipe.issue(5)
+        self.assertEqual(pipe.play(), [("plan", 5), ("go", 5)])
+        self.assertEqual(during, [("working", [("implement", True)])])
+        self.assertEqual(pipe.gh.merged, [(6, pipe.gh.pulls[6]["head"]["sha"], "squash")])
+        self.assertEqual(pipe.gh.issues[5]["state"], "closed")
+
     def test_an_untrusted_edit_that_stops_a_go_is_stored_as_the_next_revision(self):
         during = []
 
@@ -4265,8 +4318,9 @@ class ScenarioTests(unittest.TestCase):
         # checks see them already: one revision more than when the report stored them. The go
         # round's checks hook stores the item's import again at revision 1 after its publish
         # stored the round, and that import is in its checks already, so the report stores
-        # nothing for it either, and its own checks see revision 1.
-        self.assertEqual(seen["revisions"], [1, 5, 8, 11])
+        # nothing for it either, and its own checks see revision 1. Each round's dispatch stores
+        # one more revision, the start of its run (`actionStarted`).
+        self.assertEqual(seen["revisions"], [1, 6, 10, 14])
         first, head = seen["events"][1], seen["heads"][0]
         self.assertTrue(any(name.startswith(f"publish-6-{head}") for name in first), first)
         self.assertTrue(any(name.startswith(f"checks-6-{head}") for name in first), first)
@@ -4767,9 +4821,19 @@ class DispatchedFixRoundsTest(unittest.TestCase):
                 found = self.dispatch(run)
             self.assertEqual(found["action"], "fix")
             self.assertNotIn("requested", events)
-            self.assertEqual(self.read()[1], before)
+            # The run reports that it began (`actionStarted`) and stores nothing else.
+            after = self.read()[1]
+            marked = [{**action, "started": True} for action in before["pending"]]
+            self.assertEqual(after["pending"], marked)
+            self.assertEqual(after["revision"], before["revision"] + 1)
+            self.assertEqual(
+                after["recentEvents"], [*before["recentEvents"], f"dispatch-{run}-started"]
+            )
+            self.assertEqual(after["rounds"], before["rounds"])
             self.assertEqual(before["pending"][0]["id"], ids[-1])
-            self.assertFalse(any(e.startswith("dispatch-") for e in before["recentEvents"]))
+            # No dispatch was taken as a request: only earlier runs' starts are stored.
+            named = [e for e in before["recentEvents"] if e.startswith("dispatch-")]
+            self.assertTrue(all(e.endswith("-started") for e in named), named)
             self.publish_the_fix(run)
         # Each round has its own pending action, which its dispatch carried out.
         self.assertEqual(len(set(ids)), 2, ids)
@@ -4994,7 +5058,10 @@ class UpdatesStoredTest(unittest.TestCase):
         revision = self.read()[1]["revision"]
         self.assertEqual(self.dispatch(inputs)["action"], "review")
         after = self.read()[1]
-        self.assertEqual((after["revision"], after["rounds"]["updates"]), (revision, 1))
+        # The update is stored once. The second dispatch only reports that the checks began.
+        self.assertEqual((after["revision"], after["rounds"]["updates"]), (revision + 1, 1))
+        checks = next(a for a in after["pending"] if a["kind"] == "runChecks")
+        self.assertTrue(checks["started"])
 
 
 if __name__ == "__main__":

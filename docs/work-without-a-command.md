@@ -260,7 +260,9 @@ same step and sends it again.
   starts again, as the same kind of round, so one after failing checks merges a base
   branch that moved first, as for a command that did not run. When its agent or review job ran to its end, so that
   only the report was lost, it starts once more only, since these starts count toward no
-  budget. A person's command waits for a person. With autopilot off and `conflicts.auto_resolve` on, a sweep, the schedule or a
+  budget. A person's command waits for a person. A `/nexkit go` that a collaborator's comment
+  replaced with a plan before its run began is not started again: autopilot starts
+  `/nexkit plan`. With autopilot off and `conflicts.auto_resolve` on, a sweep, the schedule or a
   push to the default branch ends such a comment too when it is the latest round of a
   pull request that conflicts, and then starts its conflict round. A run paused at the
   usage limit that NexKit does not resume (`usage_limit.resume: false`, no known reset, or paused more than eight days ago)
@@ -280,7 +282,7 @@ same step and sends it again.
   and its conflict rounds are used up (or `conflicts.auto_resolve` is off). An issue blocked
   by an open issue outside the scope waits for a person too; one blocked inside the scope
   waits for that issue. With `null`, a blocker in another milestone is inside the scope. A collaborator's comment after the latest plan leads to a new
-  plan before `/nexkit go`. After a `/nexkit go` that stopped as blocked or failed, not
+  plan before the run of `/nexkit go` begins. After a `/nexkit go` that stopped as blocked or failed, not
   for running out of time, the issue waits for a person until something changed since that
   round started: a collaborator's comment, other than a command, or an issue that blocks
   it and closed after the round started, such as one a person marked as its blocker after

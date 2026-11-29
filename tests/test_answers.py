@@ -202,6 +202,19 @@ class WritesWithNoAnswer(unittest.TestCase):
         }
         self.assertEqual(found(**modules), ["mod.bad"])
 
+    def test_an_autopilot_step_with_a_kind_from_a_variable_is_reported(self):
+        modules = {
+            "autopilot": "def _step(issue, kind, reason=''):\n    return {'state': kind}\n",
+            "mod": (
+                "from . import autopilot, host\n"
+                "def bad(issue, kind):\n    return autopilot._step(issue, kind, 'x')\n"
+                "def good(issue, kind):\n"
+                "    host.step(issue)\n"
+                "    return autopilot._step(issue, kind, 'x')\n"
+            ),
+        }
+        self.assertEqual(found(**modules), ["mod.bad"])
+
 
 class Helpers(unittest.TestCase):
     def test_a_helper_that_writes_passes_its_write_to_a_caller_that_asked(self):

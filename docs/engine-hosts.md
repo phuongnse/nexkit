@@ -134,6 +134,7 @@ Each host maps its platform onto the engine's words. The table gives GitHub's ma
 | Where the state lives | One comment of NexKit's App on the work item, ending with the marker `nexkit:item-state` | The request's row in the application's database |
 | Events from | GitHub's events, commands and the hourly schedule | The application's routes, its tools for agents and its own workers |
 | Runs actions in | Workflow runs, a round as one run | The application's worker |
+| A run begins | The route job of NexKit's own dispatch that carries a pending action sends `actionStarted` before any agent runs, and carries the action out only while the stored state still holds it | The worker, when it takes the action |
 | Checks | The repository's `checks` | The application's own validation and tests |
 | Accept | A squash merge | The application's own accept of the draft |
 | People who decide | `notify` | The person who sent the request |
@@ -151,7 +152,7 @@ Each host maps its platform onto the engine's words. The table gives GitHub's ma
 | Part | A sub-issue of the work item it was split from | A request that the application files for one step of a split |
 | Blocker | Work that the item waits for, named by its *blocked by* links | A request that the item waits for |
 | Trust | A writer's vouch, as [vouching for an issue](autopilot.md#vouching-for-an-issue) says | A request from a person whom the application lets ask for changes |
-| Event ids | `comment-<id>` for a comment, whether it is a remark, an answer or a command; `review-<id>`; `issue-event-<id>` from the issue events API; `dispatch-<run id>`; and `run-<run id>` for an agent's result, so that the publish job, the report job and the sweep give one result the same id. An id is built only from GitHub's number, never from a text, and a comment and a review with one number stay apart by kind | The delivery's id with the kind of event, such as `<delivery>:<kind>` |
+| Event ids | `comment-<id>` for a comment, whether it is a remark, an answer or a command; `review-<id>`; `issue-event-<id>` from the issue events API; `dispatch-<run id>`; `dispatch-<run id>-started` for the start of a dispatched run; and `run-<run id>` for an agent's result, so that the publish job, the report job and the sweep give one result the same id. An id is built only from GitHub's number, never from a text, and a comment and a review with one number stay apart by kind | The delivery's id with the kind of event, such as `<delivery>:<kind>` |
 | Cursor | A hidden line before the state marker, with the time and the event id of the newest source taken | A column beside the request's state |
 | State size | The state document as base64 in one comment, of at most 65,536 characters (`TEXT_LIMIT`) | A text field of the same length |
 | State for `prompt` | Built from NexKit 6's state comment | The request's state row, passed on with each call |
@@ -224,6 +225,8 @@ The publish job of an implement or fix round stores its agent's result and then 
 A round's checks and its review are two events that GitHub shows separately, so each is stored as its own revision, and a round's end decides on the stored state alone: with the round's checks pending, a hold goes first while the state is not held, then the checks' result and then the review's; with the review's agent pending, as after a usage limit or a transient stop of the review, only the review's result goes; with neither, the round waits for a person with that reason. The automatic fix rounds used and a transient review's runs again are the stored counts, and the conflict rounds used are the stored count.
 
 The sweep, `nexkit status`, the run in `resume`, the push run, the hourly schedule and another item's merge only preview them (the sweep's wait for required checks keeps the time of its first wait in the stored state) and store nothing, and an item with no state comment stores nothing from them. The `autopilot`, `resume` and `approved-N` groups are groups of their own, and no run in them takes an item's events (`nexkit/templates/workflow.yml`).
+
+A run that NexKit dispatches to carry out a pending action (a plan, go, fix or review) first stores `actionStarted` for that action, named `dispatch-<run id>-started` (`host.command`), and then carries the action out only while the stored state still holds it. A collaborator's comment that the item's group took before replaced the automatic go with a plan, so the dispatch is a new request, which the engine refuses while the item plans, and no agent runs; autopilot's next step starts `/nexkit plan`. A comment taken after the start leaves the go running. A run attempted again has the same run id, so the engine answers its start as unchanged and the run carries the action out again.
 
 The conflict round that the push run, the schedule or another item's merge dispatches is counted by its own run in the item's group: that run sends the conflict through the engine, stores one more conflict round used and the pending fix round, and starts the round only when the engine answers one.
 

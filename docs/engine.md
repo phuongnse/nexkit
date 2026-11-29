@@ -552,11 +552,13 @@ adapter's tests and the answers as what its adapter carries out.
    stored state holds already, and carries out an `outage` that waits for a person. A writer's
    vouch after an untrusted edit also decides on the stored state: when the item's own run already
    took it, the step carries out what the stored state holds, and a plan that an untrusted edit
-   stopped, which never reached the engine, starts again. A command that NexKit dispatches carries
-   out the action that the stored state has pending for it, and takes its diagnosed checks from
-   that action; with nothing pending it is a new request, `dispatch-<run id>`, which for an
-   automatic fix round says so, so that the engine counts it as its own round, and the round
-   takes its diagnosed checks from the fix run that the engine started for it. A fix round that
+   stopped, which never reached the engine, starts again. A command that NexKit dispatches first
+   reports `actionStarted` for the action that the stored state has pending for it and carries
+   it out only while the stored state still holds it, and takes its diagnosed checks from that
+   action; with nothing pending, or when a comment replaced the action before, it is a new
+   request, `dispatch-<run id>`, which for an automatic fix round says so, so that the engine
+   counts it as its own round, and the round takes its diagnosed checks from the fix run that
+   the engine started for it. A fix round that
    carries out a person's pending fix, and a retried or resumed one with nothing pending,
    diagnose NexKit 6's repeated checks, as many as the engine diagnoses at most, and ask the
    engine nothing.

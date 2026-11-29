@@ -306,7 +306,7 @@ Each check also gets `NEXKIT_CHECK_VERIFIED_SHA`, in its own environment only: t
 the latest earlier round of the pull request on which that check passed with the same
 `run` command and the same `setup` commands. It counts rounds whose other checks failed, and rounds that NexKit stopped
 in their checks because the base branch moved (`superseded`, see *Stopping a round in its
-checks* under [Work NexKit starts by itself](work-without-a-command.md#work-without-a-command)), so after a stop or
+checks* under [Work NexKit starts by itself](work-without-a-command.md#stopping-a-round-in-its-checks)), so after a stop or
 a failed round, a check whose paths did not change since it passed can skip its work
 while the others run again.
 

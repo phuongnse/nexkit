@@ -350,9 +350,9 @@ diff and the check results, then merges.
 ### A run kept ending without a report
 
 A sweep marked the run as ended without a report and started it again, as
-[Runs that never end](work-without-a-command.md#autopilot) says, and each run ended the same
+[Runs that never end](work-without-a-command.md#runs-that-never-end) says, and each run ended the same
 way; or it was a person's command, which NexKit never starts again (see [Runs that never
-end](work-without-a-command.md#autopilot)). Read the workflow runs for why they ended, such as
+end](work-without-a-command.md#runs-that-never-end)). Read the workflow runs for why they ended, such as
 cancelled runs, lost runners or jobs that GitHub never created, and check
 [githubstatus.com](https://www.githubstatus.com) for an outage of GitHub Actions. Once
 Actions works again, post the same command once more. When it ends without a report
@@ -373,8 +373,8 @@ for "NexKit stopped on <exception>" under [Agents](troubleshooting.md#agents).
 
 ### A command or round did not start
 
-Autopilot starts again a command that never ran, and a run that a round started, as *A command
-starts once* and *Runs that never end* under [Autopilot](work-without-a-command.md#autopilot)
+Autopilot starts again a command that never ran, and a run that a round started, as [*A command
+starts once*](work-without-a-command.md#a-command-starts-once) and [*Runs that never end*](work-without-a-command.md#runs-that-never-end)
 say. These starts cost no agent time when GitHub creates no job. When the last start does not
 run either, the issue waits for a person, with a reason that says GitHub created no job or
 ended the runs without a report, as in an outage of GitHub Actions (see ["Autopilot does not

@@ -16,8 +16,16 @@ from nexkit.report import (
     report,
 )
 from nexkit.status import collect, render, to_json
-from tests.support import CLAUDE, IMPLEMENT_OUTPUT, FakeGitHub, make_config, plan_running
-from tests.test_report import HEAD, LIMIT, ReportCase, decision, review_result
+from tests.support import (
+    CLAUDE,
+    IMPLEMENT_OUTPUT,
+    FakeGitHub,
+    created_first_states,
+    make_config,
+    plan_running,
+)
+from tests.test_host import RoundCase
+from tests.test_report import HEAD, LIMIT, decision, review_result
 
 WITH_CLAUDE = {"agents": CLAUDE}
 
@@ -27,6 +35,7 @@ class RuleTests(unittest.TestCase):
     person does, then why NexKit does not (`autopilot.person`)."""
 
     def setUp(self):
+        created_first_states(self, keep=())
         self.cfg = make_config()
         # A plan's result answers the plan run that the item's stored state holds.
         self.gh = FakeGitHub()
@@ -251,6 +260,9 @@ class RuleTests(unittest.TestCase):
 
 
 class ConfigTests(unittest.TestCase):
+    def setUp(self):
+        created_first_states(self, keep=())
+
     def test_notify(self):
         self.assertEqual(
             validate(
@@ -266,7 +278,16 @@ class ConfigTests(unittest.TestCase):
                 validate({**WITH_CLAUDE, "notify": bad})
 
 
-class MentionTests(ReportCase):
+class MentionTests(RoundCase):
+    def setUp(self):
+        super().setUp()
+        created_first_states(self, keep=())
+
+    def store_round(self, d=None, cfg=None, head=HEAD, published=True):
+        """`RoundCase.store_round`, on the head that the decision names when it names one: a
+        reopened review round is of the pull request's new head, which `reopened` does not pass."""
+        super().store_round(d, cfg, (d or {}).get("head") or head, published)
+
     def mentions(self, number):
         return [c["body"] for c in self.gh.comments(number) if c["body"].startswith("@")]
 

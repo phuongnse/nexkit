@@ -20,11 +20,13 @@ from tests.support import (
     FakeClaude,
     FakeGitHub,
     GitRepos,
+    created_first_states,
     git,
     make_config,
     profile_config,
     prompt_texts,
 )
+from tests.test_host import round_stored
 
 CONTEXT = {"title": "Fix add", "issue": 5}
 # What a fix agent runs when it merges the base branch itself.
@@ -59,6 +61,7 @@ def decision(action, **kw):
 
 class PublishTests(unittest.TestCase):
     def setUp(self):
+        created_first_states(self, keep=())
         self.repos = GitRepos()
         self.gh = FakeGitHub()
         self.gh.add_issue(5)
@@ -908,6 +911,7 @@ class MergePublishTests(unittest.TestCase):
     """A fix round that merged the base branch, from the agent's checkout to the push."""
 
     def setUp(self):
+        created_first_states(self, keep=())
         self.repos = GitRepos()
         self.gh = FakeGitHub()
         self.gh.add_issue(5)
@@ -1113,6 +1117,7 @@ class StoreRoundTests(unittest.TestCase):
     OUTPUT = {"status": "done", "summary": "Fixed.", "checks_run": []}
 
     def setUp(self):
+        created_first_states(self, keep=())
         self.gh = FakeGitHub()
         self.gh.add_issue(5)
         self.gh.add_pull(6, 5, head_sha=self.HEAD)
@@ -1122,8 +1127,9 @@ class StoreRoundTests(unittest.TestCase):
         self.found = decision("fix", pr=6, target=6, head=self.HEAD)
         self.result = {"stage": "fix", "status": "done", "output": self.OUTPUT}
         # An automatic fix round whose checks failed, as the report of an earlier round
-        # stored it: the stored state waits for its agent.
-        self.assertTrue(host.store_import(self.gh, self.cfg, 5))
+        # stored it: the stored state waits for its agent. The round's checks are stored as
+        # pending on pull request 6, at the head it has.
+        round_stored(self.gh, self.cfg, 5, 6, self.HEAD)
         args = (self.gh, self.cfg, self.found, 6, self.HEAD, self.RED, self.REVIEW)
         self.assertEqual(host.round_ended(*args, write=True)[0], "auto_fix")
 

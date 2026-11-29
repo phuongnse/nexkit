@@ -135,7 +135,7 @@ events and actions](engine-states.md). The runners, the policies a host decides 
   `<untrusted>` tags, as the host's own text, so a host builds them only from its own fixed text
   and ids, never from what people wrote. The engine breaks `item` and `changeKind` at their last
   space where a template breaks a line inside them, so a host's prompts keep the line breaks
-  they had. [Hosts](engine-hosts.md#hosts) gives each host's words.
+  they had. [A host's own page](github-host.md#policies-and-settings) gives its words.
 - **What only a person changes.** The `workspace` input's `protected` is a list of the host's own
   text, one string for each thing an agent may not change, such as a path or a record. The
   plan, implement and fix prompts list them, and the engine keeps them without reading them. A
@@ -186,7 +186,7 @@ events and actions](engine-states.md). The runners, the policies a host decides 
   engine refuses a call whose `workspace` has no `text`, or lacks one of its texts, and names the
   missing field, as in `request.inputs.workspace.text.location is missing`. The texts sit outside
   the `<untrusted>` tags, as the host's own text, so a host builds them only from its own fixed
-  text, never from what people wrote. [Hosts](engine-hosts.md#hosts) gives each host's texts.
+  text, never from what people wrote. [A host's own page](github-host.md#policies-and-settings) gives its texts.
   The engine does not read a version: the prompts show it whole, or its first `versionLength`
   characters when the `workspace` gives that optional number (7 for a commit), and a host whose
   versions are not commits gets the diff since the last review and the merge sections as it
@@ -335,7 +335,7 @@ The protocol is built for delivery at least once, in any order a host's queues g
     carries the observation in the result. A result with a change and `observed` null leaves the
     item with no observation, so nothing reconciles until the next one; a change that the host
     finds closed unmerged is sent so, and the host tells a person, as
-    [the hosts' table](engine-hosts.md#hosts) says for a change closed unmerged; the engine's work
+    [the host's own page](github-host.md#the-engines-words-on-github) says for a change closed unmerged; the engine's work
     on the change goes on until that person decides. The
     engine refuses a result whose observation names another change; the host then reports the
     action lost, which fails the item for a person. An accept may be observed as merged before

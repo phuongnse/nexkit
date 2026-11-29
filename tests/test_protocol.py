@@ -25,8 +25,12 @@ spec = importlib.util.spec_from_file_location(
 )
 freeze = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(freeze)
-# The pages that hold the engine's states, events and actions, and what a host decides.
-PAGES = [HERE.parent / "docs" / name for name in ("engine-states.md", "engine-hosts.md")]
+# The pages that hold the engine's states, events and actions, what a host decides, and the GitHub
+# host's words and settings.
+PAGES = [
+    HERE.parent / "docs" / name
+    for name in ("engine-states.md", "engine-hosts.md", "github-host.md")
+]
 EXAMPLES = protocol.ROOT / "examples"
 # What each stage's agent receives as its result schema, as `json.dumps` writes it,
 # with no configuration and with profiles and a checklist, except that a review finding
@@ -46,7 +50,7 @@ def section(heading):
         parts = page.read_text(encoding="utf-8").split(f"\n## {heading}\n", 1)
         if len(parts) == 2:
             return parts[1].split("\n## ", 1)[0]
-    raise AssertionError(f"no engine page has the section {heading}")
+    raise AssertionError(f"no page has the section {heading}")
 
 
 def table_names(heading, every_row=False):
@@ -482,11 +486,11 @@ class ProtocolTest(unittest.TestCase):
             self.assertEqual(problems(policy["default"], policy), [], name)
 
     def test_the_github_host_sets_each_policy(self):
-        # The GitHub table under "Hosts" names each policy in the same first cell as the table
-        # under "What a host decides", and the names in those cells are the policies the GitHub
-        # host gives the engine. The test above ties that table to policies.schema.json.
+        # The GitHub table under "Policies and settings" names each policy in the same first cell
+        # as the table under "What a host decides", and the names in those cells are the policies
+        # the GitHub host gives the engine. The test above ties that table to policies.schema.json.
         sentence = "The GitHub host sets each policy and its own settings as follows."
-        parts = section("Hosts").split(sentence, 1)
+        parts = section("Policies and settings").split(sentence, 1)
         self.assertEqual(len(parts), 2, "the sentence above the GitHub table changed")
         github = first_cells(parts[1])
         decided = first_cells(section("What a host decides"))
@@ -496,10 +500,14 @@ class ProtocolTest(unittest.TestCase):
         self.assertEqual(names, sorted(host.parent_policies(make_config())))
 
     def test_the_page_lists_the_kinds_of_an_event_id(self):
-        # The GitHub cell of the Event ids row names each kind of event id that
-        # `host.event_id` builds from `item_state.SOURCES`. A list, not a set, so that a kind
-        # the page lists twice also fails.
-        rows = [line for line in section("Hosts").splitlines() if line.startswith("| Event ids |")]
+        # The GitHub cell of the Event ids row, under "The engine's words on GitHub", names each
+        # kind of event id that `host.event_id` builds from `item_state.SOURCES`. A list, not a
+        # set, so that a kind the page lists twice also fails.
+        rows = [
+            line
+            for line in section("The engine's words on GitHub").splitlines()
+            if line.startswith("| Event ids |")
+        ]
         self.assertEqual(len(rows), 1)
         github = rows[0].split("|")[2]
         kinds = re.findall(r"`([a-z]+(?:-[a-z]+)*)-<[^>`]+>`", github)

@@ -14,7 +14,7 @@ def found(**modules):
 class NoWriteWithoutTheEngine(unittest.TestCase):
     """No module outside `nexkit/engine/` starts, merges, updates, closes, cancels or reruns
     anything with no engine answer before it, as the one-event rule in
-    docs/engine-hosts.md#one-event-at-a-time-on-github says."""
+    docs/github-host.md#take-and-store-events-one-at-a-time says."""
 
     def test_every_write_of_nexkit_follows_an_engine_answer(self):
         self.assertEqual(unanswered_writes(real_sources()), [])

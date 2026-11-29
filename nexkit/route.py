@@ -259,7 +259,8 @@ def route(gh, event_name, event, inputs=None, cfg=None, taken=None, again=False,
     `host.take` stored in this run, [(event, actions)]: the run's own command is carried out
     from its answer. When the run's own event starts nothing, the first other taken command
     that started a stage starts it here, since the run that was to start it was replaced by
-    this one (docs/engine-hosts.md#hosts). `again` marks that second routing.
+    this one (docs/github-host.md#take-and-store-events-one-at-a-time). `again` marks that
+    second routing.
 
     Every action needs a trusted actor: a user with write access, or a dispatch, which
     GitHub already restricts to writers and to this repository's own workflows.

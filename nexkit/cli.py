@@ -20,6 +20,9 @@ from . import config as configuration
 from .runtimes import DEFAULT_SECRET, RUNTIMES
 from .status import MERGES
 
+# The time a maintain job has for its work, beyond any wait for paused commands.
+MAINTAIN_MINUTES = 15
+
 
 def _output(**values):
     """Write step outputs for GitHub Actions (or print them when run locally)."""
@@ -394,7 +397,7 @@ def cmd_route(args):
     if decision["action"] == "maintain":
         # A run that waits for paused commands needs the wait and time to start them.
         waits = decision["task"] == "resume"
-        minutes = longest_reach(cfg) + 15 if waits else 15
+        minutes = longest_reach(cfg) + MAINTAIN_MINUTES if waits else MAINTAIN_MINUTES
         _output(action="maintain", decision=decision, config=cfg, maintain_timeout=str(minutes))
         return 0
     if decision["action"] == "none":

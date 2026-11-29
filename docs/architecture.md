@@ -128,10 +128,15 @@ commit. The facts that only this page holds:
   to read Dependabot alerts, only with `autopilot.dependabot` and only for an autopilot sweep.
 - Jobs that run the agent's code restore caches but never save one, so nothing they produce
   reaches later runs.
-- `report`'s token holds `contents: write` in every run, but `report` uses it only when
-  `merge.auto` is on. It uses it to merge and, with `conflicts.auto_resolve`, to update a branch
-  that is behind its base. That update adds a merge commit through GitHub's update-branch call.
-  It never pushes with git.
+- `report`'s token holds `contents: write` in every run, and `report` never pushes with git. It
+  uses the write for three things:
+  - With `merge.auto` on, merging an approved pull request. With `conflicts.auto_resolve` also on,
+    it updates a branch that is behind its base, through GitHub's update-branch call, which adds a
+    merge commit.
+  - Closing a pull request whose base branch already holds its change. A fix round does this
+    whatever `merge.auto` says.
+  - Deleting a NexKit head branch after its pull request merges or closes, when the repository
+    deletes head branches on merge. A branch that another pull request uses stays.
 
 Which secrets a run reads is in [Settings and secrets](configuration.md#settings-and-secrets).
 

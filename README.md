@@ -96,8 +96,8 @@ add the secret and runs `nexkit doctor`.
 
 ```sh
 pipx install git+https://github.com/phuongnse/nexkit@v6.13.1   # or run bin/nexkit from a clone;
-                                         # in each repository it runs the release the
-                                         # workflow pins (see Local commands)
+                                         # one install serves every repository: Local
+                                         # commands says which release each command runs
 cd your-repository
 nexkit init --check "test=npm test" --check "lint=npm run lint" --setup "npm ci"
                                          # opens your browser to create the GitHub App, then

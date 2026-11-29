@@ -2,7 +2,7 @@
 
 This page is for people who use NexKit on a repository. After reading it, you can follow a run from command to merge, tell when NexKit needs you, read what it stores and decide what to trust.
 
-1. A person posts `/nexkit plan` on an issue. NexKit adds 👀 to the command and posts a run comment, then the plan. [Stages](stages.md#stages) and [Commands](commands.md) say what each step does.
+1. A person posts `/nexkit plan` on an issue. NexKit adds 👀 to the command and posts a run comment, then the plan. [Stages](stages.md) and [Commands](commands.md) say what each step does.
 2. A person posts `/nexkit go` to approve the plan. To change it, they post `/nexkit plan` with their answers.
 3. NexKit implements the plan in a pull request, runs the checks and an AI review, and shows the outcome in the run comment.
 4. When checks or the review find something, NexKit starts an automatic fix round, up to `fix.max_auto_rounds`.
@@ -12,8 +12,8 @@ This page is for people who use NexKit on a repository. After reading it, you ca
 
 This section says who acts around NexKit and what each one may change.
 
-- **The person who decides:** the people [`notify`](merges-and-waits.md#mentions) mentions when a run needs them. They answer questions that have no recommended option, and questions that come back after autopilot answered them. They decide each merge while `merge.auto` is off, confirm criteria that the review could not verify, and decide the checklist items that only a person decides. They make the changes NexKit may not make, to `.nexkit/`, the workflow and `protected_paths`, in pull requests they make by hand. [`/nexkit review`](stages.md#stages) checks those on request. [Troubleshooting](needs-a-person.md#when-nexkit-waits-for-a-person) says what to do at each stop.
-- **A local agent session:** a Claude Code session with NexKit's plugin, working for the person who decides. It writes issues and their *blocked by* links with the `request` skill, comments on each plan as it is posted (see *Changing a plan* under [Stages](stages.md#stages)), reviews pull requests, and watches the work with the `status` skill. It steps in where autopilot stops, and asks the person who decides wherever the choice is theirs.
+- **The person who decides:** the people [`notify`](merges-and-waits.md#mentions) mentions when a run needs them. They answer questions that have no recommended option, and questions that come back after autopilot answered them. They decide each merge while `merge.auto` is off, confirm criteria that the review could not verify, and decide the checklist items that only a person decides. They make the changes NexKit may not make, to `.nexkit/`, the workflow and `protected_paths`, in pull requests they make by hand. [`/nexkit review`](stages.md#a-persons-pull-request) checks those on request. [Troubleshooting](needs-a-person.md#when-nexkit-waits-for-a-person) says what to do at each stop.
+- **A local agent session:** a Claude Code session with NexKit's plugin, working for the person who decides. It writes issues and their *blocked by* links with the `request` skill, comments on each plan as it is posted (see [Changing a plan](stages.md#change-a-plan)), reviews pull requests, and watches the work with the `status` skill. It steps in where autopilot stops, and asks the person who decides wherever the choice is theirs.
 - **NexKit's agents** plan, implement, fix and review inside the pipeline. They read the repository's agent instructions, such as CLAUDE.md or AGENTS.md, and hold no token that can write.
 
 NexKit writes on GitHub only as the repository's [GitHub App](configuration.md#the-github-app), for the reasons in [D13](decisions/d13-the-pipeline-writes-as-the-app-and-maintenance-jobs-with-the-actions-token.md). Its [engine](engine.md) decides every step of the loop. The GitHub host observes GitHub, stores the state and shows people the engine's answers.
@@ -35,7 +35,7 @@ A person reviews a NexKit pull request before merging one that waits for them, a
 
 - Nothing in a protected path changed. NexKit rejects such a change from its agents, so this matters when someone pushed to the branch by hand.
 - When the change alters what `setup` downloads, the [`cache`](configuration.md#caches) entries change with it. They are in a protected path, so a person makes that change by hand.
-- An approved pull request whose review marked a criterion ❔ unverifiable does not merge by itself (see [Review](stages.md#stages)). Check each criterion against the diff and the checks. If a test can show it, `/nexkit fix Add tests that show these criteria, so the review can verify them: <criteria>` lets the review verify it. If nothing can, the person who decides confirms it.
+- An approved pull request whose review marked a criterion ❔ unverifiable does not merge by itself (see [Review](stages.md#review)). Check each criterion against the diff and the checks. If a test can show it, `/nexkit fix Add tests that show these criteria, so the review can verify them: <criteria>` lets the review verify it. If nothing can, the person who decides confirms it.
 
 ## One run, ten jobs
 
@@ -53,7 +53,7 @@ Every command starts one run of [`pipeline.yml`](../.github/workflows/pipeline.y
 | `combine` | go, fix, review, with `parallel_checks` | Joins the check results into the `nexkit-checks` artifact that the review, `report` and the next fix round read, and writes each check's time to the [run summary](logs-and-artifacts.md#the-run-summary). Never executes repository code. |
 | `review` | go, fix, review | A fresh read-only agent session reviews the diff against the plan, the discussion, the checks and the last review. After an update, if git shows that an approval [carries over](base-branch.md#a-pull-request-brought-up-to-date), no agent runs. |
 | `report` | plan, go, fix, review | Sets commit statuses, posts the review, shows the outcome in the run's comment, and starts the next automatic round or asks for a person. With `merge.auto`, merges an approved pull request, closes its issue, deletes its branch when the repository deletes head branches on merge, and starts the due `merge.after_workflows`. Never executes repository code. |
-| `maintain` | events without a command, the `resume`, `autopilot` and `step` dispatches, and the commands and approvals that need no agent | Work that follows an event, such as closing a parent or an [autopilot](work-without-a-command.md#autopilot) sweep, which also deletes the branches of closed work ([Stages](stages.md#stages)). Its tasks are in `TASKS` in `nexkit/maintain.py`. Runs no agent, and never executes repository code. |
+| `maintain` | events without a command, the `resume`, `autopilot` and `step` dispatches, and the commands and approvals that need no agent | Work that follows an event, such as closing a parent or an [autopilot](work-without-a-command.md#autopilot) sweep, which also deletes the [branches of closed work](stages.md#branches-of-closed-work). Its tasks are in `TASKS` in `nexkit/maintain.py`. Runs no agent, and never executes repository code. |
 | `finish` | a command whose `report` did not finish | When `report` failed, was cancelled or lost its runner, starts a sweep that waits for the run to end, then handles the run comment ([autopilot](work-without-a-command.md#autopilot)) and the conflict round held back ([Resolving conflicts](work-without-a-command.md#resolving-conflicts)). Not for a round stopped in its checks after the base branch moved, whose `report` and `finish` do not run. Never executes repository code. |
 
 The agent edits the working tree, and another job commits those edits. [Tokens and secrets](architecture.md#tokens-and-secrets) says which job holds which token and secret, and why.
@@ -175,7 +175,7 @@ A person meets these outcomes in run comments and in `nexkit status --json`. [Wh
 | `pull_closed` | A person merged or closed the approved pull request first, so NexKit did not merge it. Nobody is mentioned. Reopened, it waits for a person's approval or `/nexkit review`. |
 | `agent_untrusted` | Someone without write access edited a vouched issue, so the round ran no agent. A new `/nexkit trust` starts it again. It counts against `fix.max_auto_rounds`, and with none left the pull request waits for a person. It never counts against `conflicts.max_rounds`. See [Vouching for an issue](autopilot.md#vouching-for-an-issue). |
 | `merge_untrusted` | The same edit stopped a merge. A new `/nexkit trust` starts `/nexkit review`, which merges as usual. |
-| `person_reviewed` | `/nexkit review` checked a person's pull request and changed nothing on it. See *A person's pull request* under [Stages](stages.md#stages). |
+| `person_reviewed` | `/nexkit review` checked a person's pull request and changed nothing on it. See [A person's pull request](stages.md#a-persons-pull-request). |
 | `no_change` | An implement round found that no change is needed, so the issue closes with its finding, at once or through autopilot's answer. A plan's finding closes it through autopilot. |
 | `agent_blocked` | The agent asked questions, or said in `blocker` why it stopped. A person answers the questions, or reads the reason and answers with a command. |
 | `agent_error` | The run stopped on an error. Agent errors never retry by themselves, so a person posts the command again. |

@@ -2522,7 +2522,7 @@ MARKS_HEADER = "| Mark | Meaning |"
 
 class LayoutTests(unittest.TestCase):
     def test_the_plan_layout_lists_the_sections_the_code_writes(self):
-        block = block_after(STAGES, "**Plan.**")
+        block = block_after(STAGES, "\n## Plan\n")
         listed = [
             re.split(r"\s{2,}", line[4:])[0]
             for line in block.splitlines()

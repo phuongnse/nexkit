@@ -31,7 +31,7 @@ session.
    soon as it is open and nothing blocks it, so open only issues that may start. Autopilot starts
    nothing for an issue with a label that `"hold": true` gives
    ([Autopilot](../../docs/autopilot.md#autopilot)). A pull request takes its issue's milestone and
-   labels, except those with `"hold": true` ([Stages](../../docs/stages.md#stages)), so give each
+   labels, except those with `"hold": true` ([The pull request NexKit opens](../../docs/stages.md#the-pull-request-nexkit-opens)), so give each
    issue the labels its change should carry.
 
 5. **Decide what waits for what.** Mark an issue *blocked by* another open issue when, and only

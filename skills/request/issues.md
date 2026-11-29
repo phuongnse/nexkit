@@ -19,6 +19,6 @@ plan and implement it in one session.
   unnoticed.
   When the work may prove unneeded, say when to stop with no change, such as "If a commit already
   fixed it, close the issue with that evidence". NexKit then closes the issue with its finding
-  ([No change needed](../../docs/stages.md#stages)). Criteria state code behaviour only, never
+  ([No change needed](../../docs/stages.md#when-no-change-is-needed)). Criteria state code behaviour only, never
   approvals or pull request text.
 - **Out of scope**, when helpful.

@@ -14,11 +14,11 @@ To let NexKit merge, set:
 
 With `auto: false`, the default, a person decides every merge. With `true`, the `report` job squash-merges a NexKit pull request as soon as every check passes and the AI review approves. It merges as the [GitHub App](configuration.md#the-github-app). The pull request description says which of the two applies.
 
-The review approves only when no acceptance criterion is unmet. If it could not verify a criterion from the diff, its tests and the check results, NexKit does not merge. The round's comment lists the criteria for a person to confirm, and `notify` mentions its people. Once they confirm, approving the pull request is enough: see [Merge after a person's part](#merge-after-a-persons-part). The stages are in [Plan, implement, fix and review](stages.md#stages).
+The review approves only when no acceptance criterion is unmet. If it could not verify a criterion from the diff, its tests and the check results, NexKit does not merge. The round's comment lists the criteria for a person to confirm, and `notify` mentions its people. Once they confirm, approving the pull request is enough: see [Merge after a person's part](#merge-after-a-persons-part). The review's rules are in [Review](stages.md#review).
 
 Before it merges, NexKit sets the `nexkit/checks` and `nexkit/review` statuses, so you can require those two.
 
-After the merge, NexKit closes the issue the pull request implements. When GitHub's *Automatically delete head branches* setting is on, it also deletes the pull request's `nexkit/issue-<number>` branch. See *After an automatic merge* under [Plan, implement, fix and review](stages.md#stages).
+After the merge, NexKit closes the issue the pull request implements. When GitHub's *Automatically delete head branches* setting is on, it also deletes the pull request's `nexkit/issue-<number>` branch. See [After the merge](stages.md#after-the-merge).
 
 A pull request whose issue a person closed meanwhile is not merged. The round's comment says so, and the pull request waits for a person to merge or close it.
 

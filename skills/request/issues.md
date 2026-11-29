@@ -7,9 +7,10 @@ plan and implement it in one session.
 - **Context**: what exists today, with file paths when known. Name the parts and concepts that the
   change touches in the issue's own words, since triage reads only the issue and its discussion.
   Link a comment or an issue of this repository that holds a needed rule, rather than copy it.
-  NexKit gives the linked texts to each agent, and of a linked issue only its text, so link the
-  comment itself when the rule is in a discussion. The parts of a split also read the issues above
-  them ([Agents](../../docs/agents-and-profiles.md#agents)).
+  NexKit gives the linked texts to the plan, implement, fix and review agents, and of a linked
+  issue only its text, so link the comment itself when the rule is in a discussion. The parts of
+  a split also read the issues above them
+  ([Texts an issue links to](../../docs/agents-and-profiles.md#texts-an-issue-links-to)).
 - **Expected behaviour**: concrete and observable.
 - **Acceptance criteria**: two to five checks that a test in the change or a project check can
   show. NexKit's review runs nothing, so a manual probe is not a criterion. For a flaky failure,

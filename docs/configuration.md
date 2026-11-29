@@ -6,7 +6,7 @@ Unknown keys are rejected so typos fail loudly.
 
 The runner, the version of each agent runtime and NexKit's Python version are set by the
 NexKit release and are not configurable. See
-[supported versions](../README.md#supported-versions).
+[supported versions](setup.md#supported-versions).
 
 A complete configuration with every key at its default, except `agents`, `setup`, `checks` and
 `github_app`, which `nexkit init` writes:
@@ -182,7 +182,7 @@ only restores, so your CI starts warm there too. For NexKit to find what it save
 
 - The step comes before your setup, so the key files are hashed as committed, as NexKit
   hashes them.
-- The job runs on the runner that [supported versions](../README.md#supported-versions) names,
+- The job runs on the runner that [supported versions](setup.md#supported-versions) names,
   like NexKit, or on `ubuntu-latest`.
 - With the checkout in a folder, name it with `repo:`. A run on a schedule may not say which
   branch is the default one; give it with `base: main`, or it only restores.
@@ -670,7 +670,7 @@ pull request:
 4. Check that the workflow file grants every permission the release asks for.
 5. Run `nexkit doctor` in the checkout of that pull request's branch, and fix every ✗
    line. It runs the release the workflow now pins (see [Local
-   commands](../README.md#local-commands)).
+   commands](commands.md#local-commands)).
 6. Comment [`/nexkit review`](#reviewing-your-own-pull-requests) on the pull request, which
    checks and reviews it and sets the statuses your rules may require.
 

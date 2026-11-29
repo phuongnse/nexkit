@@ -1,7 +1,7 @@
 {
   "name": "nexkit",
   "version": "6.13.1",
-  "description": "Set up and use a GitHub Actions pipeline that turns issues into reviewed, tested pull requests with coding agents.",
+  "description": "Turn GitHub issues into reviewed, tested pull requests with coding agents. NexKit's engine decides each step of plan, change, checks and review; its GitHub host carries them out.",
   "author": {
     "name": "Phuong Nguyen"
   },

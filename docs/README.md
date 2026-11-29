@@ -10,7 +10,7 @@ read only the sections you need. What goes in which doc, and how the docs stay t
 | You want to | Start with | Then |
 | --- | --- | --- |
 | Understand NexKit | The [README](../README.md) | [How it works](how-it-works.md) and the [roadmap](roadmap.md) |
-| Set NexKit up on a repository | [Set up a repository](../README.md#set-up-a-repository) in the README, or the `setup` skill | The [configuration reference](configuration.md), [The GitHub App](configuration.md#the-github-app) first |
+| Set NexKit up on a repository | [Set up a repository](setup.md), or the `setup` skill | The [configuration reference](configuration.md), [The GitHub App](configuration.md#the-github-app) first |
 | Find why a run stopped or waits | [Troubleshooting](troubleshooting.md) and [When a person is needed](needs-a-person.md) | [When a run fails](failure-handling.md#failure-handling) |
 | Work on NexKit | [AGENTS.md](../AGENTS.md) | [Architecture](architecture.md), [security](security.md), [Delivery](delivery.md), [testing](testing.md), [writing the docs](writing-docs.md), [the engine](engine.md) and the [roadmap](roadmap.md) |
 
@@ -20,6 +20,8 @@ Read by people who set NexKit up on a repository and work with it there.
 
 | Doc | What it holds | Read it when |
 | --- | --- | --- |
+| [Set up a repository](setup.md) | What NexKit needs, the setup with the plugin and by hand, the configuration `nexkit init` writes and the supported versions | You set NexKit up on a repository |
+| [Commands](commands.md) | Every command, in a comment and on your machine, and which release a local command runs | You want to know what a command does |
 | [How it works](how-it-works.md) | Who does what, the jobs of a run, what you see during a run, logs and artifacts, state and what you decide about security | You want to know what NexKit does on your repository, and why |
 | [Plan, implement, fix and review](stages.md) | The stages of a run: the plan, the implementation and fix rounds, the review, and the merge and close | You want to know what a stage does, what it reads and what it publishes |
 | [Work NexKit starts by itself](work-without-a-command.md) | The events that start a run without a command, autopilot and usage limits | You want to know why NexKit started a run, or what autopilot does next |

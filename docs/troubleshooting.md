@@ -12,7 +12,7 @@ transcript: `transcript.md` to read, `transcript.jsonl` with every event. What e
 **`nexkit status` or `nexkit doctor`: "… pins NexKit vX.Y.Z, so it runs from …".** The
 installed `nexkit` is another release than the one the repository's workflow pins, so it
 ran the pinned release, which judges the repository by the rules the pipeline runs (see
-[Local commands](../README.md#local-commands)). Its docs are in the folder it names. To
+[Local commands](commands.md#local-commands)). Its docs are in the folder it names. To
 run the installed release instead, pass `--own-release` or set `NEXKIT_OWN_RELEASE=1`.
 
 **"cannot fetch NexKit … from …".** The pinned release could not be fetched: no network,

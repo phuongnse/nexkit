@@ -1,19 +1,30 @@
 # Working on NexKit
 
-NexKit turns GitHub issues into reviewed, tested pull requests with Claude Code. It is the reusable
-workflow `.github/workflows/pipeline.yml`, the package `nexkit/` that each job runs through
-`bin/nexkit` (standard library only, [D8](docs/decisions/d8-standard-library-only.md), Python
-3.12+), and the plugin (`.claude-plugin/`, `skills/`) that sets up repositories. Read
+NexKit turns GitHub issues into reviewed, tested pull requests with coding agents. Its engine
+decides each step of plan, change, checks and review; its GitHub host carries them out. Read
 [How it works](docs/how-it-works.md) before changing behaviour,
 [Architecture](docs/architecture.md) for how the parts are built,
 [Delivery](docs/delivery.md) before taking an issue, and [Testing](docs/testing.md) for the
 checks.
 
+## Verify
+
+```sh
+python3 -m unittest discover -s tests -t .
+scripts/lint.sh                            # ruff and actionlint at their pins
+python3 tests/walk.py --walks 1000         # the engine's random walks, as CI runs them
+claude plugin validate --strict .
+python3 scripts/smoke.py [--program PATH]  # real Claude Code: docs/testing.md#the-smoke-test says when
+```
+
 ## Layout
 
-The package `nexkit/`, the reusable workflows and their jobs, the tokens and secrets that each
-job holds, and the plugin are described in [Architecture](docs/architecture.md). Read
-[the package](docs/architecture.md#the-package) to find a module, and
+The code lives in the package `nexkit/`, which each job runs through `bin/nexkit` (standard
+library only, [D8](docs/decisions/d8-standard-library-only.md), Python 3.12+). The reusable
+workflow `.github/workflows/pipeline.yml` and the other workflows call it, and the plugin
+(`.claude-plugin/`, `skills/`) sets up repositories. [Architecture](docs/architecture.md)
+describes the reusable workflows and their jobs, the tokens and secrets that each job holds,
+and the plugin. Read [the package](docs/architecture.md#the-package) to find a module, and
 [the workflows and their jobs](docs/architecture.md#the-workflows-and-their-jobs) before you change a job.
 
 ## Rules
@@ -72,13 +83,3 @@ job holds, and the plugin are described in [Architecture](docs/architecture.md).
 - A session outside NexKit takes only `hand-made` issues, and never merges, pushes a tag or
   releases. See [NexKit on this repository](docs/delivery.md#nexkit-on-this-repository) and
   [D11](docs/decisions/d11-nexkit-works-its-own-issues-on-a-release.md).
-
-## Verify
-
-```sh
-python3 -m unittest discover -s tests -t .
-scripts/lint.sh                            # ruff and actionlint at their pins
-python3 tests/walk.py --walks 1000         # the engine's random walks, as CI runs them
-claude plugin validate --strict .
-python3 scripts/smoke.py [--program PATH]  # real Claude Code: docs/testing.md#the-smoke-test says when
-```

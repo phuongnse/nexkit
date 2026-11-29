@@ -226,8 +226,8 @@ MUTANTS = {
         "old": """        if count >= len(waits):""",
         "new": """        if count >= len(waits) - 1:""",
     },
-    # A hold keeps back a run that waited for a time or a usage limit at its tick. The
-    # conformance suite and the walker see it.
+    # A hold does not keep back a run paused at a time or a usage limit: it runs again at its
+    # tick. The conformance suite and the walker see it.
     "tick-under-hold-waits": {
         "path": MACHINE,
         "old": """        self.resume(hold=not paused)""",
@@ -537,7 +537,7 @@ MUTANTS = {
 """,
         "new": "",
     },
-    # A person's fix or review request is refused on a ready item. The conformance suite sees
+    # A person's fix or review request is taken on a ready item. The conformance suite sees
     # it.
     "request-refused-on-a-ready-item": {
         "path": MACHINE,

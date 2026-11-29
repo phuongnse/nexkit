@@ -44,7 +44,7 @@ Write for a reader who knows software and GitHub but not NexKit.
 - **Show an example** when a rule is abstract: a configuration snippet, a command and its comment, the words a status shows.
 - **Write in English,** like the code, the commits and the issues.
 
-Pages read from start to end say what and why first, use everyday words, give an example before the rule, define terms where they first appear, and link a decision at a section's end.
+A page says what and why first, uses everyday words, gives an example before the rule, defines terms where they first appear, and links a decision at a section's end.
 
 ## Structure
 
@@ -85,7 +85,7 @@ Comments in the code point at places that still hold, so a reader can find the r
 
 ## Diagrams
 
-A diagram shows what text says slowly: how the parts fit, or how a flow runs. It follows the C4 model and is written in Mermaid inside the Markdown, so GitHub draws it and a review reads its diff.
+A diagram shows what text says slowly: how parts fit, or how a flow runs. It follows the C4 model and is written in Mermaid inside the Markdown, so GitHub draws it and a review reads its diff.
 
 - **Next to its text.** A diagram sits in the section it illustrates, and the text says the same in words, so a reader who cannot see it loses nothing.
 - **One view.** A diagram shows one view at one level, such as the jobs of a run or the parts of a host. One that needs a legend, or more than about fifteen boxes, is split.
@@ -139,16 +139,16 @@ A new decision takes the next number that no decision has used, superseded ones 
 
 ## How the docs stay correct
 
-Docs drift when a rule is added beside its old text, progress enters the text, one fact lives in two places, built work still says planned, or a list misses an entry. These rules close each one.
+Docs drift when a rule sits beside its old text, progress enters the text, one fact lives in two places, built work still says planned, or a list misses an entry. These rules close each one.
 
-1. **Every pull request states its docs.** The [review checklist](configuration.md#review-checklist) item that points at this page asks for them: the plan and the review name the doc sections the change touches, or say why it touches none. The pull request rewrites the section its change makes wrong, deletes what it replaces, removes the planned marker of what it builds, and searches the docs and the skills for each name it renames or removes, such as a setting, a command, a label or a status. It fixes any doc statement it makes false, and the review checks the docs diff against the code diff.
+1. **Every pull request states its docs.** The [review checklist](configuration.md#review-checklist) item that points at this page asks for them: the plan and the review name the doc sections the change touches, or say why it touches none. The pull request rewrites the section its change makes wrong, deletes what it replaces, removes the planned marker of what it builds, and searches the docs and the skills for each name it renames or removes, such as a setting, a command, a label or a status. It fixes any statement it makes false, and the review checks the docs diff against the code diff. The plan and the review also check the docs diff against [Style](#style): new text sits in its topic's home, says each rule once, gives the common path first and adds no sentence the reader's job does not need, and a change that adds to a page removes the text it makes unneeded.
 2. **A setting, a command or a prompt contract changes together with its docs and skills,** in the same pull request, as its tests do.
 3. **A changed decision is a new decision,** which replaces the old one as [Decisions](#decisions) says.
 4. **Status lives in the roadmap and on GitHub.** The [roadmap](roadmap.md) records each feature and its status. The docs mark only planned work.
 5. **The security page follows new trust boundaries.** A change that adds an untrusted kind of input, or a token, a secret or a job that holds one, updates the security page in the same change.
 6. **A list of what the code defines has a test, or is not written.** A doc that lists what the code defines, such as settings, commands, statuses, labels or jobs, has a test that reads the list from both and compares them. Without such a test, the doc names the file that holds the list rather than copying it.
 7. **A doc names a setting of this repository's `.nexkit/config.json`, never its value,** so the owner tunes it with a change to that file alone. The configuration reference's defaults are NexKit's own and are not such values.
-8. **An audit reads the docs against the code every few merges.** An agent reads a share of the docs, the skills, the README and AGENTS.md each time, so every page is read every few audits. Its findings become issues that NexKit takes, of the kinds that the [docs audit skill](../.claude/skills/nexkit-docs-audit/SKILL.md) lists, such as a statement the code contradicts or planned work already built. It also points each broken link of an open issue at its new home.
+8. **An audit reads the docs against the code every few merges.** An agent reads a share of the docs, the skills, the README and AGENTS.md each time, so every page is read every few audits. Its findings become issues that NexKit takes, of the kinds that the [docs audit skill](../.claude/skills/nexkit-docs-audit/SKILL.md) lists, such as a statement the code contradicts or planned work already built. It reads each page against [Style](#style) and follows each row of the README's and the map's reading paths (the `route` kind). It also points each broken link of an open issue at its new home.
 9. **Checks catch what a machine can.** `tests/test_docs.py` makes these checks, one test each, and compares this list with the file. A docs check is added only once the whole tree passes it: there are no lists of exceptions. Grouped by what they cover:
    - This list: `test_rule_9_lists_each_check_of_this_file_and_no_other`.
    - The map, links and skills: `test_the_map_lists_every_doc`, `test_the_map_names_each_skill_of_the_plugin`, `test_the_architecture_page_names_each_skill_of_the_plugin`, `test_the_links_of_the_docs_the_readme_agents_md_and_the_skills_resolve`, `test_each_link_to_how_it_works_and_its_pages_resolves`, `test_the_links_of_the_maintenance_skills_resolve`, `test_each_task_of_nexkit_maintain_links_a_delivery_section`.

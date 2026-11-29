@@ -56,9 +56,13 @@ KINDS = {
     "unbuilt": "Unbuilt: an agreed rule that the code does not follow",
     "untested-list": "Untested list: a list of what the code defines, and no test compares it",
     "standard": "Standard: the page breaks the docs standard",
+    "route": (
+        "Route: a row of a reading path leads to a page that does not give what it promises; "
+        "fix the row or the page"
+    ),
 }
 # The kinds that a change to the page settles, in one issue per page.
-DOCS_KINDS = ("wrong", "built", "missing", "standard")
+DOCS_KINDS = ("wrong", "built", "missing", "standard", "route")
 # A doc past this many words is split by an issue of its own, into pages of at most
 # SPLIT_TARGET words, as docs/writing-docs.md#structure says.
 SPLIT_WORDS = 10_000
@@ -353,8 +357,8 @@ def plan(findings, open_issues, run_id, repository, *, milestones=(), words=()):
             found,
             f"The docs of {page} match the code",
             ["documentation"],
-            f"The docs audit read {_link(repository, page)} against the code and found statements "
-            f"to fix, as [how the docs stay correct]({standard}) says.",
+            f"The docs audit read {_link(repository, page)} against the code and the docs standard "
+            f"and found statements to fix, as [how the docs stay correct]({standard}) says.",
             [_criterion(repository, finding) for finding in found],
         )
     structure = f"{repository}/blob/main/docs/writing-docs.md#structure"

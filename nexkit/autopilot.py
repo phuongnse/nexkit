@@ -40,11 +40,11 @@ from .state import (
     BOT_LOGINS,
     CONTINUED,
     FAILURE,
+    NEEDS_A_PERSON,
     PAUSED,
     RUNNING,
     SUCCESS,
     TEXT_LIMIT,
-    TROUBLESHOOTING,
     answers_marker,
     answers_record,
     answers_text,
@@ -1000,7 +1000,7 @@ NEEDED = "a person is needed: "
 MENTION_START = re.compile(r"(?:@\S+ )+" + re.escape(NEEDED))
 
 
-CHANGED_ENTRY = f"{TROUBLESHOOTING}#a-comment-of-nexkit-was-changed-by-someone-else"
+CHANGED_ENTRY = f"{NEEDS_A_PERSON}#a-comment-of-nexkit-was-changed-by-someone-else"
 
 
 def person(do, why):

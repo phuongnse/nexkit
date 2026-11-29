@@ -54,7 +54,7 @@ the default branch since. So the plan starts from the cause the logs show. The p
 prompt lists the protected paths: a plan whose change must modify them lists them in
 `protected`, and only paths that really are protected count. The comment then says
 that a person makes that change by hand, and autopilot starts no `/nexkit go` (see
-[Troubleshooting](troubleshooting.md#the-plans-change-is-in-protected-paths)). A plan
+[Troubleshooting](needs-a-person.md#the-plans-change-is-in-protected-paths)). A plan
 that finds no change is needed, such as for a failure from outside the repository that
 has passed since, writes the finding in `no_change`; with autopilot, the issue closes
 with it. A `no_change` with no text once quotes and whitespace are removed, such as `""`,

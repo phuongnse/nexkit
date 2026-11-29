@@ -30,7 +30,7 @@ Branch protection and rulesets still apply, also to the App, unless you add it t
 bypass list. When
 a rule is not met, GitHub refuses the merge, the round's comment says which rule and what
 unblocks it, such as a code owner's review of named files, and the pull request waits for
-a person (see [The automatic merge was refused](troubleshooting.md#the-automatic-merge-was-refused)).
+a person (see [The automatic merge was refused](needs-a-person.md#the-automatic-merge-was-refused)).
 Before merging, NexKit sets the `nexkit/checks` and `nexkit/review` statuses, so you can
 require those two.
 
@@ -60,7 +60,7 @@ is, with no mention (`pull_closed`). Rules that block every automatic merge:
 - a required merge queue, a base branch that requires signed commits, since NexKit's commits
   are not signed, or squash merging turned off for the repository.
 
-[The automatic merge was refused](troubleshooting.md#the-automatic-merge-was-refused) says
+[The automatic merge was refused](needs-a-person.md#the-automatic-merge-was-refused) says
 what each other refusal needs.
 
 GitHub's *Require branches to be up to date before merging* keeps two pull requests that
@@ -182,7 +182,7 @@ posts a comment on the issue, or on the pull request once there is one, such as:
 >    - `Render`
 
 It says what to do, why NexKit does not do it itself, and where to look (see [What a
-mention says](troubleshooting.md#what-a-mention-says)), with every question, checklist item
+mention says](needs-a-person.md#what-a-mention-says)), with every question, checklist item
 to decide and criterion to confirm whole. The mention is its own comment because GitHub
 notifies people mentioned in a new comment, but not in an edited one, and the run's
 comment is edited when the run ends.

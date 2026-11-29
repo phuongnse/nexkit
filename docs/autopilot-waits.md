@@ -1,0 +1,85 @@
+# When autopilot waits
+
+This page is for a person with autopilot on whose issue does not move. After it, you know why the issue waits and what unblocks it.
+
+## Find why an issue waits
+
+Start with `nexkit status`. Its *Autopilot* section gives each open issue in scope a `state` and a `reason`, and its *Needs a person* section lists the issues that wait for you. Then:
+
+1. Read the issue's `state` and `reason` under *Autopilot*. The entries below cover the reasons for `waits` and `held`.
+2. Find the entry with the same reason, and do what it says.
+
+An issue that needs a person's answer is also on [When a person is needed](needs-a-person.md). To sweep again at once, run `gh workflow run nexkit.yml -f command=autopilot -f number=autopilot`. To move an issue on by one step, dispatch `step` as [Move an issue on by hand](autopilot.md#move-an-issue-on-by-hand) says. The full table of what autopilot does with each state is [What autopilot does with each issue](autopilot.md#what-autopilot-does-with-each-issue).
+
+## Issues autopilot does not start
+
+These entries cover issues that autopilot starts nothing for until the cause goes. The other reasons that `nexkit status` gives, such as a blocking issue or `max_parallel`, are in [Autopilot does not start an issue](troubleshooting.md#autopilot-does-not-start-an-issue).
+
+### Autopilot leaves an issue alone
+
+`nexkit status` says that autopilot leaves the issue alone, and its reason names the cause. Autopilot never takes an issue that someone without write access opened, since its text would drive an implement session. When a person with write access has read it and trusts it, they comment [`/nexkit trust`](autopilot.md#vouching-for-an-issue) on it.
+
+An issue that a workflow opened needs its workflow in `autopilot.trusted_workflows` and a marker that checks out. The reason names the check that failed. Fix the workflow or the setting for the issues it opens next, then comment `/nexkit trust` on this one once you have read it (see [Issues from a workflow](autopilot.md#issues-from-a-workflow)).
+
+An issue that a writer vouched for is left alone again after an edit by someone without write access. Read what changed, and comment `/nexkit trust` again if you trust it.
+
+### An issue in a later wave does not start
+
+`nexkit status` names the open issues of lower waves in its milestone that it waits for. Each of them carries on by itself or waits for a person, and a person's wait is listed under *Needs a person*. Once they are all closed, the issue starts. Without a milestone it never starts: give it one, or take the label off (see [Labels](autopilot.md#order-issues-and-steer-them-with-labels)).
+
+### An issue or pull request shows as `held`
+
+A label with `"hold": true` is on the issue, so autopilot starts nothing for it, and its pull request gets no automatic round or merge. Remove the label when the issue may go on. The next sweep starts what the hold kept back (see [Labels](autopilot.md#order-issues-and-steer-them-with-labels)).
+
+### An issue is blocked by an issue outside the scope
+
+Autopilot does not work on the blocker, so the issue waits. Bring the blocker into the scope, finish it, or remove the *blocked by* relationship when the issue does not really need it:
+
+- With the `"milestone"` scope, give the blocker the scope's milestone (see [Choose the scope](autopilot.md#choose-the-scope)).
+- With `null`, only a blocker in another repository is outside the scope: finish it there.
+
+## Parent issues
+
+NexKit closes a parent issue only by the rules of [Parent issues](merges-and-waits.md#parent-issues). These two entries cover a parent that waits.
+
+### A parent's parts all closed and none was completed
+
+NexKit leaves the parent open, since nothing it asked for was delivered. Decide whether the parent is done: close it, or open new parts for what is left.
+
+### A parent has fewer sub-issues than its plan lists parts
+
+Autopilot split the parent, but its latest plan lists more parts than the parent has sub-issues. A split can stop partway, such as when GitHub refused to create a part. A split that an older release filed was cut to the most parts a plan may suggest. A person may also have unlinked a part. NexKit leaves the parent open, with a comment of both counts, so it never closes with work left out. Compare the plan's *Suggested split* with the sub-issues. Open each missing part as a sub-issue of the parent with the [`request` skill](../skills/request/SKILL.md), or close the parent once its work is done.
+
+## CI issues
+
+A CI issue is a `bug` or flaky-run issue that autopilot opens for a CI run that NexKit records (see [CI runs that NexKit records](ci-on-the-default-branch.md)). Its record names each failure.
+
+### A CI issue says no job failed
+
+The run failed with no failed job: GitHub never created some of its jobs, which the record names, or the run failed before any job did. NexKit ran its jobs again once and the run failed the same way, or another run did the same within the day (see [Flaky runs](ci-on-the-default-branch.md#flaky-runs)).
+
+Check [githubstatus.com](https://www.githubstatus.com) for an outage of GitHub Actions at the run's time. Check the run's page for GitHub's reason, such as a workflow file error, before you look for a cause in the repository. When it was an outage, close the issue as not planned. When the workflow file is the cause, a person fixes it, since `.github/` is protected.
+
+### A CI issue holds records of several failures
+
+A CI issue can hold records of several failures while its plan and pull request cover only some (see [Flaky runs](ci-on-the-default-branch.md#flaky-runs)). Before it closes, account for every record as one of these:
+
+- fixed by a named commit, whose change matches the failure's message or log line;
+- tracked by an issue of its own. When no issue covers it, open one in the CI issue's milestone, if it has one, from the record's run, job, attempt and failure annotation (`gh api repos/{owner}/{repo}/check-runs/<job id>/annotations` names the failing test, its file and line). Guess no cause: ask for the cause, with evidence, first. Link the run and the job in the issue, so NexKit hands their evidence to its rounds;
+- an outside failure, such as a lost runner or an unreachable package source, named as such.
+
+When a record matches none of these and its evidence is gone, say so in the new issue instead of guessing. Do this through new issues, not comments on the CI issue while a NexKit run for it is queued or running.
+
+## Runs that did not start
+
+Autopilot starts a command or a run again when it never ran, and waits for a person when the last start does not run either.
+
+### A command or round did not start
+
+Autopilot starts again a command that never ran, and a run that a round started, as [A command starts once](work-without-a-command.md#a-command-starts-once) and [Runs that never end](work-without-a-command.md#runs-that-never-end) say. These starts cost no agent time when GitHub creates no job. When the last start does not run either, the issue waits for a person. The reason says that GitHub created no job or ended the runs without a report, as in an outage of GitHub Actions. See also [Autopilot does not start an issue](troubleshooting.md#autopilot-does-not-start-an-issue).
+
+Read the dispatched run in the Actions tab, or the reply on the issue or pull request, for why it did not run. Causes include a refusal by `route`, a run cancelled in the queue, or [an outage](https://www.githubstatus.com). Once the cause is gone, post the command yourself, once.
+
+### A run kept ending without a report
+
+A sweep marked the run as ended without a report and started it again, as [Runs that never end](work-without-a-command.md#runs-that-never-end) says, and each run ended the same way. Or it was a person's command, which NexKit never starts again. Read the workflow runs for why they ended, such as cancelled runs, lost runners or jobs that GitHub never created. Check [githubstatus.com](https://www.githubstatus.com) for an outage of GitHub Actions. Once Actions works again, post the same command once more. When it ends without a report again, find the cause in the Actions run before you try again.

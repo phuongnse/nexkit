@@ -166,7 +166,7 @@ Answer in a comment on the issue, or mark the issue the round waits for as its b
 
 Run `nexkit status`. Its *Autopilot* section says, for each open issue in scope, what the next sweep does and why an issue waits. Reasons include another issue that blocks it (GitHub's *blocked by*; "Depends on" text does not count), an author without write access, `max_parallel`, or a question without a recommended option. Issues that wait for a person are also listed under *Needs a person*, and do not count toward `max_parallel`.
 
-With the default `autopilot.scope`, an issue outside the earliest open milestone is not in scope. `null` takes every open issue. A command that autopilot started but that never ran starts again a few times, then the issue waits for you (see [a command or round did not start](needs-a-person.md#a-command-or-round-did-not-start)). To sweep again at once, run `gh workflow run nexkit.yml -f command=autopilot -f number=autopilot`.
+With the default `autopilot.scope`, an issue outside the earliest open milestone is not in scope. `null` takes every open issue. A command that autopilot started but that never ran starts again a few times, then the issue waits for you (see [a command or round did not start](autopilot-waits.md#a-command-or-round-did-not-start)). To sweep again at once, run `gh workflow run nexkit.yml -f command=autopilot -f number=autopilot`.
 
 ### "The agent stopped at the account's usage limit"
 

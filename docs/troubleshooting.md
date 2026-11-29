@@ -148,9 +148,9 @@ Add the secret that the agent's configuration names as a repository secret. For 
 
 The secret the agent names does not hold a working credential. It is a subscription token from `claude setup-token` that has expired or was revoked, or an API key that was deleted or has no credit. Set the secret again, and comment the command again.
 
-### "returned a result that does not fit the schema"
+### "returned a result that does not fit the `<stage>` schema"
 
-The message ends with `stopped (error_max_structured_output_retries)` when the retries run out. The agent finished, but its structured result lacks a field or has one of the wrong type. NexKit handles this itself, as [a result that does not fit](agents-and-profiles.md#a-result-that-does-not-fit) says. When the result still does not fit, NexKit runs the command again, as after a transient error. A person is needed only when the run after the last wait of `retry.wait_minutes` stops the same way (see [a run kept stopping on a transient error](needs-a-person.md#a-run-kept-stopping-on-a-transient-error)). Then run the command again. If it keeps happening with one model, use a stronger model for that stage.
+NexKit shows this when the agent finished, but its structured result lacks a field or has one of the wrong type. NexKit shows "stopped (error_max_structured_output_retries)" instead when Claude Code gives up on a result that fits the schema after its retries. NexKit handles either case itself, as [a result that does not fit](agents-and-profiles.md#a-result-that-does-not-fit) says. When the result still does not fit, NexKit runs the command again, as after a transient error. A person is needed only when the run after the last wait of `retry.wait_minutes` stops the same way (see [a run kept stopping on a transient error](needs-a-person.md#a-run-kept-stopping-on-a-transient-error)). Then run the command again. If it keeps happening with one model, use a stronger model for that stage.
 
 ### The agent timed out
 

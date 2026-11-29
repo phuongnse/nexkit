@@ -216,10 +216,11 @@ the agent runs.
   and flaky-run issues record in their markers, and links to Actions runs, attempts and
   jobs in the issue's description and in comments by the repository's owner, members and
   collaborators. Links in comments by bots never count, so the run logs that NexKit's own
-  comments link take no place. Nor do runs of NexKit's own workflow, wherever they are
-  linked. At most the five named last of the runs that count. Runs of NexKit's workflow,
-  runs of other repositories, runs from a fork, and other links are skipped, and the log
-  says which and why.
+  comments link take no place. Nor do runs of NexKit's own workflow or runs from a fork,
+  wherever they are linked. At most the five named last of the runs that count. A run that
+  GitHub cannot read still takes a place, and the log says what is missing. Runs of
+  NexKit's workflow, runs from a fork, runs of other repositories, and other links are
+  skipped, and the log says which and why.
 - **What.** For each run and each attempt that failed: the end of each failed job's log,
   its last 2 MB, and its error and warning annotations. A log that NexKit cut starts with
   a line that says so. Then the run's artifacts that `artifacts` lists,

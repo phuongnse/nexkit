@@ -297,8 +297,8 @@ def _fixed(decision, fix_result):
 def ci_evidence(gh, cfg, issue, comments, folder, workflow=""):
     """Download the evidence of the CI runs the issue names into `folder`, before the agent
     runs, and say in the log and the run summary what was kept, missing or skipped. Runs of
-    NexKit's own workflow, the file `workflow`, are skipped. None when the issue names no
-    run."""
+    NexKit's own workflow, the file `workflow`, and runs from a fork are skipped. None when
+    the issue names no run."""
     runs, skipped = named_runs(gh, issue, comments)
     if not runs and not skipped:
         return None

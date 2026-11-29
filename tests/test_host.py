@@ -3,8 +3,7 @@ autopilot and `route` carry out in NexKit 6's words. The decisions store their a
 item's group, on the item's stored state (docs/engine.md#getting-there). A guard on the engine's
 answer, active for the whole module, fails any `step` that NexKit's code asks for on another
 state: the item's stored one, the state that the row's previous event gave, the import or the
-created state in memory while nothing is stored, or a call inside the first import or
-`host.created_state`."""
+created state in memory while nothing is stored, or a call inside the first import."""
 
 import base64
 import contextlib
@@ -89,13 +88,11 @@ ASKED = {
 
 # The guard of docs/engine.md#getting-there: a `step` that NexKit's code asks for gets only the
 # item's stored state, the state the previous event of its row returned, the import or the created
-# state in memory while nothing is stored, or a call made inside the first import or
-# `host.created_state`.
+# state in memory while nothing is stored, or a call made inside the first import.
 REAL_REPLY = engine.reply
 REAL_IMPORT = first_state.import_item
 IMPORT_CODE = REAL_IMPORT.__code__
 REAL_CREATED = host.created_state
-CREATED_CODE = REAL_CREATED.__code__
 STEP_CODE = host.step.__code__
 FIND = item_state.find
 VIOLATIONS = []
@@ -162,7 +159,7 @@ def _guarded_reply(call, data):
         accepted, key = False, None
     else:
         key = (id(holder.f_locals["gh"]), str(holder.f_locals["number"]))
-        accepted = any(f.f_code in (IMPORT_CODE, CREATED_CODE) for f in stack)
+        accepted = any(f.f_code is IMPORT_CODE for f in stack)
     if not accepted and holder is not None:
         gh, number = holder.f_locals["gh"], holder.f_locals["number"]
         try:
@@ -1232,6 +1229,21 @@ class StepGuardTest(HostCase):
         with mock.patch.object(host, "step", spy):
             seed(self.gh, cfg, 5)
         self.assertTrue(seen)
+        self.assertEqual(len(VIOLATIONS), before)
+
+    def test_a_created_state_for_an_item_with_a_stored_state_fails(self):
+        self.issue(5)
+        seed(self.gh, self.cfg, 5)
+        before = len(VIOLATIONS)
+        try:
+            with self.assertRaises(StepGuardError):
+                host.created_state(self.gh, self.cfg, 5)
+            self.assertEqual(len(VIOLATIONS), before + 1)
+            self.assertEqual(VIOLATIONS[-1]["event"], "created created-5")
+        finally:
+            del VIOLATIONS[before:]
+        self.issue(6)
+        host.created_state(self.gh, self.cfg, 6)
         self.assertEqual(len(VIOLATIONS), before)
 
 

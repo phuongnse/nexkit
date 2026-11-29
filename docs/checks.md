@@ -194,8 +194,7 @@ failure.
   expired after 14 days, the round runs without the files and its log says why.
 - When a kept file is a JUnit XML report (a `.xml` file whose root is `testsuites` or
   `testsuite`), the check also records the test cases that failed or erred in it, which
-  autopilot compares with the default branch's failing tests (see *Failing checks the
-  default branch has* under [Plan, implement, fix and review](stages.md#stages)).
+  autopilot compares with the default branch's failing tests (see [Failing checks the default branch has](base-branch.md#failing-checks-the-default-branch-has)).
 
 The artifact can be downloaded by anyone who can read the run, like the rest of NexKit's
 logs and artifacts (see [What is redacted](logs-and-artifacts.md#what-is-redacted)).

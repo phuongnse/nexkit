@@ -19,20 +19,12 @@ round's comment lists the criteria for a person to confirm, and `notify` mention
 people. Once they are confirmed, approving the pull request is enough: NexKit merges it
 (see below). See [Plan, implement, fix and review](stages.md#stages).
 
-After the merge, NexKit closes the issue the pull request implements as completed and
-comments a link to the pull request and the merge commit on it, unless GitHub closed it
-first through the pull request's `Closes` line. A pull request whose
-issue a person closed meanwhile is not merged: the round's comment says so, and the pull
-request waits for a person to merge or close it. If closing fails, the round's comment
-says so and links the issue; the merge stays. A close that fails because GitHub closed the
-issue at the same moment counts as done.
+After the merge, NexKit closes the issue the pull request implements and, when the repository's
+*Automatically delete head branches* setting is on, deletes its `nexkit/issue-<number>` branch:
+see *After an automatic merge* under [Plan, implement, fix and review](stages.md#stages).
 
-NexKit follows the repository's *Automatically delete head branches* setting
-(`delete_branch_on_merge`, under **Settings → General → Pull Requests**) the same way:
-when it is on, NexKit deletes the merged pull request's `nexkit/issue-<number>` branch
-if GitHub has not done so. A branch that another open pull request
-targets stays, and a delete that fails leaves the merge as it is and is named in the
-round's comment. With the setting off, NexKit deletes no branch.
+A pull request whose issue a person closed meanwhile is not merged: the round's comment says
+so, and the pull request waits for a person to merge or close it.
 
 Branch protection and rulesets still apply, also to the App, unless you add it to their
 bypass list. When

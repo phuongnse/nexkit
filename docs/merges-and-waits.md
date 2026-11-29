@@ -44,9 +44,9 @@ These rules block every automatic merge:
 
 GitHub's *Require branches to be up to date before merging* keeps two pull requests that pass alone from breaking the base branch together. Under this rule, checks count only on a head that contains the base branch's tip. NexKit reads the rule from the branch rules API, or from classic branch protection when its token may read it.
 
-- When the base branch moved while a round's agent worked, `publish` merges its tip after the round's commit, if the merge is clean. The checks then run on a head that can merge. See *A base branch that moved while the agent worked* under [Plan, implement, fix and review](stages.md#stages).
+- When the base branch moved while a round's agent worked, `publish` merges its tip after the round's commit, if the merge is clean. The checks then run on a head that can merge. See [A base branch that moved while the agent worked](base-branch.md#a-base-branch-that-moved-while-the-agent-worked).
 - When the base branch moves while a round runs its checks, those checks cannot lead to a merge. With `conflicts.auto_resolve`, NexKit stops that round, brings the pull request up to date and runs its checks again. A move after the checks, which GitHub refuses at the merge, is handled the same way. See [Stopping a round in its checks](work-without-a-command.md#stopping-a-round-in-its-checks).
-- When the update adds no conflict and the pull request's own change is the one the review approved, the approval carries over. The rule then costs a run of the checks, not a second AI review. See *A pull request brought up to date* under [Plan, implement, fix and review](stages.md#stages).
+- When the update adds no conflict and the pull request's own change is the one the review approved, the approval carries over. The rule then costs a run of the checks, not a second AI review. See [A pull request brought up to date](base-branch.md#a-pull-request-brought-up-to-date).
 
 ### Run workflows after a merge
 

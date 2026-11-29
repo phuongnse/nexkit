@@ -309,8 +309,7 @@ alone decides, so a pull request that breaks another test in the same script als
 To tell the two apart, name the check's JUnit output in its `results` and let your CI's
 test reporter annotate failures.
 A pull request whose checks are not compared this way, because your CI runs its commands
-differently from NexKit's checks, gets the usual fix rounds (see *Failing checks the
-default branch has* under [Plan, implement, fix and review](stages.md#stages)).
+differently from NexKit's checks, gets the usual fix rounds (see [Failing checks the default branch has](base-branch.md#failing-checks-the-default-branch-has)).
 
 **"The change modifies protected paths".** The agent edited `.github/` or `.nexkit/`, or a
 path you added to `protected_paths`. Make those changes yourself, then use `/nexkit fix`.

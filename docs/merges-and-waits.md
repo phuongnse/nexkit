@@ -67,16 +67,14 @@ GitHub's *Require branches to be up to date before merging* keeps two pull reque
 pass alone from breaking the base branch together. Under it, checks count only on a head
 that contains the base branch's tip. So when the base branch moved while a round's agent
 worked, `publish` merges its tip after the round's commit when it merges cleanly, and the
-round checks a head that can merge (see *A base branch that moved while the agent worked*
-under [Plan, implement, fix and review](stages.md#stages)). NexKit reads the rule from the branch rules
+round checks a head that can merge (see [A base branch that moved while the agent worked](base-branch.md#a-base-branch-that-moved-while-the-agent-worked)). NexKit reads the rule from the branch rules
 API, or from classic branch protection when its token may read it. When the base branch
 moves later, while the round checks, its checks cannot lead to a merge any more. With
 `conflicts.auto_resolve`, NexKit then stops that round, brings the pull request up to date
 with its base branch and runs its checks again; a move after the checks, which GitHub
 refuses at the merge, is handled the same way. When that merge had no conflict and the pull request's
 own change is the one the review approved, the approval carries over and no review agent
-runs, so the rule costs a run of the checks, not a second AI review (see *A pull request
-brought up to date* under [Plan, implement, fix and review](stages.md#stages)).
+runs, so the rule costs a run of the checks, not a second AI review (see [A pull request brought up to date](base-branch.md#a-pull-request-brought-up-to-date)).
 
 A merge by NexKit starts your `push` workflows on the base branch, like a person's merge.
 `merge.after_workflows` is a choice to save runners, not the only way to test the default

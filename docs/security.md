@@ -4,7 +4,7 @@ This page is for anyone who changes a job, a token, a secret or code that reads 
 and for anyone who decides how far to trust what an agent or a stranger wrote. After it, you know
 what NexKit trusts, what each untrusted input could reach, the rule that contains it and the tests
 that check the rule. What a user configures to meet these rules is in [How it
-works](how-it-works.md#security-notes) and the [configuration reference](configuration.md).
+works](how-it-works.md#decide-what-to-trust) and the [configuration reference](configuration.md).
 
 ## What NexKit trusts
 
@@ -172,5 +172,5 @@ Four risks remain, and each is for a person to weigh:
   injection.
 - The repository's CI runs what agents wrote, with the secrets and permissions that CI has.
 
-[Security notes](how-it-works.md#security-notes) says what to decide about each, and [The GitHub
+[Decide what to trust](how-it-works.md#decide-what-to-trust) says what to decide about each, and [The GitHub
 App](configuration.md#the-github-app) says how to limit CI.

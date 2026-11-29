@@ -85,7 +85,7 @@ Checks, autopilot, and merges and waits have their own pages: [Configuring check
 |---|---|---|
 | `fix.max_auto_rounds` | `2` | Repair rounds NexKit may start by itself per pull request, from 0 to 10. Rounds people request do not count. See [Diagnosis rounds](failure-handling.md#diagnosis-rounds). |
 | `merge.auto` | `false` | Merge (squash) when every check passes and the AI review approves. See [Automatic merge](merges-and-waits.md#automatic-merge). |
-| `merge.after_workflows` | `[]` | Workflow files, such as `["ci.yml"]`, started on the base branch after each merge, each listed once. `{"workflow": "ci.yml", "every": 5}` starts `ci.yml` once 5 commits have reached the base branch since its latest run on the base branch, from 1 to 1000. See [Automatic merge](merges-and-waits.md#automatic-merge). |
+| `merge.after_workflows` | `[]` | Workflow files, like `["ci.yml"]`, started on the base branch after each merge, each listed once. `{"workflow": "ci.yml", "every": 5}` starts `ci.yml` once 5 commits reached the base branch since its latest run there, from 1 to 1000; a file name alone is `"every": 1`. See [Automatic merge](merges-and-waits.md#automatic-merge). |
 | `conflicts.auto_resolve` | `false` | Start a fix round by itself when a NexKit pull request conflicts with its base branch. See [Conflicts with the base branch](merges-and-waits.md#conflicts-with-the-base-branch). |
 | `conflicts.max_rounds` | `3` | Those rounds per pull request, from 1 to 10, apart from `fix.max_auto_rounds`. |
 | `usage_limit.resume` | `true` | Run the same command again after the usage limit resets. See [Usage limits](merges-and-waits.md#usage-limits). |

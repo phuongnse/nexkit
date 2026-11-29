@@ -1026,6 +1026,17 @@ def mention_texts():
     # What the engine says a plan with questions waits for, which needs an item's stored state.
     with mock.patch.object(host, "plan_waits_for", return_value="question"):
         asked = report.needs_person("planned", cfg, plan={"questions": ["Which?"]})
+    # A blocked round on a pull request whose recommended option needs a new plan.
+    replanned = report.needs_person(
+        "agent_blocked",
+        cfg,
+        found={
+            "pull": 6,
+            "questions": [
+                {"question": "Q?", "options": ["Split", "Keep"], "recommended": 1, "replans": [1]}
+            ],
+        },
+    )
     texts |= {
         "plan with questions": (asked.split(":\n\n")[0],),
         "plan too large": (report.TOO_LARGE,),
@@ -1034,6 +1045,12 @@ def mention_texts():
         "`ready`, with `merge.auto` off": (report.READY,),
         "`paused`, not resumed": (report.PAUSED_REASON,),
         "`pull_closed`, reopened": (autopilot.person(*autopilot.REOPENED),),
+        # The second fragment is the reason that autopilot's wait and `nexkit status` give,
+        # which the engine's `replanRecommended` wait gives too (`host.ROUND_WAITS`).
+        "`agent_blocked`, on a pull request, a new plan recommended": (
+            replanned.split(":\n\n")[0],
+            autopilot.REPLAN_IN_PULL[len(autopilot.REPLAN_IN_PULL_DO) + 2 :],
+        ),
         "`agent_blocked`, nothing to answer": (
             report.BLOCKED_NOTHING[0],
             report.BLOCKED_NOTHING[1][:1].upper() + report.BLOCKED_NOTHING[1][1:],

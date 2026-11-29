@@ -29,9 +29,10 @@ installed release. Pin a release tag, as `nexkit init` writes it.
 repository's code only when you name it. If you trust it, set
 `NEXKIT_KIT_REPOSITORY=OWNER/REPO`; otherwise pass `--own-release`.
 
-**`nexkit doctor`: "Set 'concurrency' on the 'nexkit' job".** In workflows installed before
-NexKit 1.8, a plain comment can cancel a waiting command. Move the `concurrency` block in
-`.github/workflows/nexkit.yml` into the `nexkit` job, as `nexkit init` writes it.
+**`nexkit doctor`: "Set 'concurrency' on the 'nexkit' job".** With `concurrency` at the top of
+the workflow, a plain comment's run joins the group too, and it can cancel a waiting command.
+Move the `concurrency` block in `.github/workflows/nexkit.yml` into the `nexkit` job, as
+`nexkit init` writes it.
 
 **`nexkit doctor`: "has no 'item' job for the concurrency group".** In a workflow without
 the `item` job, a command on an issue and a round on its pull request wait in two
@@ -47,11 +48,12 @@ checks out …".** Not all three refs were changed: the `uses:` ref, `nexkit_ref
 they would run the code of another release than the pipeline. Set all three to the same
 tag.
 
-**`nexkit doctor`: "does not give the pipeline checks: read".** A pipeline job asks for a
-permission that `.github/workflows/nexkit.yml` does not give, and GitHub then starts no run
-of the workflow at all. Workflows from NexKit 4.3.0 or earlier lack `checks: read`, which
-autopilot needs to read the annotations that name the failures of flaky runs. Add each
-permission named under `permissions:`, as `nexkit init` writes it.
+**`nexkit doctor`: "does not give the pipeline …".** A pipeline job asks for a permission that
+`.github/workflows/nexkit.yml` does not give, and GitHub then starts no run of the workflow at
+all. The check compares the workflow's `permissions:` with the ones `nexkit init` writes today,
+and names each one missing. For example, without `checks: read` autopilot cannot read the
+annotations that name the failures of flaky runs. Add each permission named under
+`permissions:`, as `nexkit init` writes it.
 
 ### The GitHub App
 
@@ -388,6 +390,7 @@ each outcome of a run, and for an engine refusal, is:
 | plan or round needs protected paths | make the change in the protected paths (…) by hand, as the plan says. Only a person changes protected paths | the paths |
 | a recommended close | answer the questions: an answer that is the option to close the issue closes it as not planned. The agent recommends closing the issue, and NexKit closes it by itself only when that is a round's one recommendation, with its finding that no change is needed | |
 | `agent_blocked` | answer the questions in the run's comment with `/nexkit plan <answers>`, or `/nexkit go <answers>` when they leave the plan as it is (on a pull request: with `/nexkit fix <answers>`). The agent stopped at a decision that is the owner's to make | every question, with its options |
+| `agent_blocked`, on a pull request, a new plan recommended | answer with `/nexkit plan <answers>` on the issue to plan it anew, or with `/nexkit fix <answers>` on the pull request for an answer that keeps its scope. The agent stopped at a decision that is the owner's to make. Autopilot's wait and `nexkit status` give a different reason. The round recommends changing the issue's scope, which only a new plan carries out, and a new plan would leave the open pull request behind | every question, with its options |
 | `agent_blocked`, nothing to answer | read why the agent stopped in the run's comment, then answer with `/nexkit go <instructions>` or `/nexkit plan <changes>` (on a pull request: read why the agent stopped in the round's comment, then comment `/nexkit fix <instructions>` on the pull request, or `/nexkit plan <changes>` on the issue to plan it anew). The agent stopped before it finished and asked no question, and NexKit never runs a blocked round again by itself | |
 | `agent_error` | read the error in the run's comment and log, remove its cause, then post the command again. The run stopped on an error, and NexKit runs a command again by itself only after an error of the service, the network or the runner | the error |
 | `agent_error`, out of time | comment `/nexkit plan` to split the issue into parts that each fit one session, or raise the stage's `timeout_minutes`. The agent ran out of time before it finished | |
@@ -429,12 +432,14 @@ Autopilot leaves it alone: opened by @someone, who cannot write to the repositor
 ### Publishing failed after `/nexkit go`
 
 Read the run's comment and the `publish` job's log. A server error, a rate limit or a
-dropped connection is not the cause: `publish` already tried four times, and NexKit ran
-the command once more (see [Failure handling](failure-handling.md#failure-handling)). When the
-base branch was force-pushed, the same `/nexkit go` implements the plan again on it (see
-above). Otherwise find the cause, such as a branch rule or a missing App permission,
-before posting `/nexkit go` again: it runs the whole implement round again, and stops the
-same way while the cause stays.
+dropped connection is not the cause: `publish` already tried four times, and NexKit then
+runs the command again after each wait of `retry.wait_minutes`. A run that stops that way
+after the last wait ends as `retry_failed` (see [A run kept stopping on a transient
+error](#a-run-kept-stopping-on-a-transient-error) and [Failure
+handling](failure-handling.md#failure-handling)). When the base branch was force-pushed, the
+same `/nexkit go` implements the plan again on it (see above). Otherwise find the cause,
+such as a branch rule or a missing App permission, before posting `/nexkit go` again: it runs
+the whole implement round again, and stops the same way while the cause stays.
 
 ### A question without a recommended option, or asked again
 

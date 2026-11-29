@@ -37,7 +37,8 @@ and the plugin. Read [the package](docs/architecture.md#the-package) to find a m
 - NexKit's pipeline writes on GitHub only as the App. Each writing job mints its own token. Each
   write must leave the run it starts nothing to do. The exception is the jobs that maintain
   NexKit's own repository: they run no repository code, hold no secret and write with
-  `github.token`. See [Releases](docs/delivery.md#releases) and
+  `github.token`. See [One run, ten jobs](docs/how-it-works.md#one-run-ten-jobs),
+  [Releases](docs/delivery.md#releases) and
   [D13](docs/decisions/d13-the-pipeline-writes-as-the-app-and-maintenance-jobs-with-the-actions-token.md).
 - Agent output is untrusted: validate it before publishing, redact what a session prints or stores
   with `redact.py`, and print tool output with workflow commands stopped. Markers count only in the
@@ -48,16 +49,20 @@ and the plugin. Read [the package](docs/architecture.md#the-package) to find a m
 - State lives only on GitHub: comments, pull requests, statuses and the Actions artifacts of
   NexKit's own runs. See [State](docs/how-it-works.md#state) and
   [D1](docs/decisions/d1-state-lives-only-on-github.md).
-- Agent errors and `blocked` results never retry automatically. After a failure, only check failures
-  and review findings start a round, up to `fix.max_auto_rounds`. A transient error, or a result
-  that never fits the schema, runs again after its waits. See [Failure
+- An agent error or `blocked` result starts no automatic round, apart from what autopilot answers or
+  splits. Check failures and review findings start rounds up to `fix.max_auto_rounds`, and conflicts
+  with the base branch up to `conflicts.max_rounds`. A transient error, or a result that never fits
+  the schema, runs again after its waits. See [Failure
   handling](docs/failure-handling.md#failure-handling) and
   [D15](docs/decisions/d15-agent-errors-and-blocked-results-never-retry-automatically.md).
 - Every issue in autopilot's scope is carried on by a run that exists, or waits for a person. A
-  command starts again only after a change, or when GitHub never ran it. A new automatic rule needs
-  a scenario in `tests/test_scenarios.py`. See [Autopilot](docs/work-without-a-command.md#autopilot).
+  command starts again only after a change, a transient error or a usage limit's reset, or when
+  GitHub never ran it or lost its report. A new automatic rule needs a scenario in
+  `tests/test_scenarios.py`. See [Autopilot](docs/work-without-a-command.md#autopilot) and
+  [Failure handling](docs/failure-handling.md#failure-handling).
 - Automatic actions check their needs before they spend agent time, and budgets count only rounds
-  that ran to their end or published. See [Autopilot](docs/work-without-a-command.md#autopilot).
+  that ran to their end or published. See [Autopilot](docs/work-without-a-command.md#autopilot),
+  [States](docs/engine-states.md#states) and [Conformance](docs/engine.md#conformance).
 - Prompts judge code behaviour, never what an agent cannot change, such as PR text or workflows. A
   person's pull request may change workflows, but `/nexkit review` there never pushes, starts a
   round or merges. See [Reviewing your own pull
@@ -74,7 +79,7 @@ and the plugin. Read [the package](docs/architecture.md#the-package) to find a m
   [D14](docs/decisions/d14-every-pin-has-one-source.md).
 - Everything specific to a CLI or provider lives in `runtimes/` behind `Runtime` and `Provider`; no
   other code branches on runtime names. Settings that identify an account or resource are secret
-  fields. See [Agents](docs/agents-and-profiles.md#agents) and
+  fields. See [Agents](docs/agents-and-profiles.md#agents), [Secrets](docs/security.md#secrets) and
   [D7](docs/decisions/d7-one-tested-runtime-claude-code.md).
 - NexKit reads only the secrets the configuration names, and a job that runs an agent never indexes
   `secrets` itself, since that puts every secret on its runner. Agent secret names may not start

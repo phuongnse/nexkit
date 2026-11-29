@@ -4,6 +4,8 @@ This page is for a person who works with NexKit on a repository. After it, you k
 
 ## Comment commands
 
+You steer NexKit by commenting on an issue or a pull request, so this table says what each comment starts and where it works. Only people with write access can run commands.
+
 | Where | Comment | What happens |
 |---|---|---|
 | Issue | `/nexkit plan [notes]` | The agent reads the code and posts a plan for you to approve: what changes, the decisions it made, risks and acceptance criteria, with the implementation notes collapsed. Run it again after answering questions or asking for changes: it revises the latest plan and says what changed. |
@@ -15,37 +17,32 @@ This page is for a person who works with NexKit on a repository. After it, you k
 | NexKit PR | *Approve* review | A writer's approval of the commit the review checked accepts the [checklist](configuration.md#review-checklist) items a person decides: `nexkit/review` turns green, and the round's comment says who accepted them. This works with or without `merge.auto`. With `merge.auto`, an approval also merges a pull request whose merge GitHub refused, such as for a code owner's review, on the head its checks and review passed. No merge by hand is needed. |
 | Your PR | `/nexkit review` | Run the checks and the AI review on a pull request of your own, from a branch of this repository, and set `nexkit/checks` and `nexkit/review`. NexKit pushes nothing to it and never merges it. |
 
-Only people with write access can run commands. When checks fail or the review finds a
-blocking problem, NexKit starts up to `fix.max_auto_rounds` repair rounds by itself
-(default 2), then stops and asks for a person. Each run gets its own NexKit comment right
-after the command, with a link to its log: it shows the run in progress, then its result,
-the tokens its agents used and the next step. Pull requests also get `nexkit/checks` and
-`nexkit/review` commit statuses, which you can make required in branch protection.
+Each run gets its own NexKit comment right after the command, with a link to its log: it
+shows the run in progress, then its result, the tokens its agents used and the next step.
+Pull requests also get `nexkit/checks` and `nexkit/review` commit statuses, which you can
+make required in branch protection.
 
-Merging is up to you unless you set `"merge": {"auto": true}`. NexKit then merges approved
-pull requests itself, closes their issues and can start your CI on the base branch
-afterwards; see [Automatic merge](merges-and-waits.md#automatic-merge). With
-`"conflicts": {"auto_resolve": true}` it also merges the base branch into its pull requests
-that start to conflict. When an agent hits its account's usage limit, NexKit moves the
-stage to the agent's [fallback agents](configuration.md#fallback-agents), if it has
-any, or pauses and continues after the reset.
+Some work goes on without a command:
 
-With `"autopilot": {"enabled": true}`, nobody needs to post the commands: NexKit plans each
-ready issue of the current milestone, or every open issue with `"scope": null`, starts
-`/nexkit go` on a plan that needs nobody and moves on when an issue closes, driven by
-GitHub events. It stops where a person is needed, such as a plan with questions; see [Autopilot](autopilot.md#autopilot).
+- **Fix rounds**: when checks fail or the review finds a blocking problem, NexKit starts repair rounds itself, up to `fix.max_auto_rounds`, then asks for a person ([Failure handling](failure-handling.md#failure-handling)).
+- **Merges**: with `merge.auto` on, NexKit merges a pull request once its checks and review pass, and closes its issue ([Automatic merge](merges-and-waits.md#automatic-merge)).
+- **Conflicts**: with `conflicts.auto_resolve` on, NexKit starts the conflict round on each of its pull requests that conflicts with its base branch ([Resolving conflicts](work-without-a-command.md#resolving-conflicts)).
+- **Usage limits**: when an agent hits its usage limit, NexKit moves the stage to a fallback agent, or pauses the run until the reset when none is left ([Usage limits](work-without-a-command.md#usage-limits)).
+- **Autopilot**: with `autopilot.enabled` on, NexKit starts the commands that move each issue on, and stops where a person is needed ([Autopilot](autopilot.md#autopilot)).
 
 ## Local commands
 
+These commands run on your machine. Use them to set a repository up, check its setup and see what NexKit is doing there. `nexkit init` also changes the repository on GitHub.
+
 | Command | What it does |
 |---|---|
-| `nexkit init` | Writes `.nexkit/config.json` and `.github/workflows/nexkit.yml`. |
+| `nexkit init` | Plain init creates NexKit's GitHub App with GitHub's manifest flow in your browser, and sets its secrets, unless `.nexkit/config.json` already names an App. `--app-id` with `--app-private-key` uses an App that exists and is installed on the repository, and sets its secrets. `--app-slug` uses an App whose secrets are already set, and stops before it writes anything when the repository lacks them. Then init writes `.nexkit/config.json` and `.github/workflows/nexkit.yml`, and creates NexKit's own labels and the `--last-in-milestone-label` label when the repository lacks them. See [The GitHub App](configuration.md#the-github-app). |
 | `nexkit doctor` | Checks the repository's setup: config, workflow triggers and NexKit ref, each agent's secrets and that the workflow passes them, permissions. Mentions a newer NexKit release. |
 | `nexkit status` | Lists the open NexKit issues and pull requests with what each waits for and a link to its last run, recent merges by NexKit and pull requests it closed without merging, the items that need a person and why, and with autopilot what its next sweep does with each issue in scope. It reads NexKit's hidden markers and changes nothing. It judges with the `.nexkit/config.json` on the default branch, as the pipeline does, and warns when the checkout's differs; `--local-config` previews the checkout's. |
 
 `nexkit COMMAND --help` lists the options of each command.
 
-The commands use the GitHub CLI's login (`gh auth login`) or `GITHUB_TOKEN`.
+`nexkit init` and `nexkit doctor` need the GitHub CLI installed and signed in with `gh auth login`. Without it, `doctor` skips its GitHub checks, and `init` cannot set the App's secrets. `nexkit status` reads `GH_TOKEN` or `GITHUB_TOKEN` before it asks the GitHub CLI for its login, so either variable is enough.
 
 ### Which release a local command runs
 

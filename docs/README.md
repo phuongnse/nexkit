@@ -31,7 +31,7 @@ For people who set NexKit up on a repository and work with it there.
 | [When a run fails](failure-handling.md) | What NexKit does for each failure and which failures it retries | You want to know whether NexKit retries a failure, and when |
 | [Configuration reference](configuration.md) | Every setting of `.nexkit/config.json`, its default and what it does; the GitHub App; upgrading | You change a setting, or upgrade NexKit |
 | [Checks](checks.md) | The checks of a repository: slow, parallel and sharded checks, result files, evidence from CI runs, skipping work | You set or change a check |
-| [Autopilot](autopilot.md) | Autopilot's scope, order, labels, trust and answers, CI on the default branch, issues from a workflow, `/nexkit trust`, Dependabot advisories | You turn autopilot on or change what it takes |
+| [Autopilot](autopilot.md) | Turning autopilot on, its scope, order, labels, trust and answers, CI on the default branch, issues from a workflow, `/nexkit trust`, Dependabot advisories | You turn autopilot on or change what it takes |
 | [Merges and waits](merges-and-waits.md) | Automatic merge, parent issues, mentions, conflicts with the base branch, usage limits and transient errors | You let NexKit merge, or change how it waits and whom it tells |
 | [Troubleshooting](troubleshooting.md) | Setup, commands and runs, agents, and pull requests and merges: what to do when they fail | A run failed or stopped, or setup or a command does not work |
 | [When a person is needed](needs-a-person.md) | What each stop where NexKit waits for a person means, and what to do | NexKit mentioned you, or `nexkit status` lists an item under *Needs a person* |

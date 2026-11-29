@@ -2,7 +2,7 @@
 
 This page is for someone changing `.nexkit/config.json`. After it, you can find each setting, its default and its range, and set it.
 
-NexKit reads the file from the repository's **default branch** on every run, so a pull request branch never changes its own run. Unknown keys are rejected. The runner, runtime versions and Python come from the NexKit release ([supported versions](setup.md#supported-versions)).
+NexKit reads the file from the repository's default branch on every run, so a pull request branch never changes its own run. Unknown keys are rejected. The runner, runtime versions and Python come from the NexKit release ([supported versions](setup.md#supported-versions)).
 
 A complete configuration with every key at its default, except `agents`, `setup`, `checks` and `github_app`, which `nexkit init` writes:
 
@@ -96,13 +96,13 @@ Checks, autopilot, and merges and waits have their own pages: [Configuring check
 | `autopilot.enabled` | `false` | Work through the open issues in scope without commands. See [Autopilot](autopilot.md#autopilot). |
 | `autopilot.scope` | `"milestone"` | `"milestone"` takes the open issues of the earliest open milestone; `null` takes every open issue. |
 | `autopilot.max_parallel` | `null` | Issues in scope with a run or an open pull request at once, from 1 to 100; `null` means no limit. |
-| `autopilot.lost_after_minutes` | `30` | How long autopilot waits before restarting a command whose run it cannot read, from 5 to 1440. See [Autopilot](autopilot.md#autopilot). |
+| `autopilot.lost_after_minutes` | `30` | How long autopilot waits before restarting a command whose run it cannot read, from 5 to 1440. See [Commands autopilot starts](autopilot.md#commands-autopilot-starts). |
 | `autopilot.answer` | `"never"` | `"recommended"` takes each question's recommended option, if every question has one; `"never"` leaves all to a person. |
-| `autopilot.priority` | `["nexkit:ci", "nexkit:dependabot", "nexkit:flaky"]` | Labels, highest first, whose issues go before the others. See [Autopilot](autopilot.md#autopilot). |
-| `autopilot.labels` | `{}` | `{"wave": N}` holds an issue until the lower waves of its milestone close; `{"hold": true}` makes autopilot start nothing for it. See [Autopilot](autopilot.md#autopilot). |
+| `autopilot.priority` | `["nexkit:ci", "nexkit:dependabot", "nexkit:flaky"]` | Labels, highest first, whose issues go before the others. See [Labels](autopilot.md#order-issues-and-steer-them-with-labels). |
+| `autopilot.labels` | `{}` | `{"wave": N}` holds an issue until the lower waves of its milestone close; `{"hold": true}` makes autopilot start nothing for it. See [Labels](autopilot.md#order-issues-and-steer-them-with-labels). |
 | `autopilot.trusted_workflows` | `[]` | Workflow files, such as `["docs-audit.yml"]`, whose issues autopilot takes. See [Issues from a workflow](autopilot.md#issues-from-a-workflow). |
-| `autopilot.dependabot` | `null` | The lowest Dependabot alert severity that gets an issue: `"low"`, `"medium"`, `"high"` or `"critical"`. See [Dependabot advisories](autopilot.md#dependabot-advisories). |
-| `autopilot.watch_workflows` | `[]` | Workflow files, such as `["ci.yml"]`, whose default-branch runs autopilot watches. Each listed once, and none also in `merge.after_workflows`. See [Autopilot](autopilot.md#autopilot). |
+| `autopilot.dependabot` | `null` | The lowest Dependabot alert severity that gets an issue: `"low"`, `"medium"`, `"high"` or `"critical"`. `null` opens none. See [Dependabot advisories](autopilot.md#dependabot-advisories). |
+| `autopilot.watch_workflows` | `[]` | Workflow files, such as `["ci.yml"]`, whose default-branch runs autopilot watches. Each listed once, and none also in `merge.after_workflows`. See [Watch CI on the default branch](autopilot.md#watch-ci-on-the-default-branch). |
 | `notify` | `[]` | GitHub logins to mention when a run needs a person, such as `["owner"]`, each listed once. See [Mentions](merges-and-waits.md#mentions). |
 
 ### Limits and safety
@@ -119,7 +119,7 @@ Checks, autopilot, and merges and waits have their own pages: [Configuring check
 
 ## Caches
 
-Without caches, every agent and `verify` job installs dependencies from scratch. With them, both restore each entry before `setup`, so `setup` adds only what changed. NexKit **only restores**.
+Without caches, every agent and `verify` job installs dependencies from scratch. With them, both restore each entry before `setup`, so `setup` adds only what changed. NexKit only restores them.
 
 ```json
 "cache": [
@@ -160,7 +160,7 @@ A miss is not a failure: neither a missing cache nor a failed restore fails a ru
 
 ## Review checklist
 
-Rules that live only in CLAUDE.md or AGENTS.md rely on the agent's memory, such as docs that change with the code. `review.checklist` turns each rule into a question that needs an answer:
+Rules that live only in CLAUDE.md or AGENTS.md rely on the agent's memory. `review.checklist` turns each rule into a question that needs an answer:
 
 ```json
 "review": {
@@ -178,11 +178,11 @@ Rules that live only in CLAUDE.md or AGENTS.md rely on the agent's memory, such 
 - **An item a person decides**, written `{"text": "...", "person": true}`, is one a fix cannot meet without undoing the change, such as one that accepts a risk. It is marked ⚖️ when not met and starts no fix round of its own, though blocking findings or failing checks beside it still start one. When nothing else blocks, the round ends `ready`, `nexkit/review` fails with "A person decides …", and `notify` hears once. A writer's approval of that commit accepts it. An approval of an older commit does nothing, and a new commit needs a new review and a new approval. See [Plan, implement, fix and review](stages.md#stages).
 - **A review that leaves an item out** is incomplete: it gives no verdict, nothing merges, `nexkit/review` shows an error, and `/nexkit review` tries again.
 
-Write each item as something an agent can check in the code and change, in at most 300 characters; a list holds at most 20. Naming the doc that holds a kind of rules keeps the list short. An item about what agents cannot change, such as an approval, can never be met. An empty list leaves plans and reviews as they are.
+Write each item as something an agent can check in the code and change, in at most 300 characters; a list holds at most 20. An item about what agents cannot change, such as an approval, can never be met. An empty list leaves plans and reviews as they are.
 
 ## Agents
 
-An agent is a **runtime**, the CLI that runs the tool loop, paired with a **provider**, which serves the model and authenticates it. Stages choose a declared agent by name. `nexkit init` declares `claude`, Claude Code with a Claude subscription token. Declare more, such as a second account for some stages:
+An agent is a runtime, the CLI that runs the tool loop, paired with a provider, which serves the model and authenticates it. Stages choose a declared agent by name. `nexkit init` declares `claude`, Claude Code with a Claude subscription token. Declare more, such as a second account for some stages:
 
 ```json
 "agents": {
@@ -205,7 +205,7 @@ Every runtime counts tokens the same way; see [Tokens](logs-and-artifacts.md#tok
 
 | Provider | Settings | Secret |
 |---|---|---|
-| `anthropic` | none | Exactly one of `oauth_token_secret`, the secret that holds a Claude subscription token from `claude setup-token`, and `api_key_secret`, the secret that holds an Anthropic API key. Claude Code receives it under its own variable, whatever the secret's name. |
+| `anthropic` | none | Exactly one of `oauth_token_secret`, a Claude subscription token from `claude setup-token`, and `api_key_secret`, an Anthropic API key. Claude Code receives it under its own variable, whatever the secret's name. |
 
 `claude-code` reports usage limits; see [Usage limits](merges-and-waits.md#usage-limits).
 
@@ -330,7 +330,7 @@ Each job asks for only the permissions it uses:
 | Workflows | write | Pushing and merging changes to `.github/workflows/` |
 | Dependabot alerts | read | Only with [`autopilot.dependabot`](autopilot.md#dependabot-advisories); `nexkit init` leaves it out. |
 
-Each job that writes mints its installation token in a step of its own, with [`actions/create-github-app-token`](https://github.com/actions/create-github-app-token). [Tokens and secrets](architecture.md#tokens-and-secrets) lists the token each job holds. A job that runs an agent or repository code holds neither the key nor a token. The `agent` and `review` jobs read with `github.token`, so the workflow file still grants read permissions.
+Each job that writes mints its installation token in a step of its own, with [`actions/create-github-app-token`](https://github.com/actions/create-github-app-token). [Tokens and secrets](architecture.md#tokens-and-secrets) lists the token each job holds. The `agent` and `review` jobs read with `github.token`, so the workflow file still grants read permissions.
 
 `nexkit doctor` checks the settings, the secrets and the App's permissions. Only the App can say where it is installed, so `nexkit doctor --app-id ID --app-private-key FILE` also checks its installation; without that option, doctor says it could not tell. A run without `github_app`, or one that gets no token, stops at its start and says what to do.
 
@@ -369,8 +369,8 @@ When the default branch's rules require that workflow's jobs, require `nexkit/ch
 | `milestone` | A closed milestone (for `autopilot`, when the next one comes into scope). |
 | `push` | A push to the default branch (for `conflicts.auto_resolve`). |
 | `schedule` | An hourly run, for `usage_limit.resume`, `retry.wait_minutes`, `conflicts.auto_resolve` and `autopilot`. |
-| `workflow_run` | A finished default-branch run of a workflow in `merge.after_workflows` or `autopilot.watch_workflows`, for `autopilot`. |
-| `workflow_dispatch` | A run a person starts by hand, or NexKit starts with its `auto` input set. |
+| `workflow_run` | A finished default-branch run of a workflow in `merge.after_workflows` or `autopilot.watch_workflows`, for `autopilot`. See [When a finished run is noticed](autopilot.md#when-a-finished-run-is-noticed). |
+| `workflow_dispatch` | A run that a person starts by hand, or that NexKit starts with its `auto` input set, for automatic, conflict, resumed, retried and autopilot runs. |
 
 With those settings off, these events start short runs that end at once, so remove the triggers you do not use. Issue and milestone events start a sweep, even with the `null` scope; only `autopilot.priority` and `autopilot.labels` need label events. Runs for one work item queue up: see [One run at a time](how-it-works.md#one-run-at-a-time).
 
@@ -397,7 +397,7 @@ A configuration from an earlier release that no longer fits is rejected, with wh
 
 NexKit now writes only as a [GitHub App](#the-github-app), so an existing repository needs one to upgrade. Runs of the new release stop at their start without it, and `publish.push_token_secret` is refused.
 
-Do this between rounds. NexKit no longer reads earlier releases' comments: a planned issue is planned again, a pull request starts its automatic rounds afresh, and a run under way is not picked up. Close the bug issues that autopilot opened as the Actions bot; the next failure opens a new one. Do not close the parts an earlier release created: each holds planned work and an open pull request on its `nexkit/issue-<n>` branch. `nexkit status` lists each one under *Needs a person*, and [`/nexkit trust`](autopilot.md#vouching-for-an-issue) on it makes autopilot carry it on. Each part needs its own comment, also when a writer opened its parent.
+Do this between rounds. NexKit no longer reads earlier releases' comments: a planned issue is planned again, a pull request starts its automatic rounds afresh, and a run under way is not picked up. Close the bug issues that autopilot opened as the Actions bot; the next failure opens a new one. Do not close the parts an earlier release created, each with planned work and an open pull request on its `nexkit/issue-<n>` branch. `nexkit status` lists them under *Needs a person*. [`/nexkit trust`](autopilot.md#vouching-for-an-issue) on a part makes autopilot carry it on; each part needs its own comment, even when a writer opened its parent.
 
 1. Create the App once per owner. Run `nexkit init --force` in a clone and let it create the App, then restore your `.nexkit/config.json` and workflow file and keep only the new `github_app` block. By hand, create an App with the [permissions above](#the-github-app), no webhook, and *Only on this account*, and generate a private key.
 2. Install the App on the repository.
@@ -425,7 +425,7 @@ NexKit 6.x could hold an issue until the rest of its milestone closed, with `aut
 "autopilot": {"labels": {"<label>": {"wave": 1}}}
 ```
 
-Issues with that label then run side by side, so a higher wave orders them. See *Labels* under [Autopilot](autopilot.md#autopilot).
+Issues with that label then run side by side, so a higher wave orders them. See [Labels](autopilot.md#order-issues-and-steer-them-with-labels).
 
 ### Money limits removed
 

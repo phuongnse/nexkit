@@ -58,7 +58,7 @@ After each merge, NexKit starts every listed workflow that is due on the base br
 - `nexkit init --after-workflow FILE`, repeated for each file, sets the list.
 - `nexkit doctor` marks ✗ a listed file that is missing, has no such trigger, or requires an input without a default. It also marks ✗ a `push` trigger that runs the file on the default branch, through `branches`, through a `branches-ignore` that leaves that branch out, or through no filter.
 - The run uses the base branch's newest commit when it starts, normally the merge commit. Its event is `workflow_dispatch`, so steps limited to `push` events are skipped.
-- With autopilot, a finished run starts a sweep, so a failure is noticed within minutes. See *When a finished run is noticed* under [Autopilot](autopilot.md#autopilot).
+- With autopilot, a finished run starts a sweep, so a failure is noticed within minutes. See [When a finished run is noticed](autopilot.md#when-a-finished-run-is-noticed).
 - The round's comment links each workflow it started, or says why a start failed. A failed start does not undo the merge.
 - Nothing starts when `merge.auto` is `false` or the merge was refused.
 

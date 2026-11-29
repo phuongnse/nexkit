@@ -100,13 +100,13 @@ Checks, autopilot, and merges and waits have pages of their own: [Configuring ch
 | `autopilot.enabled` | `false` | Work through the open issues in scope without commands: plan each ready issue, start `/nexkit go` on a plan that needs nobody, and move on when an issue closes. See [Autopilot](autopilot.md#autopilot). |
 | `autopilot.scope` | `"milestone"` | Which issues autopilot takes: `"milestone"`, the open issues of the earliest open milestone, or `null`, every open issue, whatever its milestone. |
 | `autopilot.max_parallel` | `null` | How many issues in scope may have a NexKit run or an open NexKit pull request at once (1 to 100); `null` for no limit. |
-| `autopilot.lost_after_minutes` | `30` | How long autopilot waits before it starts again a command it started whose workflow run cannot be read, or a run that a round started next that has not started (5 to 1440). See *One command per step* under [Autopilot](autopilot.md#autopilot). |
+| `autopilot.lost_after_minutes` | `30` | How long autopilot waits before it starts again a command it started whose workflow run cannot be read, or a run that a round started next that has not started (5 to 1440). See [Commands autopilot starts](autopilot.md#commands-autopilot-starts). |
 | `autopilot.answer` | `"never"` | `"recommended"` answers each question of a plan or a blocked round with the option NexKit recommends, when every question has one; `"never"` leaves every question to a person. |
-| `autopilot.priority` | `["nexkit:ci", "nexkit:dependabot", "nexkit:flaky"]` | Labels, highest first, whose issues go before the others, and are in scope also without a milestone or outside the scope's milestone. See *Labels* under [Autopilot](autopilot.md#autopilot). |
-| `autopilot.labels` | `{}` | What a label does: `{"wave": N}` holds an issue until every issue of a lower wave in its milestone is closed; `{"hold": true}` makes autopilot start nothing for it. See *Labels* under [Autopilot](autopilot.md#autopilot). |
+| `autopilot.priority` | `["nexkit:ci", "nexkit:dependabot", "nexkit:flaky"]` | Labels, highest first, whose issues go before the others, and are in scope also without a milestone or outside the scope's milestone. See [Labels](autopilot.md#order-issues-and-steer-them-with-labels). |
+| `autopilot.labels` | `{}` | What a label does: `{"wave": N}` holds an issue until every issue of a lower wave in its milestone is closed; `{"hold": true}` makes autopilot start nothing for it. See [Labels](autopilot.md#order-issues-and-steer-them-with-labels). |
 | `autopilot.trusted_workflows` | `[]` | Workflow files, such as `["docs-audit.yml"]`, whose issues autopilot takes when their marker names a run that checks out. See [Issues from a workflow](autopilot.md#issues-from-a-workflow). |
-| `autopilot.dependabot` | `null` | The lowest severity of Dependabot alert that gets an issue: `"low"`, `"medium"`, `"high"` or `"critical"`. `null` opens none. It needs an extra permission of the App. See *Dependabot advisories* under [Autopilot](autopilot.md#autopilot). |
-| `autopilot.watch_workflows` | `[]` | Workflow files, such as `["ci.yml"]`, whose runs on the default branch autopilot watches as it watches `merge.after_workflows`, whatever started them, but which NexKit does not start after its merges. File names only, each listed once, none also in `merge.after_workflows`. See *Watching CI that NexKit does not start* under [Autopilot](autopilot.md#autopilot). |
+| `autopilot.dependabot` | `null` | The lowest severity of Dependabot alert that gets an issue: `"low"`, `"medium"`, `"high"` or `"critical"`. `null` opens none. It needs an extra permission of the App. See [Dependabot advisories](autopilot.md#dependabot-advisories). |
+| `autopilot.watch_workflows` | `[]` | Workflow files, such as `["ci.yml"]`, whose runs on the default branch autopilot watches as it watches `merge.after_workflows`, whatever started them, but which NexKit does not start after its merges. File names only, each listed once, none also in `merge.after_workflows`. See [Watch CI on the default branch](autopilot.md#watch-ci-on-the-default-branch). |
 | `notify` | `[]` | GitHub logins to mention when a run ends in a state that needs a person, such as `["owner"]`, each listed once. See [Mentions](merges-and-waits.md#mentions). |
 
 **Limits and safety**
@@ -629,7 +629,7 @@ NexKit for these events:
 | `milestone` | A closed milestone (for `autopilot`, when the next one comes into scope). |
 | `push` | A push to the default branch (for `conflicts.auto_resolve`). |
 | `schedule` | An hourly run, for `usage_limit.resume`, `retry.wait_minutes`, `conflicts.auto_resolve` and `autopilot`. |
-| `workflow_run` | A finished run on the default branch of a workflow in `merge.after_workflows` or `autopilot.watch_workflows`, for `autopilot`. It is written as a comment unless `nexkit init --after-workflow` or `--watch-workflow` is given. See *When a finished run is noticed* under [Autopilot](autopilot.md#autopilot). |
+| `workflow_run` | A finished run on the default branch of a workflow in `merge.after_workflows` or `autopilot.watch_workflows`, for `autopilot`. It is written as a comment unless `nexkit init --after-workflow` or `--watch-workflow` is given. See [When a finished run is noticed](autopilot.md#when-a-finished-run-is-noticed). |
 | `workflow_dispatch` | A run that a person starts by hand, or that NexKit starts with its `auto` input set, for automatic, conflict, resumed, retried and autopilot runs. |
 
 With those settings off, these events start short runs that end at once; remove the triggers
@@ -739,7 +739,7 @@ accepted and does nothing. Remove the key, and give the label a wave in `autopil
 ```
 
 Issues with that label then run side by side, so give one of them a higher wave to keep
-them in order. See *Labels* under [Autopilot](autopilot.md#autopilot).
+them in order. See [Labels](autopilot.md#order-issues-and-steer-them-with-labels).
 
 ### Money limits removed
 

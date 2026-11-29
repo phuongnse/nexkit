@@ -888,6 +888,15 @@ class SetupSkillTests(unittest.TestCase):
                 )
         self.assertTrue(checked, "skills/setup/SKILL.md names no option of a nexkit command")
 
+    def test_the_setup_skill_names_each_command_of_the_pipeline(self):
+        text = SETUP_SKILL.read_text()
+        for name in host.COMMANDS:
+            with self.subTest(command=name):
+                self.assertTrue(
+                    f"/nexkit {name}" in text,
+                    f"skills/setup/SKILL.md does not name /nexkit {name}, a host.COMMANDS command",
+                )
+
 
 class OutcomesTests(unittest.TestCase):
     def test_the_outcome_table_lists_each_outcome_the_code_defines_and_no_other(self):

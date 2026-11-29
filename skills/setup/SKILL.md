@@ -7,8 +7,8 @@ description: Set up the NexKit pipeline in the current GitHub repository - choos
 
 NexKit adds one workflow (`.github/workflows/nexkit.yml`) and one config file
 (`.nexkit/config.json`). Collaborators then drive work with issue comments:
-`/nexkit plan`, `/nexkit go`, and on NexKit pull requests `/nexkit fix` and `/nexkit review`;
-`/nexkit review` also works on a person's own pull request.
+`/nexkit plan`, `/nexkit go` and `/nexkit trust` on issues, and on NexKit pull requests
+`/nexkit fix` and `/nexkit review`; `/nexkit review` also works on a person's own pull request.
 
 The NexKit CLI ships with this plugin. Run it as
 `python3 <base directory of this skill>/../../bin/nexkit` (Python 3.12 or newer; no
@@ -42,9 +42,9 @@ files or repository settings, and wait for confirmation.
    - `results` for a check that writes traces, screenshots, test reports or logs, such as
      an end-to-end suite: the folders or files where it writes them, relative to the
      repository root (for example `["test-results", "playwright-report"]`). When the check
-     fails, NexKit keeps them, at most 50 MB per round (25 MB per check job with parallel
-     checks), and the next fix round reads them first (see the configuration reference,
-     Result files of failing checks).
+     fails, NexKit keeps them, at most 50 MB per check job when the checks run in one job, or
+     25 MB per job with parallel checks, and the next fix round reads them first (see the
+     configuration reference, Result files of failing checks).
    - `unaffected_by` for a check that never reads whole parts of the repository, such as
      an integration suite that docs, workflows or another app cannot affect: globs of
      those paths (for example `["docs/**", "**/*.md", "web/**", "!web/package.json"]`; a
@@ -100,8 +100,23 @@ files or repository settings, and wait for confirmation.
    Say that the fallback's runs on an API key are billed per token, and that
    `timeout_minutes` limits each run.
 
-4. **Write the files.**
-   `nexkit init --check "test=<command>" [--check "lint=<command>"] [--setup "<command>"] --model <model>`
+4. **Set up the GitHub App and write the files.** NexKit writes only as a GitHub App, one per
+   owner for all their repositories. Before the command, ask whether the owner already has one,
+   and wait for the answer.
+   - Without an App, the command creates one. It opens the browser, the user confirms the App's
+     name, and it stores the App id and the private key as secrets, so never ask for them in the
+     chat. The user installs the App on the repository in step 6.
+   - With an App, the user first installs it on this repository. Then the command takes
+     `--app-id ID --app-private-key FILE`, which checks the installation and sets both secrets.
+     The id and a new key are on the App's settings page,
+     `https://github.com/settings/apps/<slug>` (for an organization
+     `https://github.com/organizations/<org>/settings/apps/<slug>`), not on its installation's
+     page. With an organization's secrets, `--app-slug SLUG` is enough; it stops and says what to
+     do when the repository cannot read them.
+
+   Run the one command below with the App flags of the case above, or with neither when the App
+   is to be created:
+   `nexkit init --check "test=<command>" [--check "lint=<command>"] [--setup "<command>"] --model <model> [--app-id ID --app-private-key FILE | --app-slug SLUG]`
    For each check that needs more than a name and a command, add the flags that name it:
    `--check-timeout <name>=<minutes>`, `--check-slow <name>`,
    `--check-results <name>=<path>` once for each path,
@@ -129,18 +144,12 @@ files or repository settings, and wait for confirmation.
    the subscription token. Never ask the user to paste a token or key into the chat, or to
    put one in `.nexkit/config.json`: the config holds only the secret's name.
 
-6. **Set up the GitHub App.** NexKit writes only as a GitHub App, one per owner for all
-   their repositories. Ask whether the owner has one already. Without one, `nexkit init`
-   creates it: it opens the browser, the user confirms the App's name, and it stores the
-   App id and the private key as secrets, so never ask for them in the chat. Then the user
-   installs the App on the repository at the link it prints. With an App, the user installs
-   it on this repository and runs `nexkit init --app-id ID --app-private-key FILE` themselves,
-   which checks the installation and sets both secrets. The id and a new key are on the
-   App's settings page, `https://github.com/settings/apps/<slug>` (for an organization
-   `https://github.com/organizations/<org>/settings/apps/<slug>`), not on its installation's
-   page. With an organization's secrets, `--app-slug SLUG` is enough; it stops and says what
-   to do when the repository cannot read them. Run `nexkit doctor`;
-   only with the key file can it check the installation.
+6. **Install the GitHub App and check it.** A new App is installed on the repository at the
+   link that `nexkit init` printed. Run `nexkit doctor`; only with the key file
+   (`nexkit doctor --app-id ID --app-private-key FILE`) can it check the installation.
+   To change the App later, run `nexkit init --force` with the App flags and every flag from
+   step 4. `--force` rewrites `.nexkit/config.json` from the flags alone, so repeat every flag,
+   redo the settings added after step 4, and do not expect hand edits to the config to survive.
 
 7. **Automatic merges.** The repository's own CI runs on NexKit's pull requests and on its
    merges, as for a person's. If the user wants `"merge": {"auto": true}`, say that branch
@@ -179,9 +188,12 @@ files or repository settings, and wait for confirmation.
    milestone, starts `/nexkit go` on a plan with no questions that is not too large, and
    moves on when an issue closes; `"scope": null` takes every open issue instead, in
    every milestone and without one, so *blocked by* relationships alone order the work
-   across milestones. Say that it skips their approval of each plan, that it
-   takes only issues opened by people with write access (and, with
-   `"trusted_workflows"`, those of the workflows it lists), and that it stops on questions,
+   across milestones. Say that it skips their approval of each plan. It takes only
+   issues from these sources: people with write access open them; NexKit opens them itself
+   (for CI failures, Dependabot advisories and flaky runs); a workflow in `"trusted_workflows"`
+   opens them; or they are parts that it splits from an issue it takes. A writer lets it take
+   any other issue by commenting `/nexkit trust` on it (see *Vouching for an issue* in the
+   autopilot docs). Say also that it stops on questions,
    blocked or failed runs and mentions `notify` (after a stopped `/nexkit go`, a person's
    comment or a blocker that closes lets it plan again), so recommend setting `notify` with it
    (`nexkit init --notify <login>`, or `"notify": ["<login>"]`). `"max_parallel": <n>` limits how many
@@ -193,8 +205,8 @@ files or repository settings, and wait for confirmation.
    are too large into sub-issues either way. With `merge.after_workflows`, it also runs a
    failed CI run on the default branch once more and, if it fails again, opens a `bug`
    issue that it plans first; runs that passed only when run again are recorded on their
-   own `bug` issue, planned next. Then also add the `workflow_run` trigger that names
-   those workflows by their `name:` (`nexkit init --after-workflow` writes it), so a
+   own `bug` issue, which autopilot by default plans after CI failure and Dependabot issues.
+   Then also add the `workflow_run` trigger that names those workflows by their `name:` (`nexkit init --after-workflow` writes it), so a
    failure is noticed within minutes.
    If running CI on the default branch after every merge costs too much runner time, for
    example when the rules want pull requests up to date so a merge only repeats checks

@@ -556,7 +556,7 @@ adapter's tests and the answers as what its adapter carries out.
    reports `actionStarted` for the action that the stored state has pending for it and carries
    it out only while the stored state still holds it, and takes its diagnosed checks from that
    action; with nothing pending, or when a comment replaced the action before, it is a new
-   request, `dispatch-<run id>`, which for an automatic fix round says so, so that the engine
+   request on the state that the start's write stored, `dispatch-<run id>`, which for an automatic fix round says so, so that the engine
    counts it as its own round, and the round takes its diagnosed checks from the fix run that
    the engine started for it. A fix round that
    carries out a person's pending fix, and a retried or resumed one with nothing pending,

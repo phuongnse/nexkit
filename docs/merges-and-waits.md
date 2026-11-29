@@ -24,7 +24,7 @@ A pull request whose issue a person closed meanwhile is not merged. The round's 
 
 ### Merge after a person's part
 
-A person's approval can merge a pull request that GitHub refused to merge, so no merge by hand is needed. An approval by someone with write access makes NexKit merge the pull request on the head that its checks and review passed. An approval of a commit that is not the head merges nothing. The details are in [Merging after an approval](work-without-a-command.md#merging-after-an-approval). The approval needs the workflow's `pull_request_review` trigger and job condition, as `nexkit init` writes them. `nexkit doctor` says when they are missing.
+A person's approval can merge a pull request that GitHub refused to merge, so no merge by hand is needed. Which approvals merge, and on which head, is in [Merging after an approval](work-without-a-command.md#merging-after-an-approval). The approval needs the workflow's `pull_request_review` trigger and job condition, as `nexkit init` writes them. `nexkit doctor` says when they are missing.
 
 With autopilot, each sweep also merges the pull request once GitHub reports the pull request as mergeable (`clean`, `unstable` for a check it does not require, or `has_hooks` when the server runs hooks before a push). A head that GitHub reported as mergeable and still refused is not tried again by sweeps.
 
@@ -126,7 +126,7 @@ NexKit mentions the listed people when a run ends in a state that needs a person
 >    - `Fly.io` (recommended)
 >    - `Render`
 
-The mention says what to do, why NexKit does not do it itself and where to look. See [What a mention says](needs-a-person.md#what-a-mention-says). Every question, checklist item and criterion to decide or confirm is written out whole. The mention is its own comment because GitHub notifies people mentioned in a new comment, but not in an edited one. The run's comment is edited when the run ends.
+The mention says what to do, why NexKit does not do it itself and where to look. See [What a mention says](needs-a-person.md#what-a-mention-says). Every question, checklist item and criterion to decide or confirm is written out whole, unless the list is very long: then the mention cuts it short and names the comment that holds it whole. The mention is its own comment because GitHub notifies people mentioned in a new comment, but not in an edited one. The run's comment is edited when the run ends.
 
 - The outcome of the run decides whether a mention is posted, never a judgment by the agent. See [How it works](how-it-works.md#when-a-person-is-needed).
 - A run mentions at most once. Only the logins in `notify` are ever mentioned. Write them without `@`.
@@ -150,8 +150,8 @@ With `auto_resolve: false`, the default, a person comments `/nexkit fix` on a pu
 - A conflict that needs a choice ends the round as `blocked`, with its questions. A person answers with `/nexkit fix <decisions>`.
 - When the base branch moved while a round's agent worked and conflicts with the round's commit, the round pushes its commit, skips its checks and AI review, and starts a conflict round at once. See [Failure handling](failure-handling.md#failure-handling).
 - Each pull request gets at most `max_rounds` of these rounds, which is 3 by default, apart from `fix.max_auto_rounds`. It also gets one round per base commit, until another round of the pull request has run.
-- When GitHub refuses a merge because branch protection wants the branch up to date, NexKit merges the base branch into it on GitHub and runs its checks again, within the same limits. A refusal that says required checks are "expected" on a pull request that GitHub reports as behind counts the same, also while the merge waits for them. The AI review runs again only when the pull request's own change differs from the one it approved.
-- `nexkit doctor` warns when the `push` trigger is missing. The end of the next run, or the schedule within an hour, still notices a conflict.
+- When GitHub refuses a merge because branch protection wants the branch up to date, NexKit merges the base branch into it on GitHub and runs its checks again. Each pull request gets at most `max_rounds` of these updates too, counted apart from its conflict rounds, so by default it can get 3 of each. A refusal that says required checks are "expected" on a pull request that GitHub reports as behind counts the same, also while the merge waits for them. The AI review runs again only when the pull request's own change differs from the one it approved.
+- `nexkit doctor` warns when the `push` trigger is missing. Without it, the other triggers in [Resolving conflicts](work-without-a-command.md#resolving-conflicts) still start the check.
 
 ## Usage limits
 
@@ -171,7 +171,7 @@ When an agent hits its usage limit, NexKit moves the stage to one of the agent's
 
 When the reset is at most `wait_minutes` away, which is 330 (five and a half hours) by default, NexKit starts a run that waits for it. The command resumes within ten minutes of the reset. That run uses no agent and no repository code, but it holds a runner while it waits. The runner is free on public repositories and billed on private ones. Set `wait_minutes` lower, or to 0, to spend fewer minutes. At 0, the hourly schedule resumes the command.
 
-Resets further away, such as a weekly limit, wait for the hourly `schedule`. Once one comes within `wait_minutes`, the schedule starts the waiting run. `nexkit init` writes the schedule, and `nexkit doctor` warns when it is missing. GitHub runs scheduled workflows when it can, so a scheduled run can come hours late. A schedule run with nothing to resume runs only `route` and `maintain`. It takes well under a minute and runs no agent. To check less often, change the `cron` line, for example to `"23 */3 * * *"`.
+Resets further away, such as a weekly limit, wait for the hourly `schedule`. Once one comes within `wait_minutes`, the schedule starts the waiting run. `nexkit init` writes the schedule, and `nexkit doctor` warns when it is missing. GitHub runs scheduled workflows when it can, so a scheduled run can come hours late. A schedule run with nothing to resume runs only the workflow's `item` job and the pipeline's `route` and `maintain`. It takes well under a minute and runs no agent. To check less often, change the `cron` line, for example to `"23 */3 * * *"`.
 
 ## Transient errors
 

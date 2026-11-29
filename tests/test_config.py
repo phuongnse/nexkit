@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from nexkit import config
+from nexkit import config, runtimes
 from nexkit.config import (
     CONFIG_PATH,
     ConfigError,
@@ -686,8 +686,13 @@ class ConfigTests(unittest.TestCase):
             '"oauth_token_secret": "CLAUDE_CODE_OAUTH_TOKEN"}}',
             str(caught.exception),
         )
+        self.assertIn(
+            'with "api_key_secret": "ANTHROPIC_API_KEY" instead of oauth_token_secret '
+            "if you use an API key",
+            str(caught.exception),
+        )
         agent = config.agent(config.validate({"agents": CLAUDE}), "claude")
-        self.assertEqual(agent, config.CLAUDE_AGENT)
+        self.assertEqual(agent, runtimes.DEFAULT_AGENT)
 
     def test_each_runtime_checks_the_stages_it_runs(self):
         raw = {

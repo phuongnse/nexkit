@@ -15,6 +15,16 @@ from .providers import Anthropic
 
 RUNTIMES = {runtime.name: runtime for runtime in (ClaudeCode(),)}
 PROVIDERS = {provider.name: provider for provider in (Anthropic(),)}
+# The agent `nexkit init` writes, and that a configuration from before agents were declared
+# adds to keep running on Claude.
+DEFAULT_AGENT = {
+    "runtime": ClaudeCode.name,
+    "provider": Anthropic.name,
+    "oauth_token_secret": CREDENTIALS[0],
+}
+# The secret that agent holds, and how it uses an API key instead.
+DEFAULT_SECRET = CREDENTIALS[0]
+API_KEY_HINT = f'"api_key_secret": "{CREDENTIALS[1]}" instead of oauth_token_secret'
 # Runtimes and providers that earlier releases supported, and what to do instead.
 REMOVED = {
     "codex": "NexKit 4.0.0 removed the codex runtime; run the stage on a claude-code agent",

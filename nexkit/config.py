@@ -8,7 +8,7 @@ import re
 from pathlib import Path
 
 from .globs import GlobError, compile_globs
-from .runtimes import PROVIDERS, REMOVED, RUNTIMES, SECRET_SLOTS
+from .runtimes import API_KEY_HINT, DEFAULT_AGENT, PROVIDERS, REMOVED, RUNTIMES, SECRET_SLOTS
 from .runtimes.base import SECRET_NAME, AgentConfigError
 from .textutil import checklist_item
 
@@ -217,22 +217,13 @@ def _stage_keys(settings, where):
         _fail(f"{where} sets agent, so it must set model too")
 
 
-# What a configuration from before declared agents adds to keep running on Claude.
-CLAUDE_AGENT = {
-    "runtime": "claude-code",
-    "provider": "anthropic",
-    "oauth_token_secret": "CLAUDE_CODE_OAUTH_TOKEN",
-}
-
-
 def _agent_name(value, cfg, where):
     names = list(cfg["agents"])
     if not names:
         _fail(
             "agents is required: declare each agent with the secrets it uses. To keep running "
-            f'on Claude, add "agents": {{"claude": {json.dumps(CLAUDE_AGENT)}}} to '
-            f'{CONFIG_PATH}, with "api_key_secret": "ANTHROPIC_API_KEY" instead of '
-            "oauth_token_secret if you use an API key"
+            f'on Claude, add "agents": {{"claude": {json.dumps(DEFAULT_AGENT)}}} to '
+            f"{CONFIG_PATH}, with {API_KEY_HINT} if you use an API key"
         )
     if value not in names:
         _fail(f"{where} must name an agent: {', '.join(names)}")

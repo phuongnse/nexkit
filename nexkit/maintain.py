@@ -18,7 +18,7 @@ from datetime import UTC, datetime, timedelta
 
 from . import autopilot, progress
 from .autopilot import in_repository
-from .config import CLAUDE_AGENT, DEFAULTS, setting
+from .config import DEFAULTS, setting
 from .github import GitHubError
 from .route import (
     APPROVAL,
@@ -30,6 +30,7 @@ from .route import (
     issue_from_branch,
     moved_head,
 )
+from .runtimes import DEFAULT_AGENT
 from .state import (
     CONTINUED,
     FAILURE,
@@ -1190,7 +1191,7 @@ def resolve_conflicts(
     # and within `max_rounds`, so it decides with those policies. The defaults declare no agent,
     # and the engine's budgets read each stage's agent.
     asked = {
-        **(cfg or {**DEFAULTS, "agents": {"claude": CLAUDE_AGENT}}),
+        **(cfg or {**DEFAULTS, "agents": {"claude": DEFAULT_AGENT}}),
         "conflicts": {"auto_resolve": True, "max_rounds": max_rounds},
     }
 

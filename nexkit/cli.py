@@ -17,7 +17,7 @@ import nexkit
 
 from . import __version__, python_error, python_supported, scaffold
 from . import config as configuration
-from .runtimes import RUNTIMES
+from .runtimes import DEFAULT_SECRET, RUNTIMES
 from .status import MERGES
 
 
@@ -137,7 +137,7 @@ def cmd_init(args):
         print(line)
     print(
         "Next: review the files, set the secret each agent in .nexkit/config.json names "
-        "(gh secret set CLAUDE_CODE_OAUTH_TOKEN), commit both files to the default branch, "
+        f"(gh secret set {DEFAULT_SECRET}), commit both files to the default branch, "
         "then run 'nexkit doctor'."
     )
     return 0

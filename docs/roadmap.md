@@ -6,10 +6,6 @@ refactor, have only the label of their kind, as [Delivery](delivery.md#labels-an
 A milestone is open while work on its feature is planned or under way, and closed when its feature
 is done. What each release changed is in the [changelog](../CHANGELOG.md).
 
-Labels give each issue and pull request its kind (`enhancement`, `bug`, `refactor`, `process`
-or `documentation`) and say more where they fit, such as `security`. Each label's description on
-GitHub says when it fits.
-
 ## Done
 
 These features make up NexKit 6, released from 1.0.0 (2026-10-05) to 6.13.1 (2026-11-26).
@@ -35,18 +31,11 @@ These features make up NexKit 6, released from 1.0.0 (2026-10-05) to 6.13.1 (202
 | [Engine and hosts](https://github.com/phuongnse/nexkit/milestone/1) | The loop's decisions in one engine that any host runs, as [The engine](engine.md) describes. NexKit 7.0 ships when the GitHub host runs only through it | In progress |
 
 Built so far: the protocol's schemas, `nexkit-engine describe`, `step`, `prompt`, `sweep` and
-`serve`, the state document and its import from NexKit 6's markers. The
-GitHub host runs the engine only as the `nexkit-engine` program and imports none of its code. It
-sends the engine every decision that moves an item. That covers a person's command and
-a closing command, a plan and what follows it, and a new issue's first plan. It also covers a
-blocked or failed `/nexkit go`, a writer's vouch and approval, a round on a pull request, and a
-stopped or timed-out round. Conflicts after the base branch moves are sent too, as is the accept of
-a merge. GitHub's refusals, the merge's result, the waits for required checks and for the base
-branch, the retries after a transient stop and the resumes after a usage limit are sent as well.
-So are a lost command, the runner's `run.json`, the ends of an item with no change or with its
-change on the base branch, and a parent's end. The sweep sends its lost commands, released
-conflicts, first plans and order of starts. Left: some decisions still build the item's document
-from NexKit 6's markers. [Getting there](engine.md#getting-there) gives the detail.
+`serve`, the state document and its import from NexKit 6's markers. The GitHub host runs the
+engine only as the `nexkit-engine` program and imports none of its code. It sends the engine every
+decision that moves an item. [The engine](engine.md) says under its title what is built, and
+[Getting there](engine.md#getting-there) gives the detail. Left: NexKit 7.0 is released once the
+GitHub host runs only through the engine, the next step of Getting there.
 
 ## Later
 

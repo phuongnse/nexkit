@@ -1431,7 +1431,7 @@ def action_for(stage, cfg, version=None):
 
 
 def finished(result, stage):
-    """The protocol's `runAgent` result for NexKit 6's `result` of `stage`. It reads only a
+    """The protocol's `runAgent` result for the runner's `result` of `stage`. It reads only a
     result that is already redacted. The session and the change version are null: the
     publish job makes the commit, and no job asks the same session again."""
     status = result.get("status")
@@ -1465,7 +1465,7 @@ def finished(result, stage):
 
 def run_action(action, context, cfg, repo, out, *, previous=None, program=None, **kw):
     """Run the `runAgent` action `action` and save the protocol's result as `run.json`, in
-    `out` (`out/triage` for triage). Returns NexKit 6's result and the protocol's.
+    `out` (`out/triage` for triage). Returns the runner's result and the protocol's.
 
     The runner starts the agent the configuration names, so it refuses an action that does
     not fit the protocol, or that names another agent, model, effort, access or result

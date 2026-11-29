@@ -1233,7 +1233,7 @@ def resolve_conflicts(
 def moved_round(gh, cfg, pull, base, workflow, ref, max_rounds, settle):
     """The line for `pull`, which conflicts with `base` after it moved, when no round of it
     runs only its checks: the conflict round that the engine answers (`host.base_moved`),
-    while NexKit 6's other reasons not to start one stay `start_conflict_round`'s. `cfg` is the
+    while the host's other reasons not to start one stay `start_conflict_round`'s. `cfg` is the
     configuration for the engine's policies."""
     from . import host
 
@@ -1329,8 +1329,8 @@ def _unapprovable(gh, decision):
     and without a write: `(line, comment, run)`, where `line` is None when the approval goes to
     the engine, and `comment` and `run` are the latest round's comment and record. A pull
     request with no round, and a round that did not end as `merge_refused`, `ready` or
-    `pull_closed` on a success, have no state that the engine holds, so NexKit 6's lines stay
-    here. The message texts stay as NexKit 6's."""
+    `pull_closed` on a success, have no state that the engine holds, so the host's own lines and
+    texts stay here."""
     pr = decision["pr"]
     rounds = _rounds(gh, pr)
     found = [(c, run) for c, run in rounds if run.get("outcome") != "up_to_date"]
@@ -1351,8 +1351,8 @@ def _approval(gh, cfg, decision, run, write=False):
     """What the engine says a writer's approval does after the round `run` (`host.approved`):
     `(answer, line)`, `answer` being `merge`, `accept` or `none`, and `line` the log line that
     says why nothing starts, or None. When the engine refuses to answer, the approval starts
-    nothing and `line` says so. The texts stay as NexKit 6's. The answer is a preview in the
-    approval's own group `approved-N` (`send_approval`), and `write`, which only the `step` run
+    nothing and `line` says so. The texts are the GitHub host's own. The answer is a preview in
+    the approval's own group `approved-N` (`send_approval`), and `write`, which only the `step` run
     in the item's group passes (`merge_approved`), stores it."""
     # `report` and `host` import this module.
     from . import host

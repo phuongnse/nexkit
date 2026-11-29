@@ -980,7 +980,7 @@ def needs_person(
 
 def _planned(plan, gh=None, cfg=None, number=None):
     """Why a person is needed after the plan `plan`, without automatic approval: what the
-    engine waits for, in NexKit 6's words (`host.plan_waits_for`). A clean plan waits for
+    engine waits for, in the GitHub host's own words (`host.plan_waits_for`). A clean plan waits for
     the `/nexkit go` of whoever asked for it, and mentions nobody."""
     from .host import Refused, plan_waits_for, refused_reason
 
@@ -1726,7 +1726,7 @@ def _refused(gh, cfg, target, row, message, exc, workflow, default_branch, after
     while GitHub calls the pull request `clean`, or while the sweep's retry found the head
     mergeable (`target["clean"]`), is sent after the observation that GitHub would accept the
     head (`host.acceptable_observed`), so that the engine does not try that head again, and
-    `refused_clean` stays for the people and NexKit 6's readers of the round's comment."""
+    `refused_clean` stays for the people and the readers of the round's comment."""
     pr, base, head = target["pr"], target["base"], target["head"]
     try:
         pull = gh.pull(pr)
@@ -1995,7 +1995,7 @@ def _required_failed(gh, cfg, target, row, message, names, workflow, default_bra
     what = _failed_line(failed, head, bool(target.get("waiting")))
     limit = cfg["fix"]["max_auto_rounds"]
     decision = {"base": target["base"], "issue": target["issue"]}
-    # The base branch's failure matters only to a fix round that is left, as in NexKit 6.
+    # The base branch's failure matters only to a fix round that is left.
     wait = None
     if state["auto_fixes"] < limit:
         wait = _ci_wait(gh, cfg, decision, autopilot.as_checks(failed), default_branch)
@@ -2240,7 +2240,7 @@ def _conflicts_after(gh, cfg, decision, pr, row, workflow, default_branch):
     try:
         if not is_conflicting(gh, pr):
             return ""
-        # The engine decides whether a conflict round is left, while NexKit 6's other
+        # The engine decides whether a conflict round is left, while the host's other
         # reasons not to start one stay `start_conflict_round`'s.
         answer = base_moved(
             gh,

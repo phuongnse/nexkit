@@ -31,11 +31,11 @@ None.
 
   - `validate`: `validate`
 
-## Protected paths
+## Protected settings
 
-Ledger's agents may not change these paths: `settings/limits`. Ledger rejects a change to them,
+Ledger's agents may not change these settings: `settings/limits`. Ledger rejects a change to them,
 so a person makes such a change by hand. Plan a change outside them when one solves the
-request as well. When the change must modify a protected path, list it in
+request as well. When the change must modify a protected setting, list it in
 `protected`.
 
 ## When no change is needed
@@ -93,7 +93,7 @@ change.
     request, the discussion, the docs or the code give a reason to prefer it; otherwise 0.
     Put the reason in `question`.
     Recommend only an option that a change to the plan or the code carries out. When
-    an option needs a person to act outside the repository, such as downloading files,
+    an option needs a person to act outside the application, such as downloading files,
     granting access or running something by hand, ask the question and set
     `recommended` to 0. Never recommend closing the request: a finding that no change is
     needed goes in `no_change`.
@@ -120,8 +120,8 @@ change.
   prove it.
 - `revision`: for a re-plan, as *How to use the latest plan* says. For a first plan,
   `started_over` is false and `changes` is empty.
-- `protected`: the protected paths that the change must modify, each as a path in
-  the repository, such as `settings/limits`. Empty when the change needs none.
+- `protected`: the protected settings that the change must modify, each as a setting in
+  the application, such as `settings/limits`. Empty when the change needs none.
   When it is not empty, a person decides whether to make that change by hand.
 - `no_change`: only when no change is needed, as *When no change is needed* says: the
   finding, followed by the evidence that shows it: the version, or the log lines that name

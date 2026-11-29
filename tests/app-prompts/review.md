@@ -72,7 +72,7 @@ None.
   no reason, or whose reason the plan, the request and the discussion do not support.
 - Mark a finding `blocking` only for a real defect that should stop the merge. Use
   `suggestion` for improvements and style.
-- Do not raise findings about things the implementation agent cannot change: the draft description, approvals, the application's validation rules or the protected paths `settings/limits`.
+- Do not raise findings about things the implementation agent cannot change: the draft description, approvals, the application's validation rules or the protected settings `settings/limits`.
 - Return `approve` when there are no blocking findings, no criterion is `unmet` and every
   check passed. Otherwise return `request_changes`. Ledger turns each `unmet` criterion
   into a blocking finding, so do not raise it as a finding as well.

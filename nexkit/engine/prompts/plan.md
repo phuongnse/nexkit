@@ -31,11 +31,11 @@ $linked$shortened$ci_evidence## Project checks $system_name runs on every candid
 
 $checks
 
-## Protected paths
+## Protected $protected_kinds
 
-${system_name}'s agents may not change these paths: $protected. $system_name rejects a change to them,
+${system_name}'s agents may not change these $protected_kinds: $protected. $system_name rejects a change to them,
 so a person makes such a change by hand. Plan a change outside them when one solves the
-$item_kind as well. When the change must modify a protected path, list it in
+$item_kind as well. When the change must modify a protected $protected_kind, list it in
 `protected`.
 
 ## When no change is needed
@@ -82,7 +82,7 @@ $writing
     $item_kind, the discussion, the docs or the code give a reason to prefer it; otherwise 0.
     Put the reason in `question`.
     Recommend only an option that a change to the plan or the code carries out. When
-    an option needs a person to act outside the repository, such as downloading files,
+    an option needs a person to act outside the $project_kind, such as downloading files,
     granting access or running something by hand, ask the question and set
     `recommended` to 0. Never recommend closing the $item_kind: a finding that no change is
     needed goes in `no_change`.
@@ -109,8 +109,8 @@ $writing
   prove it.
 - `revision`: for a re-plan, as *How to use the latest plan* says. For a first plan,
   `started_over` is false and `changes` is empty.
-- `protected`: the protected paths that the change must modify, each as a path in
-  the repository, such as $protected_example. Empty when the change needs none.
+- `protected`: the protected $protected_kinds that the change must modify, each as $a_protected_kind in
+  the $project_kind, such as $protected_example. Empty when the change needs none.
   When it is not empty, a person decides whether to make that change by hand.
 - `no_change`: only when no change is needed, as *When no change is needed* says: the
   finding, followed by the evidence that shows it: the $version_kind, or the log lines that name

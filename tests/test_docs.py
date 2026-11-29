@@ -688,17 +688,28 @@ class ReadmeVersionsTests(unittest.TestCase):
             "the Claude Code row of docs/setup.md repeats the pinned version",
         )
 
-    def test_every_runner_the_readme_and_the_setup_page_name_is_the_pinned_runner(self):
+    def test_every_runner_and_python_the_docs_and_skills_name_is_the_pin(self):
         runner = re.compile(r"ubuntu-\d+\.\d+")
         names = set(runner.findall(SETUP_PAGE.read_text()))
         self.assertEqual(
             names, {nexkit.RUNNER}, "docs/setup.md names a runner other than nexkit.RUNNER"
         )
-        self.assertLessEqual(
-            set(runner.findall(README.read_text())),
-            {nexkit.RUNNER},
-            "README.md names a runner other than nexkit.RUNNER",
-        )
+        python = ".".join(map(str, nexkit.PYTHON))
+        files = [AGENTS, README, *DOCS.rglob("*.md"), *(ROOT / "skills").rglob("*.md")]
+        for path in files:
+            name = path.relative_to(ROOT).as_posix()
+            body = path.read_text()
+            with self.subTest(file=name):
+                self.assertLessEqual(
+                    set(runner.findall(body)),
+                    {nexkit.RUNNER},
+                    f"{name} names a runner other than nexkit.RUNNER ({nexkit.RUNNER})",
+                )
+                self.assertLessEqual(
+                    set(re.findall(r"Python (\d+\.\d+)", body)),
+                    {python},
+                    f"{name} writes a Python version other than nexkit.PYTHON ({python})",
+                )
 
 
 def release_files():

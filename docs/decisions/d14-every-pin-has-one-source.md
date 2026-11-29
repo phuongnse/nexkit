@@ -22,6 +22,8 @@ also writes out the Python version.
   never repeated.
 - The workflows and composite actions that NexKit ships, and the caller template that `nexkit init`
   installs, repeat the runner and Python as literals. A test keeps each copy equal to its pin.
+- The docs, the skills, README.md, AGENTS.md and the comments of the workflows may name the runner
+  and Python for their readers. A test keeps each such copy equal to its pin.
 - `pyproject.toml` repeats Python, as the package's `requires-python` and ruff's `target-version`. A test
   keeps both equal to the pin.
 - This repository's own development tools, ruff and actionlint, are pinned once in `scripts/lint.sh`.
@@ -35,8 +37,8 @@ The detail is in [The smoke test](../testing.md#the-smoke-test).
 ## Consequences
 
 - A runtime version or the image's base changes in one file, in a change that the checks cover.
-- A change to the runner or Python edits the pin and each copy, including those in `pyproject.toml`. The
-  test fails until they match.
+- A change to the runner or Python edits the pin and each copy, including those in `pyproject.toml`,
+  the docs, the skills and the workflows' comments. The test fails until they match.
 - Users get a tested version rather than the newest one. The weekly proposals shorten the wait for
   a new version.
 - Only the pinned versions get the checks. Any other version runs untested.

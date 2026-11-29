@@ -497,15 +497,21 @@ class HostCase(AutopilotCase):
         record = plan_data_record(output or {})
         return self.gh.comment(number, f"{PLAN_MARKER}\n## Plan\n\nAdd it.\n\n{record}")
 
-    def plan_stored(self, number, output=None, cfg=None, **run):
-        """A plan run that posted its plan, and whose result the engine has taken: the stored
-        state after the plan, as the engine answered the start and then the result. `cfg` is the
-        configuration the engine answers with, `self.cfg` when none is given."""
-        plan = self.plan(number, output, **run)
+    def plan_taken(self, number, plan, cfg=None, **run):
+        """The engine's answers to a plan run whose plan comment `plan` is already posted: to its
+        `requested` start, then to its result, which `stepped` stores. `run` is the run's marker
+        fields. `cfg` is the configuration the engine answers with, `self.cfg` when none is
+        given."""
         fields = {"what": "start", "by": None, "note": "", "plan": None, "title": "x"}
         requested = host._event("requested", number, None, f"start-{number}-1", **fields)
         result = {**host._result(number, plan, plan_data(plan), run), "action": None}
         return stepped(self.gh, cfg or self.cfg, number, requested, result)
+
+    def plan_stored(self, number, output=None, cfg=None, **run):
+        """A plan run that posted its plan, and whose result the engine has taken: the stored
+        state after the plan (`plan_taken`). `cfg` is the configuration the engine answers with,
+        `self.cfg` when none is given."""
+        return self.plan_taken(number, self.plan(number, output, **run), cfg, **run)
 
     def answered(self, number):
         """Autopilot's answers comment, as it posts one before the plan they start."""
@@ -7119,21 +7125,41 @@ class StoredStopsTest(HostCase):
 
     def setUp(self):
         super().setUp()
+        support.created_first_states(self)
         self.cfg = pilot(answer="recommended", labels={"on-hold": {"hold": True}})
         self.ends = None
+        # A round's own result takes this process's run id, which other tests of the suite set to
+        # small numbers. Pin it, so that it never equals the number of a plan run of this class.
+        pinned = mock.patch.dict(os.environ, {"GITHUB_RUN_ID": "9000"})
+        pinned.start()
+        self.addCleanup(pinned.stop)
+        # The state that the setup's run stored: the created state, unless a setup says more.
+        self.store_state = lambda: seed(self.gh, self.cfg, 5, now=self.NOW)
         self.issue(5)
-        self.plan(5)
+        self.planned = self.plan(5)
+        # The plan run's link, so that its result has the event id of that run.
+        self.planned_run = {"url": f"https://github.com/acme/app/actions/runs/{self.runs}"}
 
     def stored(self):
-        """The item has the state comment that `nexkit route` stores before its first event.
-        A `/nexkit go` that `going` left running has stopped by then (`ends`)."""
-        seed(self.gh, self.cfg, 5, now=self.NOW)
+        """The item has the state that the setup's run stored (`store_state`), at revision 1
+        when nothing else was stored. A `/nexkit go` that `going` left running has stopped by
+        then (`ends`)."""
+        self.store_state()
         if self.ends:
             self.ends()
 
+    def go_stored(self, **fields):
+        """The state of a `/nexkit go` round on its way: the plan that `setUp` posted is taken,
+        which leaves `working` with the implement run pending, as the engine answers it. `fields`
+        are then stored over it at the next revision."""
+        doc = self.plan_taken(5, self.planned, **self.planned_run)
+        return restate(self.gh, 5, **fields) if fields else doc
+
     def started(self, **fields):
-        """The plan run of issue 5 is on its way, as `progress.start` shows it: the stage
-        that a usage limit or a transient error stops."""
+        """The run of the stage of issue 5 that `fields` name (a plan by default) is on its way,
+        as `progress.start` shows it: the stage that a usage limit or a transient error stops.
+        Its state is the one the engine stores while that run is pending, with the count of
+        transient retries when `fields` give a `retry`."""
         decision = {
             "action": "plan",
             "issue": 5,
@@ -7148,6 +7174,22 @@ class StoredStopsTest(HostCase):
             **fields,
         }
         progress.start(self.gh, decision)
+        again = {"again": {"transient": fields["retry"]}} if "retry" in fields else {}
+        if decision["action"] == "plan":
+            self.store_state = lambda: plan_running(self.gh, self.cfg, 5, waits=[], **again)
+        elif decision["action"] == "implement":
+            self.store_state = lambda: self.go_stored(**again)
+        else:
+            self.store_state = lambda: round_stored(
+                self.gh,
+                self.cfg,
+                5,
+                decision["pr"],
+                decision["head"],
+                state="fixing",
+                pending=[engine_run("fix", decision["head"])],
+                **again,
+            )
 
     def read(self):
         return item_state.read(self.gh, 5)
@@ -7162,6 +7204,7 @@ class StoredStopsTest(HostCase):
         comment = self.gh.comment(5, render_run(started, "Running."))
         ended = {"url": url, "command": "go", "status": "failure", **run}
         self.ends = lambda: self.gh.update_comment(comment["id"], render_run(ended, "Done."))
+        self.store_state = self.go_stored
         return comment
 
     def blocked(self):
@@ -7195,8 +7238,12 @@ class StoredStopsTest(HostCase):
         run = {"url": "https://x/runs/1", "command": command, "status": "paused"}
         run["resume"] = {**record, **resume}
         comment = self.gh.comment(5, render_run(run, "⏸️ Paused."))
-        # Paused shortly before `NOW`, so that the import does not find the pause stale.
+        # Paused shortly before `NOW`, well within the window that `maintain.paused_runs` reads.
         comment["created_at"] = "2026-10-11T04:30:00Z"
+        # The plan run is paused at its usage limit: no run is pending, and the limit's wait
+        # runs until `at`, as the engine leaves it.
+        wait = {"id": "w1.1", "for": "usageLimit", "until": at, "on": None}
+        self.store_state = lambda: plan_running(self.gh, self.cfg, 5, pending=[], waits=[wait])
         return run
 
     def lost(self, write=False, now=None):
@@ -7317,7 +7364,10 @@ class StoredStopsTest(HostCase):
         self.blocked()
         self.ends()
         before = copy.deepcopy(self.gh.comments(5))
-        self.after_go(write=True)
+        # The created state in memory has no pending action for the stopped run to answer, so the
+        # decision is refused, and nothing is posted or stored.
+        with self.assertRaises(host.Refused):
+            self.after_go(write=True)
         self.assertEqual(self.gh.comments(5), before)
         self.assertEqual(self.read(), (None, None))
 
@@ -7413,11 +7463,11 @@ class StoredStopsTest(HostCase):
             body = f"<!-- nexkit:part {number - 1} -->\nPart."
             self.issue(number, body=body, user=BOT_LOGIN)
             self.gh.parents[number] = number - 1
-        self.plan(15)
+        plan = self.plan(15)
         url = "https://github.com/acme/app/actions/runs/15"
         started = {"url": url, "command": "go", "status": "running"}
         comment = self.gh.comment(15, render_run(started, "Running."))
-        seed(self.gh, self.cfg, 15, now=self.NOW)
+        self.plan_taken(15, plan)
         ended = {**started, "status": "failure", "outcome": "agent_error", "timed_out": True}
         self.gh.update_comment(comment["id"], render_run(ended, "Done."))
         with mock.patch.object(host.program, "call", wraps=ANSWER) as answer:
@@ -7437,7 +7487,15 @@ class StoredStopsTest(HostCase):
         self.run_comment(5, "go", outcome="pr_opened")
         decision = {"action": "fix", "issue": 5, "pr": 6, "head": "c" * 40, "run_id": "7"}
         progress.start(self.gh, {**decision, "target": 6, "branch": "nexkit/issue-5"})
-        seed(self.gh, self.cfg, 5, now=self.NOW)
+        round_stored(
+            self.gh,
+            self.cfg,
+            5,
+            6,
+            "c" * 40,
+            state="fixing",
+            pending=[engine_run("fix", "c" * 40)],
+        )
         return decision
 
     def test_the_count_of_a_blocked_fix_round_sends_nothing_after_report_stored_its_stop(self):
@@ -7655,6 +7713,7 @@ class ProgramTransportTest(HostCase):
 
     def setUp(self):
         super().setUp()
+        support.created_first_states(self)
         real = mock.patch.object(program, "call", engine_here.REAL)
         real.start()
         self.addCleanup(real.stop)

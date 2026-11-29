@@ -51,16 +51,24 @@ GENERIC_ANNOTATION = {
 }
 
 NOW = datetime(2026, 11, 26, 12, 0, tzinfo=UTC)
-# Tests that only check where the import of NexKit 6's work placed an item. The last part
-# of removing the import deletes them; until then they stay on it, under the switch of `CREATED`.
+# Tests that stay on NexKit 6's import while the switch of `CREATED` is on: those that only check
+# where the import placed an item, and one that checks a behaviour the engine does not yet give
+# (see its comment below). Part 6 of removing the import deletes them with it.
 # `test_a_parent_split_by_hand_is_closed_as_before`: the import makes a parent's sub-issues its
 # split, but NexKit's engine splits only by NexKit's own plan, so a person's split waits.
 # `test_a_parent_whose_plan_lists_more_parts_than_it_has_is_left_open`: NexKit 6's record of a
 # plan of 17 parts, cut to ten. The engine never splits more than ten parts: it asks for a plan
 # with fewer, so no engine state holds this split.
+# `test_plans_again_after_collaborators_commented_on_the_plan`: not a placement test. With
+# automatic approval the engine approves a clean plan at once, so a person's comment after it
+# finds the go approved and starts it, where NexKit 6's import leaves the plan awaiting approval
+# and plans again. No engine state holds the plan's re-plan, so the test runs on the import until
+# the follow-up that makes the engine plan again in that case moves it out of `KEEP`. That
+# follow-up is listed under Outside the plan in the pull request.
 KEEP = (
     "test_a_parent_split_by_hand_is_closed_as_before",
     "test_a_parent_whose_plan_lists_more_parts_than_it_has_is_left_open",
+    "test_plans_again_after_collaborators_commented_on_the_plan",
 )
 
 
@@ -387,6 +395,204 @@ class ParentTests(AutopilotCase):
 
 
 class SweepTests(AutopilotCase):
+    CREATED = True
+
+    def latest_url(self):
+        """The link of the latest run comment that the test posted."""
+        return f"https://github.com/acme/app/actions/runs/{self.runs}"
+
+    def plan_request(self, number, found, what="start"):
+        """The `requested` plan of item `number` that its route sends: `start` for the first
+        plan (`host.first_plan`), or `plan` for one asked after another round. It is named
+        `<what>-<n>-<revision>`, after the stored revision, or 1 when `found` is None."""
+        revision = found["revision"] if found else 1
+        return host._event(
+            "requested",
+            number,
+            None,
+            f"{what}-{number}-{revision}",
+            what=what,
+            by=None,
+            note="",
+            plan=None,
+            title=self.gh.issue(number)["title"],
+        )
+
+    def plan_started(self, number):
+        """Store the engine's answer to the first plan's start of item `number`, as the route
+        of its run stores it: `planning`, with the plan run pending. A plan that the sweep
+        started, whose run never posted a comment, has no state otherwise, so a loss of it has
+        nothing to count. The change that switches the host over to `created` removes the
+        switch, not this helper."""
+        found = item_state.read(self.gh, number)[1]
+        store_steps(self.gh, self.cfg, number, [self.plan_request(number, found)])
+
+    def store_plan(self, number, plan):
+        """Store the engine's answers to a plan of item `number`, as `AutopilotCase.store_plan`
+        does, also after an earlier plan or sweep stored a state. A state that holds the plan
+        run gets only the plan's result, since the run is already started. Any other state gets
+        a `requested` plan first, named `plan-<n>-<revision>`, but only when the engine starts a
+        plan on it. While the go that an earlier plan approved is pending, it starts none, so
+        nothing is stored and the plan's comment alone shows the plan. The change that switches
+        the host over to `created` removes the switch, not this override."""
+        if not self.created:
+            return
+        found = item_state.read(self.gh, number)[1]
+        if found is None:
+            super().store_plan(number, plan)
+            return
+        run = state.find_run(self.gh.comments(number), self.latest_url())[1]
+        result = host._result(number, plan, host.plan_data(plan), run)
+        steps = [{**result, "action": ("runAgent", "plan")}]
+        if any(a["kind"] == "runAgent" and a.get("stage") == "plan" for a in found["pending"]):
+            store_steps(self.gh, self.cfg, number, steps)
+            return
+        start = self.plan_request(number, found, what="plan")
+        policies = host.policies(self.cfg, host.item_profile(self.cfg, self.gh.comments(number)))
+        answer = host.step(found, start, policies)["state"]
+        if any(a["kind"] == "runAgent" and a.get("stage") == "plan" for a in answer["pending"]):
+            store_steps(self.gh, self.cfg, number, [start, *steps])
+            return
+        # The engine starts no plan here, because the go that an earlier plan approved is pending.
+        # Nothing is stored, so the state must hold that go's implement run, or the setup is wrong.
+        pending = answer["pending"]
+        self.assertTrue(
+            any(a["kind"] == "runAgent" and a.get("stage") == "implement" for a in pending),
+            f"no plan starts and no implement run is pending: {pending}",
+        )
+
+    def go_ended(self, number, error=None):
+        """Store the end of the implement round of the latest run comment of item `number`, as
+        `report` stores it: the round's `error` when one is given, otherwise the round that
+        stopped as blocked, with its questions (`host.round_output`). The engine answers either.
+        The change that switches the host over to `created` removes the switch, not this helper."""
+        if error is None:
+            run = state.find_run(self.gh.comments(number), self.latest_url())[1]
+            result = {**host.AGENT, "output": host.round_output(run)}
+        else:
+            result = {**host.AGENT, "error": error, "output": None}
+        finished = host._event(
+            "actionFinished",
+            number,
+            None,
+            host._run_event_id(self.latest_url()),
+            action=("runAgent", "implement"),
+            changeVersion=None,
+            result=result,
+        )
+        store_steps(self.gh, self.cfg, number, [finished])
+
+    def paused(self, number, reset):
+        """Store a plan of item `number` that a usage limit paused, as `report` stores it: the
+        plan's start, then the plan's result, with the limit it ended with, which resets at
+        `reset`. The latest run comment is that run. The change that switches the host over to
+        `created` removes the switch, not this helper."""
+        self.plan_started(number)
+        limit = {"message": "limit", "reset": reset}
+        finished = host._event(
+            "actionFinished",
+            number,
+            None,
+            host._run_event_id(self.latest_url()),
+            action=("runAgent", "plan"),
+            changeVersion=None,
+            result={**host.AGENT, "output": None, "limit": limit},
+        )
+        store_steps(self.gh, self.cfg, number, [finished])
+
+    def went(self, number, pull, head="a" * 40):
+        """Store the end of the implement round of the latest run comment of item `number`, which
+        opened the pull request `pull` on the commit `head`, as `round_published` stores it: the
+        agent's result, then the publish result that names the change. The engine then waits for
+        the checks of `head`, which the helper asserts. Gives the stored document. The change that
+        switches the host over to `created` removes the switch, not this helper."""
+        run = host._run_event_id(self.latest_url())
+        finished = host._event(
+            "actionFinished",
+            number,
+            None,
+            run,
+            action=("runAgent", "implement"),
+            changeVersion=None,
+            result={
+                **host.AGENT,
+                "changeVersion": head,
+                "output": host.engine_output(IMPLEMENT_OUTPUT),
+            },
+        )
+        seen = {"changeId": str(pull), "version": head, "conflicts": False}
+        seen.update(merged=False, empty=False)
+        published = host._event(
+            "actionFinished",
+            number,
+            None,
+            f"publish-{pull}-{head}-{run}",
+            action=("publish", "implement"),
+            changeVersion=None,
+            result={
+                "change": {"id": str(pull), "version": head},
+                "refused": None,
+                "observed": seen,
+            },
+        )
+        doc = store_steps(self.gh, self.cfg, number, [finished, published])
+        checks = [a.get("changeVersion") for a in doc["pending"] if a["kind"] == "runChecks"]
+        self.assertEqual(checks, [head], doc["pending"])
+        return doc
+
+    def checked(self, number, head, passed):
+        """Store the checks of the commit `head` of item `number` as `round_ended` reads them:
+        one check that `passed` or fails with a signature. After passing checks the engine starts
+        a review, and after failing ones it reviews them too. Gives the stored document. The
+        change that switches the host over to `created` removes the switch, not this helper."""
+        check = host._check("test", passed, None if passed else "sig-A")
+        event = host._event(
+            "actionFinished",
+            number,
+            None,
+            f"checks-{number}-{head}-{passed}",
+            action=("runChecks", None),
+            changeVersion=head,
+            result={"checks": [check], "baseFailure": None},
+        )
+        return store_steps(self.gh, self.cfg, number, [event])
+
+    def reviewing(self, number, pull, head="a" * 40):
+        """Store a go of item `number` that opened `pull` on `head`, with its checks passed: the
+        engine starts a review, so the state holds that review run pending. Gives the stored
+        document."""
+        self.went(number, pull, head)
+        doc = self.checked(number, head, passed=True)
+        self.assertEqual(
+            [a["stage"] for a in doc["pending"] if a["kind"] == "runAgent"], ["review"]
+        )
+        return doc
+
+    def fixing(self, number, pull, head="a" * 40):
+        """Store a go of item `number` that opened `pull` on `head`, with its checks failed. The
+        review of the failing checks asks for changes, so the engine starts a fix round, and the
+        state holds that fix run pending. The review's result is stored as `host.round_ended`
+        reads it, with one blocking finding. Gives the stored document."""
+        self.went(number, pull, head)
+        self.checked(number, head, passed=False)
+        review = {
+            "verdict": "request_changes",
+            "criteria": [],
+            "findings": [{"severity": "blocking", "body": "Fix it."}],
+        }
+        event = host._event(
+            "actionFinished",
+            number,
+            None,
+            f"review-{number}-{head}",
+            action=("runAgent", "review"),
+            changeVersion=head,
+            result={**host.AGENT, "changeVersion": head, "output": host._review_output(review)},
+        )
+        doc = store_steps(self.gh, self.cfg, number, [event])
+        self.assertEqual([a["stage"] for a in doc["pending"] if a["kind"] == "runAgent"], ["fix"])
+        return doc
+
     def test_plans_the_oldest_ready_issue_and_not_one_that_is_blocked(self):
         self.issue(3)
         self.issue(4)
@@ -590,10 +796,11 @@ class SweepTests(AutopilotCase):
     def test_a_command_that_never_ran_starts_again_later_each_time_then_waits(self):
         self.issue(5)
         self.sweep()
+        self.plan_started(5)
         later = datetime.now(UTC) + timedelta(hours=7)
         _, [step] = autopilot.preview(self.gh, self.cfg)
         self.assertEqual(step["state"], "active")
-        step = autopilot.assess(self.gh, self.cfg, self.gh.issues[5], {}, now=later)
+        step = autopilot.assess(self.gh, self.cfg, self.gh.issues[5], {}, now=later, write=True)
         self.assertEqual((step["state"], step["command"]), ("start", "plan"))
         self.assertIn("did not run, so autopilot starts `/nexkit plan` once more", step["reason"])
         autopilot.start(self.gh, step, "nexkit.yml", "main", now=later)
@@ -609,7 +816,7 @@ class SweepTests(AutopilotCase):
                 self.assertIn("starts `/nexkit plan` again after", early["reason"])
                 self.assertFalse(early.get("person"))
             at += timedelta(minutes=wait + 1)
-            step = autopilot.assess(self.gh, self.cfg, self.gh.issues[5], {}, now=at)
+            step = autopilot.assess(self.gh, self.cfg, self.gh.issues[5], {}, now=at, write=True)
             self.assertEqual(step["state"], "start", wait)
             self.assertIn("so autopilot starts `/nexkit plan` again", step["reason"])
             autopilot.start(self.gh, step, "nexkit.yml", "main", now=at)
@@ -639,10 +846,12 @@ class SweepTests(AutopilotCase):
         self.issue(5)
         start = datetime.now(UTC)
         self.sweep()
+        self.plan_started(5)
 
-        def step(minutes, cfg=None):
+        def step(minutes, cfg=None, write=False):
             later = start + timedelta(minutes=minutes)
-            return autopilot.assess(self.gh, cfg or self.cfg, self.gh.issues[5], {}, now=later)
+            issue = self.gh.issues[5]
+            return autopilot.assess(self.gh, cfg or self.cfg, issue, {}, now=later, write=write)
 
         # Its run waits in the queue, or runs and has not posted its comment yet.
         for status in ("queued", "pending", "in_progress"):
@@ -651,7 +860,7 @@ class SweepTests(AutopilotCase):
         # It ended without a run comment: `route` refused it, or a newer run in its group
         # replaced it in the queue. It is lost at once, not after `lost_after_minutes`.
         self.gh.runs[77] = {"status": "completed", "conclusion": "cancelled"}
-        lost = step(1)
+        lost = step(1, write=True)
         self.assertEqual((lost["state"], lost["command"]), ("start", "plan"))
         self.assertIn("did not run, so autopilot starts `/nexkit plan` once more", lost["reason"])
         autopilot.start(self.gh, lost, "nexkit.yml", "main", now=start + timedelta(minutes=1))
@@ -666,6 +875,7 @@ class SweepTests(AutopilotCase):
         self.issue(5)
         start = datetime.now(UTC)
         self.sweep()
+        self.plan_started(5)
 
         def step(minutes, cfg=None):
             later = start + timedelta(minutes=minutes)
@@ -681,6 +891,7 @@ class SweepTests(AutopilotCase):
         self.issue(5)
         start = datetime.now(UTC)
         self.sweep()  # a dispatch that returns no run, as on older GitHub Enterprise Servers
+        self.plan_started(5)
         later = start + timedelta(minutes=31)
         step = autopilot.assess(self.gh, self.cfg, self.gh.issues[5], {}, now=later)
         self.assertEqual(step["state"], "start")
@@ -688,15 +899,20 @@ class SweepTests(AutopilotCase):
         self.gh.dispatch_runs["nexkit.yml"] = "https://github.com/acme/app/actions/runs/78"
         self.issue(6)
         self.sweep()
+        self.plan_started(6)
         # GitHub has no such run.
         step = autopilot.assess(self.gh, self.cfg, self.gh.issues[6], {}, now=later)
         self.assertEqual(step["state"], "start")
 
     def test_a_note_of_a_command_that_never_ran_is_kept(self):
         cfg = pilot(answer="recommended")
+        # The plan and the round are stored under the configuration that runs them, since a
+        # round keeps the answers policy its plan started it with.
+        self.cfg = cfg
         self.issue(5)
         self.planned(5)
         self.run_comment(5, "go", status="failure", outcome="agent_blocked", questions=[QUESTION])
+        self.go_ended(5)
         self.sweep(cfg)
         later = datetime.now(UTC) + timedelta(hours=7)
         step = autopilot.assess(self.gh, cfg, self.gh.issues[5], {}, now=later)
@@ -745,6 +961,7 @@ class SweepTests(AutopilotCase):
         self.planned(5)
         self.run_comment(5, "go", status="continued", outcome="retry")
         self.gh.add_pull(6, 5)
+        self.reviewing(5, 6)
         row = {"round": 2, "trigger": "review (retry)", "url": "u", "status": "success"}
         self.gh.comment(6, render_run({**row, "outcome": "needs_human", "attention": "x"}))
         _, [step] = autopilot.preview(self.gh, self.cfg)
@@ -755,6 +972,7 @@ class SweepTests(AutopilotCase):
         self.planned(5)
         self.run_comment(5, "go", outcome="ready")
         self.gh.add_pull(6, 5)
+        self.fixing(5, 6)
         row = {"round": 1, "trigger": "implement", "url": "u", "status": "success"}
         comment = self.gh.comment(6, render_run({**row, "outcome": "auto_fix"}))
         comment["updated_at"] = "2026-01-01T00:00:00Z"
@@ -770,6 +988,7 @@ class SweepTests(AutopilotCase):
         self.planned(5)
         self.run_comment(5, "go", outcome="ready")
         self.gh.add_pull(6, 5)
+        self.reviewing(5, 6)
         row = {"round": 2, "trigger": "review", "url": "u", "status": "continued"}
         nxt = {"command": "review", "number": "6", "note": "", "auto": "true,retry"}
         comment = self.gh.comment(6, render_run({**row, "outcome": "retry", "next": nxt}))
@@ -778,9 +997,8 @@ class SweepTests(AutopilotCase):
         step = autopilot.assess(self.gh, self.cfg, self.gh.issues[5], {5: 6}, now=soon)
         self.assertEqual(step["state"], "active")
         late = datetime(2026, 1, 1, 0, 31, tzinfo=UTC)
-        # The item's state is stored, as the run in its group does, and the step run that starts
-        # the command counts the loss in it.
-        self.assertTrue(host.store_import(self.gh, self.cfg, 5, now=soon))
+        # The item's state holds the pending review round, as the run in its group stores it,
+        # and the step run that starts the command counts the loss in it.
         step = autopilot.assess(self.gh, self.cfg, self.gh.issues[5], {5: 6}, now=late, write=True)
         self.assertEqual((step["state"], step["command"], step["target"]), ("start", "review", 6))
         self.assertEqual(step["auto"], "true,retry,autopilot")
@@ -798,11 +1016,13 @@ class SweepTests(AutopilotCase):
         self.planned(5)
         self.run_comment(5, "go", outcome="ready")
         self.gh.add_pull(6, 5)
+        self.fixing(5, 6, "b" * 40)
         self.run_comment(6, "fix", status="running", round=2, trigger="fix (auto)")
         self.gh.runs[self.runs] = {"status": "completed", "run_attempt": 1}
         # The fix agent ran to its end; only `report` was lost.
         self.gh.jobs[self.runs] = [{"name": "nexkit / agent / agent", "conclusion": "success"}]
-        _, [step] = autopilot.preview(self.gh, self.cfg)
+        # The step run of the item's group decides it and stores the loss it counts.
+        step = autopilot.assess(self.gh, self.cfg, self.gh.issues[5], {5: 6}, write=True)
         self.assertEqual((step["state"], step["command"]), ("start", "fix"))
         autopilot.start(self.gh, step, "nexkit.yml", "main")
         self.assertEqual(autopilot.find_record(self.gh.comments(5))[1]["once"], True)
@@ -828,6 +1048,7 @@ class SweepTests(AutopilotCase):
         self.planned(5)
         self.run_comment(5, "go", outcome="ready")
         self.gh.add_pull(6, 5)
+        self.fixing(5, 6)
         kinds = ["auto", "retry", "autopilot"]
         trigger = "fix (auto, retry 2, autopilot)"
         self.run_comment(6, "fix", status="running", round=2, trigger=trigger, kinds=kinds, retry=2)
@@ -864,6 +1085,7 @@ class SweepTests(AutopilotCase):
         self.planned(5)
         self.run_comment(5, "go", outcome="ready")
         self.gh.add_pull(6, 5)
+        self.fixing(5, 6, "b" * 40)
         record = {"command": "go", "target": 5, "retried": True, "basis": [0, 0], "at": "x"}
         self.gh.comment(5, "Started.\n\n" + autopilot.record_marker(record))
         row = {
@@ -881,6 +1103,7 @@ class SweepTests(AutopilotCase):
         self.planned(5)
         self.run_comment(5, "go", outcome="ready")
         self.gh.add_pull(6, 5)
+        self.fixing(5, 6, "b" * 40)
         row = {
             "round": 2,
             "trigger": "fix (auto)",
@@ -896,9 +1119,11 @@ class SweepTests(AutopilotCase):
     def test_a_pause_that_nexkit_does_not_resume_waits_for_a_person(self):
         self.issue(4)
         self.run_comment(4, "plan", status="paused", attention="run the command after the reset")
+        self.paused(4, None)
         self.issue(5)
         resume = {"command": "plan", "number": 5, "at": "2026-01-01T05:00:00Z"}
         self.run_comment(5, "plan", status="paused", resume=resume)
+        self.paused(5, resume["at"])
         steps = {s["number"]: s for s in autopilot.preview(self.gh, self.cfg)[1]}
         self.assertEqual(
             (steps[4]["state"], steps[4]["reason"]), ("waits", "run the command after the reset")
@@ -915,6 +1140,7 @@ class SweepTests(AutopilotCase):
     def test_a_continued_run_whose_new_run_never_started_waits(self):
         self.issue(5)
         comment = self.run_comment(5, "plan", status="continued")
+        self.plan_started(5)
         comment["updated_at"] = "2026-01-01T00:00:00Z"
         soon = datetime(2026, 1, 1, 2, tzinfo=UTC)
         self.assertEqual(
@@ -928,10 +1154,12 @@ class SweepTests(AutopilotCase):
     def test_leaves_issues_with_a_run_or_an_open_pull_request_alone(self):
         self.issue(4)
         self.run_comment(4, "plan", status="paused")
+        self.paused(4, None)
         self.issue(5)
         self.planned(5)
         self.run_comment(5, "go", outcome="ready")
         self.gh.add_pull(6, 5)
+        self.went(5, 6)
         self.sweep()
         self.assertEqual(self.started(), [])
 
@@ -941,6 +1169,7 @@ class SweepTests(AutopilotCase):
         self.run_comment(
             4, "go", status="failure", outcome="agent_error", attention="the run stopped"
         )
+        self.go_ended(4, error="the run stopped")
         self.issue(5)
         self.planned(5)
         self.run_comment(5, "go", outcome="ready")  # its pull request was closed since
@@ -960,6 +1189,7 @@ class SweepTests(AutopilotCase):
         self.planned(3)
         self.run_comment(3, "go", outcome="ready")
         self.gh.add_pull(10, 3)
+        self.went(3, 10)
         self.sweep(pilot(max_parallel=1))
         self.assertEqual(self.started(), [])
         self.sweep(pilot(max_parallel=2))

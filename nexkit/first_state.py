@@ -27,8 +27,9 @@ from datetime import UTC, datetime
 from . import autopilot, item_state, protocol
 from .autopilot import CHAINED, CI_WAITING, HELD, PULL_CLOSED, UNTRUSTED_MERGE, UNTRUSTED_ROUND
 from .checks import failing_signatures
+from .context import history
 from .github import TRUSTED_ASSOCIATIONS
-from .protocol.size import BLOCKERS, HISTORY, LONGEST, MOST, clip, failure_key, fit, signature
+from .protocol.size import BLOCKERS, LONGEST, MOST, clip, failure_key, fit, signature
 from .protocol.stages import ACCESS, INPUTS
 from .schema import filled
 from .state import (
@@ -51,7 +52,6 @@ from .state import (
     run_action,
     run_comments,
 )
-from .textutil import clip as clip_text
 from .usage import PAUSE_WINDOW, iso, parse_iso
 
 # The revision of an imported document, and the id of the action that a NexKit 6 run on its
@@ -426,7 +426,9 @@ class Item:
 
     def split(self, parts):
         doc = self.doc
-        doc["parts"] = [{"item": str(part["number"]), "state": _ended(part)} for part in parts]
+        doc["parts"] = [
+            {"item": str(part["number"]), "state": autopilot.part_end(part)} for part in parts
+        ]
         doc["parts"] = doc["parts"][: MOST["split"]]
         if doc["plan"]:
             doc["plan"]["approved"] = True
@@ -955,117 +957,6 @@ class Item:
         rounds.update(history(record))
 
 
-def history(record):
-    """The fix rounds and the last review of NexKit 6's state comment `record`, as the engine
-    keeps them in `rounds`: {fixes, lastReview}, each only when the record holds one."""
-    found = {}
-    fixes = [fix for fix in map(_fix, record.get("fixes") or []) if fix]
-    if fixes:
-        found["fixes"] = fixes[-MOST["fixes"] :]
-    last = _last_review(record.get("last_review"))
-    if last:
-        found["lastReview"] = last
-    return found
-
-
-def for_prompt(item, change, record, fix=None):
-    """The state document that the prompt call reads the earlier rounds from, for the work
-    item `item` whose change is `change`, {id, version} or None, on NexKit 6's state comment
-    `record`. It holds the change and the history only. With `fix`, this run's fix round, in
-    NexKit 6's form {auto, summary, note, cause}, the history ends with it as the newest
-    record: the round that a review after it follows."""
-    doc = empty(str(item))
-    doc["change"] = change
-    record = record if isinstance(record, dict) else {}
-    if fix:
-        rounds = [
-            entry.get("round")
-            for entry in [*(record.get("fixes") or []), record.get("last_review")]
-            if isinstance(entry, dict)
-        ]
-        number = max([n for n in map(_number, rounds) if n is not None], default=0) + 1
-        record = {**record, "fixes": [*(record.get("fixes") or []), {**fix, "round": number}]}
-    doc["rounds"].update(history(record))
-    return doc
-
-
-def _number(value):
-    """`value` when it is an integer that is not a boolean, else None."""
-    return value if isinstance(value, int) and not isinstance(value, bool) else None
-
-
-def _text(value, kind):
-    """A text of NexKit 6's record as the engine keeps it of the history."""
-    return clip_text(value if isinstance(value, str) else "", HISTORY[kind])
-
-
-def _fix(item):
-    """One fix round of NexKit 6's record as the engine keeps it (`rounds.fixes`), or None for
-    one that names no round."""
-    if not isinstance(item, dict) or _number(item.get("round")) is None:
-        return None
-    fix = {
-        "round": item["round"],
-        "auto": item.get("auto") is True,
-        "diagnosis": item.get("diagnosis") is True,
-        "note": _text(item.get("note"), "note"),
-        "summary": _text(item.get("summary"), "summary"),
-        "cause": _text(item.get("cause"), "cause"),
-    }
-    if isinstance(item.get("failing"), list):
-        fix["failing"] = [
-            {
-                "name": clip(entry.get("name") or "", "check"),
-                "signature": _text(entry.get("signature"), "signature"),
-            }
-            for entry in item["failing"]
-            if isinstance(entry, dict)
-        ][: MOST["fixFailing"]]
-    if isinstance(item.get("conflicts"), list):
-        fix["conflicts"] = [
-            clip(name, "path") for name in item["conflicts"] if isinstance(name, str)
-        ][: MOST["fixFailing"]]
-    return fix
-
-
-def _last_review(item):
-    """The last review of NexKit 6's record as the engine keeps it (`rounds.lastReview`), or
-    None for one that names no round, version or verdict the protocol knows."""
-    if not isinstance(item, dict) or _number(item.get("round")) is None:
-        return None
-    head, verdict = item.get("head"), item.get("verdict")
-    if not isinstance(head, str) or verdict not in ("approve", "request_changes"):
-        return None
-    found = [
-        entry
-        for entry in item.get("findings") or []
-        if isinstance(entry, dict) and entry.get("severity") in ("blocking", "suggestion")
-    ]
-    review = {
-        "round": item["round"],
-        "version": head,
-        "verdict": verdict,
-        "findings": [
-            {
-                "severity": entry["severity"],
-                "location": clip(
-                    protocol.finding_location(
-                        entry["file"] if isinstance(entry.get("file"), str) else "",
-                        _number(entry.get("line")) or 0,
-                    ),
-                    "location",
-                ),
-                "body": _text(entry.get("body"), "body"),
-            }
-            for entry in found[: MOST["findings"]]
-        ],
-    }
-    left_out = _number(item.get("left_out"))
-    if left_out and left_out > 0:
-        review["leftOut"] = left_out
-    return review
-
-
 def _working(doc, again):
     """`doc` while its `/nexkit go` runs, which the engine waits for. `again` says that
     autopilot's answers started this round and no person commented since
@@ -1142,12 +1033,6 @@ def _next_state(row, name):
     if row.get("outcome") in ("branch_updated", "head_moved", "superseded"):
         return "checking"
     return name
-
-
-def _ended(part):
-    if part.get("state") != "closed":
-        return None
-    return "dropped" if part.get("state_reason") not in (None, "completed") else "accepted"
 
 
 def plan_of(comment, data, approved):

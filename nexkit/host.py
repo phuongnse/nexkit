@@ -3693,7 +3693,7 @@ def part_ended(gh, cfg, parent, subs, part, state, write=False):
             events.append(_event("actionFinished", parent, None, f"parts-{parent}", **fields))
             ended = {made["item"]: ended.get(made["item"]) for made in named[: MOST["split"]]}
         for sub in subs:
-            number, how = str(sub["number"]), first_state._ended(sub)
+            number, how = str(sub["number"]), autopilot.part_end(sub)
             if number != own and how and number in ended and ended[number] is None:
                 name = f"part-{parent}-{number}"
                 events.append(_event("partEnded", parent, None, name, part=number, state=how))

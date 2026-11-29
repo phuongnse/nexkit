@@ -27,10 +27,10 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from nexkit import agent, first_state, protocol  # noqa: E402
+from nexkit import agent, protocol  # noqa: E402
 from nexkit.agent import action_for, run_action  # noqa: E402
 from nexkit.config import validate  # noqa: E402
-from nexkit.context import current_fix  # noqa: E402
+from nexkit.context import current_fix, for_prompt  # noqa: E402
 from nexkit.publish import pull_body, render_plan  # noqa: E402
 from nexkit.report import review_body  # noqa: E402
 from nexkit.runtimes import RUNTIMES  # noqa: E402
@@ -528,7 +528,7 @@ def main():
         # the newest record, numbered after the review's round.
         current = current_fix(decision, fix)
         head = git(work, "rev-parse", "HEAD")
-        kept = first_state.for_prompt(1, {"id": "2", "version": head}, state, current)
+        kept = for_prompt(1, {"id": "2", "version": head}, state, current)
         item = {"change": 2}
         context = context_with(item=item, state=kept, previous_head=reviewed)
         second = stage(

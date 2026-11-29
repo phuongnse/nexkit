@@ -12,7 +12,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
-from nexkit import agent, autopilot, cli, first_state, host, item_state, progress
+from nexkit import agent, autopilot, cli, first_state, host, item_state
 from nexkit.github import GitHubError, run_url
 from nexkit.maintain import is_conflicting, maintain, resolve_conflicts, start_conflict_round
 from nexkit.report import _not_up_to_date
@@ -34,14 +34,15 @@ from tests.support import (
     SUB,
     FakeGitHub,
     GitRepos,
+    created_first_states,
     git,
     make_config,
     play_sweep,
     store_fields,
     store_pending,
 )
-from tests.test_host import restate
-from tests.test_report import HEAD, ReportCase, decision
+from tests.test_host import ACCEPT_ATTENTION, RoundCase, engine_run, restate, round_stored
+from tests.test_report import HEAD, decision
 from tests.test_route import comment_event
 
 BASE_SHA = "f" * 40
@@ -54,6 +55,7 @@ def rounds_started(gh):
 
 class SweepTests(unittest.TestCase):
     def setUp(self):
+        created_first_states(self, keep=())
         self.gh = FakeGitHub()
         for number, issue in ((6, 5), (7, 4), (8, 3)):
             self.gh.add_issue(issue)
@@ -61,6 +63,11 @@ class SweepTests(unittest.TestCase):
         self.gh.pulls[6]["mergeable"] = False
         self.gh.add_pull(9, 2, branch="feature/x")
         self.gh.pulls[9]["mergeable"] = False
+        # The item of pull request 6 waits for a person's accept, with its round checked and no
+        # round on its way.
+        round_stored(
+            self.gh, make_config(), 5, 6, state="ready", pending=[], attention=ACCEPT_ATTENTION
+        )
 
     def sweep(self, **kw):
         return resolve_conflicts(self.gh, "main", "nexkit.yml", "main", 3, delay=0, **kw)
@@ -90,14 +97,12 @@ class SweepTests(unittest.TestCase):
     def test_the_conflict_rounds_used_are_the_stored_ones(self):
         # The sweep passes no count: the engine takes the conflict rounds used from the item's
         # stored `rounds`, and a pull request at the limit gets no conflict round.
-        host.store_import(self.gh, make_config(), 5)
         restate(self.gh, 5, rounds={**item_state.read(self.gh, 5)[1]["rounds"], "conflicts": 3})
         [line] = self.sweep()
         self.assertIn("automatic conflict rounds are used up", line)
         self.assertEqual(self.gh.dispatches, [])
 
     def test_a_round_the_engine_leaves_out_says_the_limit_is_used_up_only_when_it_is(self):
-        host.store_import(self.gh, make_config(), 5)
         found = {"left": False}
         line = start_conflict_round(self.gh, 6, "main", "nexkit.yml", "main", 3, **found)
         self.assertIn("so a person decides", line)
@@ -125,6 +130,7 @@ class SweepTests(unittest.TestCase):
         for n in range(1, 4):
             self.round(6, n, conflicts=True, base_sha=str(n) * 40)
         self.round(6, 9, conflicts=True, resumed=True, base_sha="9" * 40)  # not counted twice
+        restate(self.gh, 5, rounds={**item_state.read(self.gh, 5)[1]["rounds"], "conflicts": 3})
         [line] = self.sweep()
         self.assertIn("automatic conflict rounds are used up", line)
         self.assertFalse(self.gh.dispatches)
@@ -138,6 +144,7 @@ class SweepTests(unittest.TestCase):
 
     def test_the_round_limit_is_configured(self):
         self.round(6, 1, conflicts=True, base_sha="1" * 40)
+        restate(self.gh, 5, rounds={**item_state.read(self.gh, 5)[1]["rounds"], "conflicts": 1})
         [line] = resolve_conflicts(self.gh, "main", "nexkit.yml", "main", 1, delay=0)
         self.assertIn("its 1 automatic conflict rounds are used up", line)
 
@@ -153,6 +160,16 @@ class SweepTests(unittest.TestCase):
     def test_a_pull_request_whose_implement_round_runs_gets_no_conflict_round(self):
         go = {"command": "go", "url": "https://github.com/acme/app/actions/runs/40"}
         self.gh.comment(5, render_run({**go, "status": "running"}))
+        head = self.gh.pull(6)["head"]["sha"]
+        round_stored(
+            self.gh,
+            make_config(),
+            5,
+            6,
+            state="working",
+            pending=[engine_run("implement", head)],
+            attention=None,
+        )
         self.gh.runs[40] = {"status": "in_progress"}
         self.assertEqual(self.sweep(), [])
         self.assertFalse(self.gh.dispatches)
@@ -202,6 +219,8 @@ class SweepTests(unittest.TestCase):
         # The engine's rule, which NexKit 6 did not have: an item whose round failed waits for
         # a person, whatever the base branch does.
         self.round(6, 1, status="failure", outcome="agent_error")
+        failed = {"reason": "failed", "text": "The round failed.", "ref": None}
+        restate(self.gh, 5, state="failed", pending=[], attention=failed)
         self.assertEqual(self.swept(), [])
         self.gh.branches["main"] = "e" * 40
         self.assertEqual(self.swept(), [])
@@ -214,6 +233,16 @@ class SweepTests(unittest.TestCase):
         # a lost round is the lost-run detection's, not the move's.
         url = "https://github.com/acme/app/actions/runs/40"
         self.round(6, 1, status="running", url=url, head="b" * 40)
+        self.gh.pulls[6]["head"]["sha"] = "b" * 40  # the round ran on the pull request's head
+        round_stored(
+            self.gh,
+            make_config(),
+            5,
+            6,
+            state="fixing",
+            pending=[engine_run("fix", "b" * 40)],
+            attention=None,
+        )
         self.gh.runs[40] = {"status": "in_progress"}
         self.assertEqual(self.swept(), [])
         self.gh.runs[40] = {"status": "completed", "conclusion": "failure"}
@@ -232,6 +261,17 @@ class SweepTests(unittest.TestCase):
         # An automatic fix round is on its way and merges the base branch itself; a
         # dispatch now would replace it in the queue.
         self.round(6, 1, outcome="auto_fix")
+        head = self.gh.pull(6)["head"]["sha"]
+        round_stored(
+            self.gh,
+            make_config(),
+            5,
+            6,
+            state="fixing",
+            pending=[engine_run("fix", head)],
+            attention=None,
+            rounds={"automatic": True},
+        )
         self.gh.issue_comments[6][-1]["updated_at"] = iso(datetime.now(UTC))
         self.assertEqual(self.swept(), [])
         # One that did not run within hours stays on its way in the stored state: the sweep's
@@ -282,6 +322,7 @@ class SupersededTests(unittest.TestCase):
     """A round still in its checks when the base branch moves under it."""
 
     def setUp(self):
+        created_first_states(self, keep=())
         self.cfg = make_config(setup=["npm ci"])
         self.gh = FakeGitHub()
         self.gh.add_issue(5)
@@ -298,6 +339,10 @@ class SupersededTests(unittest.TestCase):
             "setup": setup_fingerprint(self.cfg["setup"]),
         }
         self.gh.comment(6, render_run(self.fix))
+        # The fix round is checking `CHECKED`, the head the pull request now holds.
+        round_stored(
+            self.gh, self.cfg, 5, 6, head=CHECKED, rounds={"counted": 1, "automatic": True}
+        )
         self.in_job(50, "verify")
         # `main` moved since the round published `CHECKED`.
         self.gh.branches["main"] = NEW_BASE
@@ -534,6 +579,7 @@ class SupersededTests(unittest.TestCase):
                 ),
             )
         self.gh.comment(6, render_run(self.fix))
+        restate(self.gh, 5, rounds={**item_state.read(self.gh, 5)[1]["rounds"], "updates": 2})
         self.assertEqual(self.sweep(max_rounds=2), [])
         self.assertEqual(self.gh.cancelled, [])
 
@@ -550,14 +596,7 @@ class SupersededTests(unittest.TestCase):
         gh.comment(5, render_run(go))
         self.in_job(60, "combine")
         # The round's publish job stored its commit, so the stored state shows the checks.
-        host.store_import(gh, self.cfg, 5)
-        restate(
-            gh,
-            5,
-            state="checking",
-            change={"id": "6", "version": CHECKED},
-            pending=[{"id": "a2.1", "next": None, "kind": "runChecks", "changeVersion": CHECKED}],
-        )
+        round_stored(gh, self.cfg, 5, 6, head=CHECKED)
         self.behind()
         [line] = self.sweep()
         self.assertEqual(gh.cancelled, [60])
@@ -596,13 +635,16 @@ class PushRunStoresNothingTest(unittest.TestCase):
     """The push run previews the conflict round and dispatches it: the run of the round counts
     it in the item's group, so the push run leaves the item's state comment as it is."""
 
+    def setUp(self):
+        created_first_states(self, keep=())
+
     def test_the_push_run_leaves_the_state_comment_as_it_is(self):
         gh = FakeGitHub()
         gh.add_issue(5)
         gh.add_pull(6, 5)
         gh.pulls[6]["mergeable"] = False
         cfg = make_config(conflicts={"auto_resolve": True, "max_rounds": 2})
-        self.assertTrue(host.store_import(gh, cfg, 5))
+        round_stored(gh, cfg, 5, 6, state="ready", pending=[], attention=ACCEPT_ATTENTION)
         comment, doc = item_state.read(gh, 5)
         body = comment["body"]
         event = {"ref": "refs/heads/main", "repository": {"default_branch": "main"}}
@@ -622,6 +664,9 @@ class ReviewAfterMergeUpdateTest(unittest.TestCase):
     and the review that follows the update stores the update's result for that pending action."""
 
     NEW = "e" * 40
+
+    def setUp(self):
+        created_first_states(self, keep=())
 
     def test_the_review_stores_the_result_of_the_pending_update_and_starts(self):
         gh = FakeGitHub()
@@ -650,6 +695,7 @@ class ReviewAfterMergeUpdateTest(unittest.TestCase):
 
 class RouteTests(unittest.TestCase):
     def setUp(self):
+        created_first_states(self, keep=())
         self.gh = FakeGitHub()
         self.gh.add_issue(5)
         self.gh.add_pull(6, 5)
@@ -668,6 +714,15 @@ class RouteTests(unittest.TestCase):
         go = {"command": "go", "url": "https://github.com/acme/app/actions/runs/40"}
         self.gh.comment(5, render_run({**go, "status": "running"}))
         self.gh.runs[40] = {"status": "in_progress"}
+        round_stored(
+            self.gh,
+            self.cfg,
+            5,
+            6,
+            state="working",
+            pending=[engine_run("implement", "a" * 40)],
+            attention=None,
+        )
         for event_name, event in (
             ("issue_comment", comment_event(6, "/nexkit fix Tidy it", on_pull=True)),
             (
@@ -687,11 +742,7 @@ class RouteTests(unittest.TestCase):
             self.assertIn("one NexKit round at a time", decision["reason"])
         # The rounds that the implement round starts itself as it ends go on: its stored state
         # holds the checks that it asked for, which the dispatch carries out.
-        self.assertTrue(host.store_import(self.gh, self.cfg, 5))
-        comment, held = item_state.read(self.gh, 5)
-        checks = {"id": "a2.1", "next": None, "kind": "runChecks", "changeVersion": "a" * 40}
-        asked = {**held, "revision": 2, "state": "checking", "pending": [checks]}
-        self.assertTrue(item_state.write(self.gh, 5, asked, (comment, held)))
+        round_stored(self.gh, self.cfg, 5, 6, head="a" * 40)
         inputs = {"command": "review", "number": "6", "note": "", "auto": "retry"}
         dispatch = route(
             self.gh, "workflow_dispatch", {"sender": {"login": BOT_LOGIN}}, inputs, cfg=self.cfg
@@ -708,6 +759,7 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(fix["action"], "fix")
 
     def test_a_conflict_round_records_the_base_commit(self):
+        round_stored(self.gh, self.cfg, 5, 6, state="ready", pending=[], attention=ACCEPT_ATTENTION)
         self.gh.branches["main"] = "e" * 40
         inputs = {"command": "fix", "number": "6", "note": "Merge", "auto": "conflicts"}
         decision = route(
@@ -722,6 +774,7 @@ class ConcurrentStartTests(unittest.TestCase):
     same moment, before either records its start: both start a conflict round."""
 
     def setUp(self):
+        created_first_states(self, keep=())
         self.gh = FakeGitHub()
         self.gh.add_issue(5)
         self.gh.add_pull(6, 5)
@@ -729,6 +782,7 @@ class ConcurrentStartTests(unittest.TestCase):
         self.cfg = make_config()
         row = {"round": 1, "trigger": "fix", "url": "https://x/6/1", "status": "success"}
         self.gh.comment(6, render_run(row))
+        round_stored(self.gh, self.cfg, 5, 6, state="ready", pending=[], attention=ACCEPT_ATTENTION)
 
     def test_the_second_conflict_round_started_at_the_same_time_runs_nothing(self):
         read, seen = self.gh.comments, {}
@@ -763,14 +817,12 @@ class ConcurrentStartTests(unittest.TestCase):
         # The stored state holds the round the reports and the resumes left, which the sweep's
         # lost-run detection ends; here that end is stored by hand.
         self.gh.issue_comments[6][-1]["body"] = render_run({**row, "outcome": "lost"})
-        host.store_import(self.gh, self.cfg, 5)
         restate(self.gh, 5, state="ready", pending=[], waits=[], recentEvents=[])
         self.assertEqual(
             route(self.gh, "workflow_dispatch", sender, started[1], cfg=self.cfg)["action"], "fix"
         )
         # After the base branch moves, a new round goes on too.
         self.gh.issue_comments[6][-1]["body"] = render_run(row)
-        host.store_import(self.gh, self.cfg, 5)
         restate(self.gh, 5, state="ready", pending=[], waits=[], recentEvents=[])
         self.gh.branches["main"] = "e" * 40
         self.assertEqual(
@@ -785,6 +837,7 @@ DIV_TOP = "def div(a, b):\n    return a / b\n\n\n"
 
 class UpToDateTests(unittest.TestCase):
     def setUp(self):
+        created_first_states(self, keep=())
         self.repos = GitRepos()
         self.repo = self.repos.clone("work")
         self.tmp = tempfile.TemporaryDirectory()
@@ -847,7 +900,11 @@ class UpToDateTests(unittest.TestCase):
         self.assertEqual(agent.on_base(self.repo, "main")["on_base"], both)
 
 
-class ConflictReportTests(ReportCase):
+class ConflictReportTests(RoundCase):
+    def setUp(self):
+        super().setUp()
+        created_first_states(self, keep=())
+
     def test_a_round_whose_change_is_already_on_base_closes_and_gives_its_round_back(self):
         state = {"version": 2, "issue": 5, "auto_fixes": 1, "feedback": None}
         self.gh.comment(6, render_state(state))
@@ -944,6 +1001,9 @@ class ConflictReportTests(ReportCase):
         self.assertEqual(row["run"]["conflicts_started"], BASE_SHA)
 
     def test_a_refused_merge_keeps_the_round_limit(self):
+        # The conflict round that the comment records is one the stored state counts.
+        self.store_round()
+        restate(self.gh, 5, rounds={**item_state.read(self.gh, 5)[1]["rounds"], "conflicts": 1})
         outcome = self.refused_while_running(self.tried("e" * 40), max_rounds=1)
         self.assertEqual(outcome, "merge_refused")
         self.assertFalse(rounds_started(self.gh))
@@ -1000,6 +1060,9 @@ class ConflictReportTests(ReportCase):
         self.gh.add_issue(4)
         self.gh.add_pull(7, 4)
         self.gh.pulls[7]["mergeable"] = False
+        round_stored(
+            self.gh, make_config(), 4, 7, state="ready", pending=[], attention=ACCEPT_ATTENTION
+        )
         self.candidate(output=IMPLEMENT_OUTPUT)
         self.run_report(cfg=make_config(merge={"auto": True}))
         self.assertFalse(rounds_started(self.gh))  # off by default
@@ -1018,6 +1081,16 @@ class ConflictReportTests(ReportCase):
             7,
             render_run({"round": 1, "trigger": "fix", "url": "https://x/7/1", "status": "running"}),
         )
+        head = self.gh.pull(7)["head"]["sha"]
+        round_stored(
+            self.gh,
+            make_config(),
+            4,
+            7,
+            state="fixing",
+            pending=[engine_run("fix", head)],
+            attention=None,
+        )
         self.candidate()
         cfg = make_config(merge={"auto": True}, conflicts={"auto_resolve": True})
         self.assertEqual(self.run_report(cfg=cfg)["outcome"], "merged")
@@ -1028,10 +1101,11 @@ class ConflictReportTests(ReportCase):
 UNKNOWN_REFUSAL = GitHubError(405, "Merge refused.")
 
 
-class MergeRefusalTests(ReportCase):
+class MergeRefusalTests(RoundCase):
     """Refusals of the automatic merge that pass by themselves or by NexKit's own rounds."""
 
     def setUp(self):
+        created_first_states(self, keep=())
         super().setUp()
         sleep = mock.patch("nexkit.report.time.sleep")
         self.sleeps = sleep.start()
@@ -1087,7 +1161,7 @@ class MergeRefusalTests(ReportCase):
         )
         # The round checked `b`, which the item's state holds; then the branch moved on.
         self.gh.pulls[6]["head"]["sha"] = "b" * 40
-        host.store_import(self.gh, self.cfg, 5)
+        round_stored(self.gh, self.cfg, 5, 6, head="b" * 40)
         self.gh.pulls[6]["head"]["sha"] = "c" * 40
         outcome = self.run_report(cfg=self.cfg, head="b" * 40)
         self.assertEqual(outcome["outcome"], "head_moved")
@@ -1758,12 +1832,13 @@ class MergeRefusalTests(ReportCase):
         self.assertEqual(self.gh.updated, [])
 
 
-class MergeConflictEngineTests(ReportCase):
+class MergeConflictEngineTests(RoundCase):
     """A merge refused for a conflict, or because the branch is behind its base, is the
     engine's to decide (`host.accept_answer`): the host sends the refusal with the conflict
     rounds or the updates used, and carries out the answer."""
 
     def setUp(self):
+        created_first_states(self, keep=())
         super().setUp()
         for target in ("nexkit.report.time.sleep", "nexkit.maintain.time.sleep"):
             patch = mock.patch(target)
@@ -1777,14 +1852,19 @@ class MergeConflictEngineTests(ReportCase):
         conflicts = {"auto_resolve": auto_resolve, "max_rounds": max_rounds}
         return make_config(merge={"auto": True}, conflicts=conflicts)
 
+    def counted(self, cfg, **counts):
+        """The round of the merge stored, as `sent` finds it, with the rounds `counts` add to
+        the stored counts: the conflict rounds or the updates that the comments record."""
+        self.store_round(cfg=cfg)
+        restate(self.gh, 5, rounds={**item_state.read(self.gh, 5)[1]["rounds"], **counts})
+
     def sent(self, cfg, **mutate):
         """The accept results that the engine received for the merge, and the report's
         outcome, after the pull request is as `mutate` says."""
         self.gh.pulls[6].update(mutate)
-        # The report's own round started after the rounds that came before it, and the item's
-        # state holds it.
-        progress.start(self.gh, decision())
-        host.store_import(self.gh, cfg, 5)
+        # The report's own round is on its way in the item's stored state, with the rounds
+        # that came before it counted.
+        self.store_round(cfg=cfg)
         with mock.patch.object(host, "step", wraps=host.step) as step:
             outcome = self.run_report(cfg=cfg)
         sent = [
@@ -1803,7 +1883,9 @@ class MergeConflictEngineTests(ReportCase):
 
     def test_a_conflict_with_the_rounds_used_up_waits_for_a_person(self):
         self.gh.comment(6, render_run(self.tried_round()))
-        [(doc, event)], outcome = self.sent(self.config(max_rounds=1), mergeable=False)
+        cfg = self.config(max_rounds=1)
+        self.counted(cfg, conflicts=1)
+        [(doc, event)], outcome = self.sent(cfg, mergeable=False)
         self.assertEqual(event["result"]["refusal"], "conflict")
         self.assertEqual(doc["rounds"]["conflicts"], 1)
         self.assertEqual(outcome["outcome"], "merge_refused")
@@ -1852,10 +1934,9 @@ class MergeConflictEngineTests(ReportCase):
     def sent_all(self, cfg, **mutate):
         """Every result that the engine received for the merge, in order, and the outcome."""
         self.gh.pulls[6].update(mutate)
-        # The report's own round started after the rounds that came before it, and the item's
-        # state holds it.
-        progress.start(self.gh, decision())
-        host.store_import(self.gh, cfg, 5)
+        # The report's own round is on its way in the item's stored state, with the rounds
+        # that came before it counted.
+        self.store_round(cfg=cfg)
         with mock.patch.object(host, "step", wraps=host.step) as step:
             outcome = self.run_report(cfg=cfg)
         sent = [
@@ -1879,14 +1960,18 @@ class MergeConflictEngineTests(ReportCase):
 
     def test_the_updates_used_go_to_the_engine_apart_from_the_conflict_rounds(self):
         self.gh.comment(6, self.updated_round(1))
-        [(doc, event)], outcome = self.sent_all(self.config(max_rounds=2), mergeable_state="behind")
+        cfg = self.config(max_rounds=2)
+        self.counted(cfg, updates=1)
+        [(doc, event)], outcome = self.sent_all(cfg, mergeable_state="behind")
         self.assertEqual((doc["rounds"]["updates"], doc["rounds"]["conflicts"]), (1, 0))
         self.assertEqual(outcome["outcome"], "branch_updated")
         self.assertEqual(len(self.gh.updated), 1)
 
     def test_a_branch_behind_with_its_updates_used_up_waits_for_a_person(self):
         self.gh.comment(6, self.updated_round(1))
-        [(doc, event)], outcome = self.sent_all(self.config(max_rounds=1), mergeable_state="behind")
+        cfg = self.config(max_rounds=1)
+        self.counted(cfg, updates=1)
+        [(doc, event)], outcome = self.sent_all(cfg, mergeable_state="behind")
         self.assertEqual((event["result"]["refusal"], doc["rounds"]["updates"]), ("behind", 1))
         self.assertEqual(outcome["outcome"], "merge_refused")
         used = "Its 1 automatic updates of the branch from `main` are used up."

@@ -442,6 +442,17 @@ class ProtocolTest(unittest.TestCase):
         enum = next(option["enum"] for option in refusal["anyOf"] if "enum" in option)
         self.assertEqual(kinds, sorted(enum))
 
+    def test_the_page_lists_each_role_of_a_person(self):
+        rows = [
+            line
+            for line in section("Events").splitlines()
+            if line.startswith("| `textChanged`, `commented` |")
+        ]
+        self.assertEqual(len(rows), 1)
+        roles_text = rows[0].split("|")[2].split("with their role:", 1)[1]
+        roles = protocol.load("common.schema.json")["$defs"]["person"]["properties"]["role"]["enum"]
+        self.assertEqual(sorted(re.findall(r"`(\w+)`", roles_text)), sorted(roles))
+
     def test_the_page_lists_what_a_show_shows(self):
         rows = [line for line in section("Actions").splitlines() if line.startswith("| `show` |")]
         self.assertEqual(len(rows), 1)

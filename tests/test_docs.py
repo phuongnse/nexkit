@@ -41,6 +41,7 @@ from nexkit import (
     textutil,
 )
 from nexkit.engine import machine, prompt
+from nexkit.protocol import size
 from nexkit.runtimes import claude_code
 from tests import test_conformance, walk
 from tests.support import make_config, with_claude
@@ -2193,6 +2194,9 @@ VALUES = (
     ("configuration.md", f"at most {runtimes.SECRET_SLOTS} per job"),
     ("configuration.md", f"download artifacts for {artifact_days()} days"),
     ("configuration.md", f"first and last {runlog.HEAD_LINES} lines of its output"),
+    ("engine-states.md", f"at most {size.MOST['failing']} of them"),
+    ("engine-states.md", f"the first {NUMBERS[size.DIAGNOSES]} of them"),
+    ("engine-states.md", f"`blockers`, at most {size.BLOCKERS}"),
 )
 # The redaction list of how it works: its heading, and the regex that finds the words of its first
 # bullet. Its other bullets name the token shapes and the passwords, each in a code span.

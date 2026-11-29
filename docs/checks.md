@@ -118,8 +118,6 @@ An issue about a failing or flaky CI run, such as a `bug` issue that autopilot o
 
 ### Skipping work that a change cannot affect
 
-Setup and checks get three commit variables for skipping work that a change cannot affect. The rule for which one to compare with comes after them.
-
 Setup and checks get `NEXKIT_BASE_SHA`: the merge base of the checked commit and the base branch, in public and private repositories alike. In a fix round that merges the base branch, it is the merged base commit. It is unset, and the job log says why, when NexKit cannot work out the base. Outside NexKit it is always unset.
 
 List the paths the pull request changed with this command:
@@ -144,9 +142,7 @@ Each check also gets `NEXKIT_CHECK_VERIFIED_SHA`, in its own environment only. S
 
 Prefer `NEXKIT_CHECK_VERIFIED_SHA`, and fall back to `NEXKIT_BASE_SHA`. Never fall back to `NEXKIT_VERIFIED_SHA`. When the check's own variable is unset, because its `run` or `setup` changed or the check is new, the last round whose checks all passed never ran it this way. A check that compared with it would skip work that never passed.
 
-Two rules apply to every check:
-
-- Skip work only when one of these variables is set and none of the paths that work covers changed. Otherwise run it in full.
+- Skip work only when the variable it compares with, `NEXKIT_CHECK_VERIFIED_SHA` or `NEXKIT_BASE_SHA`, is set and none of the paths that work covers changed. Otherwise run it in full.
 - Run every check in full on the base branch, for example in your own CI after a merge.
 
 A round passes when each check exits 0, including checks that skipped work. Skip only what the listed paths cannot affect, since a wrong skip carries into every later round.

@@ -188,7 +188,7 @@ def close_parent(gh, cfg, number, part=None):
     answers `stays` or refuses. Returns (lines, whether NexKit closed it now). Without a
     completed sub-issue, or with fewer sub-issues than its latest plan lists parts, the
     parent stays open with a note for a person."""
-    from . import first_state, host  # host imports this module
+    from . import host  # host imports this module
 
     subs = gh.sub_issues(number)
     if not subs:
@@ -201,7 +201,7 @@ def close_parent(gh, cfg, number, part=None):
     if found and found.get("state") == "open":
         return [], False
     # A list that GitHub has not caught up with may miss the part, which has closed.
-    state = first_state._ended(found or gh.issue(part)) or "accepted"
+    state = autopilot.part_end(found or gh.issue(part)) or "accepted"
     try:
         # A preview: only the `step` run of the parent's group stores the parent's state.
         answer = host.part_ended(gh, cfg, number, subs, part, state)
@@ -272,13 +272,13 @@ def record_part_end(gh, cfg, decision):
     `decision["part"]` on the parent's stored state and store the answer
     (`host.part_ended`). It reads the part back from GitHub, which must be a closed sub-issue
     of the parent, and writes nothing else on GitHub. Returns lines for the log."""
-    from . import first_state, host  # host imports this module
+    from . import host  # host imports this module
 
     parent, part = decision["issue"], decision["part"]
     found, issue = gh.parent_issue(part), gh.issue(part)
     if not found or found["number"] != parent or issue.get("state") != "closed":
         return [f"#{part} is not a closed sub-issue of #{parent}: nothing is recorded."]
-    state = first_state._ended(issue) or "accepted"
+    state = autopilot.part_end(issue) or "accepted"
     try:
         subs = gh.sub_issues(parent)
         answer = host.part_ended(gh, cfg, parent, subs, part, state, write=True)

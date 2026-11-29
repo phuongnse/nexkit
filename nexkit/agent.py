@@ -20,9 +20,9 @@ from . import program as engine_program
 from . import protocol
 from .checks import BASE_SHA, environment, known_base
 from .context import keep_texts
-from .first_state import agent_run
 from .gitutil import GitError, git, is_ancestor, merge_tree, names
 from .protocol.keys import camel, snake
+from .protocol.stages import ACCESS as STAGE_ACCESS
 from .protocol.stages import INPUTS, MAX_DIFF
 from .redact import Redactor
 from .runlog import RunLog, add_tokens, one_line, summary, write_summary
@@ -1387,12 +1387,39 @@ def _save(result, out, redact, calls, *, start, merged, conflicts):
     return result
 
 
+# The id of the `runAgent` action of a run outside the engine (`nexkit run`, the smoke test),
+# which no engine sees. It is the id the engine gives the first action of revision 1, so the
+# action stays valid if an engine does see it.
+OUTSIDE_RUN = "a1.1"
+
+
+def _run(stage, version):
+    """The `runAgent` action of `stage` on the change version `version` with the settings the
+    configuration adds left unset, as the engine asks for it."""
+    return {
+        "id": OUTSIDE_RUN,
+        "next": None,
+        "kind": "runAgent",
+        "stage": stage,
+        "changeVersion": version,
+        "access": STAGE_ACCESS[stage],
+        "inputs": INPUTS[stage],
+        "result": f"results/{stage}.schema.json",
+        "agent": None,
+        "model": None,
+        "effort": None,
+        "budget": {"tokens": None, "seconds": None},
+        "session": None,
+        "resume": False,
+    }
+
+
 def action_for(stage, cfg, version=None):
     """The `runAgent` action for `stage` as the configuration describes it: its agent, model,
     effort and time budget. `version` is the change the stage starts from."""
     settings = configuration.stage(cfg, stage)
     return {
-        **agent_run(stage, version),
+        **_run(stage, version),
         "agent": settings["agent"],
         "model": settings["model"],
         "effort": settings["effort"],

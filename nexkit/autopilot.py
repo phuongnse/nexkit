@@ -704,6 +704,14 @@ def depth(issue, above):
     return level
 
 
+def part_end(issue):
+    """How a closed sub-issue ended, as the engine's `partEnded` takes it: None while it is open,
+    `dropped` when GitHub closed it with a reason other than completed, else `accepted`."""
+    if issue.get("state") != "closed":
+        return None
+    return "dropped" if issue.get("state_reason") not in (None, "completed") else "accepted"
+
+
 def _bare(title):
     return (title or "").strip().rstrip(string.punctuation + string.whitespace).casefold()
 
@@ -1869,14 +1877,13 @@ def _parent_step(gh, cfg, issue, parts, write=False):
     `close_parent_issues` or a completed part. An issue whose next step the engine refuses to
     decide waits for a person, alone. With `write`, which the step run of the parent's group
     passes, the engine's answer is stored in the parent's state; a sweep only previews it."""
-    from . import first_state
     from .host import Refused, part_ended, refused_reason
     from .maintain import _last_closed  # maintain imports this module
 
     last = _last_closed(parts)
     found = next(part for part in parts if part["number"] == last)
     try:
-        state = first_state._ended(found)
+        state = part_end(found)
         answer = part_ended(gh, cfg, issue["number"], parts, last, state, write=write)
     except Refused as error:
         return _step(issue, "waits", refused_reason(error))

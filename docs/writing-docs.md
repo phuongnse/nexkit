@@ -272,7 +272,9 @@ when a list of what the code defines misses an entry. These rules close each of 
      page under `docs/`, of the README, of [AGENTS.md](../AGENTS.md) and of the plugin's skills
      under `skills/` resolve.
    - `test_each_link_to_how_it_works_and_its_pages_resolves`: each link to [how it
-     works](how-it-works.md) and to the pages split from it resolves, from any of those pages.
+     works](how-it-works.md) and to the pages split from it resolves, from every page under
+     `docs/`, the plugin's skills under `skills/`, the maintenance skills under
+     `.claude/skills/`, the README and [AGENTS.md](../AGENTS.md).
    - `test_each_test_the_page_names_exists_in_the_file_it_names`: each test that [the security
      page](security.md) names exists in the file it names.
    - `test_each_untrusted_input_names_a_rule_and_a_test`: each untrusted input in the table of [the
@@ -293,7 +295,9 @@ when a list of what the code defines misses an entry. These rules close each of 
      [Releases](delivery.md#releases) lists as holding the version are those that hold it, and no
      other.
    - `test_the_readme_installs_the_tag_of_the_version`: the `pipx install` line of [the
-     README](../README.md) installs the tag of the version.
+     README](../README.md) installs the tag of the version. The test also checks that the
+     protocol example `nexkit/protocol/v1/examples/calls/describe.answer.json` gives the version
+     as its `engine`.
    - `test_no_doc_repeats_a_pinned_version`: no doc, the README, AGENTS.md or a skill of the plugin
      under `skills/` repeats a pinned version: the version of each agent runtime or the digest of the
      image's base that `nexkit/__init__.py` pins, as [D14](decisions/d14-every-pin-has-one-source.md)
@@ -366,8 +370,8 @@ when a list of what the code defines misses an entry. These rules close each of 
    - `test_the_field_list_names_each_check_key_the_code_defines_and_no_other`: the list of a check's
      fields on [the checks page](checks.md#checks) lists each key the code defines and no other.
    - `test_the_page_names_the_limits_of_check_heads`: the list under `NEXKIT_CHECK_VERIFIED_SHA` on
-     [the checks page](checks.md#skipping-work-that-a-change-cannot-affect) names the limits of 50
-     checks and 3 commands that the code sets.
+     [the checks page](checks.md#skipping-work-that-a-change-cannot-affect) names the limits that
+     `state.MAX_PASSED` and `state.MAX_COMMANDS` set on checks and commands.
    - `test_the_settings_block_lists_each_autopilot_key_the_code_defines_and_no_other`: the autopilot
      settings block on [the autopilot page](autopilot.md) lists each key the code defines and no
      other.
@@ -438,10 +442,12 @@ when a list of what the code defines misses an entry. These rules close each of 
      [autopilot](work-without-a-command.md#autopilot) stops a round are those of `CHECK_JOBS`, and
      no other.
    - `test_the_failure_table_lists_the_retry_delays_the_code_has`: the retry delays that [failure
-     handling](failure-handling.md#failure-handling) give for `publish` and for every other GitHub
-     API call are those of `publish.WAITS` and `github.GitHub.waits`.
+     handling](failure-handling.md#failure-handling) give for `publish`, for every other GitHub
+     API call and for the agent CLI's install are those of `publish.WAITS`,
+     `github.GitHub.waits` and `cli.INSTALL_WAITS`.
    - `test_the_failure_table_counts_the_tries_the_code_makes`: the counts of tries that the same
-     table gives for those calls are the code's.
+     table gives for `publish`, for every other GitHub API call and for the agent CLI's install
+     are the code's.
    - `test_the_access_table_lists_the_read_only_tools_and_no_other`: the tools that [agents and
      profiles](agents-and-profiles.md#agents) give the plan and review stages are those of
      `READ_ONLY_TOOLS`.

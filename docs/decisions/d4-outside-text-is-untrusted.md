@@ -20,7 +20,7 @@ Such text can carry secrets, steer an agent, or imitate a record that NexKit wro
 The detail is in [Agent output](../security.md#agent-output),
 [Comments and markers](../security.md#comments-and-markers),
 [People without write access](../security.md#people-without-write-access) and
-[What is redacted](../how-it-works.md#what-is-redacted).
+[What is redacted](../logs-and-artifacts.md#what-is-redacted).
 
 ## Consequences
 

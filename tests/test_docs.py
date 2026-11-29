@@ -68,6 +68,7 @@ RELEASE_FILES = re.compile(
 VERSION = re.compile(r"ubuntu-\d+\.\d+|\d+\.\d+(?:\.\d+)?(?: or newer)?")
 ARCH = DOCS / "architecture.md"
 HOW_IT_WORKS_PAGE = DOCS / "how-it-works.md"
+LOGS_PAGE = DOCS / "logs-and-artifacts.md"
 TROUBLESHOOTING_PAGE = DOCS / "troubleshooting.md"
 NEEDS_A_PERSON_PAGE = DOCS / "needs-a-person.md"
 MENTIONS_HEADER = "| Outcome | `@owner a person is needed: …` | It also names |"
@@ -128,6 +129,7 @@ DECISIONS = DOCS / "decisions"
 DECISIONS_INDEX = DOCS / "decisions.md"
 HOW_IT_WORKS = (
     "how-it-works.md",
+    "logs-and-artifacts.md",
     "stages.md",
     "work-without-a-command.md",
     "ci-on-the-default-branch.md",
@@ -1967,14 +1969,16 @@ class HowItWorksTests(unittest.TestCase):
 
     def test_the_artifact_table_lists_what_report_downloads_for_each_command(self):
         commands = {**route.ISSUE_COMMANDS, **route.PR_COMMANDS}
-        rows = table(HOW_IT_WORKS_PAGE, REPORT_ARTIFACTS_HEADER)
-        self.assertTrue(rows, "docs/how-it-works.md has no table of the artifacts report reads")
+        rows = table(LOGS_PAGE, REPORT_ARTIFACTS_HEADER)
+        self.assertTrue(
+            rows, "docs/logs-and-artifacts.md has no table of the artifacts report reads"
+        )
         # {(action, artifact): True when the page says the artifact is read under a condition}
         page = {}
         for row in rows:
             for command in re.findall(r"`(\w+)`", row[0]):
                 if command not in commands:
-                    self.fail(f"docs/how-it-works.md lists {command}, which is no command")
+                    self.fail(f"docs/logs-and-artifacts.md lists {command}, which is no command")
                 for part in row[1].split(";"):
                     conditional = bool(re.sub(r"`[^`]*`|\band\b|,", "", part).strip())
                     for artifact in re.findall(r"`(nexkit-[\w-]+)`", part):
@@ -1999,13 +2003,13 @@ class HowItWorksTests(unittest.TestCase):
         for key in sorted(set(code) - set(page)):
             with self.subTest(pair=key):
                 self.fail(
-                    f"docs/how-it-works.md does not list {key[1]} for {key[0]}, "
+                    f"docs/logs-and-artifacts.md does not list {key[1]} for {key[0]}, "
                     "which report downloads"
                 )
         for key in sorted(set(page) - set(code)):
             with self.subTest(pair=key):
                 self.fail(
-                    f"docs/how-it-works.md lists {key[1]} for {key[0]}, "
+                    f"docs/logs-and-artifacts.md lists {key[1]} for {key[0]}, "
                     "which report never downloads"
                 )
         when = {True: "under a condition", False: "always"}
@@ -2013,7 +2017,8 @@ class HowItWorksTests(unittest.TestCase):
             if code[key] != page[key]:
                 with self.subTest(pair=key):
                     self.fail(
-                        f"docs/how-it-works.md has {key[1]} read {when[page[key]]} for {key[0]}, "
+                        f"docs/logs-and-artifacts.md has {key[1]} read "
+                        f"{when[page[key]]} for {key[0]}, "
                         f"but the job that report waits for has it read {when[code[key]]}"
                     )
 
@@ -2294,19 +2299,19 @@ VALUES = (
     ("agents-and-profiles.md", f"last {prompt.REVIEW_OUTPUT_TAIL:,}"),
     ("agents-and-profiles.md", f"one of {runtimes.SECRET_SLOTS} slots"),
     ("agents-and-profiles.md", f"at most {config.MAX_STAGE_MINUTES} minutes"),
-    ("how-it-works.md", f"last {textutil.OUTPUT_TAIL:,} characters"),
-    ("how-it-works.md", f"at most {checks.RESULTS_LIMIT // 1_000_000} MB per round"),
-    ("how-it-works.md", f"{checks.JOB_RESULTS_FLOOR // 1_000_000} MB per job"),
-    ("how-it-works.md", f"values of {redact.MIN_LENGTH} characters or more"),
-    ("how-it-works.md", f"(first {runlog.MESSAGE_CHARS} characters)"),
+    ("logs-and-artifacts.md", f"last {textutil.OUTPUT_TAIL:,} characters"),
+    ("logs-and-artifacts.md", f"at most {checks.RESULTS_LIMIT // 1_000_000} MB per round"),
+    ("logs-and-artifacts.md", f"{checks.JOB_RESULTS_FLOOR // 1_000_000} MB per job"),
+    ("logs-and-artifacts.md", f"values of {redact.MIN_LENGTH} characters or more"),
+    ("logs-and-artifacts.md", f"(first {runlog.MESSAGE_CHARS} characters)"),
     (
-        "how-it-works.md",
+        "logs-and-artifacts.md",
         f"first and last {runlog.HEAD_LINES} lines of the output, at most {runlog.MAX_CHARS:,} "
         "characters",
     ),
-    ("how-it-works.md", f"(`▸ Tool detail`, {runlog.CALL_CHARS} characters)"),
-    ("how-it-works.md", f"kept {artifact_days()} days"),
-    ("how-it-works.md", f"first {textutil.FAILURE_LINES} lines before them"),
+    ("logs-and-artifacts.md", f"(`▸ Tool detail`, {runlog.CALL_CHARS} characters)"),
+    ("logs-and-artifacts.md", f"kept {artifact_days()} days"),
+    ("logs-and-artifacts.md", f"first {textutil.FAILURE_LINES} lines before them"),
     (
         "how-it-works.md",
         f"up to {report.MAX_FINDINGS} of its findings: past {report.MAX_FINDINGS},",
@@ -2396,9 +2401,9 @@ VALUES = (
     ("engine-states.md", f"the first {NUMBERS[size.DIAGNOSES]} of them"),
     ("engine-states.md", f"`blockers`, at most {size.BLOCKERS}"),
 )
-# The redaction list of how it works: its heading, and the regex that finds the words of its first
+# The redaction list of the logs page: its heading, and the regex that finds the words of its first
 # bullet. Its other bullets name the token shapes and the passwords, each in a code span.
-REDACTED_HEADING = "### What is redacted"
+REDACTED_HEADING = "## What is redacted"
 SECRET_WORDS_LIST = re.compile(r"whose name contains ((?:`\w+`(?:, |,? or )?)+)")
 # Each shape the list names, as its code span, with a sample that redact.PATTERNS redacts. Where
 # tests/test_redact.py has a sample of a shape, this uses the same one.
@@ -2428,10 +2433,10 @@ SHAPES = {
 
 def redacted_bullets():
     """The three top-level bullets of the redaction list, each on one line with spaces one each."""
-    text = HOW_IT_WORKS_PAGE.read_text()
+    text = LOGS_PAGE.read_text()
     start = text.find(REDACTED_HEADING)
     if start < 0:
-        raise AssertionError(f"docs/how-it-works.md has no {REDACTED_HEADING!r} section")
+        raise AssertionError(f"docs/logs-and-artifacts.md has no {REDACTED_HEADING!r} section")
     lines = text[start:].split("\n#", 1)[0].splitlines()[1:]
     bullets, open_bullet = [], False
     for line in lines:
@@ -2444,7 +2449,8 @@ def redacted_bullets():
             open_bullet = False
     if len(bullets) != 3:
         raise AssertionError(
-            f"docs/how-it-works.md has {len(bullets)} bullets under {REDACTED_HEADING!r}, not 3"
+            f"docs/logs-and-artifacts.md has {len(bullets)} bullets "
+            f"under {REDACTED_HEADING!r}, not 3"
         )
     return [" ".join(bullet.split()) for bullet in bullets]
 
@@ -2616,28 +2622,34 @@ class RedactionTests(unittest.TestCase):
     def test_the_page_lists_the_secret_words_and_names_the_code_has(self):
         first = redacted_bullets()[0]
         match = SECRET_WORDS_LIST.search(first)
-        self.assertIsNotNone(match, "docs/how-it-works.md has no list after 'whose name contains'")
+        self.assertIsNotNone(
+            match, "docs/logs-and-artifacts.md has no list after 'whose name contains'"
+        )
         listed_words = set(re.findall(r"`([^`]+)`", match.group(1)))
         named = set(re.findall(r"`([^`]+)`", first)) - listed_words
         for word in sorted(set(redact.SECRET_WORDS) - listed_words):
             with self.subTest(word=word):
                 self.fail(
-                    f"docs/how-it-works.md does not list {word!r}, which redact.SECRET_WORDS has"
+                    f"docs/logs-and-artifacts.md does not list {word!r}, "
+                    "which redact.SECRET_WORDS has"
                 )
         for word in sorted(listed_words - set(redact.SECRET_WORDS)):
             with self.subTest(word=word):
                 self.fail(
-                    f"docs/how-it-works.md lists {word!r}, which redact.SECRET_WORDS does not have"
+                    f"docs/logs-and-artifacts.md lists {word!r}, "
+                    "which redact.SECRET_WORDS does not have"
                 )
         for name in sorted(set(redact.SECRET_NAMES) - named):
             with self.subTest(name=name):
                 self.fail(
-                    f"docs/how-it-works.md does not name {name!r}, which redact.SECRET_NAMES has"
+                    f"docs/logs-and-artifacts.md does not name {name!r}, "
+                    "which redact.SECRET_NAMES has"
                 )
         for name in sorted(named - set(redact.SECRET_NAMES)):
             with self.subTest(name=name):
                 self.fail(
-                    f"docs/how-it-works.md names {name!r}, which redact.SECRET_NAMES does not have"
+                    f"docs/logs-and-artifacts.md names {name!r}, "
+                    "which redact.SECRET_NAMES does not have"
                 )
 
     def test_the_page_lists_each_token_shape_the_code_redacts_and_no_other(self):
@@ -2647,13 +2659,15 @@ class RedactionTests(unittest.TestCase):
         for shape in sorted(listed - set(SHAPES)):
             with self.subTest(shape=shape):
                 self.fail(
-                    f"docs/how-it-works.md lists {shape!r}, which the test has no sample for: "
+                    f"docs/logs-and-artifacts.md lists {shape!r}, "
+                    "which the test has no sample for: "
                     "add one that redact.PATTERNS redacts"
                 )
         for shape in sorted(set(SHAPES) - listed):
             with self.subTest(shape=shape):
                 self.fail(
-                    f"docs/how-it-works.md does not list {shape!r}, which the test has a sample for"
+                    f"docs/logs-and-artifacts.md does not list {shape!r}, "
+                    "which the test has a sample for"
                 )
 
     def test_the_code_redacts_each_listed_shape_and_each_pattern_has_one(self):
@@ -2668,7 +2682,7 @@ class RedactionTests(unittest.TestCase):
                 self.assertTrue(
                     any(pattern.search(sample) for sample in SHAPES.values()),
                     f"redact.PATTERNS has {pattern.pattern!r}, which redacts no shape that "
-                    "docs/how-it-works.md lists",
+                    "docs/logs-and-artifacts.md lists",
                 )
 
 

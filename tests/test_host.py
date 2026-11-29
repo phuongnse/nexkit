@@ -1339,8 +1339,8 @@ class StepGuardTest(HostCase):
 
     def test_a_document_built_from_the_empty_state_fails(self):
         self.issue(5)
-        seed(self.gh, self.cfg, 5)
-        made_up = {**host.created_state(self.gh, self.cfg, 5), "title": "made up"}
+        doc = seed(self.gh, self.cfg, 5)[1]
+        made_up = {**doc, "title": "made up"}
         before = len(VIOLATIONS)
         event = host._event("held", 5, None, "held-5", reason="on-hold")
         try:
@@ -1354,8 +1354,8 @@ class StepGuardTest(HostCase):
 
     def test_a_failure_that_the_code_under_test_catches_is_still_recorded(self):
         self.issue(5)
-        seed(self.gh, self.cfg, 5)
-        made_up = {**host.created_state(self.gh, self.cfg, 5), "title": "made up"}
+        doc = seed(self.gh, self.cfg, 5)[1]
+        made_up = {**doc, "title": "made up"}
         before = len(VIOLATIONS)
         event = host._event("held", 5, None, "held-5", reason="on-hold")
         try:

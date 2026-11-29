@@ -130,6 +130,7 @@ HOW_IT_WORKS = (
     "how-it-works.md",
     "stages.md",
     "work-without-a-command.md",
+    "ci-on-the-default-branch.md",
     "agents-and-profiles.md",
     "failure-handling.md",
 )
@@ -2322,10 +2323,10 @@ VALUES = (
         "the blocking findings (keeping their start, down to "
         f"{progress.FIT_STEPS[4][1]} characters)",
     ),
-    ("work-without-a-command.md", f"last {github.DOWNLOAD_LIMIT // 1_000_000} MB"),
+    ("ci-on-the-default-branch.md", f"last {github.DOWNLOAD_LIMIT // 1_000_000} MB"),
     ("work-without-a-command.md", f"at most {NUMBERS[context.MAX_EARLIER]} of those parts"),
     ("work-without-a-command.md", f"{NUMBERS[context.MAX_EARLIER * 2]} oldest blockers"),
-    ("work-without-a-command.md", f"at most {autopilot.ISSUES_LIMIT:,} of each"),
+    ("ci-on-the-default-branch.md", f"at most {autopilot.ISSUES_LIMIT:,} of each"),
     (
         "work-without-a-command.md",
         f"has not run within {NUMBERS[int(autopilot.LOST.total_seconds() // 3600)]} hours",
@@ -2341,10 +2342,10 @@ VALUES = (
     ("work-without-a-command.md", f"in the last {NUMBERS[usage.PAUSE_WINDOW.days]} days"),
     ("work-without-a-command.md", f"at most {NUMBERS[autopilot.MAX_DEPTH]} levels deep"),
     ("work-without-a-command.md", f"an issue at level {autopilot.MAX_DEPTH}"),
-    ("work-without-a-command.md", f"among the newest {autopilot.CI_RUNS_LIMIT}"),
-    ("work-without-a-command.md", f"GitHub's {textutil.TEXT_LIMIT:,} characters"),
+    ("ci-on-the-default-branch.md", f"among the newest {autopilot.CI_RUNS_LIMIT}"),
+    ("ci-on-the-default-branch.md", f"GitHub's {textutil.TEXT_LIMIT:,} characters"),
     (
-        "work-without-a-command.md",
+        "ci-on-the-default-branch.md",
         f"more than {NUMBERS[autopilot.CI_NEW_ISSUES]} issues",
     ),
     ("work-without-a-command.md", f"at most {config.MAX_WAIT}"),

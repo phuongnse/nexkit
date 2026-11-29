@@ -358,7 +358,7 @@ sweep, and the end of every NexKit run, starts the conflict round of a pull requ
 GitHub reports as conflicting while no round of it is queued or running, once for each
 commit of `main` and each round of the pull request that ended since; while GitHub has
 not worked out mergeability yet, the next sweep asks again (see *Resolving conflicts*
-under [Work NexKit starts by itself](work-without-a-command.md#work-without-a-command)). So a conflict that stays
+under [Work NexKit starts by itself](work-without-a-command.md#resolving-conflicts)). So a conflict that stays
 has one of these reasons: the latest round is blocked on a conflict that needs your
 decision, which you answer with `/nexkit fix`; `conflicts.max_rounds`
 rounds are used up; or the conflict needs a manual merge (see [A round needs a manual merge](needs-a-person.md#a-round-needs-a-manual-merge)). The `maintain` job's

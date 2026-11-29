@@ -24,6 +24,7 @@ For people who set NexKit up on a repository and work with it there.
 | [How it works](how-it-works.md) | Who does what, the jobs of a run, what you see during a run, logs and artifacts, state and what you decide about security | You want to know what NexKit does on your repository, and why |
 | [Plan, implement, fix and review](stages.md) | The stages of a run: the plan, the implementation and fix rounds, the review, and the merge and close | You want to know what a stage does, what it reads and what it publishes |
 | [Work NexKit starts by itself](work-without-a-command.md) | The events that start a run without a command, autopilot and usage limits | You want to know why NexKit started a run, or what autopilot does next |
+| [CI runs that NexKit records](ci-on-the-default-branch.md) | The CI runs on the default branch that autopilot records, the `bug` and flaky-run issues it opens for them, and what their reports hold | A CI run on the default branch failed, or autopilot opened a `bug` or `nexkit:flaky` issue for it |
 | [Agents and profiles](agents-and-profiles.md) | The agents that run each stage and the profiles that choose them | You choose agents, or want to know which agent a stage uses |
 | [When a run fails](failure-handling.md) | What NexKit does for each failure and which failures it retries | You want to know whether NexKit retries a failure, and when |
 | [Configuration reference](configuration.md) | Every setting of `.nexkit/config.json`, its default and what it does; the GitHub App; upgrading | You change a setting, or upgrade NexKit |

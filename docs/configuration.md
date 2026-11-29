@@ -89,7 +89,7 @@ Checks, autopilot, and merges and waits have pages of their own: [Configuring ch
 |---|---|---|
 | `fix.max_auto_rounds` | `2` | Repair rounds NexKit may start by itself on one pull request after failing checks or blocking findings, or after a required check failed and GitHub refused an automatic merge for it (0 to 10). Rounds requested by people do not count. After failing checks, such a round first merges a base branch that has moved; see [Failing checks the base branch fixed](base-branch.md#failing-checks-the-base-branch-fixed). After a check failed the same way twice in a row, the next one is a [diagnosis round](failure-handling.md#diagnosis-rounds). |
 | `merge.auto` | `false` | Merge (squash) when every check passes and the AI review approves, unless it leaves a criterion for a person to confirm. Branch protection still applies. See [Automatic merge](merges-and-waits.md#automatic-merge). |
-| `merge.after_workflows` | `[]` | Workflow files, such as `["ci.yml"]`, that NexKit starts on the base branch after it merges. File names only, each listed once. An entry `{"workflow": "ci.yml", "every": 5}` starts it once 5 commits reached the base branch since its latest run there (1 to 1000; a file name alone is `"every": 1`). See *Running a workflow every few merges* under [Automatic merge](merges-and-waits.md#automatic-merge). |
+| `merge.after_workflows` | `[]` | Workflow files, such as `["ci.yml"]`, that NexKit starts on the base branch after it merges. File names only, each listed once. An entry `{"workflow": "ci.yml", "every": 5}` starts it once 5 commits reached the base branch since its latest run there (1 to 1000; a file name alone is `"every": 1`). See [Running a workflow every few merges](merges-and-waits.md#run-a-workflow-every-few-merges). |
 | `conflicts.auto_resolve` | `false` | Start a fix round by itself when a NexKit pull request conflicts with its base branch. See [Conflicts with the base branch](merges-and-waits.md#conflicts-with-the-base-branch). |
 | `conflicts.max_rounds` | `3` | Those rounds per pull request (1 to 10), apart from `fix.max_auto_rounds`. |
 | `usage_limit.resume` | `true` | When the agent stops at the account's usage limit, run the same command again after the limit resets. See [Usage limits](merges-and-waits.md#usage-limits). |
@@ -624,7 +624,7 @@ NexKit for these events:
 | Trigger | Starts NexKit for |
 |---|---|
 | `issue_comment` | A comment that starts with `/nexkit`, on an issue or a pull request. |
-| `pull_request_review` | A writer's *Request changes* review starts a fix round, and an approval merges a pull request that GitHub refused to merge, by a `step` run in the issue's queue, both only on a `nexkit/` branch. See [Automatic merge](merges-and-waits.md#automatic-merge). |
+| `pull_request_review` | A writer's *Request changes* review starts a fix round, and an approval merges a pull request that GitHub refused to merge, by a `step` run in the issue's queue, both only on a `nexkit/` branch. See [Merge after a person's part](merges-and-waits.md#merge-after-a-persons-part). |
 | `issues` | A closed issue (for `close_parent_issues` and `autopilot`), and an opened, reopened, milestoned, labelled or unlabelled issue (for `autopilot`). The `null` scope needs no milestone events, and only `autopilot.priority` and `autopilot.labels` need label events. |
 | `milestone` | A closed milestone (for `autopilot`, when the next one comes into scope). |
 | `push` | A push to the default branch (for `conflicts.auto_resolve`). |

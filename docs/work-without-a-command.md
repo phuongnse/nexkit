@@ -29,7 +29,7 @@ A part's close also sends its end to the parent's queue, where a `step` run stor
 
 ### Merging after an approval
 
-A writer's approval of a NexKit pull request whose latest round ended as `merge_refused`, as `ready` for criteria the review could not verify or for checklist items a person decides, or as `pull_closed` before it was reopened, merges it on the head its checks and review passed, with the guards of [Automatic merge](merges-and-waits.md#automatic-merge).
+A writer's approval of a NexKit pull request whose latest round ended as `merge_refused`, as `ready` for criteria the review could not verify or for checklist items a person decides, or as `pull_closed` before it was reopened, merges it on the head its checks and review passed, with the guards of [Merge after a person's part](merges-and-waits.md#merge-after-a-persons-part).
 
 The approval's run has its own group, `nexkit-approved-<pr>`, so it never replaces or waits behind a command. It writes nothing but a `step` run for the pull request's issue. That step joins the issue's group, `nexkit-<item>` (see [One run at a time](how-it-works.md#one-run-at-a-time)). It reads the approving review back and merges, behind the rounds and commands already queued.
 
@@ -37,7 +37,7 @@ An approval also accepts the checklist items a person decides, and turns `nexkit
 
 An approval of a commit that is not the head merges nothing, so approve the new head. A head that moved since the round's checks gets `/nexkit review` instead of a merge. An approval during a round, or of a pull request whose round ended otherwise, starts nothing.
 
-A pull request that a person merged or closed before the step ran is left as it is, and nobody is mentioned. Its round comment stays as it was. With autopilot, each sweep also sends a `step` run that merges a `merge_refused` pull request that GitHub reports as mergeable (see [Automatic merge](merges-and-waits.md#automatic-merge)).
+A pull request that a person merged or closed before the step ran is left as it is, and nobody is mentioned. Its round comment stays as it was. With autopilot, each sweep also sends a `step` run that merges a `merge_refused` pull request that GitHub reports as mergeable (see [Merge after a person's part](merges-and-waits.md#merge-after-a-persons-part)).
 
 ### Resolving conflicts
 

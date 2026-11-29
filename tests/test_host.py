@@ -230,6 +230,39 @@ def restate(gh, number, **fields):
     return item_state.read(gh, number)[1]
 
 
+GOLDEN_STATES = {
+    "plan": "planning.json",
+    "implement": "working.json",
+    "fix": "fixing.json",
+    "review": "reviewing.json",
+}
+
+
+def engine_run(stage, version, ident="a2.1"):
+    """The `runAgent` that the engine leaves pending for `stage`, as its golden state of that
+    stage holds it, on the change `version` and named `ident`."""
+    golden = ROOT / "tests" / "golden" / "state" / "v1" / GOLDEN_STATES[stage]
+    [run] = [a for a in json.loads(golden.read_text())["pending"] if a["kind"] == "runAgent"]
+    return {**copy.deepcopy(run), "changeVersion": version, "id": ident}
+
+
+def stepped(gh, cfg, number, *events, kind="runAgent"):
+    """Step the engine through `events` on item `number`, from its stored state or from
+    `host.created_state` when none is stored, and store the answer at the next revision (1 when
+    nothing was stored). An event that answers an action with no `action` names the pending
+    action of `kind`. Gives the stored document."""
+    read = item_state.read(gh, number)
+    state = read[1] or host.created_state(gh, cfg, number)
+    found = host.policies(cfg, host.item_profile(cfg, gh.comments(number)))
+    for event in events:
+        if event.get("action") is None and event["kind"] in ("actionFinished", "actionLost"):
+            event = {**event, "action": host.pending_id(state, kind)}
+        state = host.step(state, event, found)["state"]
+    doc = {**state, "revision": read[1]["revision"] + 1 if read[1] else 1}
+    assert item_state.write(gh, number, doc, read), f"#{number}'s state moved"
+    return doc
+
+
 def conflicting_round(gh, cfg, conflicts=0, number=5, pull=6, version=HEAD):
     """Item `number` after a fix round on `pull` ended on the commit `version`, which conflicts
     with its base branch, as the report leaves it: the agent's result stored
@@ -244,7 +277,7 @@ def conflicting_round(gh, cfg, conflicts=0, number=5, pull=6, version=HEAD):
         number,
         state="fixing",
         change=change,
-        pending=[first_state.agent_run("fix", version)],
+        pending=[engine_run("fix", version)],
         rounds={**rounds, "conflicts": 0},
         recentEvents=[],
     )
@@ -275,7 +308,7 @@ def refused_merge(gh, cfg, number=5, **fields):
     version = doc["change"]["version"]
     seen = {"changeId": doc["change"]["id"], "version": version, "conflicts": False}
     seen.update(merged=False, empty=False)
-    text = first_state.SAYS["acceptRefused"]
+    text = "The accept was refused."
     attention = {"reason": "acceptRefused", "text": text, "ref": None}
     stored = {"state": "ready", "pending": [], "attention": attention, "observed": seen}
     return restate(gh, number, **{**stored, **fields})
@@ -302,9 +335,14 @@ def person_needed(reason, ident="a2.1"):
 
 def planning_doc(doc=None):
     """A document of item 5 while its plan runs, which the engine's result of that plan answers:
-    `doc`, or the first state of an empty item."""
-    doc = copy.deepcopy(doc) if doc else first_state.empty("5")
-    doc.update(state="planning", pending=[first_state.agent_run("plan", None)])
+    `doc`, or the created state of an item with no comments, whose plan is pending as `a1.1`."""
+    if doc:
+        doc = copy.deepcopy(doc)
+    else:
+        gh = FakeGitHub()
+        gh.add_issue(5)
+        doc = host.created_state(gh, make_config(), 5)
+    doc.update(state="planning", pending=[engine_run("plan", None, "a1.1")])
     return doc
 
 
@@ -340,6 +378,15 @@ class HostCase(AutopilotCase):
         record = plan_data_record(output or {})
         return self.gh.comment(number, f"{PLAN_MARKER}\n## Plan\n\nAdd it.\n\n{record}")
 
+    def plan_stored(self, number, output=None, **run):
+        """A plan run that posted its plan, and whose result the engine has taken: the stored
+        state after the plan, as the engine answered the start and then the result."""
+        plan = self.plan(number, output, **run)
+        fields = {"what": "start", "by": None, "note": "", "plan": None, "title": "x"}
+        requested = host._event("requested", number, None, f"start-{number}-1", **fields)
+        result = {**host._result(number, plan, plan_data(plan), run), "action": None}
+        return stepped(self.gh, self.cfg, number, requested, result)
+
     def answered(self, number):
         """Autopilot's answers comment, as it posts one before the plan they start."""
         record = {"answers": [{"question": ASKED["question"], "answer": "Keep it"}]}
@@ -356,23 +403,77 @@ class HostCase(AutopilotCase):
         return asked_step(answer)
 
 
+class RoundCase(ReportCase):
+    """A NexKit pull request whose round is on its way when `run_report` runs. The state of the
+    round is stored first, as the import stored it: `checking` with the checks pending after a
+    round that published, or the stage that the round runs. The report then runs on that state."""
+
+    STAGE_STATES = {"implement": ("working", "implement"), "fix": ("fixing", "fix")}
+
+    def store_round(self, d=None, cfg=None, head=HEAD, published=True):
+        if item_state.read(self.gh, 5)[1] is not None:
+            return
+        d = d or decision()
+        doc = host.created_state(self.gh, cfg or make_config(), 5)
+        rounds = {**doc["rounds"], "started": 1}
+        if d.get("auto"):
+            rounds["automatic"] = True
+        if published or d["action"] == "review":
+            state = "checking"
+            pending = [action("runChecks", "a2.1", changeVersion=head)]
+        else:
+            name, stage = self.STAGE_STATES[d["action"]]
+            state, pending = name, [engine_run(stage, head)]
+        doc = {
+            **doc,
+            "state": state,
+            "change": {"id": "6", "version": head},
+            "rounds": rounds,
+            "waits": [],
+            "pending": pending,
+        }
+        assert item_state.write(self.gh, 5, doc, (None, None))
+
+    def run_report(
+        self,
+        d=None,
+        cfg=None,
+        published=True,
+        head=HEAD,
+        needs_review=None,
+        start=False,
+        stored=False,
+    ):
+        if published or stored or start:
+            self.store_round(d, cfg, head, published)
+        return super().run_report(d, cfg, published, head, needs_review, start, stored)
+
+
 class AfterPlanTest(HostCase):
+    def setUp(self):
+        super().setUp()
+        support.created_first_states(self)
+
     def stored(self, number=5, **fields):
-        """Store the item's first state, then `fields` over it at the next revision, as the
-        engine's answer after the plan leaves it: what the sweep carries out."""
-        seed(self.gh, self.cfg, number)
+        """Store `fields` over the item's state at the next revision, as the engine's answer after
+        the plan leaves it: what the sweep carries out. The item's first state is stored first
+        when none is."""
+        if item_state.read(self.gh, number)[1] is None:
+            seed(self.gh, self.cfg, number)
         return restate(self.gh, number, **fields)
 
     def test_the_engine_hears_the_plan_s_result_or_the_comment_after_it(self):
         self.issue(5)
         self.plan(5, {"questions": [ASKED]})
-        # With no state comment, the import plays the plan's result first, and the sweep's
-        # decision after the plan is the last request.
+        plan_running(self.gh, self.cfg, 5)
+        # The plan's result is the sweep's last request, and the engine's answer to it is stored
+        # before a person comments.
         request = self.requests(5)[-1]
         self.assertEqual(request["event"]["kind"], "actionFinished")
         self.assertEqual(request["state"]["state"], "planning")
         self.assertEqual(request["state"]["title"], "Issue 5")
         self.assertEqual(request["policies"]["planApproval"], "autoWhenClean")
+        stepped(self.gh, self.cfg, 5, request["event"])
         self.gh.human_comment(5, "Keep it, but only for a day.")
         [request] = self.requests(5)
         self.assertEqual(request["event"]["kind"], "commented")
@@ -387,7 +488,7 @@ class AfterPlanTest(HostCase):
 
     def test_a_reader_s_closing_comment_plans_again_instead_of_closing(self):
         self.issue(5)
-        self.plan(5, {"questions": [ASKED]})
+        self.plan_stored(5, {"questions": [ASKED]})
         self.gh.human_comment(5, "Close the issue", login="bob")
         [request] = self.requests(5)
         self.assertEqual(request["event"]["kind"], "answered")
@@ -397,16 +498,23 @@ class AfterPlanTest(HostCase):
 
     def test_answers_follow_the_answers_policy_once_in_a_row(self):
         self.issue(5)
-        self.plan(5, {"questions": [ASKED]})
+        self.plan_stored(5, {"questions": [ASKED]})
         self.assertEqual(self.step(5)["reason"], autopilot.QUESTIONS_REASON)
         cfg = pilot(answer="recommended")
-        step = self.step(5, cfg)
+        self.issue(6)
+        self.plan(6, {"questions": [ASKED]})
+        # The sweep plays the plan's result under the policy, as the plan's run leaves it.
+        plan_running(self.gh, cfg, 6)
+        step = self.step(6, cfg)
         self.assertEqual((step["state"], step["command"]), ("start", "plan"))
         self.assertEqual(step["answers"], [{"question": ASKED["question"], "answer": "Keep it"}])
-        self.answered(5)
-        self.plan(5, {"questions": [ASKED]})
-        self.assertEqual(self.step(5, cfg)["reason"], autopilot.REPEATED)
-        self.assertIn("answers", self.requests(5, cfg)[0]["state"]["asked"])
+        self.answered(6)
+        # The answered plan asked again: the engine records the answers as asked, and the
+        # policy does not answer a second time.
+        plan_running(self.gh, cfg, 6, asked=["answers"])
+        self.plan(6, {"questions": [ASKED]})
+        self.assertEqual(self.step(6, cfg)["reason"], autopilot.REPEATED)
+        self.assertIn("answers", self.requests(6, cfg)[0]["state"]["asked"])
 
     def test_a_plan_whose_recommended_answer_only_closes_needs_a_person_at_its_report(self):
         cfg = make_config(autopilot={"enabled": True, "answer": "recommended"}, notify=["olivia"])
@@ -423,12 +531,14 @@ class AfterPlanTest(HostCase):
         closing = {"questions": [{**ASKED, "recommended": 3}]}
         self.issue(5)
         self.plan(5, closing, attention="answer the questions")
+        plan_running(self.gh, cfg, 5)
         step = self.step(5, cfg)
         self.assertEqual((step["state"], step["reason"]), ("waits", "answer the questions"))
         self.assertTrue(step["person"])
         # A run from before the report named it records none.
         self.issue(6)
         self.plan(6, closing)
+        plan_running(self.gh, cfg, 6)
         step = self.step(6, cfg)
         self.assertEqual((step["state"], step["reason"]), ("waits", autopilot.CLOSE_UNFOUNDED))
         self.assertTrue(step["person"])
@@ -436,9 +546,11 @@ class AfterPlanTest(HostCase):
     def test_a_plan_from_before_its_record_is_read_by_its_run(self):
         self.issue(5)
         self.planned(5, attention="answer the questions")
+        plan_running(self.gh, self.cfg, 5)
         self.assertEqual(self.step(5)["reason"], "answer the questions")
         self.issue(6)
         self.planned(6)
+        plan_running(self.gh, self.cfg, 6)
         self.assertEqual(self.step(6)["command"], "go")
 
     def test_the_parts_filed_are_those_the_engine_files(self):
@@ -447,7 +559,7 @@ class AfterPlanTest(HostCase):
             {"title": "First", "body": "One.", "depends_on": []},
             {"title": "Second", "body": "Two.", "depends_on": [1]},
         ]
-        self.plan(5, {"too_large": True, "split": split})
+        self.plan_stored(5, {"too_large": True, "split": split})
         self.assertEqual(self.step(5)["parts"], split)
         # The parts are the ones the engine's createParts names, in its order.
         self.stored(state="split", pending=[action("createParts", parts=[part(2, "Second")])])
@@ -459,21 +571,27 @@ class AfterPlanTest(HostCase):
     ]
 
     def timed_out_plan(self):
-        """An issue whose pull request's round ran out of time, and the too-large plan that
-        autopilot asked for after it."""
+        """An issue whose pull request's fix round ran out of time, and the too-large plan that
+        autopilot asked for after it. The round is stored on its way, and the engine answers its
+        time-out, which asks for a split."""
         self.issue(5)
-        self.plan(5)
-        self.run_comment(5, "go", outcome="ready")
         self.gh.add_pull(9, 5)
-        timed_out = {
-            "round": 2,
-            "trigger": "fix",
-            "status": "failure",
-            "url": "u",
-            "outcome": "agent_error",
-            "timed_out": True,
+        head = self.gh.pulls[9]["head"]["sha"]
+        doc = host.created_state(self.gh, self.cfg, 5)
+        doc = {
+            **doc,
+            "state": "fixing",
+            "change": {"id": "9", "version": head},
+            "pending": [engine_run("fix", head)],
         }
-        self.gh.comment(9, render_run(timed_out))
+        assert item_state.write(self.gh, 5, doc, (None, None))
+        # Autopilot reads the round on pull request 9 to decide whether the pull request is active.
+        timed_out = {"round": 2, "trigger": "fix", "status": "failure", "url": "u"}
+        self.gh.comment(9, render_run({**timed_out, "outcome": "agent_error", "timed_out": True}))
+        timed = {**host._stop_event(5, "run-9", head, None, True), "action": None}
+        stored = stepped(self.gh, self.cfg, 5, timed)
+        asked = sorted(stored["asked"])
+        self.assertEqual((stored["state"], asked), ("planning", ["split", "supersede"]))
         self.sweep()
         self.assertEqual(self.started(), [("plan", 5)])
         self.plan(5, {"too_large": True, "split": self.SPLIT})
@@ -533,20 +651,25 @@ class AfterPlanTest(HostCase):
     def test_a_start_past_max_parallel_waits_and_nothing_is_stored(self):
         self.issue(5)
         self.issue(6)
-        self.plan(5)
-        self.plan(6)
+        self.plan_stored(5)
+        self.plan_stored(6)
         cfg = pilot(max_parallel=1)
         self.assertEqual(self.step(5, cfg)["command"], "go")
         step = self.step(6, cfg)
         self.assertEqual((step["state"], step["person"]), ("waits", False))
         self.assertIn("max_parallel", step["reason"])
+        stored = {number: item_state.read(self.gh, number) for number in (5, 6)}
         self.sweep(cfg)
         self.assertEqual(self.started(), [("go", 5)])
         for number in (5, 6):
-            self.assertEqual(item_state.read(self.gh, number), (None, None))
+            self.assertEqual(item_state.read(self.gh, number), stored[number])
 
 
 class EventIdTest(HostCase):
+    def setUp(self):
+        super().setUp()
+        support.created_first_states(self)
+
     def test_a_source_gives_the_same_id_each_time_and_no_two_share_one(self):
         comment, review, event = {"id": 7}, {"id": 7, "state": "approved"}, {"id": 9}
         for kind, source in (("comment", comment), ("review", review), ("issue-event", event)):
@@ -571,15 +694,17 @@ class EventIdTest(HostCase):
 
     def test_the_same_comment_sent_again_on_the_stored_state_changes_nothing(self):
         self.issue(5)
-        self.plan(5, {"questions": [ASKED]})
+        self.plan_stored(5, {"questions": [ASKED]})
         self.gh.human_comment(5, "Keep it, but only for a day.")
         [request] = self.requests(5)
         event = request["event"]
         self.assertEqual(event["kind"], "commented")
         self.assertRegex(event["id"], r"^comment-\d+$")
         self.assertEqual(self.requests(5)[0]["event"]["id"], event["id"])
-        stored = {**request["state"], "revision": 1}
-        self.assertTrue(item_state.write(self.gh, 5, stored, (None, None)))
+        # The sent state is stored at the next revision over the stored one, as the sweep leaves it.
+        read = item_state.read(self.gh, 5)
+        stored = {**request["state"], "revision": read[1]["revision"] + 1}
+        self.assertTrue(item_state.write(self.gh, 5, stored, read))
 
         def answer(state):
             found = host.step(state, event, request["policies"])
@@ -594,7 +719,7 @@ class EventIdTest(HostCase):
 
     def test_a_closing_command_is_named_by_its_comment(self):
         self.issue(5)
-        self.plan(5, {"questions": [{**ASKED, "recommended": 0}]})
+        self.plan_stored(5, {"questions": [{**ASKED, "recommended": 0}]})
         ids = []
         for number in (77, 78):
             event = comment_event(5, "/nexkit plan Close the issue")
@@ -611,13 +736,17 @@ class EventIdTest(HostCase):
         url = "https://github.com/acme/app/actions/runs/123"
         self.run_comment(5, "plan", status="running", url=url)
         cfg = pilot(answer="recommended")
+        plan_running(self.gh, cfg, 5)
         decision = {"issue": 5, "pr": None, "action": "plan"}
         agent = {"output": {"questions": [ASKED]}}
         with mock.patch.dict(os.environ, {"GITHUB_RUN_ID": "123"}):
             with mock.patch.object(host.program, "call", wraps=ANSWER) as answer:
                 autopilot.carries_on(self.gh, cfg, decision, "planned", agent)
-        [reported] = [call.args[1]["event"]["id"] for call in answer.call_args_list]
+        [reported] = [request["event"]["id"] for request in asked_step(answer)]
         self.plan(5, {"questions": [ASKED]}, url=url)
+        # The sweep plays the same plan's result on the planning state again, which the report
+        # has moved on from.
+        plan_running(self.gh, cfg, 5)
         swept = [request["event"]["id"] for request in self.requests(5)][-1]
         self.assertEqual((reported, swept), ("run-123", "run-123"))
 
@@ -639,6 +768,7 @@ class TakeTest(TestCase):
     )
 
     def setUp(self):
+        support.created_first_states(self)
         self.gh = FakeGitHub()
         self.gh.add_issue(42)
         self.gh.add_pull(6, 42)
@@ -897,6 +1027,11 @@ class CreatedStateTest(TestCase):
 
     LABELS = {"journey": {"wave": 1}, "docs": {"wave": 2}}
 
+    def setUp(self):
+        support.created_first_states(
+            self, keep=("test_an_issue_with_nexkit_6_comments_is_new_and_waits_for_its_blockers",)
+        )
+
     def part_with_a_timed_out_go(self, parent_asked):
         gh = FakeGitHub()
         gh.add_issue(1)
@@ -992,8 +1127,20 @@ class StoreImportTest(TestCase):
 
     CFG = make_config(autopilot={"enabled": True})
     NOW = datetime(2026, 1, 3, tzinfo=UTC)
+    # These tests test the import itself, which the removal of the import deletes.
+    KEEP = (
+        "test_an_open_item_with_no_state_comment_stores_its_import_at_revision_1",
+        "test_an_open_pull_request_of_the_issue_is_the_change_of_the_import",
+        "test_a_person_s_pull_request_is_imported_as_its_own_item",
+        "test_a_closed_item_stores_nothing",
+        "test_a_state_comment_the_schema_refuses_stops_the_item",
+        "test_a_state_comment_that_someone_else_changed_stores_and_takes_nothing",
+        "test_a_deleted_state_comment_is_imported_again_by_the_next_run",
+        "test_a_run_that_cannot_store_the_import_warns_and_goes_on",
+    )
 
     def setUp(self):
+        support.created_first_states(self, keep=self.KEEP)
         self.gh = FakeGitHub()
         self.gh.add_issue(42)
 
@@ -1102,15 +1249,18 @@ class StoreImportTest(TestCase):
 class RefusedTest(HostCase):
     def setUp(self):
         super().setUp()
+        support.created_first_states(self)
         for number in (5, 6):
             self.issue(number)
-            self.plan(number)
+            self.plan_stored(number)
 
     def test_an_unreadable_state_comment_leaves_its_item_to_a_person_and_holds_up_no_other(self):
-        # A state document of a later schema, as an engine rolled back would find.
+        # A state document of a later schema, as an engine rolled back would find: it replaces
+        # the stored one, and no second state comment is posted.
         doc = {"schemaVersion": 3, "revision": 3, "item": "5", "newField": 1}
         data = base64.b64encode(json.dumps(doc).encode()).decode()
-        self.gh.comment(5, f"### NexKit state\n\n{item_state.PREFIX}{data} -->")
+        stored, _ = item_state.read(self.gh, 5)
+        self.gh.update_comment(stored["id"], f"### NexKit state\n\n{item_state.PREFIX}{data} -->")
         step = self.step(5)
         self.assertEqual((step["state"], step["person"]), ("waits", True))
         self.assertIn("The item has no state to decide on.", step["reason"])
@@ -1127,30 +1277,34 @@ class RefusedTest(HostCase):
         decision = {"issue": 5, "pr": None, "action": "plan"}
         agent = {"output": {"questions": [ASKED]}}
         cfg = pilot(answer="recommended")
+        # The plan's run of item 5 is on its way, and its result waits for the engine.
         self.run_comment(5, "plan", status="running")
+        plan_running(self.gh, cfg, 5)
         self.assertTrue(autopilot.carries_on(self.gh, cfg, decision, "planned", agent))
+        self.plan(5)
+        plan_running(self.gh, cfg, 5)
         with mock.patch.object(host.program, "call", side_effect=answer):
             self.assertFalse(autopilot.carries_on(self.gh, cfg, decision, "planned", agent))
-            self.plan(5)
-            # The plan's run waits for its result, which the engine refuses to take.
-            plan_running(self.gh, cfg, 5)
             step = self.step(5)
             self.assertEqual(step["state"], "waits")
             self.assertTrue(step["person"])
             self.assertIn("passes the limit", step["reason"])
             self.sweep()
             self.assertEqual(self.started(), [("go", 6)])
-            # The command that follows is decided on the import, as the plan's run is over.
+            # Item 5's state is removed, so the command that follows is decided on a created state
+            # that the engine refuses too.
             self.gh.issue_comments[5] = [
                 c for c in self.gh.comments(5) if item_state.PREFIX not in c["body"]
             ]
-            self.plan(5, {"questions": [{**ASKED, "recommended": 0}]})
             event = comment_event(5, "/nexkit plan Close the issue")
             # An engine that refuses the item starts nothing for a person's command either: the
             # person gets a reply that says so.
             refusal = route(self.gh, "issue_comment", event, cfg=self.cfg)
             self.assertEqual((refusal["action"], refusal["reply_to"]), ("none", 5))
             self.assertIn("passes the limit", refusal["reason"])
+        # Once the engine takes the item again, the closing command is decided on its stored
+        # awaiting state.
+        self.plan_stored(5, {"questions": [{**ASKED, "recommended": 0}]})
         self.assertEqual(
             route(self.gh, "issue_comment", event, cfg=self.cfg)["task"], "close_answer"
         )
@@ -1159,6 +1313,16 @@ class RefusedTest(HostCase):
 class StepGuardTest(HostCase):
     """The guard of this module (`_guarded_reply`) fails a `step` on a state that no decision may
     send and accepts the three that it may."""
+
+    def setUp(self):
+        super().setUp()
+        support.created_first_states(
+            self,
+            keep=(
+                "test_every_class_of_the_module_runs_under_the_guard",
+                "test_the_steps_of_the_first_import_are_accepted",
+            ),
+        )
 
     def spied(self):
         seen, real = [], host.step
@@ -1176,7 +1340,7 @@ class StepGuardTest(HostCase):
     def test_a_document_built_from_the_empty_state_fails(self):
         self.issue(5)
         seed(self.gh, self.cfg, 5)
-        made_up = {**first_state.empty("5"), "title": "made up"}
+        made_up = {**host.created_state(self.gh, self.cfg, 5), "title": "made up"}
         before = len(VIOLATIONS)
         event = host._event("held", 5, None, "held-5", reason="on-hold")
         try:
@@ -1191,7 +1355,7 @@ class StepGuardTest(HostCase):
     def test_a_failure_that_the_code_under_test_catches_is_still_recorded(self):
         self.issue(5)
         seed(self.gh, self.cfg, 5)
-        made_up = {**first_state.empty("5"), "title": "made up"}
+        made_up = {**host.created_state(self.gh, self.cfg, 5), "title": "made up"}
         before = len(VIOLATIONS)
         event = host._event("held", 5, None, "held-5", reason="on-hold")
         try:
@@ -2904,12 +3068,17 @@ class PlanWaitsForTest(HostCase):
         self.assertIn(host.NO_CONFIG, reason)
 
 
-class AfterRoundTest(ReportCase):
+class AfterRoundTest(RoundCase):
     """What follows a round's checks and review on a NexKit pull request is the engine's
     answer, which `report` carries out in NexKit 6's words."""
 
+    def setUp(self):
+        super().setUp()
+        support.created_first_states(self)
+
     def test_the_engine_hears_the_checks_then_the_review(self):
         self.candidate(checks_pass=False)
+        self.store_round()
         with mock.patch.object(host.program, "call", wraps=ANSWER) as answer:
             outcome = self.run_report()
         self.assertEqual(outcome["outcome"], "auto_fix")
@@ -2939,6 +3108,8 @@ class AfterRoundTest(ReportCase):
 
     def test_a_round_whose_next_step_the_engine_refuses_waits_for_a_person(self):
         self.candidate(checks_pass=False)
+        # The round is stored before the engine refuses, as `created_state` steps the engine.
+        self.store_round()
         with mock.patch.object(host, "step", side_effect=host.Refused("no")):
             outcome = self.run_report()
         self.assertEqual(outcome["outcome"], "needs_human")

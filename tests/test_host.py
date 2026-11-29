@@ -2,8 +2,8 @@
 autopilot and `route` carry out in NexKit 6's words. The decisions store their answer in the
 item's group, on the item's stored state (docs/engine.md#getting-there). A guard on the engine's
 answer, active for the whole module, fails any `step` that NexKit's code asks for on another
-state: the item's stored one, the state that the row's previous event gave, the import or the
-created state in memory while nothing is stored, or a call inside the first import."""
+state: the item's stored one, the state that the row's previous event gave, or the created
+state in memory while nothing is stored."""
 
 import base64
 import contextlib
@@ -87,19 +87,17 @@ ASKED = {
 
 
 # The guard of docs/engine.md#getting-there: a `step` that NexKit's code asks for gets only the
-# item's stored state, the state the previous event of its row returned, the import or the created
-# state in memory while nothing is stored, or a call made inside the first import.
+# item's stored state, the state the previous event of its row returned, or the created state in
+# memory while nothing is stored.
 REAL_REPLY = engine.reply
-REAL_IMPORT = first_state.import_item
-IMPORT_CODE = REAL_IMPORT.__code__
 REAL_CREATED = host.created_state
 STEP_CODE = host.step.__code__
 FIND = item_state.find
 VIOLATIONS = []
-# What each item's last `step` returned and what its import built, by (id of the client, item),
+# What each item's last `step` returned and what its created state was, by (id of the client, item),
 # with the client so that its id is not reused.
 RETURNED = {}
-IMPORTS = {}
+FIRST_STATES = {}
 PATCHERS = []
 
 
@@ -107,15 +105,9 @@ class StepGuardError(AssertionError):
     """A `step` that NexKit's code asked for on a state that no decision may send."""
 
 
-def _guarded_import(gh, cfg, number, *args, **kwargs):
-    state = REAL_IMPORT(gh, cfg, number, *args, **kwargs)
-    IMPORTS[(id(gh), str(number))] = (gh, json.loads(json.dumps(state)))
-    return state
-
-
 def _guarded_created(gh, cfg, number, now=None):
     state = REAL_CREATED(gh, cfg, number, now)
-    IMPORTS[(id(gh), str(number))] = (gh, json.loads(json.dumps(state)))
+    FIRST_STATES[(id(gh), str(number))] = (gh, json.loads(json.dumps(state)))
     return state
 
 
@@ -159,7 +151,7 @@ def _guarded_reply(call, data):
         accepted, key = False, None
     else:
         key = (id(holder.f_locals["gh"]), str(holder.f_locals["number"]))
-        accepted = any(f.f_code is IMPORT_CODE for f in stack)
+        accepted = False
     if not accepted and holder is not None:
         gh, number = holder.f_locals["gh"], holder.f_locals["number"]
         try:
@@ -170,7 +162,7 @@ def _guarded_reply(call, data):
         accepted = (
             state == stored
             or (key in RETURNED and state == RETURNED[key][1])
-            or (stored is None and key in IMPORTS and state == IMPORTS[key][1])
+            or (stored is None and key in FIRST_STATES and state == FIRST_STATES[key][1])
         )
     if not accepted:
         event = request.get("event") or {}
@@ -182,7 +174,7 @@ def _guarded_reply(call, data):
         VIOLATIONS.append(found)
         raise StepGuardError(
             f"{found['test']}: {found['function']} asked for a step on a state that is not the "
-            f"item's stored one, the row's previous one, the import or the created state "
+            f"item's stored one, the row's previous one, or the created state "
             f"({found['event']})"
         )
     answer = REAL_REPLY(call, data)
@@ -194,7 +186,6 @@ def _guarded_reply(call, data):
 def setUpModule():
     for target, name, stand_in in (
         (engine, "reply", _guarded_reply),
-        (first_state, "import_item", _guarded_import),
         (host, "created_state", _guarded_created),
     ):
         patcher = mock.patch.object(target, name, stand_in)
@@ -206,7 +197,7 @@ def tearDownModule():
     while PATCHERS:
         PATCHERS.pop().stop()
     RETURNED.clear()
-    IMPORTS.clear()
+    FIRST_STATES.clear()
     found = list(VIOLATIONS)
     VIOLATIONS.clear()
     if found:
@@ -215,9 +206,9 @@ def tearDownModule():
 
 def seed(gh, cfg, number, now=None):
     """Store the first state of item `number` as `nexkit route` does before the item's first
-    event (`host.store_import`), so that a decision starts from the stored state, and give
+    event (`host.store_created`), so that a decision starts from the stored state, and give
     what `item_state.read` then finds: (comment, state) at revision 1."""
-    assert host.store_import(gh, cfg, number, now=now), f"#{number} already has its state"
+    assert host.store_created(gh, cfg, number, now=now), f"#{number} already has its state"
     return item_state.read(gh, number)
 
 
@@ -492,14 +483,13 @@ def comment_event(number, body, login="alice"):
 
 class HostCase(AutopilotCase):
     def setUp(self):
-        # Not `AutopilotCase.setUp`, which turns the `created` switch on for every test. Each class
-        # of this module turns the switch on itself with its own `keep`, and some keep NexKit 6's
-        # import. So the fields are set here as `AutopilotCase.setUp` sets them, with the switch
-        # off. A field that `AutopilotCase.setUp` gains later must be added here too.
+        # Not `AutopilotCase.setUp`: its helpers store the engine's answers to what they post,
+        # and a test of this module stores its own states, except the classes that say so. A
+        # field that `AutopilotCase.setUp` gains later must be added here too.
         self.gh = FakeGitHub()
         self.cfg = pilot()
         self.runs = 0
-        self.created = False
+        self.stores_steps = False
 
     def plan(self, number, output=None, **run):
         """A plan run that posted a plan with the record of `output`."""
@@ -595,10 +585,6 @@ class RoundCase(ReportCase):
 
 
 class AfterPlanTest(HostCase):
-    def setUp(self):
-        super().setUp()
-        support.created_first_states(self)
-
     def stored(self, number=5, **fields):
         """Store `fields` over the item's state at the next revision, as the engine's answer after
         the plan leaves it: what the sweep carries out. The item's first state is stored first
@@ -811,10 +797,6 @@ class AfterPlanTest(HostCase):
 
 
 class EventIdTest(HostCase):
-    def setUp(self):
-        super().setUp()
-        support.created_first_states(self)
-
     def test_a_source_gives_the_same_id_each_time_and_no_two_share_one(self):
         comment, review, event = {"id": 7}, {"id": 7, "state": "approved"}, {"id": 9}
         for kind, source in (("comment", comment), ("review", review), ("issue-event", event)):
@@ -913,7 +895,6 @@ class TakeTest(TestCase):
     )
 
     def setUp(self):
-        support.created_first_states(self)
         self.gh = FakeGitHub()
         self.gh.add_issue(42)
         self.gh.add_pull(6, 42)
@@ -1172,11 +1153,6 @@ class CreatedStateTest(TestCase):
 
     LABELS = {"journey": {"wave": 1}, "docs": {"wave": 2}}
 
-    def setUp(self):
-        support.created_first_states(
-            self, keep=("test_an_issue_with_nexkit_6_comments_is_new_and_waits_for_its_blockers",)
-        )
-
     def part_with_a_timed_out_go(self, parent_asked):
         gh = FakeGitHub()
         gh.add_issue(1)
@@ -1188,7 +1164,7 @@ class CreatedStateTest(TestCase):
         gh.comment(2, render_run({**run, "outcome": "agent_error", "timed_out": True}, "Ran."))
         return gh, make_config(autopilot={"enabled": True, "scope": None})
 
-    def test_an_issue_with_nexkit_6_comments_is_new_and_waits_for_its_blockers(self):
+    def test_an_issue_with_nexkit_6_comments_is_stored_as_new_and_waits_for_its_blockers(self):
         cfg = make_config(autopilot={"enabled": True, "scope": None, "labels": self.LABELS})
         gh = FakeGitHub()
         gh.add_issue(40, milestone=1, labels=["journey"])
@@ -1201,7 +1177,11 @@ class CreatedStateTest(TestCase):
         record = base64.b64encode(json.dumps({"questions": []}).encode()).decode()
         gh.comment(42, f"{PLAN_MARKER}\n## Plan\n\nAdd it.\n\n<!-- nexkit:plan-data {record} -->")
         gh.comment(42, f"Autopilot.\n\n{autopilot.record_marker({'at': '2026-01-01T00:00:00Z'})}")
-        state = host.created_state(gh, cfg, 42)
+        event = {"inputs": {"number": "42"}}
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            cli._take(gh, cfg, "workflow_dispatch", event)
+        self.assertIn("Stored the first state of #42 as a new work item.", out.getvalue())
+        state = item_state.read(gh, 42)[1]
         self.assertEqual((state["state"], state["revision"]), ("new", 1))
         self.assertIsNone(state["plan"])
         self.assertIsNone(state["change"])
@@ -1209,8 +1189,13 @@ class CreatedStateTest(TestCase):
             [(wait["for"], wait.get("on")) for wait in state["waits"]],
             [("start", None), ("blocker", "43"), ("blocker", "40")],
         )
-        # The import of the same comments is another state.
-        self.assertNotEqual(first_state.import_item(gh, cfg, 42)["state"], "new")
+        # A second run finds the state and stores nothing.
+        before = copy.deepcopy(gh.comments(42))
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            cli._take(gh, cfg, "workflow_dispatch", event)
+        self.assertNotIn("Stored the first state", out.getvalue())
+        self.assertEqual(gh.comments(42), before)
+        self.assertEqual(item_state.read(gh, 42)[1]["revision"], 1)
 
     def test_a_part_whose_parent_asked_for_a_split_has_its_depth_and_split_in_asked(self):
         gh, cfg = self.part_with_a_timed_out_go(True)
@@ -1219,6 +1204,20 @@ class CreatedStateTest(TestCase):
         gh, cfg = self.part_with_a_timed_out_go(False)
         state = host.created_state(gh, cfg, 2)
         self.assertEqual((state["depth"], state["asked"]), (1, []))
+
+    def test_a_part_whose_parent_asked_for_a_split_is_stored_with_depth_and_split(self):
+        gh, cfg = self.part_with_a_timed_out_go(True)
+        self.assertTrue(host.store_created(gh, cfg, 2))
+        doc = item_state.read(gh, 2)[1]
+        self.assertEqual((doc["revision"], doc["depth"], doc["asked"]), (1, 1, ["split"]))
+
+    def test_a_person_s_pull_request_with_no_state_comment_is_stored_as_review_only(self):
+        gh = FakeGitHub()
+        gh.add_pull(7, 5, head_sha="b" * 40)
+        self.assertTrue(host.store_created(gh, make_config(), 7))
+        doc = item_state.read(gh, 7)[1]
+        self.assertEqual((doc["itemKind"], doc["revision"]), ("reviewOnly", 1))
+        self.assertEqual(doc["change"], {"id": "7", "version": "b" * 40})
 
     def test_a_person_s_pull_request_is_a_review_only_item_with_its_head_commit(self):
         gh = FakeGitHub()
@@ -1245,81 +1244,22 @@ class CreatedStateTest(TestCase):
         self.assertIs(host.created_state(gh, off, 42)["hold"], False)
 
 
-class CreatedFirstStatesTest(TestCase):
-    """`support.created_first_states` swaps the import for the created state."""
-
-    def setUp(self):
-        support.created_first_states(self, keep=("test_a_kept_test_still_gets_the_import",))
-        self.gh = FakeGitHub()
-        self.gh.add_issue(42)
-        run = {"command": "plan", "status": "running", "url": "https://x/actions/runs/7"}
-        self.gh.comment(42, render_run(run, "Planning."))
-
-    def test_store_import_stores_the_created_state_not_the_import(self):
-        self.assertTrue(host.store_import(self.gh, make_config(), 42))
-        doc = item_state.read(self.gh, 42)[1]
-        self.assertEqual((doc["state"], doc["revision"], doc["plan"]), ("new", 1, None))
-        self.assertEqual([wait["for"] for wait in doc["waits"]], ["start"])
-
-    def test_a_kept_test_still_gets_the_import(self):
-        self.assertTrue(host.store_import(self.gh, make_config(), 42))
-        self.assertEqual(item_state.read(self.gh, 42)[1]["state"], "planning")
-
-
-class StoreImportTest(TestCase):
-    """The first run of an open item stores its state, imported from NexKit 6's markers
+class StoreCreatedTest(TestCase):
+    """The first run of an open item stores its first state as a new work item
     (docs/engine-hosts.md#hosts)."""
 
     CFG = make_config(autopilot={"enabled": True})
-    NOW = datetime(2026, 1, 3, tzinfo=UTC)
-    # These tests test the import itself, which the removal of the import deletes.
-    KEEP = (
-        "test_an_open_item_with_no_state_comment_stores_its_import_at_revision_1",
-        "test_an_open_pull_request_of_the_issue_is_the_change_of_the_import",
-        "test_a_person_s_pull_request_is_imported_as_its_own_item",
-        "test_a_closed_item_stores_nothing",
-        "test_a_state_comment_the_schema_refuses_stops_the_item",
-        "test_a_state_comment_that_someone_else_changed_stores_and_takes_nothing",
-        "test_a_deleted_state_comment_is_imported_again_by_the_next_run",
-        "test_a_run_that_cannot_store_the_import_warns_and_goes_on",
-    )
 
     def setUp(self):
-        support.created_first_states(self, keep=self.KEEP)
         self.gh = FakeGitHub()
         self.gh.add_issue(42)
 
     def states(self):
         return [c for c in self.gh.comments(42) if c["body"].startswith("### NexKit state")]
 
-    def test_an_open_item_with_no_state_comment_stores_its_import_at_revision_1(self):
-        self.assertTrue(host.store_import(self.gh, self.CFG, 42, now=self.NOW))
-        [comment] = self.states()
-        doc = item_state.read(self.gh, 42)[1]
-        self.assertEqual(doc, first_state.import_item(self.gh, self.CFG, 42, now=self.NOW))
-        self.assertEqual(doc["revision"], 1)
-        # The import keeps no cursor: `take` answers what came after the comment.
-        self.assertIsNone(item_state.since(comment))
-        # A second run finds it and stores nothing.
-        self.assertFalse(host.store_import(self.gh, self.CFG, 42, now=self.NOW))
-        self.assertEqual(len(self.states()), 1)
-
-    def test_an_open_pull_request_of_the_issue_is_the_change_of_the_import(self):
-        self.gh.add_pull(6, 42, head_sha=HEAD)
-        self.gh.add_pull(7, 42, head_sha=HEAD, branch="nexkit/issue-42", repo="fork/app")
-        self.assertTrue(host.store_import(self.gh, self.CFG, 42, now=self.NOW))
-        doc = item_state.read(self.gh, 42)[1]
-        self.assertEqual(doc["change"]["id"], "6")
-        self.assertEqual(doc, first_state.import_item(self.gh, self.CFG, 42, 6, now=self.NOW))
-
-    def test_a_person_s_pull_request_is_imported_as_its_own_item(self):
-        self.gh.add_pull(9, 9, branch="feature")
-        self.assertTrue(host.store_import(self.gh, self.CFG, 9, now=self.NOW))
-        self.assertEqual(item_state.read(self.gh, 9)[1]["item"], "9")
-
     def test_a_closed_item_stores_nothing(self):
         self.gh.issues[42]["state"] = "closed"
-        self.assertFalse(host.store_import(self.gh, self.CFG, 42, now=self.NOW))
+        self.assertFalse(host.store_created(self.gh, self.CFG, 42))
         self.assertEqual(self.gh.comments(42), [])
 
     def test_a_state_comment_the_schema_refuses_stops_the_item(self):
@@ -1337,7 +1277,7 @@ class StoreImportTest(TestCase):
         body = f"### NexKit state\n\n{item_state.PREFIX}{data} -->"
         stale = self.gh.comment(42, body)
         with self.assertRaises(item_state.StateError):
-            host.store_import(self.gh, self.CFG, 42, now=self.NOW)
+            host.store_created(self.gh, self.CFG, 42)
         event = {"issue": {"number": 42}, "comment": {"id": 1, "body": "/nexkit plan"}}
         with mock.patch("sys.stdout") as out:
             cli._take(self.gh, self.CFG, "issue_comment", event)
@@ -1353,7 +1293,7 @@ class StoreImportTest(TestCase):
         self.assertEqual(len(self.states()), 1)
 
     def test_a_state_comment_that_someone_else_changed_stores_and_takes_nothing(self):
-        self.assertTrue(host.store_import(self.gh, self.CFG, 42, now=self.NOW))
+        self.assertTrue(host.store_created(self.gh, self.CFG, 42))
         [comment] = self.states()
         comment["editors"] = [BOT_LOGIN, "mallory"]
         calls = []
@@ -1361,7 +1301,7 @@ class StoreImportTest(TestCase):
             mock.patch.object(self.gh, "comment", side_effect=lambda *a: calls.append(a)),
             mock.patch.object(self.gh, "update_comment", side_effect=lambda *a: calls.append(a)),
         ):
-            for call in (host.store_import, host.take):
+            for call in (host.store_created, host.take):
                 with self.subTest(call=call.__name__):
                     with self.assertRaises(host.Refused) as raised:
                         call(self.gh, self.CFG, 42)
@@ -1369,7 +1309,7 @@ class StoreImportTest(TestCase):
         self.assertEqual(calls, [])
         self.assertEqual(len(self.states()), 1)
 
-    def test_a_deleted_state_comment_is_imported_again_by_the_next_run(self):
+    def test_a_deleted_state_comment_is_stored_again_by_the_next_run(self):
         event = {"issue": {"number": 42}, "comment": {"id": 1, "body": "/nexkit plan"}}
         with mock.patch("sys.stdout"):
             cli._take(self.gh, self.CFG, "issue_comment", event)
@@ -1380,10 +1320,10 @@ class StoreImportTest(TestCase):
         self.assertNotEqual(again["id"], comment["id"])
         self.assertEqual(item_state.read(self.gh, 42)[1]["revision"], 1)
 
-    def test_a_run_that_cannot_store_the_import_warns_and_goes_on(self):
+    def test_a_run_that_cannot_store_its_first_state_warns_and_goes_on(self):
         event = {"issue": {"number": 42}, "comment": {"id": 1, "body": "/nexkit plan"}}
         with (
-            mock.patch.object(first_state, "import_item", side_effect=item_state.StateError("x")),
+            mock.patch.object(host, "created_state", side_effect=item_state.StateError("x")),
             mock.patch("sys.stdout") as out,
         ):
             cli._take(self.gh, self.CFG, "issue_comment", event)
@@ -1394,7 +1334,6 @@ class StoreImportTest(TestCase):
 class RefusedTest(HostCase):
     def setUp(self):
         super().setUp()
-        support.created_first_states(self)
         for number in (5, 6):
             self.issue(number)
             self.plan_stored(number)
@@ -1445,8 +1384,8 @@ class RefusedTest(HostCase):
             self.assertIn("passes the limit", step["reason"])
             self.sweep()
             self.assertEqual(self.started(), [("go", 6)])
-            # Item 5's state is removed, so the command that follows is decided on a created state
-            # that the engine refuses too.
+            # Item 5's state is removed, and the engine refuses the created state that would stand
+            # in for it, so the item has no state to decide the command that follows on.
             self.gh.issue_comments[5] = [
                 c for c in self.gh.comments(5) if item_state.PREFIX not in c["body"]
             ]
@@ -1455,7 +1394,7 @@ class RefusedTest(HostCase):
             # person gets a reply that says so.
             refusal = route(self.gh, "issue_comment", event, cfg=self.cfg)
             self.assertEqual((refusal["action"], refusal["reply_to"]), ("none", 5))
-            self.assertIn("passes the limit", refusal["reason"])
+            self.assertIn("The item has no state to decide on.", refusal["reason"])
         # Once the engine takes the item again, the closing command is decided on its stored
         # awaiting state.
         self.plan_stored(5, {"questions": [{**ASKED, "recommended": 0}]})
@@ -1468,16 +1407,6 @@ class StepGuardTest(HostCase):
     """The guard of this module (`_guarded_reply`) fails a `step` on a state that no decision may
     send and accepts the three that it may."""
 
-    def setUp(self):
-        super().setUp()
-        support.created_first_states(
-            self,
-            keep=(
-                "test_every_class_of_the_module_runs_under_the_guard",
-                "test_the_steps_of_the_first_import_are_accepted",
-            ),
-        )
-
     def spied(self):
         seen, real = [], host.step
 
@@ -1489,7 +1418,7 @@ class StepGuardTest(HostCase):
 
     def test_every_class_of_the_module_runs_under_the_guard(self):
         self.assertIs(engine.reply, _guarded_reply)
-        self.assertIs(first_state.import_item, _guarded_import)
+        self.assertIs(host.created_state, _guarded_created)
 
     def test_a_document_built_from_the_empty_state_fails(self):
         self.issue(5)
@@ -1538,17 +1467,6 @@ class StepGuardTest(HostCase):
         self.assertNotEqual(seen[1][0], item_state.read(self.gh, 5)[1])
         self.assertEqual(len(VIOLATIONS), before)
 
-    def test_the_steps_of_the_first_import_are_accepted(self):
-        cfg = pilot(answer="recommended")
-        self.issue(5)
-        self.plan(5, {"questions": [ASKED]}, url="https://github.com/acme/app/actions/runs/1")
-        before = len(VIOLATIONS)
-        seen, spy = self.spied()
-        with mock.patch.object(host, "step", spy):
-            seed(self.gh, cfg, 5)
-        self.assertTrue(seen)
-        self.assertEqual(len(VIOLATIONS), before)
-
     def test_a_created_state_for_an_item_with_a_stored_state_fails(self):
         self.issue(5)
         seed(self.gh, self.cfg, 5)
@@ -1575,9 +1493,6 @@ class DecideTest(HostCase):
 
     def setUp(self):
         super().setUp()
-        support.created_first_states(
-            self, keep=("test_a_seeded_import_holds_the_plan_s_answer_so_after_plan_sends_nothing",)
-        )
         self.cfg = pilot(answer="recommended")
         self.issue(5)
         self.plan(5, {"questions": [ASKED]})
@@ -1626,22 +1541,6 @@ class DecideTest(HostCase):
         self.assertEqual(event["kind"], "actionFinished")
         [plan] = [a for a in sent["pending"] if a["kind"] == "runAgent" and a["stage"] == "plan"]
         self.assertEqual(event["action"], plan["id"])
-
-    def test_a_seeded_import_holds_the_plan_s_answer_so_after_plan_sends_nothing(self):
-        # The state comment that setUp seeded goes, and `seed` stores the import again, which
-        # plays the plan's result: the answer and the plan run's id are stored at revision 1.
-        self.gh.issue_comments[5] = [
-            c for c in self.gh.comments(5) if item_state.PREFIX not in c["body"]
-        ]
-        self.assertEqual(self.read()[1], None)
-        doc = seed(self.gh, self.cfg, 5)[1]
-        self.assertEqual(doc["revision"], 1)
-        self.assertIn(host._run_event_id(self.PLAN_RUN["url"]), doc["recentEvents"])
-        seen, spy = self.spied()
-        with mock.patch.object(host, "step", spy):
-            self.assertEqual(self.after_plan(write=True)["state"], "start")
-        self.assertEqual(seen, [])
-        self.assertEqual(self.read()[1], doc)
 
     def test_plan_carried_on_stores_the_engine_s_answer_at_the_next_revision(self):
         seen, spy = self.spied()
@@ -2009,7 +1908,6 @@ class SweepTest(HostCase):
             priority=["urgent", "later"],
             labels={"journey": {"wave": 1}, "docs": {"wave": 2}},
         )
-        support.created_first_states(self)
 
     def sweeps(self, answer):
         return [call.args[1] for call in answer.call_args_list if call.args[1]["call"] == "sweep"]
@@ -2118,10 +2016,6 @@ class FirstPlanTest(HostCase):
     """The first plan of a new issue starts when the engine answers with a plan run."""
 
     HOLD = make_config(autopilot={"enabled": True, "labels": {"on-hold": {"hold": True}}})
-
-    def setUp(self):
-        super().setUp()
-        support.created_first_states(self)
 
     def decided(self, requests):
         """`requests` without the steps that build an item's first state in memory
@@ -2287,10 +2181,6 @@ class VouchedTest(HostCase):
 
     AFTER = "2026-01-03T00:00:00Z"
 
-    def setUp(self):
-        super().setUp()
-        support.created_first_states(self)
-
     def stopped_go(self, before=None, command="go"):
         """Issue 5 of `bob`, whose `/nexkit` `command` (`go`, or `plan`, which leaves no plan) an
         untrusted edit stopped, and a writer's newer vouch. `before` runs on the new issue, as the
@@ -2433,10 +2323,6 @@ class VouchedTest(HostCase):
 
 
 class CarriesOnTest(HostCase):
-    def setUp(self):
-        super().setUp()
-        support.created_first_states(self)
-
     def carries_on(self, number, output, cfg):
         decision = {"issue": number, "pr": None, "action": "plan"}
         agent = {"output": output}
@@ -2496,7 +2382,6 @@ def opened(gh, pull, head=HEAD):
 class ClosingCommandTest(HostCase):
     def setUp(self):
         super().setUp()
-        support.created_first_states(self)
         self.issue(5)
         # The plan of an issue that autopilot did not take, as the engine answers it without
         # autopilot: its plan waits for the person's answers. (An issue it takes is decided
@@ -2591,10 +2476,6 @@ class NoConfigurationTest(HostCase):
     `closing_command` raise `Refused` and the engine is not asked. `route._decide` gives the
     configuration error before it comes to that."""
 
-    def setUp(self):
-        super().setUp()
-        support.created_first_states(self)
-
     def test_command_refuses_without_the_configuration(self):
         self.issue(5)
         with mock.patch.object(host.program, "call") as answer:
@@ -2623,10 +2504,6 @@ class NoConfigurationTest(HostCase):
 
 
 class PoliciesTest(HostCase):
-    def setUp(self):
-        super().setUp()
-        support.created_first_states(self)
-
     def test_the_policies_follow_the_configuration(self):
         found = host.policies(pilot(answer="recommended"))
         self.assertEqual(
@@ -2788,17 +2665,6 @@ class PoliciesTest(HostCase):
 class AfterGoTest(HostCase):
     """What follows a `/nexkit go` that stopped as blocked, with questions, protected paths or
     nothing to answer, is the engine's answer, in NexKit 6's words."""
-
-    # Tests that still test the import of NexKit 6's work, which the last part of removing the
-    # import deletes with it. Their items start from the import, not from `created`.
-    KEEP = (
-        "test_the_import_of_a_stopped_round_holds_its_result_as_seen",
-        "test_an_imported_round_that_autopilot_s_answers_restart_is_started_by_a_request",
-    )
-
-    def setUp(self):
-        super().setUp()
-        support.created_first_states(self, keep=AfterGoTest.KEEP)
 
     def stored(self, number, **run):
         """A `/nexkit go` that was running while the implement run of its item's stored state
@@ -3042,7 +2908,7 @@ class AfterGoTest(HostCase):
         self.gh.comment(
             number, render_run({"url": url, "command": "go", "status": "failure", **run})
         )
-        host.store_import(self.gh, cfg or self.cfg, number)
+        host.store_created(self.gh, cfg or self.cfg, number)
         return item_state.read(self.gh, number)[1]
 
     def spy(self):
@@ -3056,12 +2922,6 @@ class AfterGoTest(HostCase):
 
         self.events = []
         return sent, spy
-
-    def test_the_import_of_a_stopped_round_holds_its_result_as_seen(self):
-        stored = self.imported(5, lambda: None, outcome="agent_blocked", attention="Secret.")
-        self.assertEqual(stored["recentEvents"], [f"run-{self.runs}"])
-        stored = self.imported(6, lambda: None, outcome="agent_error", attention="Crashed.")
-        self.assertEqual(stored["recentEvents"], [f"run-{self.runs}"])
 
     def test_a_collaborator_s_comment_that_take_stored_after_a_failed_round_starts_the_plan(self):
         self.failed(5, attention="Crashed.")
@@ -3116,28 +2976,6 @@ class AfterGoTest(HostCase):
         self.assertEqual(sent, [])
         self.assertEqual((step["state"], step["command"], step["target"]), ("start", "go", 5))
         self.assertEqual(step["answers"], [{"question": ASKED["question"], "answer": "Keep it"}])
-
-    def test_an_imported_round_that_autopilot_s_answers_restart_is_started_by_a_request(self):
-        cfg = pilot(answer="recommended")
-        stored = self.imported(
-            5, lambda: None, cfg, outcome="agent_blocked", questions=questions([ASKED])
-        )
-        # The import leaves no run pending for the answers' round, which only a request starts.
-        self.assertEqual((stored["state"], stored["pending"]), ("working", []))
-        sent, spy = self.spy()
-        with mock.patch.object(host, "step", spy):
-            step = self.after_go(5, cfg, write=True)
-        self.assertEqual(sent, ["requested"])
-        self.assertEqual((step["state"], step["command"], step["target"]), ("start", "go", 5))
-        self.assertEqual(step["answers"], [{"question": ASKED["question"], "answer": "Keep it"}])
-        doc = item_state.read(self.gh, 5)[1]
-        self.assertEqual(runs_of(doc), ["implement"])
-        self.assertEqual(doc["revision"], stored["revision"] + 1)
-        # The next decision carries out what the state holds and sends nothing.
-        sent.clear()
-        with mock.patch.object(host, "step", spy):
-            self.assertEqual(self.after_go(5, cfg, write=True)["command"], "go")
-        self.assertEqual(sent, [])
 
     def test_a_writer_s_closing_answer_names_the_questions_that_the_stored_state_holds(self):
         self.stopped(5, [ASKED])
@@ -3269,7 +3107,6 @@ class AfterGoTest(HostCase):
 class RoundClosingCommandTest(HostCase):
     def setUp(self):
         super().setUp()
-        support.created_first_states(self)
         self.issue(5)
         self.plan_stored(5)
         run = {"outcome": "agent_blocked", "questions": questions([{**ASKED, "recommended": 0}])}
@@ -3311,7 +3148,6 @@ class RoundClosingCommandTest(HostCase):
 class PlanWaitsForTest(HostCase):
     def setUp(self):
         super().setUp()
-        support.created_first_states(self)
         self.issue(5)
         plan_running(self.gh, self.cfg, 5)
 
@@ -3346,10 +3182,6 @@ class PlanWaitsForTest(HostCase):
 class AfterRoundTest(RoundCase):
     """What follows a round's checks and review on a NexKit pull request is the engine's
     answer, which `report` carries out in NexKit 6's words."""
-
-    def setUp(self):
-        super().setUp()
-        support.created_first_states(self)
 
     def test_the_engine_hears_the_checks_then_the_review(self):
         self.candidate(checks_pass=False)
@@ -3398,16 +3230,6 @@ class StoppedTest(HostCase):
     the engine's answer on the item's stored state, in NexKit 6's words. The state is stored
     while the round runs, as `nexkit route` stores it, so that it waits for the round's agent;
     a round that the import placed after the upgrade waits for autopilot's start instead."""
-
-    def setUp(self):
-        super().setUp()
-        support.created_first_states(
-            self,
-            keep=(
-                "test_an_imported_fix_round_that_autopilot_answers_waits_for_its_start",
-                "test_an_imported_time_out_starts_the_split_with_autopilot_s_start",
-            ),
-        )
 
     def planned_run(self, number, cfg):
         """A plan that the engine has taken, under a run id other than this process's, so that
@@ -3476,17 +3298,6 @@ class StoppedTest(HostCase):
         self.assertEqual((step["state"], step["command"], step["target"]), ("start", "fix", 6))
         self.assertEqual(step["answers"], [{"question": ASKED["question"], "answer": "Keep it"}])
 
-    def test_an_imported_fix_round_that_autopilot_answers_waits_for_its_start(self):
-        cfg = pilot(answer="recommended")
-        # No state stored while it ran: the import places the round, and the sweep starts it.
-        self.fix_stopped(5, 6, [{**ASKED, "closes": 0}])
-        request = self.requests(5, cfg)[-1]
-        self.assertEqual(request["event"]["kind"], "requested")
-        self.assertEqual(request["state"]["state"], "fixing")
-        step = self.step(5, cfg)
-        self.assertEqual((step["state"], step["command"], step["target"]), ("start", "fix", 6))
-        self.assertEqual(step["answers"], [{"question": ASKED["question"], "answer": "Keep it"}])
-
     def test_each_wait_after_a_fix_round_is_said_in_nexkit_6_s_words(self):
         cfg = pilot(answer="recommended")
         replans = {**ASKED, "closes": 0, "recommended": 2, "replans": [2]}
@@ -3510,15 +3321,6 @@ class StoppedTest(HostCase):
         stub = {"actions": [], "state": {}}
         with mock.patch.object(host, "step", return_value=stub):
             self.assertIn("refused to decide", self.step(5)["reason"])
-
-    def test_an_imported_time_out_starts_the_split_with_autopilot_s_start(self):
-        # No state stored while it ran: the import asks for the split, and the sweep starts it.
-        self.timed_out(5)
-        request = self.requests(5)[-1]
-        self.assertEqual(request["event"]["kind"], "requested")
-        step = self.step(5)
-        self.assertEqual((step["command"], step["remember"]), ("plan", {"split_asked": True}))
-        self.assertEqual(step["note"], autopilot.SPLIT_NOTE)
 
     def test_a_part_whose_parent_asked_for_a_split_waits_for_a_person(self):
         self.issue(4)
@@ -3586,13 +3388,6 @@ class WaitEndTest(HostCase):
     """The end of a round's wait for a hold label or for the base branch's failure is the
     engine's answer, which the sweep carries out in NexKit 6's words: the fix round that
     waited is counted only when it starts."""
-
-    def setUp(self):
-        super().setUp()
-        support.created_first_states(
-            self,
-            keep=("test_an_item_imported_after_its_label_was_gone_starts_the_held_round",),
-        )
 
     def waiting(self, used, cfg=None, store=True, labels=(), **fields):
         """Issue 5's pull request 6, its automatic fix rounds `used`, and a round that waits. With
@@ -3668,16 +3463,6 @@ class WaitEndTest(HostCase):
     def lowered(self, cfg, most=1):
         return make_config(autopilot=cfg["autopilot"], fix={"max_auto_rounds": most})
 
-    def test_an_item_imported_after_its_label_was_gone_starts_the_held_round(self):
-        # The import holds no hold, only autopilot's wait for its start: that is what ends.
-        self.waiting(1, store=False, outcome="held", held_back="fix")
-        [request] = self.requests(5)
-        event = request["event"]
-        self.assertEqual((event["kind"], event["what"], event["by"]), ("requested", "start", None))
-        self.assertEqual(request["state"]["rounds"]["counted"], 1)
-        step = self.step(5)
-        self.assertEqual((step["state"], step["command"], step["count"]), ("start", "fix", True))
-
     def test_a_head_pushed_while_the_label_held_it_is_reviewed(self):
         cfg = self.held(2, outcome="held", held_back="fix")
         self.gh.pulls[6]["head"]["sha"] = "d" * 40
@@ -3752,10 +3537,6 @@ class CountTest(RoundCase):
     counted round or wait, and an automatic fix round that NexKit stopped gives its count
     back."""
 
-    def setUp(self):
-        super().setUp()
-        support.created_first_states(self)
-
     def test_required_checks_that_fail_at_the_merge_follow_the_engine(self):
         cfg = make_config(merge={"auto": True}, fix={"max_auto_rounds": 2})
         wait = {"bug": 77, "workflow": "ci.yml", "branch": "main", "run": 50}
@@ -3826,10 +3607,6 @@ class AcceptAnswerTest(RoundCase):
 
     HEAD = "c" * 40
     AT = "2026-11-23T15:01:11Z"
-
-    def setUp(self):
-        super().setUp()
-        support.created_first_states(self)
 
     def answer(self, result, cfg=None, seed=None, **fields):
         """`accept_answer` for the refusal `result`, on a stored state that holds a pending
@@ -3957,7 +3734,7 @@ class AcceptAnswerTest(RoundCase):
         event = host._event("changeObserved", 5, "2026-11-23T14:00:00Z", "head-6", **seen)
         cfg = make_config(merge={"auto": True}, fix={"max_auto_rounds": 2})
         # The first state is stored before the answer's events, as `nexkit route` stores it.
-        host.store_import(self.gh, cfg, 5)
+        host.store_created(self.gh, cfg, 5)
         with mock.patch.object(host, "step", wraps=host.step) as step:
             end, _ = self.answer("waitingForChecks", cfg=cfg, before=[event])
         self.assertEqual(end, "waiting")
@@ -3998,10 +3775,6 @@ class ApprovedTest(TestCase):
 
     HEAD = "c" * 40
     OTHER = "d" * 40
-
-    def setUp(self):
-        super().setUp()
-        support.created_first_states(self)
 
     def start(self, outcome, auto, decide=False):
         """Item 5 with the round of pull request 6 that ended as `outcome` posted and the item's
@@ -4169,7 +3942,6 @@ class MergeDecideTest(RoundCase):
 
     def setUp(self):
         super().setUp()
-        support.created_first_states(self)
         seed(self.gh, self.CFG, 5)
 
     def read(self):
@@ -4420,10 +4192,6 @@ class ChecksWaitedTest(RoundCase):
     HEAD = "c" * 40
     SINCE = datetime(2026, 11, 23, 15, 0, 0, tzinfo=UTC)
 
-    def setUp(self):
-        super().setUp()
-        support.created_first_states(self)
-
     def cfg(self, resolve=False):
         return make_config(merge={"auto": True}, conflicts={"auto_resolve": resolve})
 
@@ -4531,10 +4299,6 @@ class RefusalClearedTest(RoundCase):
 
     HEAD = "c" * 40
 
-    def setUp(self):
-        super().setUp()
-        support.created_first_states(self)
-
     def cleared(self, acceptable, refused_clean=False, auto=True):
         cfg = make_config(merge={"auto": auto})
         fields = {"refusedAcceptable": self.HEAD} if refused_clean else {}
@@ -4583,10 +4347,6 @@ class RoundEndTest(RoundCase):
     request, a review that paused, failed or stopped on a transient error, and a round whose
     change conflicts,
     and keeps the checks the engine finds repeated for the next automatic fix round."""
-
-    def setUp(self):
-        super().setUp()
-        support.created_first_states(self)
 
     def answers(self, **kw):
         with mock.patch.object(host.program, "call", wraps=ANSWER) as answer:
@@ -4747,10 +4507,6 @@ class ManyChecksTest(RoundCase):
     """The checks that repeat are found however many checks a pull request runs, and a
     diagnosis round looks into the first ten, as in NexKit 6."""
 
-    def setUp(self):
-        super().setUp()
-        support.created_first_states(self)
-
     def checks(self, failing, count=40):
         return [
             {
@@ -4827,10 +4583,6 @@ class ManyChecksTest(RoundCase):
 class ConflictingTest(RoundCase):
     """A round whose change conflicts with its base branch, and a hold on its conflict
     round, follow the engine."""
-
-    def setUp(self):
-        super().setUp()
-        support.created_first_states(self)
 
     def conflicting(self, cfg, used=0):
         self.write("nexkit-agent", "result.json", {"status": "done", "tokens": TOKENS})
@@ -4912,10 +4664,6 @@ class ConflictingTest(RoundCase):
 class DiagnosisTest(HostCase):
     """The fix round that `route` starts diagnoses what the engine names."""
 
-    def setUp(self):
-        super().setUp()
-        support.created_first_states(self)
-
     def test_only_an_automatic_round_diagnoses_the_repeated_failures(self):
         # It reads nothing from GitHub and asks the engine nothing.
         with mock.patch.object(host, "step", side_effect=AssertionError("asked the engine")):
@@ -4991,13 +4739,8 @@ class RoundPublishedTest(HostCase):
     REVIEW = ("done", {"verdict": "approve", "criteria": [], "findings": []})
     OUTPUT = {"status": "done", "summary": "Fixed.", "checks_run": []}
 
-    # Tests that still test the import's own state, which the last part of removing the import
-    # deletes with it.
-    KEEP = ("test_a_round_that_the_import_placed_in_its_checks_sends_nothing",)
-
     def setUp(self):
         super().setUp()
-        support.created_first_states(self, keep=self.KEEP)
         self.cfg = make_config(fix={"max_auto_rounds": 3}, conflicts={"auto_resolve": True})
         self.issue(5)
         self.gh.add_pull(6, 5, head_sha=HEAD)
@@ -5018,17 +4761,6 @@ class RoundPublishedTest(HostCase):
         doc = self.read()[1]
         self.assertEqual(doc["state"], "fixing")
         self.assertEqual(runs_of(doc), ["fix"])
-
-    def test_a_round_that_the_import_placed_in_its_checks_sends_nothing(self):
-        seed(self.gh, self.cfg, 5)
-        before = self.read()[1]
-        self.assertEqual(before["state"], "checking")
-        self.assertEqual([a["kind"] for a in before["pending"]], ["runChecks"])
-        with mock.patch.object(host, "step", side_effect=AssertionError("step was called")):
-            self.assertFalse(self.publish(HEAD))
-            self.assertFalse(self.publish(HEAD, conflicts=True))
-        self.assertEqual(self.read()[1], before)
-        self.assertEqual(self.read()[1]["revision"], 1)
 
     def test_a_round_without_a_checked_result_or_a_state_sends_nothing(self):
         # No state comment: the created state is only in memory, and the engine is asked only
@@ -5103,7 +4835,6 @@ class ConflictingStoredTest(HostCase):
 
     def setUp(self):
         super().setUp()
-        support.created_first_states(self)
         self.cfg = make_config(
             fix={"max_auto_rounds": 3},
             conflicts={"auto_resolve": True, "max_rounds": 2},
@@ -5184,7 +4915,6 @@ class DispatchedTest(HostCase):
 
     def setUp(self):
         super().setUp()
-        support.created_first_states(self)
         self.cfg = make_config(fix={"max_auto_rounds": 3})
         self.issue(5)
         self.gh.add_pull(6, 5, head_sha=self.HEAD)
@@ -5507,8 +5237,7 @@ class AutomaticGoTest(HostCase):
 
     def setUp(self):
         super().setUp()
-        support.created_first_states(self)
-        self.created = True
+        self.stores_steps = True
         self.cfg = pilot()
         self.issue(5)
         self.planned(5)
@@ -5626,7 +5355,6 @@ class RoundStoredStateTest(RoundCase):
 
     def setUp(self):
         super().setUp()
-        support.created_first_states(self)
         self.cfg = make_config(
             retry={"wait_minutes": [0, 0, 15]},
             autopilot={"enabled": True, "scope": None, "labels": {"on-hold": {"hold": True}}},
@@ -5755,10 +5483,6 @@ class RoundDecideTest(RoundCase):
 
     def setUp(self):
         super().setUp()
-        support.created_first_states(
-            self,
-            keep=("test_a_pull_request_with_no_state_comment_decides_as_before_and_stores_none",),
-        )
         self.cfg = make_config(
             fix={"max_auto_rounds": 3},
             conflicts={"auto_resolve": True, "max_rounds": 2},
@@ -6031,16 +5755,6 @@ class RoundDecideTest(RoundCase):
         with self.assertRaises(host.Refused):
             self.conflicting()
 
-    def test_a_pull_request_with_no_state_comment_decides_as_before_and_stores_none(self):
-        self.gh.add_issue(7)
-        self.gh.add_pull(8, 7, head_sha=HEAD)
-        before = copy.deepcopy(self.gh.comments(7))
-        run = {"head": HEAD, "held_back": "fix"}
-        self.gh.round_comment(8, 1, HEAD, "failed", outcome="held", held_back="fix")
-        before = copy.deepcopy(self.gh.comments(7))
-        self.assertEqual(host.released(self.gh, self.cfg, 7, 8, run, HEAD, write=True), "fix")
-        self.assertEqual(self.gh.comments(7), before)
-
 
 class BaseMovedStoredTest(RoundCase):
     """A move of the base branch is decided on the item's stored state alone: whether a round's
@@ -6049,7 +5763,6 @@ class BaseMovedStoredTest(RoundCase):
 
     def setUp(self):
         super().setUp()
-        support.created_first_states(self)
         self.cfg = make_config(
             fix={"max_auto_rounds": 3}, conflicts={"auto_resolve": True, "max_rounds": 2}
         )
@@ -6131,7 +5844,6 @@ class NoConflictRoundAfterAFailedRoundTest(RoundCase):
 
     def setUp(self):
         super().setUp()
-        support.created_first_states(self)
         self.cfg = make_config(
             fix={"max_auto_rounds": 3}, conflicts={"auto_resolve": True, "max_rounds": 2}
         )
@@ -6167,10 +5879,6 @@ class HeldConflictReleasedTest(HostCase):
     """A held conflict round released waits for a person by the read the engine decided on,
     though GitHub says otherwise a moment later while it works the conflict out again."""
 
-    def setUp(self):
-        super().setUp()
-        support.created_first_states(self)
-
     def test_the_reason_comes_from_the_same_read(self):
         self.gh.add_issue(5)
         self.gh.add_pull(6, 5, head_sha="c" * 40)
@@ -6196,10 +5904,6 @@ class StageStopTest(RoundCase):
         autopilot={"enabled": True, "labels": {"on-hold": {"hold": True}}},
         retry={"wait_minutes": [0, 15]},
     )
-
-    def setUp(self):
-        super().setUp()
-        support.created_first_states(self)
 
     def store_round(self, d=None, cfg=None, head=HEAD, published=True):
         """A plan on its way is stored as `support.plan_running` stores it, and an implement
@@ -6416,10 +6120,6 @@ class ResumeTest(ReportCase):
     NOW = datetime(2026, 10, 11, 5, 0, tzinfo=UTC)
     STATES = {"plan": "planning", "go": "working", "fix": "fixing", "review": "reviewing"}
 
-    def setUp(self):
-        super().setUp()
-        support.created_first_states(self)
-
     def paused(self, command="plan", at="2026-10-11T04:40:00Z", **resume):
         """A run of `command` that paused until `at`, and the resume that it left: the run
         comment that `maintain.resume_paused` reads, and the pause that `resume` stores."""
@@ -6515,10 +6215,6 @@ class ChangeSeenTest(RoundCase):
 
     HEAD = "c" * 40
 
-    def setUp(self):
-        super().setUp()
-        support.created_first_states(self)
-
     def stored(self, waiting=False, cfg=None):
         """Store pull request 6's merge as the engine leaves it: `accepting` with its required
         checks waited for, or with its accept pending. Gives the configuration it is decided on."""
@@ -6580,7 +6276,6 @@ class NoChangeFoundTest(RoundCase):
 
     def setUp(self):
         super().setUp()
-        support.created_first_states(self)
         self.cfg = make_config()
 
     def start(self, action="implement"):
@@ -6695,7 +6390,6 @@ class PartEndedTest(RoundCase):
 
     def setUp(self):
         super().setUp()
-        support.created_first_states(self)
         self.gh.add_issue(1, title="Epic")
         self.cfg = make_config(close_parent_issues=True)
 
@@ -6892,10 +6586,6 @@ class MergeFindsTest(RoundCase):
 
     AUTO = make_config(merge={"auto": True})
 
-    def setUp(self):
-        super().setUp()
-        support.created_first_states(self)
-
     def merge(self, cfg=None):
         # The implement round's result fits its schema, so that the stored round is published.
         self.candidate(output=IMPLEMENT_OUTPUT)
@@ -7017,10 +6707,6 @@ class MergeStepTest(RoundCase):
     """The sweep's tick of a merge that waits for required checks reviews a head that a person
     pushed meanwhile only when the engine answers that it checks it."""
 
-    def setUp(self):
-        super().setUp()
-        support.created_first_states(self)
-
     def step(self):
         cfg = make_config(merge={"auto": True})
         now = datetime.now(UTC)
@@ -7060,10 +6746,6 @@ class LostAgainTest(TestCase):
     DUE = (0, 30, 60, 120)
     # The state that each command's round holds while it runs.
     STATES = {"plan": "planning", "go": "working", "fix": "fixing", "review": "checking"}
-
-    def setUp(self):
-        super().setUp()
-        support.created_first_states(self)
 
     def github(self):
         """A repository with the issue and its pull request, which the item's state is read
@@ -7398,7 +7080,6 @@ class StoredStopsTest(HostCase):
 
     def setUp(self):
         super().setUp()
-        support.created_first_states(self)
         self.cfg = pilot(answer="recommended", labels={"on-hold": {"hold": True}})
         self.ends = None
         # A round's own result takes this process's run id, which other tests of the suite set to
@@ -8002,7 +7683,6 @@ class ProgramTransportTest(HostCase):
 
     def setUp(self):
         super().setUp()
-        support.created_first_states(self)
         real = mock.patch.object(program, "call", engine_here.REAL)
         real.start()
         self.addCleanup(real.stop)

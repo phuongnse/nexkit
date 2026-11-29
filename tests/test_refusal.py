@@ -10,7 +10,6 @@ from nexkit.maintain import maintain
 from nexkit.refusal import codeowners, explain, owners_of
 from nexkit.state import render_run
 from nexkit.status import collect
-from tests import support
 from tests.support import IMPLEMENT_OUTPUT, FakeGitHub, make_config, play_sweep
 from tests.test_host import ACCEPT_ATTENTION, RoundCase, restate, round_stored
 from tests.test_report import HEAD, review_result
@@ -25,9 +24,6 @@ TARGET = {"pr": 6, "base": "main"}
 
 
 class CodeOwnersTests(unittest.TestCase):
-    def setUp(self):
-        support.created_first_states(self, keep=())
-
     def owners(self, text, path):
         return owners_of(codeowners(text), path)
 
@@ -59,7 +55,6 @@ class CodeOwnersTests(unittest.TestCase):
 
 class ExplainTests(unittest.TestCase):
     def setUp(self):
-        support.created_first_states(self, keep=())
         self.gh = FakeGitHub()
         self.gh.add_pull(6, 5)
 
@@ -207,10 +202,6 @@ class ExplainTests(unittest.TestCase):
 
 
 class RefusedMergeReportTests(RoundCase):
-    def setUp(self):
-        super().setUp()
-        support.created_first_states(self, keep=())
-
     def test_the_round_and_the_mention_say_what_unblocks_the_merge(self):
         self.candidate()
         self.gh.rules = [
@@ -253,7 +244,6 @@ class ApprovedMergeTests(RoundCase):
 
     def setUp(self):
         super().setUp()
-        support.created_first_states(self, keep=())
         self.cfg = make_config(merge={"auto": True}, notify=["owner"])
         self.candidate()
         self.gh.review_states[6] = {"decision": "REVIEW_REQUIRED"}
@@ -564,7 +554,6 @@ class CleanMergeSweepTests(RoundCase):
 
     def setUp(self):
         super().setUp()
-        support.created_first_states(self, keep=())
         self.gh.add_milestone(1)
         self.gh.issues[5]["milestone"] = {"number": 1}
         self.cfg = make_config(merge={"auto": True}, autopilot={"enabled": True})
@@ -610,10 +599,6 @@ class CleanRefusalStoreTests(RoundCase):
     """A merge that GitHub refuses while it calls the pull request `clean` is stored as refused
     while acceptable, so that the engine does not try that head again."""
 
-    def setUp(self):
-        super().setUp()
-        support.created_first_states(self, keep=())
-
     def refused_while(self, mergeable_state):
         self.cfg = make_config(merge={"auto": True})
         self.candidate()
@@ -637,10 +622,6 @@ class CleanRefusalStoreTests(RoundCase):
 
 class ReviewFixTests(RoundCase):
     """What an independent review found."""
-
-    def setUp(self):
-        super().setUp()
-        support.created_first_states(self, keep=())
 
     def test_a_protected_path_from_an_agent_mentions_nobody_and_fakes_no_state(self):
         from nexkit.state import STATE_PREFIX, read_state
@@ -720,9 +701,6 @@ class ReviewFixTests(RoundCase):
 
 
 class RulesetTests(unittest.TestCase):
-    def setUp(self):
-        support.created_first_states(self, keep=())
-
     def test_rules_of_one_type_from_several_rulesets_are_joined(self):
         gh = FakeGitHub()
         gh.add_pull(6, 5)
@@ -765,10 +743,6 @@ class RulesetTests(unittest.TestCase):
 
 
 class UnreadHoldTests(RoundCase):
-    def setUp(self):
-        super().setUp()
-        support.created_first_states(self, keep=())
-
     def test_a_round_that_cannot_read_the_hold_merges_nothing(self):
         self.gh.add_milestone(1)
         self.gh.issues[5]["milestone"] = {"number": 1}

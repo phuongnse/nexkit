@@ -124,9 +124,6 @@ def reported(gh, cfg, pull, head, number=5):
 
 
 class ParseCommandTests(unittest.TestCase):
-    def setUp(self):
-        support.created_first_states(self, keep=())
-
     def test_parses_command_and_multiline_note(self):
         self.assertEqual(
             parse_command("/nexkit fix please\nalso this"), ("fix", "please\nalso this")
@@ -138,7 +135,6 @@ class ParseCommandTests(unittest.TestCase):
 
 class PersonsPullRequestTests(unittest.TestCase):
     def setUp(self):
-        support.created_first_states(self, keep=())
         self.gh = FakeGitHub()
         self.cfg = make_config()
         self.gh.add_pull(10, 5, branch="upgrade/nexkit")
@@ -284,7 +280,6 @@ class ClosingAnswerTests(unittest.TestCase):
     """A person's answer that picks the option that only closes the issue."""
 
     def setUp(self):
-        support.created_first_states(self, keep=())
         self.cfg = make_config()
         self.start()
 
@@ -437,7 +432,6 @@ class ClosingAnswerTests(unittest.TestCase):
 
 class TrustCommandTests(unittest.TestCase):
     def setUp(self):
-        support.created_first_states(self, keep=())
         self.gh = FakeGitHub()
         self.gh.add_issue(5, user="bob")
         self.gh.add_pull(6, 5)
@@ -493,7 +487,6 @@ class TrustCommandTests(unittest.TestCase):
 
 class RouteTests(unittest.TestCase):
     def setUp(self):
-        support.created_first_states(self, keep=())
         self.gh = FakeGitHub()
         self.cfg = make_config()
         self.gh.add_issue(5)
@@ -1100,7 +1093,6 @@ class NoConfigurationTests(unittest.TestCase):
     PROBLEM = "agents is required"
 
     def setUp(self):
-        support.created_first_states(self, keep=())
         self.gh = FakeGitHub()
         self.gh.add_issue(5)
         self.gh.add_pull(6, 5)
@@ -1163,7 +1155,6 @@ class TakenCommandTests(unittest.TestCase):
     item's stored state, not by sending its event to the engine a second time."""
 
     def setUp(self):
-        support.created_first_states(self, keep=())
         self.gh = FakeGitHub()
         self.gh.add_issue(7)
         self.cfg = make_config()
@@ -1262,7 +1253,6 @@ class EngineStartsTests(unittest.TestCase):
     only as the engine answers it (`host.command`); route keeps the facts only GitHub shows."""
 
     def setUp(self):
-        support.created_first_states(self, keep=())
         self.gh = FakeGitHub()
         self.cfg = make_config()
         # Issue 7 has no pull request, issue 5 has the open one, number 6.
@@ -1360,8 +1350,16 @@ class EngineStartsTests(unittest.TestCase):
                 self.assertEqual((found["action"], found["reply_to"] is None), ("none", False))
 
     def test_an_engine_that_refuses_gives_a_reply_and_no_start(self):
+        real = host.step
+
+        def step(state, event, policies):
+            # The first state of an item is the engine's own answer to `created`.
+            if state is None:
+                return real(state, event, policies)
+            raise Refused("No.")
+
         for name, ask, _ in self.every_start():
-            with self.subTest(name), mock.patch("nexkit.host.step", side_effect=Refused("No.")):
+            with self.subTest(name), mock.patch("nexkit.host.step", side_effect=step):
                 found = ask()
                 self.assertEqual(found["action"], "none")
                 self.assertIsNotNone(found["reply_to"])
@@ -1460,7 +1458,6 @@ class EngineStartsTests(unittest.TestCase):
 
 class ProfileTests(unittest.TestCase):
     def setUp(self):
-        support.created_first_states(self, keep=())
         self.gh = FakeGitHub()
         self.gh.add_issue(5)
         self.cfg = profile_config()
@@ -1541,7 +1538,6 @@ class SkipUnaffectedTests(unittest.TestCase):
     PASSED, HEAD = "a" * 40, "e" * 40
 
     def setUp(self):
-        support.created_first_states(self, keep=())
         self.gh = FakeGitHub()
         self.gh.add_issue(5)
         self.gh.add_pull(6, 5, head_sha=self.HEAD)

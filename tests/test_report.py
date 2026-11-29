@@ -41,7 +41,6 @@ from tests.support import (
     FIX_OUTPUT,
     IMPLEMENT_OUTPUT,
     FakeGitHub,
-    created_first_states,
     interpret_claude,
     make_config,
     plan_running,
@@ -277,7 +276,6 @@ class ReportCase(unittest.TestCase):
 class EditedIssueTests(ReportCase):
     def setUp(self):
         super().setUp()
-        created_first_states(self, keep=())
         self.gh.issues[5]["user"] = {"login": "bob"}
         self.gh.human_comment(5, "/nexkit trust", "alice")
         self.gh.edits[5] = [("bob", "2026-01-02T00:00:00Z")]
@@ -314,7 +312,6 @@ class MergeGuardTests(ReportCase):
 
     def setUp(self):
         super().setUp()
-        created_first_states(self, keep=())
         self.cfg = make_config(merge={"auto": True})
         self.target = {"pr": 6, "head": HEAD, "issue": 5, "base": "main"}
         # The merge answers the `accept` that the stored state holds, before the tests close or
@@ -404,7 +401,6 @@ class MergeGuardTests(ReportCase):
 class PersonsPullRequestTests(ReportCase):
     def setUp(self):
         super().setUp()
-        created_first_states(self, keep=())
         self.auto = make_config(merge={"auto": True}, conflicts={"auto_resolve": False})
 
     def person(self, **kw):
@@ -555,10 +551,6 @@ class PersonsPullRequestTests(ReportCase):
 
 
 class ReportTests(ReportCase):
-    def setUp(self):
-        super().setUp()
-        created_first_states(self, keep=())
-
     def split_parent(self, cfg, parent):
         """Store item `parent` as its split leaves it once its sub-issues are filed: `split`,
         waiting for its parts, with the end of each sub-issue that is already closed. The engine
@@ -2689,10 +2681,6 @@ class ShortenedTextsTests(ReportCase):
     """The round's comment names the texts an agent's prompt shortened, so the person who
     answers the agent knows why it asks."""
 
-    def setUp(self):
-        super().setUp()
-        created_first_states(self, keep=())
-
     def test_a_blocked_round_names_the_shortened_texts(self):
         blocked = {"status": "blocked", "error": "Which file?", "shortened": SHORTENED}
         self.write("nexkit-agent", "result.json", blocked)
@@ -2752,10 +2740,6 @@ class LinkedTextsTests(ReportCase):
     """The round's comment names the texts NexKit read for the agents and the links it could
     not read, so a person sees what the plan and the change were made from."""
 
-    def setUp(self):
-        super().setUp()
-        created_first_states(self, keep=())
-
     def test_a_posted_plan_names_what_its_agent_read_and_did_not(self):
         linked = {"read": ["comment 12 on #2", "#3 with its discussion"], "skipped": []}
         linked["skipped"] = ["other/repo#9: not this repository"]
@@ -2797,10 +2781,6 @@ class LinkedTextsTests(ReportCase):
 class FindingPlaceTests(unittest.TestCase):
     """A finding points at a `location`, which GitHub's comments and markers show as the
     `file` and `line` they always held."""
-
-    def setUp(self):
-        super().setUp()
-        created_first_states(self, keep=())
 
     def test_a_location_is_a_file_and_a_line_or_the_file_alone(self):
         self.assertEqual(place({"location": "nexkit/report.py:262"}), ("nexkit/report.py", 262))

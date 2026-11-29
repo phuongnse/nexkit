@@ -28,7 +28,6 @@ from tests.support import (
     FakeClaude,
     GitRepos,
     build_prompt,
-    created_first_states,
     git,
     interpret_claude,
     make_config,
@@ -118,7 +117,6 @@ CHECKLIST = ["Docs change with the code", "A setting has a safe default"]
 
 class ChecklistTests(unittest.TestCase):
     def setUp(self):
-        created_first_states(self, keep=())
         self.cfg = make_config(review={"checklist": CHECKLIST})
 
     def result(self, stage, output):
@@ -242,9 +240,6 @@ def github_template(stage):
 
 
 class PromptTests(unittest.TestCase):
-    def setUp(self):
-        created_first_states(self, keep=())
-
     def test_prompt_keeps_untrusted_text_literal(self):
         prompt = build_prompt("implement", TEXTS, make_config())
         self.assertIn("Use $HOME and ${{ secrets.X }} literally.", prompt)
@@ -654,9 +649,6 @@ class PromptTests(unittest.TestCase):
 
 
 class InterpretTests(unittest.TestCase):
-    def setUp(self):
-        created_first_states(self, keep=())
-
     def test_outcomes(self):
         ok = {"subtype": "success", "structured_output": DONE}
         self.assertEqual(interpret_claude("implement", ok)["status"], "done")
@@ -799,7 +791,6 @@ class InterpretTests(unittest.TestCase):
 
 class StageCase(unittest.TestCase):
     def setUp(self):
-        created_first_states(self, keep=())
         self.repos = GitRepos()
         self.repo = self.repos.clone("work")
         self.tmp = tempfile.TemporaryDirectory()
@@ -2039,7 +2030,6 @@ class CarriedReviewTests(unittest.TestCase):
     holds only for a clean merge of a base commit that leaves the change as it was."""
 
     def setUp(self):
-        created_first_states(self, keep=())
         self.repos = GitRepos()
         self.addCleanup(self.repos.cleanup)
         files = {"calc.py": CALC + SUB, "logo.bin": "\0png"}

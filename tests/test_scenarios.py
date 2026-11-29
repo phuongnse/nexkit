@@ -19,7 +19,6 @@ import itertools
 import json
 import os
 import re
-import sys
 import tempfile
 import unittest
 import zipfile
@@ -36,6 +35,7 @@ from nexkit.report import report
 from nexkit.route import auto_kinds, issue_from_branch, queue_item, route, skip_unaffected
 from nexkit.state import (
     ACTIONS_BOT,
+    PLAN_MARKER,
     STATE_PREFIX,
     UNCOUNTED,
     check_fingerprint,
@@ -45,14 +45,12 @@ from nexkit.state import (
     with_run,
 )
 from nexkit.status import collect
-from tests.support import BOT_LOGIN, FIX_OUTPUT, FakeGitHub, created_first_states, make_config
+from tests.support import BOT_LOGIN, FIX_OUTPUT, FakeGitHub, make_config
 from tests.test_host import round_stored, split_stored
 from tests.test_item_state import CREATED, HELD, RELEASED
 from tests.test_item_state import step as engine_step
 
 WORKFLOW = "acme/app/.github/workflows/nexkit.yml@refs/heads/main"
-# The time at which an item's first state is built, so that two builds of it are equal.
-IMPORTED_AT = datetime(2026, 1, 3, tzinfo=UTC)
 # The jobs of a run in each stage, as GitHub lists them while it runs there.
 STAGES = ["route", "agent", "publish", "verify", "review", "report"]
 # A time as NexKit writes it, and a marker that holds base64 JSON.
@@ -241,14 +239,9 @@ class Pipeline:
     def take_run(self, number):
         """The start of a run in item `number`'s group, as `nexkit route` makes it
         (`cli._take`): it stores the item's first state when there is none, then takes its
-        events. The first state is built at `IMPORTED_AT`. Returns what it printed."""
-        real = host.store_import
-
-        def fixed(gh, cfg, item, now=None):
-            return real(gh, cfg, item, now=IMPORTED_AT)
-
+        events. Returns what it printed."""
         out = io.StringIO()
-        with mock.patch.object(host, "store_import", fixed), contextlib.redirect_stdout(out):
+        with contextlib.redirect_stdout(out):
             cli._take(self.gh, self.cfg, "workflow_dispatch", {"inputs": {"number": str(number)}})
         return out.getvalue()
 
@@ -880,24 +873,6 @@ def config(**kw):
 
 
 class ScenarioTests(unittest.TestCase):
-    # The tests of the import itself (`stored_import` and `same_item`) keep NexKit 6's import of
-    # open work. The change that removes the import deletes these tests with it.
-    KEPT = (
-        "test_a_plan_waiting_for_approval_is_imported_and_waits_as_before",
-        "test_an_imported_plan_that_a_comment_follows_plays_on_and_stores_the_answer",
-        "test_a_pull_request_in_its_checks_is_imported_and_carries_on_as_before",
-        "test_a_rounds_checks_and_review_are_stored_and_the_stored_count_stops_the_rounds",
-        "test_a_paused_run_is_imported_and_resumes_as_before",
-        "test_a_merge_waiting_for_required_checks_is_imported_and_merges_as_before",
-        "test_a_merge_of_an_issue_with_no_parent_is_stored_as_accepted_with_nothing_pending",
-        "test_a_merge_waiting_for_required_checks_keeps_its_first_wait_and_ends_for_a_person",
-        "test_the_sweep_and_status_only_preview_a_waiting_merge_and_the_step_run_stores_it",
-        "test_a_state_comment_that_someone_else_changed_gets_no_second_one_and_waits_for_a_person",
-    )
-
-    def setUp(self):
-        created_first_states(self, keep=self.KEPT)
-
     def test_an_issue_is_planned_implemented_reviewed_and_merged(self):
         def script(pipe, inputs):
             return plan() if inputs["command"] == "plan" else done()
@@ -4148,58 +4123,6 @@ class ScenarioTests(unittest.TestCase):
 
     # -- the first state of an item ------------------------------------------------------
 
-    def stored_import(self, pipe, number=5, pull=None):
-        """Run `take_run` on `pipe` and check that it stored one state comment, at revision 1,
-        which holds what `first_state.import_item` makes of the item now. Returns the document.
-        The runs before it stored the item's state, as every run of the group does; the item is
-        as an upgrade finds it, with the work of NexKit 6 and no state comment, so that comment
-        is deleted first."""
-        pipe.gh.issue_comments[number] = [
-            c for c in pipe.gh.issue_comments[number] if c not in pipe.state_comments(number)
-        ]
-        out = pipe.take_run(number)
-        self.assertIn(f"Stored the first state of #{number}", out)
-        [comment] = pipe.state_comments(number)
-        stored = item_state.find([comment])[1]
-        expected = first_state.import_item(pipe.gh, pipe.cfg, number, pull, now=IMPORTED_AT)
-        self.assertEqual(stored, expected)
-        self.assertEqual(stored["revision"], 1)
-        # A second run finds it and stores nothing more.
-        self.assertNotIn("Stored the first state", pipe.take_run(number))
-        self.assertEqual(pipe.state_comments(number), [comment])
-        return stored
-
-    def same_item(self, imported, plain, issue_state, skew=timedelta(0)):
-        """`imported`, which stored an import in the middle of its work, plays on as `plain`,
-        which stored none: the same runs, merges, comments of the issue and end. Call
-        `freeze_clock` before building either pipeline, so that no wall-clock stamp, such as
-        `waiting_since` or an autopilot record's `at`, decides the comparison. `plain` plays
-        with the frozen clock `skew` behind, as a slow runner plays it in another second."""
-        self.assertTrue(
-            getattr(self, "clock_frozen", False),
-            "call self.freeze_clock() before building the pipelines that same_item compares",
-        )
-        frozen = self.frozen_at - skew
-
-        class Behind(datetime):
-            @classmethod
-            def now(cls, tz=None):
-                return frozen
-
-        played = imported.play()
-        with mock.patch.object(autopilot, "datetime", Behind):
-            self.assertEqual(played, plain.play())
-        self.assertEqual(imported.played, plain.played)
-        self.assertEqual(imported.gh.merged, plain.gh.merged)
-        self.assertEqual(imported.gh.issues[5]["state"], issue_state)
-        self.assertEqual(plain.gh.issues[5]["state"], issue_state)
-
-        self.assertEqual(people_read(imported), people_read(plain))
-        self.assertEqual(
-            collect(imported.gh, imported.cfg, workers=1)["needs_person"],
-            collect(plain.gh, plain.cfg, workers=1)["needs_person"],
-        )
-
     def test_what_people_read_sets_aside_the_times_of_records(self):
         def body(at, basis):
             record = {"basis": basis, "command": "plan", "at": at}
@@ -4210,365 +4133,34 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(timeless(first), timeless(body("2026-01-01T00:00:01Z", [1, 0])))
         self.assertNotEqual(timeless(first), timeless(body("2026-01-01T00:00:00Z", [2, 0])))
 
-    def test_a_plan_waiting_for_approval_is_imported_and_waits_as_before(self):
-        self.freeze_clock()
-
-        def script(pipe, inputs):
-            return plan(questions=[{"question": "Which?", "options": ["a", "b"]}])
-
-        def built():
-            pipe = Pipeline(self, config(autopilot={"answer": "never"}), script)
-            pipe.issue(5)
-            autopilot.request(pipe.gh, "nexkit.yml", "main")
-            pipe.drain()
-            self.assertEqual([c for c, *_ in pipe.played], ["plan"])
-            return pipe
-
-        imported, plain = built(), built()
-        stored = self.stored_import(imported)
-        self.assertEqual(stored["itemKind"], "change")
-        self.same_item(imported, plain, "open")
-        self.assertTrue(imported.gh.comments_matching(5, "a person is needed"))
-
-    def test_an_imported_plan_that_a_comment_follows_plays_on_and_stores_the_answer(self):
-        self.freeze_clock()
-
-        def script(pipe, inputs):
-            return plan(questions=[{"question": "Which?", "options": ["a", "b"]}])
-
-        def built():
-            pipe = Pipeline(self, config(autopilot={"answer": "never"}), script)
-            pipe.issue(5)
-            autopilot.request(pipe.gh, "nexkit.yml", "main")
-            pipe.drain()
-            self.assertEqual([c for c, *_ in pipe.played], ["plan"])
-            return pipe
-
-        imported, plain = built(), built()
-        self.stored_import(imported)
-        for pipe in (imported, plain):
-            pipe.gh.human_comment(5, "Please keep it small.")
-        # Force the records of the two plays a second apart, as a slow runner does.
-        self.same_item(imported, plain, "open", skew=timedelta(seconds=1))
-        # The runs of the item's group stored their answers past the import's revision, and the
-        # item that was never imported stored its own from its first run.
-        for pipe in (imported, plain):
-            [comment] = pipe.state_comments(5)
-            self.assertGreater(item_state.find([comment])[1]["revision"], 1)
-
-    def test_a_pull_request_in_its_checks_is_imported_and_carries_on_as_before(self):
-        def built(import_there):
-            seen = []
-
-            def checking(pipe, pull):
-                if import_there and not seen:
-                    seen.append(self.stored_import(pipe, 5, pull))
-
-            def script(pipe, inputs):
-                if inputs["command"] == "plan":
-                    return plan()
-                return {**done(), "checking": checking}
-
-            pipe = Pipeline(self, config(), script)
-            pipe.issue(5)
-            pipe.play()
-            return pipe, seen
-
-        imported, seen = built(True)
-        plain, _ = built(False)
-        # The import was read while the round checked its pull request.
-        self.assertEqual(seen[0]["change"]["id"], "6")
-        self.assertEqual(imported.played, plain.played)
-        self.assertEqual(imported.gh.merged, plain.gh.merged)
-        self.assertEqual(imported.gh.issues[5]["state"], "closed")
-        self.assertEqual(plain.gh.issues[5]["state"], "closed")
-        self.assertEqual(len(imported.state_comments(5)), 1)
-
-    def test_a_rounds_checks_and_review_are_stored_and_the_stored_count_stops_the_rounds(self):
-        def built(stored_count):
-            seen = {"revisions": [], "heads": [], "events": []}
-
-            def checking(pipe, pull):
-                if not seen["revisions"]:
-                    self.stored_import(pipe, 5, pull)
-                comment, doc = item_state.read(pipe.gh, 5)
-                seen["revisions"].append(doc["revision"])
-                seen["heads"].append(pipe.gh.pulls[pull]["head"]["sha"])
-                seen["events"].append(doc["recentEvents"])
-                if len(seen["revisions"]) == 2 and stored_count:
-                    # The state says that the rounds are used, as another run of the item's
-                    # group may have stored it, while NexKit 6's marker counts one.
-                    found = {**doc, "revision": doc["revision"] + 1}
-                    found["rounds"] = {**doc["rounds"], "counted": stored_count}
-                    self.assertTrue(item_state.write(pipe.gh, 5, found, (comment, doc)))
-
-            def script(pipe, inputs):
-                if inputs["command"] == "plan":
-                    return plan()
-                return {**done(checks=False), "checking": checking}
-
-            pipe = Pipeline(self, config(fix={"max_auto_rounds": 3}), script)
-            pipe.issue(5)
-            return pipe, pipe.play(), seen
-
-        plain, played, seen = built(0)
-        # The import, then each round: its agent's and publish results in one write
-        # (`host.round_published`), and its checks and its review, each as its own revision.
-        # The publish job stores a round's results before its checks run, so a fix round's
-        # checks see them already: one revision more than when the report stored them. The go
-        # round's checks hook stores the item's import again at revision 1 after its publish
-        # stored the round, and that import is in its checks already, so the report stores
-        # nothing for it either, and its own checks see revision 1. Each round's dispatch stores
-        # one more revision, the start of its run (`actionStarted`).
-        self.assertEqual(seen["revisions"], [1, 6, 10, 14])
-        first, head = seen["events"][1], seen["heads"][0]
-        self.assertTrue(any(name.startswith(f"publish-6-{head}") for name in first), first)
-        self.assertTrue(any(name.startswith(f"checks-6-{head}") for name in first), first)
-        self.assertTrue(any(name.startswith(f"round-review-6-{head}") for name in first), first)
-        self.assertEqual(played, [("plan", 5), ("go", 5), ("fix", 6), ("fix", 6), ("fix", 6)])
-        # The stored count, above the one NexKit 6's marker holds, stops the rounds earlier.
-        stored, played, seen = built(3)
-        self.assertEqual(played, [("plan", 5), ("go", 5), ("fix", 6)])
-        self.assertEqual(stored.played[-1][2], "needs_human")
-        self.assertEqual(read_state(stored.gh.comments(6))[1]["auto_fixes"], 1)
-        self.assertEqual(stored.gh.issues[5]["state"], "open")
-        self.assertEqual(plain.gh.issues[5]["state"], "open")
-
-    def test_a_paused_run_is_imported_and_resumes_as_before(self):
-        self.freeze_clock()
-
-        def built():
-            pauses = itertools.count()
-
-            def script(pipe, inputs):
-                if inputs["command"] == "plan":
-                    return plan()
-                if inputs["command"] == "go" and next(pauses) < 1:
-                    at = autopilot.iso(datetime.now(UTC) + timedelta(minutes=30))
-                    limit = "You've hit your session limit"
-                    return {
-                        "agent": {
-                            "status": "paused",
-                            "error": f"Claude hit the account's usage limit: {limit}",
-                            "limit": limit,
-                            "resume_at": at,
-                            "reset_known": True,
-                        }
-                    }
-                return done()
-
-            pipe = Pipeline(self, config(), script)
-            pipe.issue(5)
-            autopilot.request(pipe.gh, "nexkit.yml", "main")
-            while pipe.gh.dispatches[pipe.handled]["inputs"]["command"] != "resume":
-                pipe.drain_one()
-            self.assertEqual(pipe.gh.run_comments(5)[-1]["run"]["status"], "paused")
-            return pipe
-
-        imported, plain = built(), built()
-        self.stored_import(imported)
-        for pipe in (imported, plain):
-            pipe.later(timedelta(minutes=31))
-        self.same_item(imported, plain, "closed")
-        self.assertEqual([c for c, *_ in imported.played].count("go"), 2)
-
-    def freeze_clock(self):
-        """Make `datetime.now` read one time in every module of NexKit and in the fake GitHub.
-        Two pipelines built and played one after the other then stamp the same time in their
-        records, so a slow build cannot make them differ by a second."""
-        self.clock_frozen = True
-        started = self.frozen_at = datetime.now(UTC)
-
-        class Clock(datetime):
-            @classmethod
-            def now(cls, tz=None):
-                return started
-
-        clocks = contextlib.ExitStack()
-        self.addCleanup(clocks.close)
-        for name, module in list(sys.modules.items()):
-            if name.startswith(("nexkit.", "tests.support")) and (
-                getattr(module, "datetime", None) is datetime
-            ):
-                clocks.enter_context(mock.patch.object(module, "datetime", Clock))
-
-    def test_a_merge_waiting_for_required_checks_is_imported_and_merges_as_before(self):
-        def script(pipe, inputs):
-            return plan() if inputs["command"] == "plan" else done()
-
-        self.freeze_clock()
-
-        def built():
-            pipe = Pipeline(self, config(), script)
-            pipe.issue(5)
-            pipe.gh.required = {"e2e"}
-            pipe.gh.merge_error = GitHubError(405, 'Required status check "e2e" is expected.')
-            autopilot.request(pipe.gh, "nexkit.yml", "main")
-            pipe.drain()
-            self.assertEqual([o for *_, o in pipe.played], ["planned", "merge_waiting"])
-            return pipe
-
-        imported, plain = built(), built()
-        stored = self.stored_import(imported, 5, 6)
-        self.assertEqual(stored["change"]["id"], "6")
-        for pipe in (imported, plain):
-            # The required check passes: the next sweep merges.
-            pipe.gh.merge_error = None
-            pipe.head(6)
-        self.same_item(imported, plain, "closed")
-        self.assertEqual(len(imported.gh.merged), 1)
-
-    def test_a_merge_of_an_issue_with_no_parent_is_stored_as_accepted_with_nothing_pending(self):
-        def script(pipe, inputs):
-            return plan() if inputs["command"] == "plan" else done()
-
-        pipe = Pipeline(self, config(), script)
+    def test_an_issue_with_nexkit_6_comments_starts_as_new_and_go_is_refused_until_plan(self):
+        # Nothing starts the issue on its own: autopilot is off.
+        pipe = Pipeline(self, config(autopilot={"enabled": False}), lambda pipe, inputs: {})
         pipe.issue(5)
-        pipe.gh.required = {"e2e"}
-        pipe.gh.merge_error = GitHubError(405, 'Required status check "e2e" is expected.')
-        autopilot.request(pipe.gh, "nexkit.yml", "main")
-        pipe.drain()
-        self.assertEqual([o for *_, o in pipe.played], ["planned", "merge_waiting"])
-        self.stored_import(pipe, 5, 6)
-        self.assertIsNone(pipe.gh.parent_issue(5))
-        pipe.gh.merge_error = None
-        pipe.head(6)
-        pipe.play()
-        self.assertEqual((len(pipe.gh.merged), pipe.gh.issues[5]["state"]), (1, "closed"))
-        # The merge is stored whether or not the issue has a parent, and the close that went
-        # with it is reported, so nothing waits in the outbox.
-        doc = item_state.read(pipe.gh, 5)[1]
-        self.assertEqual((doc["state"], doc["pending"]), ("accepted", []))
-
-    def test_a_merge_waiting_for_required_checks_keeps_its_first_wait_and_ends_for_a_person(self):
-        def script(pipe, inputs):
-            return plan() if inputs["command"] == "plan" else done()
-
-        def built():
-            pipe = Pipeline(self, config(), script)
-            pipe.issue(5)
-            pipe.gh.required = {"e2e"}
-            pipe.gh.merge_error = GitHubError(405, 'Required status check "e2e" is expected.')
-            autopilot.request(pipe.gh, "nexkit.yml", "main")
-            pipe.drain()
-            self.assertEqual([o for *_, o in pipe.played], ["planned", "merge_waiting"])
-            return pipe
-
-        def sweep(pipe, hours):
-            """A sweep `hours` after the wait began, and the runs it starts."""
-
-            class Later(datetime):
-                @classmethod
-                def now(cls, tz=None):
-                    return datetime.now(tz) + timedelta(hours=hours)
-
-            with mock.patch.object(autopilot, "datetime", Later):
-                pipe.sweep()
-                pipe.drain()
-
-        stored, plain = built(), built()
-        # Force the two items' record times apart, as a slow runner does between two plays.
-        plain.later(timedelta(seconds=1))
-        self.stored_import(stored, 5, 6)
-        first = item_state.read(stored.gh, 5)[1]
-        self.assertEqual([wait["for"] for wait in first["waits"]], ["requiredChecks"])
-        since = first["checksSince"]["at"]
-        revision = first["revision"]
-        for hours in (2, 4):
-            for pipe in (stored, plain):
-                sweep(pipe, hours)
-            # A sweep that merges again stores the answer of the engine: the revision grows and
-            # the first wait's time stays.
-            document = item_state.read(stored.gh, 5)[1]
-            self.assertGreater(document["revision"], revision)
-            revision = document["revision"]
-            self.assertEqual(document["checksSince"]["at"], since)
-            self.assertEqual(document["state"], "accepting")
-            self.assertEqual(stored.gh.merged, [])
-        # More than six hours after the first wait the engine hands the merge to a person.
-        for pipe in (stored, plain):
-            sweep(pipe, 7)
-        document = item_state.read(stored.gh, 5)[1]
-        self.assertGreater(document["revision"], revision)
-        self.assertEqual(document["state"], "ready")
-        self.assertEqual(document["attention"]["reason"], "acceptRefused")
-        self.assertEqual(stored.gh.merged, [])
-        mentions = [c for n in (5, 6) for c in stored.gh.comments_matching(n, "a person is needed")]
-        self.assertEqual(len(mentions), 1)
-
-        # A further sweep after the hand-off waits for the person: the engine's tick changes
-        # nothing, the merge is not tried, and no one is mentioned again.
-        for pipe in (stored, plain):
-            sweep(pipe, 9)
-        document = item_state.read(stored.gh, 5)[1]
-        self.assertEqual(document["state"], "ready")
-        self.assertEqual(document["attention"]["reason"], "acceptRefused")
-        self.assertEqual(stored.gh.merged, [])
-        mentions = [c for n in (5, 6) for c in stored.gh.comments_matching(n, "a person is needed")]
-        self.assertEqual(len(mentions), 1)
-
-        # What people read is what a plain run leaves.
-        self.assertEqual(people_read(stored), people_read(plain))
-        self.assertEqual(stored.played, plain.played)
-        self.assertEqual(stored.gh.issues[5]["state"], plain.gh.issues[5]["state"])
-
-    def test_the_sweep_and_status_only_preview_a_waiting_merge_and_the_step_run_stores_it(self):
-        def script(pipe, inputs):
-            return plan() if inputs["command"] == "plan" else done()
-
-        pipe = Pipeline(self, config(), script)
-        pipe.issue(5)
-        pipe.gh.required = {"e2e"}
-        pipe.gh.merge_error = GitHubError(405, 'Required status check "e2e" is expected.')
-        autopilot.request(pipe.gh, "nexkit.yml", "main")
-        pipe.drain()
-        self.stored_import(pipe, 5, 6)
-        before = copy.deepcopy(pipe.gh.comments(5)), copy.deepcopy(pipe.gh.comments(6))
-        issue = pipe.gh.issue(5)
-        # What the sweep and `nexkit status` read decides the tick and stores nothing.
-        step = autopilot.assess(pipe.gh, pipe.cfg, issue, autopilot.nexkit_pulls(pipe.gh))
-        self.assertEqual(step["state"], "merge")
-        autopilot.preview(pipe.gh, pipe.cfg)
-        collect(pipe.gh, pipe.cfg, workers=1)
-        self.assertEqual((pipe.gh.comments(5), pipe.gh.comments(6)), before)
-        self.assertEqual(item_state.read(pipe.gh, 5)[1]["revision"], 1)
-        # The `step` run in the issue's group stores the engine's answer to the tick.
-        head = pipe.gh.pulls[6]["head"]["sha"]
-        with contextlib.redirect_stdout(io.StringIO()):
-            autopilot.step(pipe.gh, pipe.cfg, 5, "nexkit.yml", "main")
-        document = item_state.read(pipe.gh, 5)[1]
-        self.assertGreater(document["revision"], 1)
-        # The id carries the revision that the tick was decided on.
-        self.assertIn(f"merge-6-{head}-r1", document["recentEvents"])
-
-    def test_a_state_comment_that_someone_else_changed_gets_no_second_one_and_waits_for_a_person(
-        self,
-    ):
-        def script(pipe, inputs):
-            return plan() if inputs["command"] == "plan" else done()
-
-        pipe = Pipeline(self, config(), script)
-        pipe.issue(5)
-        pipe.gh.required = {"e2e"}
-        pipe.gh.merge_error = GitHubError(405, 'Required status check "e2e" is expected.')
-        autopilot.request(pipe.gh, "nexkit.yml", "main")
-        pipe.drain()
-        self.stored_import(pipe, 5, 6)
+        run = {"command": "plan", "status": "success", "outcome": "planned"}
+        pipe.gh.comment(5, render_run({**run, "url": "https://x/actions/runs/7"}, "Planned."))
+        pipe.gh.comment(5, f"{PLAN_MARKER}\n## Plan\n\nAdd it.")
+        self.assertIn("Stored the first state of #5 as a new work item.", pipe.take_run(5))
         [comment] = pipe.state_comments(5)
-        comment["editors"] = [BOT_LOGIN, "mallory"]
-        out = pipe.take_run(5)
-        self.assertIn("::warning::", out)
-        self.assertIn("@mallory changed a comment of NexKit's", out)
-        self.assertEqual(pipe.state_comments(5), [comment])
-        needs = collect(pipe.gh, pipe.cfg, workers=1)["needs_person"]
-        found = [item for item in needs if autopilot.CHANGED_ENTRY in item["reason"]]
-        self.assertTrue(found and all("@mallory" in item["reason"] for item in found), needs)
-        # Deleting the comment imports the item again, at revision 1, on the next run.
-        pipe.gh.issue_comments[5].remove(comment)
-        self.assertIn("Stored the first state of #5", pipe.take_run(5))
-        [again] = pipe.state_comments(5)
-        self.assertNotEqual(again["id"], comment["id"])
-        self.assertEqual(item_state.find([again])[1]["revision"], 1)
+        stored = item_state.find([comment])[1]
+        # NexKit 6's run comment and plan set none of it.
+        self.assertEqual((stored["state"], stored["revision"]), ("new", 1))
+        self.assertIsNone(stored["plan"])
+        self.assertEqual([wait["for"] for wait in stored["waits"]], ["start"])
+        # The plan comment is not the item's plan, so a writer's `/nexkit go` is refused and the
+        # item stays as it was.
+        went = pipe.gh.human_comment(5, "/nexkit go", login="olivia", at="2026-01-02T00:00:01Z")
+        event = {"action": "created", "issue": {"number": 5}, "comment": went}
+        decision, _ = self.routed(pipe.gh, pipe.cfg, event)
+        self.assertEqual((decision["action"], decision["reply_to"]), ("none", 5))
+        self.assertIn("it starts nothing for '/nexkit go'", decision["reason"])
+        self.assertEqual(item_state.read(pipe.gh, 5)[1]["state"], "new")
+        # A writer's `/nexkit plan` starts the plan.
+        asked = pipe.gh.human_comment(5, "/nexkit plan", login="olivia", at="2026-01-02T00:00:02Z")
+        event = {"action": "created", "issue": {"number": 5}, "comment": asked}
+        decision, _ = self.routed(pipe.gh, pipe.cfg, event)
+        self.assertEqual((decision["action"], decision["comment_id"]), ("plan", asked["id"]))
+        self.assertEqual(item_state.read(pipe.gh, 5)[1]["state"], "planning")
 
     def test_the_first_run_stores_the_first_state_and_a_later_run_answers_a_replaced_command(self):
         group = ItemGroup(self, stored=False)
@@ -4713,7 +4305,7 @@ class ScenarioTests(unittest.TestCase):
         cfg = cfg or make_config(close_parent_issues=True)
         gh = FakeGitHub()
         gh.add_issue(5, title="Part")
-        self.assertTrue(host.store_import(gh, cfg, 5))
+        self.assertTrue(host.store_created(gh, cfg, 5))
         found = item_state.read(gh, 5)
         close = {"id": "a9.1", "kind": "close", "next": None}
         pending = {**close, "outcome": "completed", "finding": None}
@@ -4759,9 +4351,6 @@ class DispatchedFixRoundsTest(unittest.TestCase):
     REVIEW = ("done", {"verdict": "approve", "criteria": [], "findings": []})
 
     head = HEAD
-
-    def setUp(self):
-        created_first_states(self)
 
     def read(self):
         return item_state.read(self.gh, 5)
@@ -4850,7 +4439,6 @@ class ConflictRoundsStoredTest(unittest.TestCase):
     EVENT = {"ref": "refs/heads/main", "repository": {"default_branch": "main"}}
 
     def setUp(self):
-        created_first_states(self)
         self.gh = FakeGitHub()
         self.gh.add_issue(5)
         self.gh.add_pull(6, 5, head_sha=self.HEAD)
@@ -4944,7 +4532,6 @@ class UpdatesStoredTest(unittest.TestCase):
     EVENT = {"ref": "refs/heads/main", "repository": {"default_branch": "main"}}
 
     def setUp(self):
-        created_first_states(self)
         self.gh = FakeGitHub()
         self.gh.add_issue(5)
         self.gh.add_pull(6, 5, head_sha=self.HEAD)

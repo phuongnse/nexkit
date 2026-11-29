@@ -36,7 +36,6 @@ def notes(gh, number):
 
 class StaleBranchTests(unittest.TestCase):
     def setUp(self):
-        support.created_first_states(self, keep=())
         self.gh = FakeGitHub()
         self.gh.delete_on_merge = True
 
@@ -197,9 +196,6 @@ class StaleBranchTests(unittest.TestCase):
 
 
 class CloseAnswerTests(unittest.TestCase):
-    def setUp(self):
-        support.created_first_states(self, keep=())
-
     def test_an_answer_that_only_closes_the_issue_closes_it_as_not_planned(self):
         from nexkit.maintain import maintain
 
@@ -240,7 +236,6 @@ class CloseAnswerTests(unittest.TestCase):
 
 class CloseParentTests(unittest.TestCase):
     def setUp(self):
-        support.created_first_states(self, keep=())
         self.gh = FakeGitHub()
         self.gh.add_issue(1, title="Epic")
         for number in (2, 3):
@@ -393,7 +388,6 @@ class ParentAsksTheEngineTests(unittest.TestCase):
     CFG = make_config(close_parent_issues=True, merge={"auto": True})
 
     def setUp(self):
-        support.created_first_states(self, keep=())
         self.gh = FakeGitHub()
         self.gh.add_issue(1, title="Epic")
         self.gh.add_issue(2, title="Part")
@@ -531,7 +525,6 @@ class PartEndTests(unittest.TestCase):
     CFG = make_config(close_parent_issues=True, merge={"auto": True})
 
     def setUp(self):
-        support.created_first_states(self, keep=())
         self.gh = FakeGitHub()
         self.gh.add_issue(1, title="Epic")
         self.gh.add_issue(2, title="Part", state="closed", reason="completed")
@@ -655,7 +648,6 @@ class OnBaseTests(unittest.TestCase):
     BROUGHT = "b" * 40
 
     def setUp(self):
-        support.created_first_states(self, keep=())
         self.gh = FakeGitHub()
         self.gh.add_issue(5)
         self.gh.add_pull(6, 5, head_sha="e" * 40)

@@ -24,7 +24,6 @@ from nexkit.state import (
     render_state,
     setup_fingerprint,
 )
-from tests import support
 from tests.support import (
     APP,
     CLAUDE,
@@ -43,7 +42,6 @@ ROOT = Path(__file__).resolve().parent.parent
 
 class InitDoctorTests(unittest.TestCase):
     def setUp(self):
-        support.created_first_states(self, keep=())
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
         patcher = mock.patch.object(scaffold, "github_app", return_value=(APP, []))
@@ -1243,7 +1241,6 @@ class InitDoctorTests(unittest.TestCase):
 
 class PipelineCommandTests(unittest.TestCase):
     def setUp(self):
-        support.created_first_states(self, keep=())
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
         self.output = self.root / "output.txt"
@@ -1523,7 +1520,7 @@ class PipelineCommandTests(unittest.TestCase):
             "comment": {"id": 9, "body": "/nexkit trust", "user": {"login": "alice"}},
         }
         # The import of the item's first state is not what this test is about.
-        with mock.patch.object(host, "store_import", return_value=False):
+        with mock.patch.object(host, "store_created", return_value=False):
             self.assertEqual(self.run_route("issue_comment", event)["action"], "none")
         [reply] = self.gh.comments(7)
         self.assertIn("autopilot.enabled off", reply["body"])
@@ -1541,7 +1538,7 @@ class PipelineCommandTests(unittest.TestCase):
     def test_route_hands_closed_issues_to_maintain_only_when_enabled(self):
         event = {"action": "closed", "issue": {"number": 5}}
         # The import of the item's first state is not what this test is about.
-        with mock.patch.object(host, "store_import", return_value=False):
+        with mock.patch.object(host, "store_created", return_value=False):
             out = self.run_route("issues", event)
         self.assertEqual(out["action"], "none")
         self.assertFalse(self.gh.issue_comments[5])
@@ -1549,7 +1546,7 @@ class PipelineCommandTests(unittest.TestCase):
         raw = json.loads(path.read_text())
         raw["close_parent_issues"] = True
         path.write_text(json.dumps(raw))
-        with mock.patch.object(host, "store_import", return_value=False):
+        with mock.patch.object(host, "store_created", return_value=False):
             out = self.run_route("issues", event)
         self.assertEqual(out["action"], "maintain")
         self.assertEqual(json.loads(out["decision"])["task"], "parents")
@@ -2019,9 +2016,6 @@ class PipelineCommandTests(unittest.TestCase):
 
 
 class InstallAgentsTests(unittest.TestCase):
-    def setUp(self):
-        support.created_first_states(self, keep=())
-
     def test_installs_each_runtime_the_config_uses(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "path"
@@ -2079,9 +2073,6 @@ class SupportedVersionTests(unittest.TestCase):
     """The workflows, NexKit's composite actions and the caller template use the tested versions.
     They repeat the runner and Python as copies of the pins, and the Claude Code pin has one
     source."""
-
-    def setUp(self):
-        support.created_first_states(self, keep=())
 
     def test_workflows_use_the_tested_versions(self):
         wanted_python = ".".join(map(str, nexkit.PYTHON))
@@ -2150,9 +2141,6 @@ class WorkflowSafetyTests(unittest.TestCase):
         for name in cls.calls:
             nested = (ROOT / f".github/workflows/pipeline-{name}.yml").read_text()
             cls.jobs[name] = nested.split("\njobs:\n", 1)[1]
-
-    def setUp(self):
-        support.created_first_states(self, keep=())
 
     def test_every_job_waits_for_route_which_takes_the_items_events(self):
         # `nexkit route` calls `host.take` before anything else (`cli._take`), so a job that
@@ -2779,7 +2767,6 @@ class WorkItemGroupTests(unittest.TestCase):
         cls.group = re.search(r"^      group: nexkit-\$\{\{ (.*) \}\}$", job, re.M).group(1)
 
     def setUp(self):
-        support.created_first_states(self, keep=())
         self.gh = FakeGitHub()
         self.gh.add_issue(5)
         self.gh.add_pull(11, 5)
@@ -2933,7 +2920,7 @@ class WorkItemGroupTests(unittest.TestCase):
     def test_every_run_in_an_items_group_takes_its_events_before_it_routes(self):
         calls = []
 
-        def imported(gh, cfg, number, **kwargs):
+        def stored_first(gh, cfg, number, **kwargs):
             calls.append(("import", number))
             return False
 
@@ -2965,7 +2952,7 @@ class WorkItemGroupTests(unittest.TestCase):
                         mock.patch.object(cli, "_gh", return_value=self.gh),
                         mock.patch.object(cli.configuration, "load", return_value=cfg),
                         mock.patch.object(route, "route", routed),
-                        mock.patch.object(host, "store_import", imported),
+                        mock.patch.object(host, "store_created", stored_first),
                         mock.patch.object(host, "take", take),
                         mock.patch.dict(os.environ, env),
                         contextlib.redirect_stdout(io.StringIO()),
@@ -3006,7 +2993,7 @@ class WorkItemGroupTests(unittest.TestCase):
                         mock.patch.object(cli, "_gh", return_value=self.gh),
                         mock.patch.object(cli.configuration, "load", return_value=cfg),
                         mock.patch.object(route, "route", routed),
-                        mock.patch.object(host, "store_import", return_value=False),
+                        mock.patch.object(host, "store_created", return_value=False),
                         mock.patch.object(host, "take", side_effect=raised),
                         mock.patch.dict(os.environ, env),
                         contextlib.redirect_stdout(out),
@@ -3071,9 +3058,6 @@ class ItemJobTests(unittest.TestCase):
         cls.nexkit = jobs_of(text)["nexkit"]
         cls.route = jobs_of((ROOT / ".github/workflows/pipeline.yml").read_text())["route"]
 
-    def setUp(self):
-        support.created_first_states(self, keep=())
-
     def test_it_holds_only_read_permissions_and_no_secrets(self):
         self.assertEqual(
             permissions_of(self.item),
@@ -3113,9 +3097,6 @@ class UpdateImageWorkflowTests(unittest.TestCase):
     def setUpClass(cls):
         cls.text = (ROOT / ".github/workflows/update-image.yml").read_text()
         cls.jobs = jobs_of(cls.text)
-
-    def setUp(self):
-        support.created_first_states(self, keep=())
 
     def test_the_updates_run_every_week_with_the_least_permissions(self):
         """Both workflows that propose a pin run once a week, not after merges, since they check
@@ -3234,9 +3215,6 @@ class WriteJobsTests(unittest.TestCase):
     """AGENTS.md: jobs with write tokens never run repository code, in every workflow, and only
     the jobs that maintain NexKit's own repository write with github.token (D13)."""
 
-    def setUp(self):
-        support.created_first_states(self, keep=())
-
     def test_no_job_that_can_write_runs_repository_code(self):
         checked = 0
         for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
@@ -3303,9 +3281,6 @@ class ReleaseWorkflowTests(unittest.TestCase):
     def setUpClass(cls):
         cls.text = (ROOT / ".github/workflows/release.yml").read_text()
         cls.jobs = jobs_of(cls.text)
-
-    def setUp(self):
-        support.created_first_states(self, keep=())
 
     def test_jobs_and_triggers(self):
         self.assertEqual(list(self.jobs), ["build", "publish", "attach"])
@@ -3446,9 +3421,6 @@ class TestFilesTests(unittest.TestCase):
     """Each test file runs all of its tests when it is run directly: no test comes after its
     `unittest.main()`."""
 
-    def setUp(self):
-        support.created_first_states(self, keep=())
-
     def test_unittest_main_comes_last(self):
         main = '\nif __name__ == "__main__":\n    unittest.main()\n'
         for path in sorted((ROOT / "tests").rglob("test_*.py")):
@@ -3468,7 +3440,6 @@ class RepeatedChecksTests(unittest.TestCase):
     ]
 
     def setUp(self):
-        support.created_first_states(self, keep=())
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
@@ -3565,9 +3536,6 @@ class DocsAuditWorkflowTests(unittest.TestCase):
     def setUpClass(cls):
         cls.text = (ROOT / ".github/workflows/docs-audit.yml").read_text()
         cls.jobs = jobs_of(cls.text)
-
-    def setUp(self):
-        support.created_first_states(self, keep=())
 
     def test_nexkit_starts_it_every_few_merges_and_takes_its_issues(self):
         triggers = self.text.split("\non:\n", 1)[1].split("\n\n", 1)[0]

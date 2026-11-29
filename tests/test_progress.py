@@ -96,7 +96,6 @@ class ProgressTests(unittest.TestCase):
     """A command shows its run from the start and its outcome where it was given."""
 
     def setUp(self):
-        support.created_first_states(self)
         self.gh = FakeGitHub()
         self.gh.add_issue(5)
         self.gh.add_pull(6, 5, head_sha=HEAD)
@@ -497,9 +496,6 @@ class ChangedCommentTests(unittest.TestCase):
 
     URL = "https://github.com/acme/app/actions/runs/9"
 
-    def setUp(self):
-        support.created_first_states(self)
-
     def comment(self, body, editors=None, user=BOT_LOGIN):
         found = {"id": 7, "body": body, "user": {"login": user, "type": "Bot"}}
         if editors is not None:
@@ -561,7 +557,6 @@ class ChangedCommentTests(unittest.TestCase):
 
 class PausedRunTests(unittest.TestCase):
     def setUp(self):
-        support.created_first_states(self)
         self.gh = FakeGitHub()
         self.gh.add_issue(5)
         patcher = mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "acme/app"})
@@ -991,9 +986,6 @@ class PausedRunTests(unittest.TestCase):
 
 
 class ReactionTests(unittest.TestCase):
-    def setUp(self):
-        support.created_first_states(self)
-
     def test_failed_reaction_is_reported(self):
         gh = GitHub(repository="acme/app", token="t")
         stderr = io.StringIO()
@@ -1007,9 +999,6 @@ class ReactionTests(unittest.TestCase):
 
 
 class DispatchTests(unittest.TestCase):
-    def setUp(self):
-        support.created_first_states(self)
-
     def test_dispatch_asks_for_the_run_only_when_needed(self):
         gh = GitHub(repository="acme/app", token="t")
         with mock.patch.object(gh, "request", return_value=None) as request:
@@ -1032,9 +1021,6 @@ class DispatchTests(unittest.TestCase):
 
 
 class UpToDateRuleTests(unittest.TestCase):
-    def setUp(self):
-        support.created_first_states(self)
-
     def answers(self, rules, protection):
         """A client whose branch rules API returns `rules` and whose classic protection
         returns `protection`, or raises it when it is an error."""
@@ -1090,9 +1076,6 @@ class UpToDateRuleTests(unittest.TestCase):
 
 
 class RequiredContextTests(unittest.TestCase):
-    def setUp(self):
-        support.created_first_states(self)
-
     def contexts(self, nodes, api_url=None):
         gh = GitHub(repository="acme/app", token="t", api_url=api_url)
         data = {
@@ -1158,9 +1141,6 @@ class RequiredContextTests(unittest.TestCase):
 
 
 class LatestClosedIssueTests(unittest.TestCase):
-    def setUp(self):
-        support.created_first_states(self)
-
     def test_the_issue_that_closed_last_not_a_pull_request_or_the_latest_updated(self):
         gh = GitHub(repository="acme/app", token="t")
         found = [
@@ -1177,9 +1157,6 @@ class LatestClosedIssueTests(unittest.TestCase):
 
 
 class FitStateTests(unittest.TestCase):
-    def setUp(self):
-        support.created_first_states(self)
-
     def failing(self, name, output, signature="FAIL x"):
         return {
             "name": name,

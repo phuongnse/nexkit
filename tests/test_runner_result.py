@@ -60,10 +60,6 @@ def one(events, prefix):
 
 
 class AfterReviewTest(RoundCase):
-    def setUp(self):
-        super().setUp()
-        support.created_first_states(self)
-
     def reviewed(self, ran=None):
         """The review's event and `report`'s outcome after a round, with `ran` as the review's
         `run.json` unless it is None. Each call is a round of its own."""
@@ -105,8 +101,7 @@ class AfterReviewTest(RoundCase):
 class AfterPlanTest(HostCase):
     def setUp(self):
         super().setUp()
-        support.created_first_states(self)
-        self.created = True
+        self.stores_steps = True
 
     def report_plan(self, cfg, output, ran=None):
         """`report` after a plan run with this output and `ran` as its `run.json`."""
@@ -183,8 +178,7 @@ class AfterPlanTest(HostCase):
 class StoppedTest(HostCase):
     def setUp(self):
         super().setUp()
-        support.created_first_states(self)
-        self.created = True
+        self.stores_steps = True
 
     def carries_on(self, decision, outcome, ran=RUN, **agent):
         """The stopped round's event and whether autopilot carries on, in a fresh repository.

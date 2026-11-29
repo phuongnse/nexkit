@@ -13,7 +13,6 @@ from nexkit import snapshot
 from nexkit.github import GitHub, GitHubError
 from nexkit.state import PLAN_MARKER, render_run
 from nexkit.status import collect, render
-from tests import support
 from tests.support import BOT_LOGIN, make_config
 
 API = "https://api.github.com"
@@ -545,9 +544,6 @@ def closed_blocker(repo):
 
 
 class SnapshotTests(unittest.TestCase):
-    def setUp(self):
-        support.created_first_states(self)
-
     def test_the_output_is_the_same_as_when_every_item_is_read_alone(self):
         _, alone = status(30, batch=False)
         gh, batched = status(30)
@@ -638,9 +634,6 @@ class SnapshotTests(unittest.TestCase):
 
 
 class CommentEditorsTests(unittest.TestCase):
-    def setUp(self):
-        support.created_first_states(self)
-
     def snapshot(self):
         gh = GitHub(repository=REPO, token="t", api_url=API)
         found = snapshot.Snapshot(gh)

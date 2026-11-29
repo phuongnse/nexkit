@@ -890,24 +890,6 @@ def store_fields(gh, number, **fields):
     return doc
 
 
-def created_first_states(testcase, keep=()):
-    """Make `host.store_import` and `host.stored` build an item's first state as the engine
-    answers a `created` event (`host.created_state`) for the test `testcase`, instead of
-    importing NexKit 6's markers. A test whose name is in `keep` still gets the import. Call it
-    in `setUp`. The change that switches the host over deletes this."""
-    if testcase._testMethodName in keep:
-        return
-    from nexkit import first_state, host
-
-    patcher = mock.patch.object(
-        first_state,
-        "import_item",
-        lambda gh, cfg, number, pull=None, now=None: host.created_state(gh, cfg, number, now),
-    )
-    patcher.start()
-    testcase.addCleanup(patcher.stop)
-
-
 def store_steps(gh, cfg, number, events, policies=None):
     """Store the state that NexKit's own runs store after `events`, which the engine answers in
     turn on item `number`: the stored state, or the `created` first state (`host.created_state`)
@@ -916,8 +898,7 @@ def store_steps(gh, cfg, number, events, policies=None):
     that kind and stage in the state the events before it left; none pending fails the test. The
     result is written once, at the next revision (2 when nothing was stored), and it is given.
     `policies` default to the configuration's for the item. It never uses NexKit 6's stand-in
-    action id, `first_state.RUN_ID`. The last part of removing NexKit 6's import removes the switch
-    that makes the first state `created`, not this helper."""
+    action id, `first_state.RUN_ID`."""
     from nexkit import host, item_state
 
     found = item_state.read(gh, number)

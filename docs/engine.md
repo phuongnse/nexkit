@@ -6,8 +6,8 @@ at a time, and its `prompt` call, which writes each stage's prompt as NexKit 6 d
 `nexkit-engine step` and `nexkit-engine prompt` and over HTTP as `nexkit-engine serve`; its
 `sweep` call, which orders and limits the items that start, as `nexkit-engine sweep`, which
 NexKit 6's autopilot takes its starts from; the
-GitHub host's state comment, its import of NexKit 6's open work, which the first run in an open
-item's concurrency group stores as the item's state comment, and its taking of an item's events
+GitHub host's state comment, its first state as a new work item (`created`), which the first run
+in an open item's concurrency group stores as the item's state comment, and its taking of an item's events
 from their sources (`host.take`), which `route` calls at the start of each run in that group; and
 the GitHub host's decisions, which NexKit 6's autopilot, `route`, `report` and `maintain` take from
 `step` and which store the engine's answer in the item's concurrency group (see
@@ -525,13 +525,11 @@ adapter's tests and the answers as what its adapter carries out.
 ## Getting there
 
 1. Every decision of the GitHub host decides on the item's stored state document, or on the
-   import in memory when none is stored, and stores the engine's
-   answer in the item's group, a row of events as one write. Only the first import builds a
-   document from NexKit 6's markers, as its import reads them. A person's command and a closing
+   created first state in memory when none is stored, and stores the engine's
+   answer in the item's group, a row of events as one write. A person's command and a closing
    command decide on the stored state too. `tests/test_host.py` guards this: it fails any `step`
    that NexKit's code asks for on another state, which is anything but the stored document, the
-   state the row's previous event gave, the import or the created state in memory while nothing
-   is stored, or a call inside the first import.
+   state the row's previous event gave, or the created state in memory while nothing is stored.
    The plan's report sends the plan's result to the engine once for every plan of an issue that
    autopilot takes, a clean plan and one that finds no change too, and stores the answer. Asking
    what a plan waits for reads the stored state alone and stores nothing. The sweep's and the step

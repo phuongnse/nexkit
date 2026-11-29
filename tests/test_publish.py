@@ -20,7 +20,6 @@ from tests.support import (
     FakeClaude,
     FakeGitHub,
     GitRepos,
-    created_first_states,
     git,
     make_config,
     profile_config,
@@ -61,7 +60,6 @@ def decision(action, **kw):
 
 class PublishTests(unittest.TestCase):
     def setUp(self):
-        created_first_states(self, keep=())
         self.repos = GitRepos()
         self.gh = FakeGitHub()
         self.gh.add_issue(5)
@@ -911,7 +909,6 @@ class MergePublishTests(unittest.TestCase):
     """A fix round that merged the base branch, from the agent's checkout to the push."""
 
     def setUp(self):
-        created_first_states(self, keep=())
         self.repos = GitRepos()
         self.gh = FakeGitHub()
         self.gh.add_issue(5)
@@ -1117,7 +1114,6 @@ class StoreRoundTests(unittest.TestCase):
     OUTPUT = {"status": "done", "summary": "Fixed.", "checks_run": []}
 
     def setUp(self):
-        created_first_states(self, keep=())
         self.gh = FakeGitHub()
         self.gh.add_issue(5)
         self.gh.add_pull(6, 5, head_sha=self.HEAD)

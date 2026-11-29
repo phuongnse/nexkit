@@ -443,11 +443,11 @@ current format and reads that one from then on.
 
 On each open issue, and on each person's pull request that gets a non-approving review or a
 `/nexkit` command, the App also keeps one `### NexKit state` comment, which the first run of the
-item posts. It holds the engine's state document and its revision. The first run of an open item builds
-that document from NexKit 6's markers, as [the import](engine.md#getting-there) describes. The runs of the item take its comments, reviews and hold labels from after that
+item posts. It holds the engine's state document and its revision. The first run of an open item stores
+the engine's answer to a new work item (`created`) as that document, and NexKit 6's comments set none of it. The runs of the item take its comments, reviews and hold labels from after that
 comment, a hold label's adding only when autopilot takes the issue. Every decision that moves the item reads this document and stores the engine's answer in it.
-While no comment is stored, it decides on the import in memory, as [the engine's
-page](engine.md#getting-there) says. A state comment whose document the current
+While no comment is stored, it decides on that first state in memory, as [the GitHub host's
+page](engine-hosts.md#one-event-at-a-time-on-github) says. A state comment whose document the current
 schema refuses, or that cannot be read, stops the item ([D18](decisions/d18-every-change-to-the-state-document-raises-its-schema-version.md)): the runs store and take
 nothing for it and warn, and the item waits for a person. A person who deletes the comment has the
 next run store the item's first state again, as for an item with no state comment. A comment of it

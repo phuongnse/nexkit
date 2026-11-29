@@ -34,7 +34,6 @@ from tests.support import (
     SUB,
     FakeGitHub,
     GitRepos,
-    created_first_states,
     git,
     make_config,
     play_sweep,
@@ -55,7 +54,6 @@ def rounds_started(gh):
 
 class SweepTests(unittest.TestCase):
     def setUp(self):
-        created_first_states(self, keep=())
         self.gh = FakeGitHub()
         for number, issue in ((6, 5), (7, 4), (8, 3)):
             self.gh.add_issue(issue)
@@ -322,7 +320,6 @@ class SupersededTests(unittest.TestCase):
     """A round still in its checks when the base branch moves under it."""
 
     def setUp(self):
-        created_first_states(self, keep=())
         self.cfg = make_config(setup=["npm ci"])
         self.gh = FakeGitHub()
         self.gh.add_issue(5)
@@ -378,7 +375,7 @@ class SupersededTests(unittest.TestCase):
         gives it once it read the configuration."""
         # The stop stored the checks of the review that follows it as pending, which the
         # dispatch carries out.
-        host.store_import(self.gh, self.cfg, 5)
+        host.store_created(self.gh, self.cfg, 5)
         comment, held = item_state.read(self.gh, 5)
         carried = [a for a in held["pending"] if a["kind"] == "runChecks"]
         if not carried or carried[0]["id"] == first_state.RUN_ID:
@@ -635,9 +632,6 @@ class PushRunStoresNothingTest(unittest.TestCase):
     """The push run previews the conflict round and dispatches it: the run of the round counts
     it in the item's group, so the push run leaves the item's state comment as it is."""
 
-    def setUp(self):
-        created_first_states(self, keep=())
-
     def test_the_push_run_leaves_the_state_comment_as_it_is(self):
         gh = FakeGitHub()
         gh.add_issue(5)
@@ -664,9 +658,6 @@ class ReviewAfterMergeUpdateTest(unittest.TestCase):
     and the review that follows the update stores the update's result for that pending action."""
 
     NEW = "e" * 40
-
-    def setUp(self):
-        created_first_states(self, keep=())
 
     def test_the_review_stores_the_result_of_the_pending_update_and_starts(self):
         gh = FakeGitHub()
@@ -695,7 +686,6 @@ class ReviewAfterMergeUpdateTest(unittest.TestCase):
 
 class RouteTests(unittest.TestCase):
     def setUp(self):
-        created_first_states(self, keep=())
         self.gh = FakeGitHub()
         self.gh.add_issue(5)
         self.gh.add_pull(6, 5)
@@ -774,7 +764,6 @@ class ConcurrentStartTests(unittest.TestCase):
     same moment, before either records its start: both start a conflict round."""
 
     def setUp(self):
-        created_first_states(self, keep=())
         self.gh = FakeGitHub()
         self.gh.add_issue(5)
         self.gh.add_pull(6, 5)
@@ -837,7 +826,6 @@ DIV_TOP = "def div(a, b):\n    return a / b\n\n\n"
 
 class UpToDateTests(unittest.TestCase):
     def setUp(self):
-        created_first_states(self, keep=())
         self.repos = GitRepos()
         self.repo = self.repos.clone("work")
         self.tmp = tempfile.TemporaryDirectory()
@@ -901,10 +889,6 @@ class UpToDateTests(unittest.TestCase):
 
 
 class ConflictReportTests(RoundCase):
-    def setUp(self):
-        super().setUp()
-        created_first_states(self, keep=())
-
     def test_a_round_whose_change_is_already_on_base_closes_and_gives_its_round_back(self):
         state = {"version": 2, "issue": 5, "auto_fixes": 1, "feedback": None}
         self.gh.comment(6, render_state(state))
@@ -1105,7 +1089,6 @@ class MergeRefusalTests(RoundCase):
     """Refusals of the automatic merge that pass by themselves or by NexKit's own rounds."""
 
     def setUp(self):
-        created_first_states(self, keep=())
         super().setUp()
         sleep = mock.patch("nexkit.report.time.sleep")
         self.sleeps = sleep.start()
@@ -1838,7 +1821,6 @@ class MergeConflictEngineTests(RoundCase):
     rounds or the updates used, and carries out the answer."""
 
     def setUp(self):
-        created_first_states(self, keep=())
         super().setUp()
         for target in ("nexkit.report.time.sleep", "nexkit.maintain.time.sleep"):
             patch = mock.patch(target)

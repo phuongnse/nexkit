@@ -87,7 +87,7 @@ Checks, autopilot, and merges and waits have their own pages: [Configuring check
 | `merge.auto` | `false` | Merge (squash) when every check passes and the AI review approves. See [Automatic merge](merges-and-waits.md#automatic-merge). |
 | `merge.after_workflows` | `[]` | Workflow files, like `["ci.yml"]`, started on the base branch after each merge, each listed once. `{"workflow": "ci.yml", "every": 5}` starts `ci.yml` once 5 commits reached the base branch since its latest run there, from 1 to 1000; a file name alone is `"every": 1`. See [Running a workflow every few merges](merges-and-waits.md#run-a-workflow-every-few-merges). |
 | `conflicts.auto_resolve` | `false` | Start a fix round by itself when a NexKit pull request conflicts with its base branch. See [Conflicts with the base branch](merges-and-waits.md#conflicts-with-the-base-branch). |
-| `conflicts.max_rounds` | `3` | Those rounds per pull request, from 1 to 10, apart from `fix.max_auto_rounds`. |
+| `conflicts.max_rounds` | `3` | Those rounds per pull request, from 1 to 10, apart from `fix.max_auto_rounds`. A behind branch's updates have the same limit, counted apart. |
 | `usage_limit.resume` | `true` | Run the same command again after the usage limit resets. See [Usage limits](merges-and-waits.md#usage-limits). |
 | `usage_limit.retry_minutes` | `60` | When the reset time is unknown, try again after this many minutes, from 1 to 1440. |
 | `usage_limit.wait_minutes` | `330` | Wait for the reset when it is at most this many minutes away, from 0 to 330; `0` leaves it to the hourly schedule. |

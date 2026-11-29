@@ -42,9 +42,9 @@ from nexkit import (
     textutil,
     usage,
 )
+from nexkit.engine import MAX_DEPTH, machine, prompt, serve
 from nexkit.engine import cli as engine_cli
-from nexkit.engine import machine, prompt
-from nexkit.protocol import size
+from nexkit.protocol import LIMIT, size
 from nexkit.runtimes import claude_code
 from tests import test_conformance, walk
 from tests.support import make_config, with_claude
@@ -688,17 +688,28 @@ class ReadmeVersionsTests(unittest.TestCase):
             "the Claude Code row of docs/setup.md repeats the pinned version",
         )
 
-    def test_every_runner_the_readme_and_the_setup_page_name_is_the_pinned_runner(self):
+    def test_every_runner_and_python_the_docs_and_skills_name_is_the_pin(self):
         runner = re.compile(r"ubuntu-\d+\.\d+")
         names = set(runner.findall(SETUP_PAGE.read_text()))
         self.assertEqual(
             names, {nexkit.RUNNER}, "docs/setup.md names a runner other than nexkit.RUNNER"
         )
-        self.assertLessEqual(
-            set(runner.findall(README.read_text())),
-            {nexkit.RUNNER},
-            "README.md names a runner other than nexkit.RUNNER",
-        )
+        python = ".".join(map(str, nexkit.PYTHON))
+        files = [AGENTS, README, *DOCS.rglob("*.md"), *(ROOT / "skills").rglob("*.md")]
+        for path in files:
+            name = path.relative_to(ROOT).as_posix()
+            body = path.read_text()
+            with self.subTest(file=name):
+                self.assertLessEqual(
+                    set(runner.findall(body)),
+                    {nexkit.RUNNER},
+                    f"{name} names a runner other than nexkit.RUNNER ({nexkit.RUNNER})",
+                )
+                self.assertLessEqual(
+                    set(re.findall(r"Python (\d+\.\d+)", body)),
+                    {python},
+                    f"{name} writes a Python version other than nexkit.PYTHON ({python})",
+                )
 
 
 def release_files():
@@ -2401,6 +2412,10 @@ VALUES = (
     ("engine-states.md", f"at most {size.MOST['failing']} of them"),
     ("engine-states.md", f"the first {NUMBERS[size.DIAGNOSES]} of them"),
     ("engine-states.md", f"`blockers`, at most {size.BLOCKERS}"),
+    ("engine.md", f"deeper than {MAX_DEPTH} arrays and objects"),
+    ("engine.md", f"names at most {LIMIT} ways"),
+    ("engine.md", f"listens on `{serve.HOST}:{serve.PORT}`"),
+    ("engine.md", f"the ids of the {machine.RECENT} latest events"),
 )
 # The redaction list of the logs page: its heading, and the regex that finds the words of its first
 # bullet. Its other bullets name the token shapes and the passwords, each in a code span.

@@ -25,7 +25,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from nexkit import agent, engine, first_state, protocol, textutil
+from nexkit import agent, engine, host, protocol, textutil
 from nexkit.context import gather
 from nexkit.engine import cli, prompt, serve
 from nexkit.protocol import stages
@@ -39,6 +39,7 @@ from tests.support import (
     SUB,
     FakeGitHub,
     GitRepos,
+    created_first_states,
     git,
     make_config,
     profile_config,
@@ -655,6 +656,9 @@ def golden(name, text):
 class NexKit6PromptTests(unittest.TestCase):
     """A GitHub round writes the prompts NexKit 6 wrote."""
 
+    def setUp(self):
+        created_first_states(self, keep=())
+
     def test_every_case_writes_nexkit_6s_prompt(self):
         for name, case in CASES.items():
             with self.subTest(name):
@@ -675,6 +679,9 @@ class NexKit6PromptTests(unittest.TestCase):
 class PromptCallTests(unittest.TestCase):
     """`nexkit-engine prompt` writes, from the texts a GitHub round fetched, the prompt that
     NexKit 6 wrote, and names the files that a round writes."""
+
+    def setUp(self):
+        created_first_states(self, keep=())
 
     def test_every_case_writes_nexkit_6s_prompt(self):
         for name, case in CASES.items():
@@ -799,6 +806,9 @@ def example():
 
 class PromptProgramTests(unittest.TestCase):
     """`nexkit-engine prompt` on standard input, `POST /prompt` over HTTP, and its inputs."""
+
+    def setUp(self):
+        created_first_states(self, keep=())
 
     def test_the_example_gets_the_example_answer(self):
         answer = json.loads((EXAMPLE / "prompt.answer.json").read_text(encoding="utf-8"))
@@ -952,6 +962,7 @@ class PromptInputTests(unittest.TestCase):
     an answer, never a crash."""
 
     def setUp(self):
+        created_first_states(self, keep=())
         self.schema = protocol.load("calls/prompt.schema.json")
         self.defs = self.schema["$defs"]
 
@@ -997,8 +1008,10 @@ class PromptInputTests(unittest.TestCase):
 
     def fix_state(self, version="v", fixes=None, last=None):
         """The state document of a change whose fix rounds, and last review if `last`, the
-        prompt reads."""
-        state = first_state.empty("5")
+        prompt reads. It is the `created` first state of issue 5, as the engine answers it."""
+        gh = FakeGitHub()
+        gh.add_issue(5)
+        state = host.created_state(gh, make_config(), 5)
         state["change"] = {"id": "6", "version": version}
         state["rounds"]["fixes"] = fixes
         if last:

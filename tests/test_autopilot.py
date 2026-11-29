@@ -35,7 +35,6 @@ from tests.support import (
     play_steps,
     play_sweep,
     prompt_texts,
-    store_fields,
     store_steps,
 )
 
@@ -167,6 +166,90 @@ class AutopilotCase(unittest.TestCase):
         plan = self.gh.comment(number, render_plan(plan_output(**output)))
         self.store_plan(number, plan)
         return plan
+
+    def store_published(self, issue, pull, head, stage="implement", conflicts=False, label=None):
+        """Store the end of a round of `stage` of item `issue` that opened `pull` on the commit
+        `head`, as `host.round_published` stores it: the agent's result, then the publish result
+        that names the change `{id: pull, version: head}`. With `conflicts`, the commit conflicts
+        with its base branch, as `host.conflicting` stores it: the publish result observes the
+        conflict, and the `held` event of `label` comes first when a label is given. Only under
+        the switch, since otherwise the import keeps placing the item and nothing is stored.
+        Gives the stored document, or None when nothing was stored."""
+        if not self.created:
+            return None
+        output = FIX_OUTPUT if stage == "fix" else IMPLEMENT_OUTPUT
+        run = f"{stage}-{pull}-{head}"
+        finished = host._event(
+            "actionFinished",
+            issue,
+            None,
+            f"run-{run}",
+            action=("runAgent", stage),
+            changeVersion=None,
+            result={**host.AGENT, "changeVersion": head, "output": host.engine_output(output)},
+        )
+        events = [finished]
+        if conflicts and label:
+            events.append(
+                host._event("held", issue, None, f"held-{issue}-{run}", reason=str(label))
+            )
+        seen = {"changeId": str(pull), "version": head, "conflicts": conflicts}
+        seen.update(merged=False, empty=False)
+        published = host._event(
+            "actionFinished",
+            issue,
+            None,
+            f"publish-{pull}-{head}-{run}",
+            action=("publish", stage),
+            changeVersion=None,
+            result={
+                "change": {"id": str(pull), "version": head},
+                "refused": None,
+                "observed": seen,
+            },
+        )
+        return store_steps(self.gh, self.cfg, issue, [*events, published])
+
+    def store_checked(self, issue, head, passed):
+        """Store the checks of the commit `head` of item `issue` as `host.round_ended` stores
+        them: one check that `passed`, or that fails with a signature. The engine then starts
+        the review. Only under the switch, as `store_published`. Gives the stored document, or
+        None when nothing was stored."""
+        if not self.created:
+            return None
+        check = host._check("test", passed, None if passed else "sig-A")
+        event = host._event(
+            "actionFinished",
+            issue,
+            None,
+            f"checks-{issue}-{head}-{passed}",
+            action=("runChecks", None),
+            changeVersion=head,
+            result={"checks": [check], "baseFailure": None},
+        )
+        return store_steps(self.gh, self.cfg, issue, [event])
+
+    def store_reviewed(self, issue, pull, head, verdict):
+        """Store the review of the commit `head` of item `issue`, which opened `pull`, as
+        `host.round_ended` stores it: a `verdict` of `approve`, or `request_changes` with one
+        blocking finding. The engine then accepts the change, or starts the fix round. Only
+        under the switch, as `store_published`. Gives the stored document, or None when nothing
+        was stored."""
+        if not self.created:
+            return None
+        review = {"verdict": verdict, "criteria": [], "findings": []}
+        if verdict == "request_changes":
+            review["findings"] = [{"severity": "blocking", "body": "Fix it."}]
+        event = host._event(
+            "actionFinished",
+            issue,
+            None,
+            f"round-review-{pull}-{head}-{verdict}",
+            action=("runAgent", "review"),
+            changeVersion=head,
+            result={**host.AGENT, "changeVersion": head, "output": host._review_output(review)},
+        )
+        return store_steps(self.gh, self.cfg, issue, [event])
 
     def report_plan(self, cfg, output):
         """`report` after a plan run with this output."""
@@ -3921,6 +4004,7 @@ class CIWaitTests(AutopilotCase):
     """Pull requests whose checks fail as the default branch does, while a bug issue for
     that failure is open."""
 
+    CREATED = True
     HEAD = "c" * 40
     # The log of the failed job: the step that runs `make test` fails.
     LOG = (
@@ -4000,16 +4084,24 @@ class CIWaitTests(AutopilotCase):
         return bug["number"]
 
     def open_pull(self, issue, pull):
+        """Plan `issue`, so that its implement run is pending, and open `pull` for it on `HEAD`."""
+        self.planned(issue)
         self.gh.add_pull(pull, issue, head_sha=self.HEAD)
         return pull
 
     # The failing test that the annotation on `main` names, as JUnit results name it.
     TEST = "orders.test.ts::adds tax"
 
-    def report_round(self, issue, pull, failing=("make test",), action="implement", tests=(TEST,)):
+    def report_round(
+        self, issue, pull, failing=("make test",), action="implement", tests=(TEST,), head=None
+    ):
         """`report` after a round of `pull` whose checks running `failing` failed, with
         `tests` as the failing tests their JUnit results name, if any: by default the test
-        that fails on `main`."""
+        that fails on `main`. The round's commit is `head`, `HEAD` by default; a fix round that
+        pushes a new commit names its own, which `pull` then has."""
+        head = head or self.HEAD
+        if head != self.HEAD:
+            self.gh.pulls[pull]["head"]["sha"] = head
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         artifacts = Path(tmp.name)
@@ -4049,38 +4141,39 @@ class CIWaitTests(AutopilotCase):
             "target": pull if fix else issue,
             "branch": f"nexkit/issue-{issue}",
             "base": "main",
-            "head": self.HEAD if fix else None,
+            "head": head if fix else None,
             "note": "",
             "auto": fix,
         }
-        published = {"published": True, "pr": pull, "head": self.HEAD}
+        published = {"published": True, "pr": pull, "head": head}
         needs = {"publish": {"outputs": {"result": json.dumps(published)}}}
         self.runs += 1
         env = {"GITHUB_RUN_ID": str(200 + self.runs)}
         with mock.patch.dict(os.environ, env), contextlib.redirect_stdout(io.StringIO()):
-            # The round started its run, and the first run in the item's group stored its state
-            # while the round was on its way to its checks (`host.store_import`).
+            # The round started its run: its stored state is the one that `report` decides on.
             progress.start(self.gh, decision)
-            host.store_import(self.gh, self.cfg, issue)
-            stored = item_state.read(self.gh, issue)[1]
-            if not any(a["kind"] == "runChecks" for a in stored["pending"]):
-                # An earlier round of the pull request left its state waiting (for the bug
-                # issue): this fix round's publish job stored it back in its checks, on its
-                # head, with nothing left to wait for.
-                checks = {
-                    "id": "a9.1",
-                    "next": None,
-                    "kind": "runChecks",
-                    "changeVersion": self.HEAD,
-                }
-                store_fields(
-                    self.gh,
-                    issue,
-                    state="checking",
-                    pending=[checks],
-                    waits=[],
-                    rounds={"fixed": self.HEAD},
-                )
+            if fix:
+                stored = item_state.read(self.gh, issue)[1]
+                running = [
+                    a
+                    for a in stored["pending"]
+                    if a["kind"] == "runChecks"
+                    or (a["kind"] == "runAgent" and a.get("stage") == "fix")
+                ]
+                if not running:
+                    # A pull request that waits for its bug issue has no round pending. A
+                    # person's `/nexkit fix` starts the round, as `route` sends it.
+                    request = host._event(
+                        "requested",
+                        issue,
+                        None,
+                        f"fix-{pull}-{self.runs}",
+                        what="fix",
+                        by={"id": "alice", "role": "writer"},
+                        note="",
+                        plan=None,
+                    )
+                    store_steps(self.gh, self.cfg, issue, [request])
             return report(
                 self.gh,
                 decision,
@@ -4140,8 +4233,9 @@ class CIWaitTests(AutopilotCase):
         # A sweep while `ci.yml` still fails starts nothing on it.
         self.sweep(self.cfg)
         self.assertEqual(self.fixes(), [])
-        # A fix round that fails the same way waits again, and uses no round either.
-        outcome = self.report_round(5, pull, action="fix")
+        # A fix round that pushes a new commit, which fails the same way, waits again, and
+        # uses no round either.
+        outcome = self.report_round(5, pull, action="fix", head="e" * 40)
         self.assertEqual((outcome["outcome"], self.state(pull)["auto_fixes"]), ("ci_waiting", 0))
 
     def bug_ready_to_start(self):
@@ -4207,13 +4301,12 @@ class CIWaitTests(AutopilotCase):
             self.fixes(),
             [{"command": "fix", "number": str(p), "note": "", "auto": "true"} for p in (10, 11)],
         )
-        for issue, pull in pulls.items():
+        for pull in pulls.values():
             state = self.state(pull)
             self.assertEqual(state["auto_fixes"], 1)
             self.assertNotIn("ci_wait", state)
             # The round is an automatic round after failing checks, so it merges `main`.
             inputs = {"command": "fix", "number": str(pull), "note": "", "auto": "true"}
-            self.stored_for(issue)
             decision = route(
                 self.gh, "workflow_dispatch", {"sender": {"login": BOT_LOGIN}}, inputs, cfg=self.cfg
             )
@@ -4338,7 +4431,6 @@ class CIWaitTests(AutopilotCase):
         self.sweep(self.cfg)
         again = self.fixes()[1]
         self.assertEqual(again["auto"], fix["auto"])
-        self.stored_for(5)
         decision = route(
             self.gh, "workflow_dispatch", {"sender": {"login": BOT_LOGIN}}, again, cfg=self.cfg
         )
@@ -4447,9 +4539,18 @@ class CIWaitTests(AutopilotCase):
             ]
         self.gh.required = {"Unit tests"}
         self.gh.merge_error = GitHubError(405, 'Required status check "Unit tests" is failing.')
-        # Each item's first run stores its state (`cli._take`), which the merge answers.
-        for issue, _, _, _ in failing:
-            host.store_import(self.gh, self.cfg, issue)
+        # The merge is automatic here, as its `merge_waiting` comments say: an approved round then
+        # waits for the merge (`accept`), where a person would otherwise accept it.
+        self.cfg = {**self.cfg, "merge": {**self.cfg["merge"], "auto": True}}
+        # Each item's round is stored approved: its checks pass and its review approves, so the
+        # engine waits for the merge, which the required check then refuses.
+        for issue, pull, _, _ in failing:
+            self.planned(issue)
+            self.store_published(issue, pull, heads[pull])
+            self.store_checked(issue, heads[pull], True)
+            self.store_reviewed(issue, pull, heads[pull], "approve")
+            pending = item_state.read(self.gh, issue)[1]["pending"]
+            self.assertIn("accept", [action["kind"] for action in pending])
         lines = self.sweep(self.cfg)
         self.assertIn("#10: ci_waiting.", lines)
         self.assertIn("#11: auto_fix.", lines)
@@ -4475,7 +4576,6 @@ class CIWaitTests(AutopilotCase):
         )
         self.assertEqual(self.state(10)["auto_fixes"], 1)
         inputs = self.fixes()[1]
-        self.stored_for(5)
         decision = route(
             self.gh, "workflow_dispatch", {"sender": {"login": BOT_LOGIN}}, inputs, cfg=self.cfg
         )
@@ -5502,6 +5602,8 @@ class HoldTests(AutopilotCase):
 class SecondReviewTests(AutopilotCase):
     """What an independent review found."""
 
+    CREATED = True
+
     def test_waves_and_blocked_by_marks_never_wait_in_a_circle(self):
         cfg = pilot(labels={"journey": {"wave": 1}, "docs": {"wave": 2}})
         self.issue(1, labels=("journey",))
@@ -5513,11 +5615,36 @@ class SecondReviewTests(AutopilotCase):
         self.assertIn("waits for #1 of lower waves", waits[3][0])
 
     def pull_held(self, back, **fields):
+        """Item 5, with its pull request 7 on `a` * 40, whose round a label held back: a fix
+        round after failing checks that `back` is `fix`, or a conflict round for `conflicts`.
+        The round is stored as `report` stores it, and the label is then gone, as the tests
+        that release it assume."""
         cfg = pilot(labels={"on-hold": {"hold": True}})
         cfg["conflicts"]["auto_resolve"] = True
+        self.cfg = cfg  # the helpers store with this test's configuration
+        head = "a" * 40
         self.issue(5)
-        self.gh.add_pull(7, 5)
-        self.gh.round_comment(7, 1, "a" * 40, "failed", outcome="held", held_back=back)
+        self.planned(5)
+        self.gh.add_pull(7, 5, head_sha=head)
+        if back == "fix":
+            # The round publishes its head, and the label holds the fix round that the failing
+            # checks and the review ask for: the engine keeps it back, with `hold` on.
+            self.store_published(5, 7, head)
+            held = host._event("held", 5, None, f"held-5-{head}", reason="on-hold")
+            store_steps(self.gh, self.cfg, 5, [held])
+            self.store_checked(5, head, False)
+            doc = self.store_reviewed(5, 7, head, "request_changes")
+            self.assertTrue(doc["hold"])
+            self.assertEqual(
+                [a for a in doc["pending"] if a["kind"] == "runAgent" and a["stage"] == "fix"], []
+            )
+        else:
+            # The commit conflicts, and the label holds the conflict round back.
+            doc = self.store_published(5, 7, head, conflicts=True, label="on-hold")
+            # Only the plan's `show` stays pending: no round runs, and the conflict round is held.
+            rounds = [a["kind"] for a in doc["pending"] if a["kind"] != "show"]
+            self.assertEqual((doc["state"], doc["hold"], rounds), ("checking", True, []))
+        self.gh.round_comment(7, 1, head, "failed", outcome="held", held_back=back)
         self.gh.pulls[7].update(fields)
         return autopilot.assess(self.gh, cfg, self.gh.issues[5], {5: 7})
 
@@ -5546,7 +5673,14 @@ class SecondReviewTests(AutopilotCase):
 
     def test_a_held_issue_with_a_run_under_way_keeps_its_place(self):
         cfg = pilot(labels={"on-hold": {"hold": True}}, max_parallel=1)
-        self.issue(5, labels=("on-hold",))
+        self.cfg = cfg  # the helpers store with this test's configuration
+        self.issue(5)
+        # Its go started the implement run, which the label then held, as `take` stores it.
+        go = host._event("requested", 5, None, "go-5-1", what="go", by=None, note="", plan=None)
+        store_steps(self.gh, self.cfg, 5, [go])
+        self.gh.issues[5]["labels"].append({"name": "on-hold"})
+        held = host._event("held", 5, None, "held-5-go", reason="on-hold")
+        store_steps(self.gh, self.cfg, 5, [held])
         self.run_comment(5, "go", status="running")
         self.issue(6)
         _, steps = autopilot.preview(self.gh, cfg)

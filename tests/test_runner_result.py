@@ -12,9 +12,9 @@ from unittest import mock
 from nexkit import autopilot, host, program
 from nexkit.report import report
 from nexkit.state import PLAN_MARKER, render_run
+from tests import support
 from tests.test_autopilot import WORKFLOW, pilot
-from tests.test_host import ASKED, HostCase
-from tests.test_report import ReportCase
+from tests.test_host import ASKED, HostCase, RoundCase, engine_run
 
 ANSWER = program.call
 # A valid `run.json`: the runner's result for a stage that spent these.
@@ -59,7 +59,11 @@ def one(events, prefix):
     return event
 
 
-class AfterReviewTest(ReportCase):
+class AfterReviewTest(RoundCase):
+    def setUp(self):
+        super().setUp()
+        support.created_first_states(self)
+
     def reviewed(self, ran=None):
         """The review's event and `report`'s outcome after a round, with `ran` as the review's
         `run.json` unless it is None. Each call is a round of its own."""
@@ -99,6 +103,8 @@ class AfterReviewTest(ReportCase):
 
 
 class AfterPlanTest(HostCase):
+    CREATED = True
+
     def report_plan(self, cfg, output, ran=None):
         """`report` after a plan run with this output and `ran` as its `run.json`."""
         tmp = tempfile.TemporaryDirectory()
@@ -144,6 +150,8 @@ class AfterPlanTest(HostCase):
         self.issue(5)
         self.run_comment(5, "plan", status="running")
         cfg = pilot(answer="recommended")
+        # The plan run is pending, as the engine stores it before the run reports its result.
+        support.plan_running(self.gh, cfg, 5)
         with finished() as events:
             result = self.report_plan(cfg, {"questions": [ASKED]}, ran)
         return one(events, "run-"), result
@@ -170,13 +178,18 @@ class AfterPlanTest(HostCase):
 
 
 class StoppedTest(HostCase):
+    CREATED = True
+
     def carries_on(self, decision, outcome, ran=RUN, **agent):
         """The stopped round's event and whether autopilot carries on, in a fresh repository.
-        The item's state was stored while the round of `decision` ran, as `nexkit route` stores
-        it: the decision after a stopped round reads the agent run that it waits for."""
+        The item's state is stored while the round of `decision` runs, as the engine stores it:
+        the decision after a stopped round reads the agent run that it waits for. The plan is
+        taken first (`plan_stored`), and autopilot then starts the implement run, which is
+        pending. A fix round is stored on its way, on the pull request's head."""
         self.setUp()
         self.issue(5)
         cfg = pilot(answer="recommended")
+        self.plan_stored(5, cfg=cfg)
         if decision["action"] == "fix":
             self.gh.add_pull(6, 5, head_sha="c" * 40)
             self.run_comment(5, "go", outcome="pr_opened")
@@ -187,10 +200,16 @@ class StoppedTest(HostCase):
             }
             row.update(head="c" * 40, action="fix", status="running")
             self.gh.comment(6, render_run(row, "Running."))
+            support.store_fields(
+                self.gh,
+                5,
+                state="fixing",
+                change={"id": "6", "version": "c" * 40},
+                pending=[engine_run("fix", "c" * 40)],
+                rounds={"started": 1},
+            )
         else:
             self.run_comment(5, "go", status="running")
-        host.store_import(self.gh, cfg, 5)
-        if decision["action"] != "fix":
             self.gh.add_pull(6, 5, head_sha="c" * 40)
         with finished() as events, mock.patch.dict(os.environ, {"GITHUB_RUN_ID": "9"}):
             carried = autopilot.carries_on(self.gh, cfg, decision, outcome, agent, ran=ran)

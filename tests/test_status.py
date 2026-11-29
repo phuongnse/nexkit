@@ -14,11 +14,13 @@ from nexkit.report import READY
 from nexkit.state import PLAN_MARKER, profile_record, render_run
 from nexkit.status import collect, render
 from nexkit.usage import iso, shown
+from tests import support
 from tests.support import APP, CLAUDE, FakeGitHub, make_config
 
 
 class StatusTests(unittest.TestCase):
     def setUp(self):
+        support.created_first_states(self)
         self.gh = FakeGitHub()
         for number in (1, 2, 3, 4, 5, 7, 27):
             self.gh.add_issue(number, title=f"Issue {number}")

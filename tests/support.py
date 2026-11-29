@@ -908,6 +908,40 @@ def created_first_states(testcase, keep=()):
     testcase.addCleanup(patcher.stop)
 
 
+def store_steps(gh, cfg, number, events, policies=None):
+    """Store the state that NexKit's own runs store after `events`, which the engine answers in
+    turn on item `number`: the stored state, or the `created` first state (`host.created_state`)
+    when none is stored. Each event goes through `host.step`. An `actionFinished` or
+    `actionLost` whose `action` is a `(kind, stage)` tuple names the first pending action of that
+    kind and stage in the state the events before it left; none pending fails the test. The
+    result is written once, at the next revision (2 when nothing was stored), and it is given.
+    `policies` default to the configuration's for the item. It never uses NexKit 6's stand-in
+    action id, `first_state.RUN_ID`. The last part of removing NexKit 6's import removes the switch
+    that makes the first state `created`, not this helper."""
+    from nexkit import host, item_state
+
+    found = item_state.read(gh, number)
+    state = found[1] if found[1] is not None else host.created_state(gh, cfg, number)
+    if policies is None:
+        policies = host.policies(cfg, host.item_profile(cfg, gh.comments(number)))
+    for event in events:
+        named = event.get("action")
+        if event["kind"] in ("actionFinished", "actionLost") and isinstance(named, tuple):
+            kind, stage = named
+            ids = [
+                action["id"]
+                for action in state["pending"]
+                if action["kind"] == kind and action.get("stage") == stage
+            ]
+            if not ids:
+                raise AssertionError(f"#{number} has no pending {kind} of {stage} to answer.")
+            event = {**event, "action": ids[0]}
+        state = host.step(state, event, policies)["state"]
+    doc = {**state, "revision": (found[1] or {"revision": 1})["revision"] + 1}
+    assert item_state.write(gh, number, doc, found), f"#{number} cannot store its state"
+    return doc
+
+
 def plan_running(gh, cfg, number, **fields):
     """Store a state of item `number` while its plan runs, which the plan's result answers:
     `planning` with the plan run pending and no earlier answers, as the engine's answer to a

@@ -138,9 +138,8 @@ planned as a whole, right after the bold lead-in of a single planned rule in a l
 a table whose rows are items of their own. It never sits in the middle of a sentence. The pull request
 that builds the work removes its marker.
 
-A page that describes a whole milestone's design ahead of it, as [the engine](engine.md) does, says
-under its title what is built so far and links the section that tracks the rest. That note goes when
-the milestone ends.
+A page that describes a whole milestone's design ahead of it says under its title what is built so
+far and links the section that tracks the rest. That note goes when the milestone ends.
 
 ## References in the code
 

@@ -161,8 +161,7 @@ stores the engine's answers through `item_state.py`.
 
 The engine decides what happens to a work item, and a host carries those decisions out. The GitHub
 host, `nexkit/host.py`, stores the work and its state on GitHub, sends events to the engine, carries
-out the engine's answers and tells people. [The engine](engine.md) describes the whole design, and
-the note under its title tells what is built.
+out the engine's answers and tells people. [The engine](engine.md) describes the whole design.
 
 ```mermaid
 flowchart LR

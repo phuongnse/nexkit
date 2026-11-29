@@ -1,7 +1,5 @@
 # States, events and actions
 
-_Part of NexKit 7's engine, which is planned as [the engine](engine.md) says under its title, with what is built so far._
-
 This page holds the states a work item moves through in the engine, what sits beside them, and the
 events a host sends and the actions the engine asks for. [The engine](engine.md) holds the calls,
 the state document, the sweep and the protocol's versions, and [runners, policies and

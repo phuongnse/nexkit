@@ -1,7 +1,5 @@
 # Runners, policies and hosts
 
-_Part of NexKit 7's engine, which is planned as [the engine](engine.md) says under its title, with what is built so far._
-
 This page holds what a host brings to the engine: the runners that run each stage's agent, the
 policies a host decides, and how hosts carry out the engine's work.
 [The engine](engine.md) holds the calls, the state document, the sweep and the protocol's versions.

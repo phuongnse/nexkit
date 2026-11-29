@@ -539,7 +539,8 @@ class ContextTests(unittest.TestCase):
                 ]
             },
         }
-        # NexKit 6 records the review beside the checks it fed to the fix round.
+        # The pull request's state comment records the review beside the checks it fed to the fix
+        # round.
         state["last_review"] = {
             "round": 2,
             "head": HEAD,

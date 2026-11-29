@@ -4132,7 +4132,7 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(timeless(first), timeless(body("2026-01-01T00:00:01Z", [1, 0])))
         self.assertNotEqual(timeless(first), timeless(body("2026-01-01T00:00:00Z", [2, 0])))
 
-    def test_an_issue_with_nexkit_6_comments_starts_as_new_and_go_is_refused_until_plan(self):
+    def test_an_issue_with_earlier_run_comments_starts_as_new_and_go_is_refused_until_plan(self):
         # Nothing starts the issue on its own: autopilot is off.
         pipe = Pipeline(self, config(autopilot={"enabled": False}), lambda pipe, inputs: {})
         pipe.issue(5)
@@ -4142,7 +4142,7 @@ class ScenarioTests(unittest.TestCase):
         self.assertIn("Stored the first state of #5 as a new work item.", pipe.take_run(5))
         [comment] = pipe.state_comments(5)
         stored = item_state.find([comment])[1]
-        # NexKit 6's run comment and plan set none of it.
+        # The issue's earlier run comment and plan set none of it.
         self.assertEqual((stored["state"], stored["revision"]), ("new", 1))
         self.assertIsNone(stored["plan"])
         self.assertEqual([wait["for"] for wait in stored["waits"]], ["start"])
@@ -4261,7 +4261,7 @@ class ScenarioTests(unittest.TestCase):
         asked = group.post("/nexkit plan")
         event = {"action": "created", "issue": {"number": 5}, "comment": asked}
         decision, sent = self.routed(group.gh, group.cfg, event)
-        # NexKit 6's reply, and nothing to start or dispatch.
+        # The GitHub host's reply, and nothing to start or dispatch.
         self.assertEqual(
             (decision["action"], decision["reason"], decision["reply_to"]),
             ("none", "The issue is closed", 5),

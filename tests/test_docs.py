@@ -179,6 +179,19 @@ SKILL_NAME = re.compile(r"^name:\s*(\S+)\s*$", re.M)
 AUTOPILOT_PAGE = DOCS / "autopilot.md"
 CI_TITLES_HEADER = "| Failure | Title |"
 WRITING_DOCS = DOCS / "writing-docs.md"
+# An earlier release named by its number, or a rule bounded by a release still to come. The
+# brackets keep this source from matching its own pattern.
+HISTORY = re.compile(
+    r"\bnexkit[ ]6\b|\b(?:before|until)[ ](?:nexkit[ ])?7\.0\b|\bbefore[ ](?:nexkit[ ])?1\.0\b",
+    re.I,
+)
+# Where the repository keeps its history: a whole file, or a `## ` section of a page.
+HISTORY_FILES = {"CHANGELOG.md"}
+HISTORY_SECTIONS = {
+    "docs/roadmap.md": "## Done",
+    "docs/configuration.md": "## Upgrading from earlier releases",
+}
+NOT_THE_TREE = {".git", "__pycache__", ".ruff_cache"}
 # Rule 9 of how the docs stay correct, with its indented lines, up to the next unindented line.
 RULE_9 = re.compile(r"^9\. \*\*Checks catch what a machine can\.\*\*(.*?)(?=^\S|\Z)", re.M | re.S)
 # A milestone named by its number, as `milestone 12`. context.ISSUE_REF covers issues and pulls.
@@ -3240,6 +3253,68 @@ class CiTitlesTests(unittest.TestCase):
                             f"docs/autopilot.md has no row for a title of the form {form!r}, "
                             f"which autopilot.{name} writes"
                         )
+
+
+def blank_section(lines, heading):
+    """The lines with the `## ` section that starts at `heading` blanked, so line numbers hold."""
+    lines = list(lines)
+    start = next((i for i, line in enumerate(lines) if line.rstrip() == heading), None)
+    if start is None:
+        return lines
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+    return lines[:start] + [""] * (end - start) + lines[end:]
+
+
+def history_mentions(relative, text):
+    """Each `path:line` of a file that names an earlier release or bounds a rule by one, outside
+    the history that HISTORY_FILES and HISTORY_SECTIONS keep."""
+    if relative in HISTORY_FILES:
+        return []
+    lines = text.splitlines()
+    if relative in HISTORY_SECTIONS:
+        lines = blank_section(lines, HISTORY_SECTIONS[relative])
+    return [f"{relative}:{n}" for n, line in enumerate(lines, 1) if HISTORY.search(line)]
+
+
+def history_in_the_tree():
+    """Each `path:line` in the repository, `.git` and the caches aside, that names an earlier
+    release outside the history. A file that is not UTF-8 is not a repository file here."""
+    found = []
+    for path in sorted(ROOT.rglob("*")):
+        relative = path.relative_to(ROOT)
+        if NOT_THE_TREE.intersection(relative.parts) or not path.is_file():
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            continue
+        found += history_mentions(relative.as_posix(), text)
+    return found
+
+
+class HistoryTests(unittest.TestCase):
+    def test_no_file_names_an_earlier_release_outside_the_history(self):
+        # The helper is checked on samples first, so that a helper which finds nothing cannot
+        # pass the tree. The samples are joined from parts, so this file matches none of them.
+        self.assertEqual(history_mentions("docs/x.md", "NexKit " + "6.2"), ["docs/x.md:1"])
+        self.assertEqual(history_mentions("docs/x.md", "Until " + "7.0"), ["docs/x.md:1"])
+        self.assertEqual(history_mentions("docs/x.md", "before NexKit " + "7.0"), ["docs/x.md:1"])
+        self.assertEqual(history_mentions("docs/x.md", "Before " + "1.0"), ["docs/x.md:1"])
+        roadmap = "## Done\n\nNexKit " + "6.2 shipped.\n\n## Later\n\nNexKit " + "6.2 again.\n"
+        self.assertEqual(history_mentions("docs/roadmap.md", roadmap), ["docs/roadmap.md:7"])
+        upgrading = "## Upgrading from earlier releases\n\nNexKit " + "6.2 changed.\n"
+        self.assertEqual(history_mentions("docs/configuration.md", upgrading), [])
+        self.assertEqual(history_mentions("CHANGELOG.md", "NexKit " + "6.2"), [])
+        for relative, heading in HISTORY_SECTIONS.items():
+            with self.subTest(page=relative):
+                text = (ROOT / relative).read_text(encoding="utf-8")
+                self.assertIn(f"\n{heading}\n", f"\n{text}", "the history section is renamed")
+        for where in history_in_the_tree():
+            with self.subTest(where=where):
+                self.fail(
+                    f"{where} names an earlier release or bounds a rule by one: explain the "
+                    "rule by its own reason (D16)"
+                )
 
 
 if __name__ == "__main__":

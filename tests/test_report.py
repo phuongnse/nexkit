@@ -307,7 +307,7 @@ class EditedIssueTests(ReportCase):
 
 class MergeGuardTests(ReportCase):
     """The checks NexKit makes before it merges go to the engine as a refusal only a person
-    clears, and the outcome stays NexKit 6's (`report._guarded`)."""
+    clears, and the outcome stays the GitHub host's (`report._guarded`)."""
 
     def setUp(self):
         super().setUp()

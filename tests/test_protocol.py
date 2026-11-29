@@ -1,5 +1,6 @@
 """The engine's protocol: its schemas match docs/engine.md, every example fits its schema, and
-the stages' result schemas that agents receive stay NexKit 6's."""
+the stages' result schemas that agents receive stay as `tests/golden/agent-schemas.json` holds
+them."""
 
 import contextlib
 import copy
@@ -27,14 +28,14 @@ spec.loader.exec_module(freeze)
 # The pages that hold the engine's states, events and actions, and what a host decides.
 PAGES = [HERE.parent / "docs" / name for name in ("engine-states.md", "engine-hosts.md")]
 EXAMPLES = protocol.ROOT / "examples"
-# What NexKit 6.12.2 gave each stage's agent as its result schema, as `json.dumps` wrote it,
+# What each stage's agent receives as its result schema, as `json.dumps` writes it,
 # with no configuration and with profiles and a checklist, except that a review finding
 # points at a `location` in place of a `file` and a `line`, and that the plan, implement and fix
 # results name what only a person changes `protected` in place of `protected_paths`, as the
 # golden's edits by hand say.
 GOLDEN = json.loads((HERE / "golden" / "agent-schemas.json").read_text())
 # The keywords of a schema that an agent receives: `schema.problems` reads them without a
-# reader of `$ref`s, and NexKit 6 sent no others.
+# reader of `$ref`s, and the GitHub host sends no others.
 AGENT_KEYWORDS = {"type", "enum", "properties", "required", "items", "description"}
 # The schemas that stand for every action and every event.
 UNIONS = {"actions": "action.schema.json", "events": "event.schema.json"}
@@ -506,9 +507,9 @@ class ProtocolTest(unittest.TestCase):
 
 
 class AgentSchemaTest(unittest.TestCase):
-    """What agents receive stays NexKit 6's, though the schemas now live in the protocol."""
+    """What agents receive stays as the golden holds it, though the schemas live in the protocol."""
 
-    def test_agents_receive_the_schemas_nexkit_6_gave(self):
+    def test_agents_receive_the_schemas_the_golden_holds(self):
         configs = {
             "plain": make_config(),
             "profilesAndChecklist": profile_config(review={"checklist": CHECKLIST}),
@@ -780,7 +781,7 @@ class CompatibilityTest(unittest.TestCase):
             )
 
     def test_the_tree_keeps_the_copy_of_the_last_release(self):
-        # `tests/golden/protocol/` is empty until 7.0's release pull request runs
+        # `tests/golden/protocol/` is empty until the release pull request that freezes 1.0 runs
         # `scripts/protocol_freeze.py` (docs/engine.md#versions): the rules are proven above.
         golden = HERE / "golden" / "protocol"
         if not (golden / "version.json").exists():

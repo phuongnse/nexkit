@@ -24,7 +24,7 @@ refuses check nothing.
 
 `tests/test_walk.py` plays a fixed sample of walks in the unit tests. This script plays longer
 ones, and `tests/mutants.py` plays it against a broken engine. A change to an engine rule adds
-invariants for its rules here, before NexKit 7.0 and after it.
+invariants for its rules here.
 """
 
 import argparse

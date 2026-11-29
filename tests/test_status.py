@@ -189,7 +189,7 @@ class StatusTests(unittest.TestCase):
         self.assertEqual(
             data["needs_person"], [{"number": 8, "kind": "pull_request", "reason": reason}]
         )
-        # NexKit 6.3.0 gave this outcome to a pull request a person merged first.
+        # Release 6.3.0 gave this outcome to a pull request a person merged first.
         self.merged(8, 9, "2026-11-07T07:45:41Z", by="olivia")
         for cfg in (make_config(merge={"auto": True}), make_config(autopilot={"enabled": True})):
             data = collect(self.gh, cfg, workers=1)

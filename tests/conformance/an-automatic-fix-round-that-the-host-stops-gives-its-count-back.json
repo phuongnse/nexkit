@@ -184,7 +184,7 @@
       "expect": {
         "rounds.counted": 1
       },
-      "note": "Such as a round whose agent the host may no longer run, which NexKit 6 gives back."
+      "note": "Such as a round whose agent the host may no longer run: the round never ran to its end, so it counts nothing."
     },
     {
       "event": {

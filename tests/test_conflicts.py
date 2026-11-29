@@ -214,7 +214,7 @@ class SweepTests(unittest.TestCase):
         self.assertEqual(self.swept(), ["6"])
 
     def test_a_failed_round_gets_no_conflict_round_from_a_sweep(self):
-        # The engine's rule, which NexKit 6 did not have: an item whose round failed waits for
+        # The engine's rule: an item whose round failed waits for
         # a person, whatever the base branch does.
         self.round(6, 1, status="failure", outcome="agent_error")
         failed = {"reason": "failed", "text": "The round failed.", "ref": None}

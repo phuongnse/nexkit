@@ -31,9 +31,7 @@ add the secret and runs `nexkit doctor`.
 ## Set up by hand
 
 ```sh
-pipx install git+https://github.com/phuongnse/nexkit@v6.13.1   # or run bin/nexkit from a clone;
-                                         # one install serves every repository: Commands
-                                         # says which release each command runs
+pipx install git+https://github.com/phuongnse/nexkit@v6.13.1   # or run bin/nexkit from a clone
 cd your-repository
 nexkit init --check "test=npm test" --check "lint=npm run lint" --setup "npm ci"
                                          # opens your browser to create the GitHub App, then
@@ -43,6 +41,8 @@ gh secret set CLAUDE_CODE_OAUTH_TOKEN    # paste it when asked
 git add .nexkit .github/workflows/nexkit.yml && git commit -m "Add NexKit" && git push
 nexkit doctor
 ```
+
+One install of `nexkit` serves every repository, and [Which release a local command runs](commands.md#which-release-a-local-command-runs) says which release each command runs there.
 
 With an Anthropic API key instead, run `gh secret set ANTHROPIC_API_KEY` and change
 `oauth_token_secret` to `"api_key_secret": "ANTHROPIC_API_KEY"` in `.nexkit/config.json`.

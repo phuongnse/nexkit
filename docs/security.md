@@ -122,10 +122,11 @@ only as marked, untrusted text, and what they do can never start work.
 - **Fork pull requests are never NexKit pull requests.** Commands on them are refused. Only a
   writer's `/nexkit review` runs anything on a person's pull request, and only from a branch of this
   repository, which only writers can push to.
-- **Autopilot takes only issues that a trusted author opened.** Autopilot starts `/nexkit go`
+- **Autopilot takes only issues from a trusted source.** Autopilot starts `/nexkit go`
   without a person's approval of the plan, so an outsider must not start an implement session by
-  opening or editing an issue. It takes only issues opened by people with write access. A label
-  grants no trust.
+  opening or editing an issue. It takes an issue only when a person with write access opened it,
+  NexKit's App opened it with its marker, a trusted workflow opened it and GitHub's record confirms
+  that, or a writer vouched for it. The rules below give the details. A label grants no trust.
 - **An issue that NexKit opens is trusted by a marker at the start of its text.** That covers the
   parts of a split and the issues for CI failures, flaky runs and Dependabot advisories. Such an
   issue opened by the App is NexKit's, unless a workflow of the repository that holds the App's key

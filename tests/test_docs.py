@@ -42,9 +42,9 @@ from nexkit import (
     textutil,
     usage,
 )
+from nexkit.engine import MAX_DEPTH, machine, prompt, serve
 from nexkit.engine import cli as engine_cli
-from nexkit.engine import machine, prompt
-from nexkit.protocol import size
+from nexkit.protocol import LIMIT, size
 from nexkit.runtimes import claude_code
 from tests import test_conformance, walk
 from tests.support import make_config, with_claude
@@ -2401,6 +2401,10 @@ VALUES = (
     ("engine-states.md", f"at most {size.MOST['failing']} of them"),
     ("engine-states.md", f"the first {NUMBERS[size.DIAGNOSES]} of them"),
     ("engine-states.md", f"`blockers`, at most {size.BLOCKERS}"),
+    ("engine.md", f"deeper than {MAX_DEPTH} arrays and objects"),
+    ("engine.md", f"names at most {LIMIT} ways"),
+    ("engine.md", f"listens on `{serve.HOST}:{serve.PORT}`"),
+    ("engine.md", f"the ids of the {machine.RECENT} latest events"),
 )
 # The redaction list of the logs page: its heading, and the regex that finds the words of its first
 # bullet. Its other bullets name the token shapes and the passwords, each in a code span.

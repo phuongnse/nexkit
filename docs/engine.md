@@ -1,5 +1,9 @@
 # The engine
 
+This page is for whoever writes a host for NexKit's engine, or runs the engine beside one. After
+reading it, you know what the engine decides, what a host must do, and how to check either against
+the conformance suite.
+
 NexKit 7 splits NexKit into an **engine** that decides what happens to a piece of work, and
 **hosts** that store the work, carry out what the engine decides and show it to people.
 [Hosts](engine-hosts.md#hosts) maps each host onto the engine's words. An application can be a
@@ -25,6 +29,9 @@ or records, is in [D16](decisions/d16-the-engine-assumes-no-host-and-no-kind-of-
 
 ## Words
 
+These are the engine's words for what every host has, so a rule reads the same for a forge and
+for an application.
+
 - **Work item:** one piece of work, such as a ticket in a tracker or a request in an application.
 - **Change:** what the work item changes, such as a set of commits or a draft. It has an id and a
   version, such as a commit or a draft's revision, which moves each time the change does.
@@ -33,6 +40,9 @@ or records, is in [D16](decisions/d16-the-engine-assumes-no-host-and-no-kind-of-
 - **Round:** an implement or fix stage with the checks and the review that follow it.
 
 ## The parts
+
+A host author writes the host part, and may bring a runner of its own. The table says where each
+part lives, so a host author knows what to write and what to take from this repository.
 
 | Part | What it is | Where it lives |
 | --- | --- | --- |
@@ -231,12 +241,10 @@ Every decision of the loop is the engine's: plans, questions and answers, splits
   lives and passes back with each call. The engine keeps nothing between calls, so a host
   restarts, scales and fails over without the engine.
 - **It has a revision.** Each answer that changes the state raises the revision by one, and the
-  host stores it only if the revision it read is still the stored one, as a compare-and-set. A
-  host whose write loses reads the state again and sends the event again. A host whose every try
-  loses leaves the event at its source, past the host's cursor, so that the next run takes it
-  (see [Events and actions arrive more than once](#events-and-actions-arrive-more-than-once)). An
-  answer that changes nothing, such as to a duplicate result, says so and gives the state back as it
-  came, with no actions, so the host writes nothing.
+  host stores it only if the revision it read is still the stored one, as a compare-and-set, and a
+  host whose write loses tries again as [a host's duties](#events-and-actions-arrive-more-than-once)
+  say. An answer that changes nothing, such as to a duplicate result, says so and gives the state
+  back as it came, with no actions, so the host writes nothing.
 - **It holds decisions and the history that the prompts show, not other prose.** The state keeps
   what the engine decides from: the state name, the change, questions, criteria and checklist
   outcomes, findings in short, failure signatures, counts, and the tokens and time its
@@ -388,11 +396,14 @@ The protocol is built for delivery at least once, in any order a host's queues g
 Waits, holds and *blocked by* links live in each item's state, so `step` decides whether an item
 may start. `sweep` only chooses among the items that may: it orders them by priority, group,
 wave and age, applies how many items run at once and which accounts are at a usage limit,
-and answers the items to start. The host sends each a `requested` event of the kind `start`,
-which `step` takes only for an item in `new` that waits to start and is not held, so a late or
-repeated start changes nothing. A host that starts each item when it is made, as an application
-may, needs no sweep, but still sends `blockerClosed` when a part's earlier part ends, and still
-observes every open change from time to time.
+and answers the items to start. The host sends each a `requested` event of the kind `start`.
+`step` takes it only for an item that waits to start, with no blocker wait, and that does not
+only review a person's change. In `new` with no hold, the start begins a plan. In a later state
+that is not final, with nothing else holding its work back (a hold, attention, another wait or
+running work), it drops the start wait and resumes that state's work. Every other start changes
+nothing, so a late or repeated start is harmless. A host that starts each item when it is made, as
+an application may, needs no sweep, but still sends `blockerClosed` when a part's earlier part
+ends, and still observes every open change from time to time.
 
 The `sweep` call trusts its items. The host lists, oldest first, only the items that may start,
 and gives each its `tags`, the rank of its group in the host's order (`group`, none when it has no
@@ -424,10 +435,12 @@ answer against the protocol, that the same request gives the same answer, and th
 action of the answer is pending, and an action leaves `pending` only with its result, its cancel
 or its loss. It also checks NexKit's rule: every item that is not final has an action that works
 on it (`runAgent`, `runChecks`, `publish`, `accept`, `createParts`, `replaceChange`, `updateChange` or `wait`), a
-wait, a hold or attention. The rule that a round counts only when its agent ran to its end or
-published joins these checks with the engine's rules of rounds, and so does the rule that a fix
-round waits to be issued (`rounds.due`) only in `fixing`. A state keeps a round's questions only
-while they wait for answers: in `awaitingApproval`, with attention naming them. Across the cases,
+wait, a hold or attention. The suite also checks that a fix round waits to be issued
+(`rounds.due`) only in `fixing`. The [random walker](testing.md#which-check-covers-what) checks that
+a round counts only when its agent ran to its end or published. Its `give-back` and `counts`
+invariants check that rule and the engine's other rules of rounds. A state keeps a round's
+questions only while they wait for answers: in `awaitingApproval`, with attention naming them.
+Across the cases,
 every transition of the [states table](engine-states.md#states) is played, no case makes one that
 that table does not name for its policies and for whether the item had a change, and an item is
 dropped from every state that is not final. The cases also play everything the protocol's schemas

@@ -24,6 +24,7 @@ from nexkit.state import (
     render_state,
     setup_fingerprint,
 )
+from tests import support
 from tests.support import (
     APP,
     CLAUDE,
@@ -35,12 +36,14 @@ from tests.support import (
     make_config,
 )
 from tests.test_agent import CONTEXT, FIX_DONE
+from tests.test_host import ACCEPT_ATTENTION, round_stored
 
 ROOT = Path(__file__).resolve().parent.parent
 
 
 class InitDoctorTests(unittest.TestCase):
     def setUp(self):
+        support.created_first_states(self, keep=())
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
         patcher = mock.patch.object(scaffold, "github_app", return_value=(APP, []))
@@ -1240,6 +1243,7 @@ class InitDoctorTests(unittest.TestCase):
 
 class PipelineCommandTests(unittest.TestCase):
     def setUp(self):
+        support.created_first_states(self, keep=())
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
         self.output = self.root / "output.txt"
@@ -1254,11 +1258,26 @@ class PipelineCommandTests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    def config(self):
+        return nexkit.config.load(str(self.root / "repo"))
+
     def round_opened(self, pull, head):
-        """The round that the implement run which opened the NexKit pull request `pull` posts:
-        with none, the item is in its checks, and the engine starts no command on it."""
+        """The round that the implement run which opened the NexKit pull request `pull` posts,
+        and the state the engine stores for it: the change passed, and a person decides its
+        accept. `route` reads the round comment; the engine decides on the stored state."""
         self.gh.round_comment(
             pull, 1, head, "passed", command="go", trigger="implement", outcome="ready"
+        )
+        round_stored(
+            self.gh,
+            self.config(),
+            5,
+            pull,
+            head,
+            state="ready",
+            attention=ACCEPT_ATTENTION,
+            recentEvents=[],
+            observed=None,
         )
 
     def start_over(self):
@@ -1377,6 +1396,17 @@ class PipelineCommandTests(unittest.TestCase):
         fingerprints = {name: check_fingerprint(f"make {name}") for name in ("unit", "e2e")}
         self.gh.round_comment(
             6, 1, passed, "passed", passed=fingerprints, setup=setup_fingerprint(raw["setup"])
+        )
+        round_stored(
+            self.gh,
+            self.config(),
+            5,
+            6,
+            passed,
+            state="ready",
+            attention=ACCEPT_ATTENTION,
+            recentEvents=[],
+            observed=None,
         )
         self.gh.compares[(passed, head)] = {"status": "ahead", "files": [{"filename": "docs/a"}]}
         inputs = {"command": "review", "number": "6", "note": "", "auto": "true,carry"}
@@ -1530,6 +1560,7 @@ class PipelineCommandTests(unittest.TestCase):
         # `route` refuses a `/nexkit go` that autopilot started: the issue's pull request
         # is open. A sweep that waits for this run to end finds the command lost.
         self.gh.add_pull(6, 5)
+        round_stored(self.gh, self.config(), 5, 6)
         inputs = {"command": "go", "number": "5", "note": "", "auto": "autopilot"}
         event = {"inputs": inputs, "sender": {"login": "nexkit-acme[bot]"}}
         with mock.patch.dict(os.environ, {"GITHUB_RUN_ID": "81"}):
@@ -1849,6 +1880,18 @@ class PipelineCommandTests(unittest.TestCase):
         self.gh.add_pull(6, 5, head_sha=failed)
         self.gh.round_comment(6, 1, passed, "passed")
         self.gh.round_comment(6, 2, failed, "failed")
+        round_stored(
+            self.gh,
+            self.config(),
+            5,
+            6,
+            failed,
+            state="ready",
+            attention=ACCEPT_ATTENTION,
+            recentEvents=[],
+            observed=None,
+            rounds={"started": 2},
+        )
         event = {
             "action": "created",
             "issue": {"number": 6, "pull_request": {}},
@@ -1976,6 +2019,9 @@ class PipelineCommandTests(unittest.TestCase):
 
 
 class InstallAgentsTests(unittest.TestCase):
+    def setUp(self):
+        support.created_first_states(self, keep=())
+
     def test_installs_each_runtime_the_config_uses(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "path"
@@ -2033,6 +2079,9 @@ class SupportedVersionTests(unittest.TestCase):
     """The workflows, NexKit's composite actions and the caller template use the tested versions.
     They repeat the runner and Python as copies of the pins, and the Claude Code pin has one
     source."""
+
+    def setUp(self):
+        support.created_first_states(self, keep=())
 
     def test_workflows_use_the_tested_versions(self):
         wanted_python = ".".join(map(str, nexkit.PYTHON))
@@ -2101,6 +2150,9 @@ class WorkflowSafetyTests(unittest.TestCase):
         for name in cls.calls:
             nested = (ROOT / f".github/workflows/pipeline-{name}.yml").read_text()
             cls.jobs[name] = nested.split("\njobs:\n", 1)[1]
+
+    def setUp(self):
+        support.created_first_states(self, keep=())
 
     def test_every_job_waits_for_route_which_takes_the_items_events(self):
         # `nexkit route` calls `host.take` before anything else (`cli._take`), so a job that
@@ -2727,6 +2779,7 @@ class WorkItemGroupTests(unittest.TestCase):
         cls.group = re.search(r"^      group: nexkit-\$\{\{ (.*) \}\}$", job, re.M).group(1)
 
     def setUp(self):
+        support.created_first_states(self, keep=())
         self.gh = FakeGitHub()
         self.gh.add_issue(5)
         self.gh.add_pull(11, 5)
@@ -3018,6 +3071,9 @@ class ItemJobTests(unittest.TestCase):
         cls.nexkit = jobs_of(text)["nexkit"]
         cls.route = jobs_of((ROOT / ".github/workflows/pipeline.yml").read_text())["route"]
 
+    def setUp(self):
+        support.created_first_states(self, keep=())
+
     def test_it_holds_only_read_permissions_and_no_secrets(self):
         self.assertEqual(
             permissions_of(self.item),
@@ -3057,6 +3113,9 @@ class UpdateImageWorkflowTests(unittest.TestCase):
     def setUpClass(cls):
         cls.text = (ROOT / ".github/workflows/update-image.yml").read_text()
         cls.jobs = jobs_of(cls.text)
+
+    def setUp(self):
+        support.created_first_states(self, keep=())
 
     def test_the_updates_run_every_week_with_the_least_permissions(self):
         """Both workflows that propose a pin run once a week, not after merges, since they check
@@ -3175,6 +3234,9 @@ class WriteJobsTests(unittest.TestCase):
     """AGENTS.md: jobs with write tokens never run repository code, in every workflow, and only
     the jobs that maintain NexKit's own repository write with github.token (D13)."""
 
+    def setUp(self):
+        support.created_first_states(self, keep=())
+
     def test_no_job_that_can_write_runs_repository_code(self):
         checked = 0
         for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
@@ -3241,6 +3303,9 @@ class ReleaseWorkflowTests(unittest.TestCase):
     def setUpClass(cls):
         cls.text = (ROOT / ".github/workflows/release.yml").read_text()
         cls.jobs = jobs_of(cls.text)
+
+    def setUp(self):
+        support.created_first_states(self, keep=())
 
     def test_jobs_and_triggers(self):
         self.assertEqual(list(self.jobs), ["build", "publish", "attach"])
@@ -3381,6 +3446,9 @@ class TestFilesTests(unittest.TestCase):
     """Each test file runs all of its tests when it is run directly: no test comes after its
     `unittest.main()`."""
 
+    def setUp(self):
+        support.created_first_states(self, keep=())
+
     def test_unittest_main_comes_last(self):
         main = '\nif __name__ == "__main__":\n    unittest.main()\n'
         for path in sorted((ROOT / "tests").rglob("test_*.py")):
@@ -3400,6 +3468,7 @@ class RepeatedChecksTests(unittest.TestCase):
     ]
 
     def setUp(self):
+        support.created_first_states(self, keep=())
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
@@ -3496,6 +3565,9 @@ class DocsAuditWorkflowTests(unittest.TestCase):
     def setUpClass(cls):
         cls.text = (ROOT / ".github/workflows/docs-audit.yml").read_text()
         cls.jobs = jobs_of(cls.text)
+
+    def setUp(self):
+        support.created_first_states(self, keep=())
 
     def test_nexkit_starts_it_every_few_merges_and_takes_its_issues(self):
         triggers = self.text.split("\non:\n", 1)[1].split("\n\n", 1)[0]

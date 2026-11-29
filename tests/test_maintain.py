@@ -1,8 +1,7 @@
-import os
 import unittest
 from unittest import mock
 
-from nexkit import host, item_state, progress
+from nexkit import host, item_state
 from nexkit.github import GitHubError
 from nexkit.maintain import (
     BRANCH_KEPT,
@@ -20,14 +19,24 @@ from nexkit.maintain import (
     send_part_end,
 )
 from nexkit.state import render_run
+from tests import support
 from tests.support import BOT_LOGIN, FakeGitHub, make_config
+from tests.test_host import split_stored
 
 HEAD = "a" * 40
 PARENTS = make_config(close_parent_issues=True)
 
 
+def notes(gh, number):
+    """The comments of issue `number` that are not its NexKit state comment."""
+    return [
+        comment for comment in gh.comments(number) if "nexkit:item-state" not in comment["body"]
+    ]
+
+
 class StaleBranchTests(unittest.TestCase):
     def setUp(self):
+        support.created_first_states(self, keep=())
         self.gh = FakeGitHub()
         self.gh.delete_on_merge = True
 
@@ -188,6 +197,9 @@ class StaleBranchTests(unittest.TestCase):
 
 
 class CloseAnswerTests(unittest.TestCase):
+    def setUp(self):
+        support.created_first_states(self, keep=())
+
     def test_an_answer_that_only_closes_the_issue_closes_it_as_not_planned(self):
         from nexkit.maintain import maintain
 
@@ -228,11 +240,13 @@ class CloseAnswerTests(unittest.TestCase):
 
 class CloseParentTests(unittest.TestCase):
     def setUp(self):
+        support.created_first_states(self, keep=())
         self.gh = FakeGitHub()
         self.gh.add_issue(1, title="Epic")
         for number in (2, 3):
             self.gh.add_issue(number, title=f"Part {number}")
             self.gh.parents[number] = 1
+        split_stored(self.gh, PARENTS, 1)
 
     def close(self, number, reason="completed"):
         self.gh.issues[number].update(state="closed", state_reason=reason)
@@ -247,7 +261,7 @@ class CloseParentTests(unittest.TestCase):
         self.assertEqual(
             (self.gh.issues[1]["state"], self.gh.issues[1]["state_reason"]), ("closed", "completed")
         )
-        [note] = self.gh.comments(1)
+        [note] = notes(self.gh, 1)
         self.assertIn("- #2: completed\n- #3: not planned", note["body"])
 
     def test_agent_text_in_the_latest_comment_of_nexkits_does_not_pass_for_the_note(self):
@@ -270,7 +284,8 @@ class CloseParentTests(unittest.TestCase):
         # One that the App alone wrote counts, as the guard of a run that lost the close.
         self.gh.issues[1].update(state="open")
         note["editors"] = [BOT_LOGIN]
-        self.gh.issue_comments[1][:] = [note]
+        state = [c for c in self.gh.comments(1) if "nexkit:item-state" in c["body"]]
+        self.gh.issue_comments[1][:] = [*state, note]
         close_parents(self.gh, PARENTS, 3)
         self.assertEqual(len(self.gh.comments_matching(1, CLOSED)), 1)
 
@@ -294,7 +309,7 @@ class CloseParentTests(unittest.TestCase):
         self.assertEqual(self.gh.issues[1]["state"], "closed")
         # The run whose close went through comments; this one, which may have lost to a
         # person, says nothing.
-        self.assertEqual(self.gh.comments(1), [])
+        self.assertEqual(notes(self.gh, 1), [])
         # Any other failure is still an error.
         self.gh.issues[1].update(state="open")
         self.gh.closed_by_other.clear()
@@ -308,11 +323,11 @@ class CloseParentTests(unittest.TestCase):
         lines = close_parents(self.gh, PARENTS, 3)
         self.assertEqual(lines, ["Left #1 open: none of its sub-issues was completed."])
         self.assertEqual(self.gh.issues[1]["state"], "open")
-        [note] = self.gh.comments(1)
+        [note] = notes(self.gh, 1)
         self.assertIn(UNDECIDED, note["body"])
         self.assertIn("A person should decide", note["body"])
         close_parents(self.gh, PARENTS, 3)  # the same event again adds no second note
-        self.assertEqual(len(self.gh.comments(1)), 1)
+        self.assertEqual(len(notes(self.gh, 1)), 1)
         # Nor does the run of the other part after a sweep's mention came between them.
         self.gh.comment(1, "@olivia a person is needed: decide whether to close it.")
         close_parents(self.gh, PARENTS, 2)
@@ -322,6 +337,7 @@ class CloseParentTests(unittest.TestCase):
         self.gh.add_issue(10, title="Roadmap")
         self.gh.add_issue(9, title="Done before", state="closed", reason="completed")
         self.gh.parents.update({1: 10, 9: 10})
+        split_stored(self.gh, PARENTS, 10)
         self.close(2)
         self.close(3)
         lines = close_parents(self.gh, PARENTS, 3)
@@ -334,7 +350,7 @@ class CloseParentTests(unittest.TestCase):
         self.gh.issues[1].update(state="closed", state_reason="not_planned")
         self.assertEqual(close_parents(self.gh, PARENTS, 3), [])
         self.assertEqual(self.gh.issues[1]["state_reason"], "not_planned")
-        self.assertFalse(self.gh.comments(1))
+        self.assertFalse(notes(self.gh, 1))
         self.gh.add_issue(7)
         self.assertEqual(close_parents(self.gh, PARENTS, 7), [])  # no parent
 
@@ -353,7 +369,7 @@ class CloseParentTests(unittest.TestCase):
         close_parents(self.gh, PARENTS, 2)
         self.gh.issues[1]["state"] = "open"  # the second run read it before the first closed it
         close_parents(self.gh, PARENTS, 3)
-        self.assertEqual(len(self.gh.comments(1)), 1)
+        self.assertEqual(len(notes(self.gh, 1)), 1)
 
     def test_errors_become_a_line(self):
         self.close(2)
@@ -377,6 +393,7 @@ class ParentAsksTheEngineTests(unittest.TestCase):
     CFG = make_config(close_parent_issues=True, merge={"auto": True})
 
     def setUp(self):
+        support.created_first_states(self, keep=())
         self.gh = FakeGitHub()
         self.gh.add_issue(1, title="Epic")
         self.gh.add_issue(2, title="Part")
@@ -413,11 +430,11 @@ class ParentAsksTheEngineTests(unittest.TestCase):
         from nexkit import report
 
         agent = {"output": {"no_change": "Fixed by 8b9cb87."}}
-        # The implement round is on its way, which the stored state holds.
-        implement = {"action": "implement", "issue": 5, "pr": None, "target": 5, "auto": False}
-        implement.update(branch="nexkit/issue-5", base="main", head=None, note="")
-        with mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "acme/app", "GITHUB_RUN_ID": "7"}):
-            progress.start(self.gh, implement)
+        # The implement round is on its way, which the engine answers to `go`.
+        go = host._event(
+            "requested", 5, None, "go-5-1", what="go", by=None, note="", plan=None, title="Part"
+        )
+        support.store_steps(self.gh, self.CFG, 5, [go])
         with self.stays() as ended:
             report._no_change(self.gh, self.CFG, {"issue": 5}, agent)
         self.assertEqual(self.gh.issues[5]["state"], "closed")
@@ -488,6 +505,9 @@ class ParentAsksTheEngineTests(unittest.TestCase):
         for number in range(20, 31):
             self.gh.add_issue(number)
             self.gh.parents[number] = 1
+        # The split holds the first ten sub-issues, all open when it is stored.
+        split_stored(self.gh, self.CFG, 1)
+        for number in range(20, 31):
             self.gh.issues[number].update(state="closed", state_reason="not_planned")
         self.gh.issues[5].update(state="closed", state_reason="not_planned")
         none_completed = ["Left #1 open: none of its sub-issues was completed."]
@@ -511,12 +531,13 @@ class PartEndTests(unittest.TestCase):
     CFG = make_config(close_parent_issues=True, merge={"auto": True})
 
     def setUp(self):
+        support.created_first_states(self, keep=())
         self.gh = FakeGitHub()
         self.gh.add_issue(1, title="Epic")
         self.gh.add_issue(2, title="Part", state="closed", reason="completed")
         self.gh.add_issue(5, title="Part")
         self.gh.parents.update({2: 1, 5: 1})
-        self.assertTrue(host.store_import(self.gh, self.CFG, 1))
+        split_stored(self.gh, self.CFG, 1)
         self.stored = [c for c in self.gh.comments(1) if "nexkit:item-state" in c["body"]]
 
     def spies(self):
@@ -586,10 +607,11 @@ class PartEndTests(unittest.TestCase):
         issues = {n: dict(issue) for n, issue in self.gh.issues.items()}
         dispatches = list(self.gh.dispatches)
         decision = {"action": "maintain", "task": "part_ended", "issue": 1, "part": 5}
+        revision = item_state.read(self.gh, 1)[1]["revision"]
         lines = maintain(self.gh, decision, self.CFG, workflow="nexkit.yml", ref="main")
         self.assertEqual(lines, ["Recorded the end of #5 in #1's state: close."])
         _, doc = item_state.read(self.gh, 1)
-        self.assertEqual((doc["revision"], doc["state"]), (2, "accepted"))
+        self.assertEqual((doc["revision"], doc["state"]), (revision + 1, "accepted"))
         self.assertIn("part-1-5", doc["recentEvents"])
         self.assertEqual(len(self.state_comments()), 1)
         # Nothing else on GitHub changed: no close, no other comment, no dispatch.
@@ -633,6 +655,7 @@ class OnBaseTests(unittest.TestCase):
     BROUGHT = "b" * 40
 
     def setUp(self):
+        support.created_first_states(self, keep=())
         self.gh = FakeGitHub()
         self.gh.add_issue(5)
         self.gh.add_pull(6, 5, head_sha="e" * 40)
@@ -715,6 +738,7 @@ class OnBaseTests(unittest.TestCase):
         self.gh.parents[5] = 1
         self.gh.closed_by_other.add(5)
         cfg = make_config(close_parent_issues=True)
+        split_stored(self.gh, cfg, 1)
         self.assertEqual(self.maintain(cfg), ["#6: already_on_base."])
         self.assertEqual(self.gh.issues[1]["state"], "closed")
         [row] = self.gh.run_comments(6)

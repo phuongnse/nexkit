@@ -388,6 +388,10 @@ The protocol is built for delivery at least once, in any order a host's queues g
   pending action is still one to carry out.
 - **Every action can be repeated.** A host carries out an action with the same id once: parts
   already filed are not filed again, and a person already told is not told again.
+- **A host reports when a run begins.** It sends `actionStarted` with the action's id when the run
+  of a pending `runAgent` or `runChecks` begins. The engine marks the action `started`. A repeat,
+  an unknown id or another kind of action changes nothing. A comment never cancels a run that
+  began.
 
 ## The sweep
 

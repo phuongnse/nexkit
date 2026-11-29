@@ -29,6 +29,14 @@ FOLDERS = ("nexkit/engine/", "nexkit/protocol/")
 SUITE = ["tests.test_conformance", "tests.test_sweep"]
 
 MUTANTS = {
+    # A person's comment cancels the engine's own go even after the host reported its run
+    # began (`actionStarted`).
+    "comment-cancels-a-started-go": {
+        "path": MACHINE,
+        "old": """                and not action.get("started")
+""",
+        "new": "",
+    },
     # A fix round held back, or waiting for the base branch, starts without reading
     # `fixRounds` as the host gives it now.
     "held-round-ignores-fixRounds": {
@@ -332,8 +340,8 @@ MUTANTS = {
         "old": """        if self.fails_for_nothing():
             self.start_plan()
             return True
-        plan = self.s["plan"]""",
-        "new": """        plan = self.s["plan"]""",
+        if self.unstarted_go() is not None:""",
+        "new": """        if self.unstarted_go() is not None:""",
     },
     # An item with a change fails for nothing too and is planned again by a comment.
     # On GitHub an issue's `/nexkit go` never has a change, so only the walker sees it.

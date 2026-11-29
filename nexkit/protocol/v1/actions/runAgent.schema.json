@@ -125,6 +125,12 @@
       "enum": [
         "person"
       ]
+    },
+    "started": {
+      "$comment": "Set on a pending action once the host reported that its run began (actionStarted); never on an action in an answer.",
+      "enum": [
+        true
+      ]
     }
   },
   "required": [

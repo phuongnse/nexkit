@@ -3120,6 +3120,10 @@ class AfterGoTest(HostCase):
 
     def test_a_writer_s_closing_answer_that_take_stored_as_a_comment_is_still_an_answer(self):
         self.stopped(5, [ASKED])
+        # The go's run began before the comment came: until the host reports that
+        # (`actionStarted`), the engine plans again on a comment while the automatic go is pending.
+        began = host._event("actionStarted", 5, None, "started-5", action=("runAgent", "implement"))
+        support.store_steps(self.gh, self.cfg, 5, [began])
         self.gh.human_comment(5, "Close the issue", at=LATER)
         # The run of the item's group takes the comment first, as a plain comment of the state.
         host.take(self.gh, self.cfg, 5)

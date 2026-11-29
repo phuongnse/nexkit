@@ -114,10 +114,11 @@ def event_of(short, state, number):
     event.update(copy.deepcopy(DEFAULTS.get(kind, {})))
     event.update({key: value for key, value in short.items() if key != "kind"})
     version = (state or {}).get("change") and state["change"]["version"]
-    if kind in ("actionFinished", "actionLost"):
+    if kind in ("actionFinished", "actionLost", "actionStarted"):
         pending = [item for item in state["pending"] if item["kind"] == event["action"]]
         if not ACTION_ID.match(event["action"]):
             event["action"] = pending[-1]["id"] if pending else "a0.0"
+    if kind in ("actionFinished", "actionLost"):
         action = next((a for a in state["pending"] if a["id"] == event["action"]), None)
         # A result echoes its action's own version, null for one with none.
         event.setdefault("changeVersion", action.get("changeVersion") if action else version)
@@ -387,7 +388,9 @@ class ConformanceTest(unittest.TestCase):
 
     def check_outbox(self, open_, event, answer, where):
         """The pending actions after `answer`: each action it gives is pending, whole, and
-        each that was open stays, or left with its result, its cancel or its loss."""
+        each that was open stays, or left with its result, its cancel or its loss. After a
+        changed `actionStarted`, the action it names stays, equal to what it was plus
+        `started: true`."""
         pending = {action["id"]: action for action in answer["state"]["pending"]}
         given = {action["id"]: action for action in answer["actions"]}
         for number, action in given.items():
@@ -395,8 +398,15 @@ class ConformanceTest(unittest.TestCase):
         ended = {action["action"] for action in answer["actions"] if action["kind"] == "cancel"}
         if event["kind"] in ("actionFinished", "actionLost") and answer["changed"]:
             ended.add(event["action"])
+        began = event["action"] if event["kind"] == "actionStarted" and answer["changed"] else None
         for number, action in open_.items():
-            if number in ended:
+            if number == began:
+                self.assertEqual(
+                    pending.get(number),
+                    {**action, "started": True},
+                    f"{where}: {number} is not marked started",
+                )
+            elif number in ended:
                 self.assertNotIn(number, pending, f"{where}: {number} ended and stays")
             else:
                 self.assertEqual(pending.get(number), action, f"{where}: {number} went away")

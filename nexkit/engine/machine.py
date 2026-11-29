@@ -1341,10 +1341,37 @@ class Step:
             and self.p["afterFailure"] == "replan"
         )
 
+    def unstarted_go(self):
+        """The engine's own implement run that a clean plan's automatic approval started and
+        whose run the host has not reported begun, or None."""
+        plan = self.s["plan"]
+        if (
+            self.state != "working"
+            or self.s["change"]
+            or self.p["planApproval"] != "autoWhenClean"
+            or self.s.get("again")
+            or not plan
+            or not plan["approved"]
+        ):
+            return None
+        return next(
+            (
+                action
+                for action in self.s["pending"]
+                if action["kind"] == "runAgent"
+                and action["stage"] == "implement"
+                and "by" not in action
+                and not action.get("started")
+            ),
+            None,
+        )
+
     def on_commented(self, event):
         """A person's comment: the engine may answer the next plan's questions again, and with
         automatic approval a plan that waits for a person on an item with no change is
-        planned again, since the plan did not hold what the comment says.
+        planned again, since the plan did not hold what the comment says. So is the engine's
+        own go on such an item whose run the host has not reported begun (`actionStarted`): the
+        cancelled round counts nothing.
         An item that failed for nothing is planned again
         under `afterFailure` `replan` (`fails_for_nothing`)."""
         if event["by"]["role"] == "outside":
@@ -1355,6 +1382,10 @@ class Step:
             return True
         if self.fails_for_nothing():
             self.start_plan()
+            return True
+        if self.unstarted_go() is not None:
+            self.start_plan()
+            self.s["rounds"]["started"] = max(self.s["rounds"]["started"] - 1, 0)
             return True
         plan = self.s["plan"]
         if (
@@ -1409,6 +1440,15 @@ class Step:
 
     def pending(self, number):
         return next((item for item in self.s["pending"] if item["id"] == number), None)
+
+    def on_actionStarted(self, event):
+        action = self.pending(event["action"])
+        if action is None or action["kind"] not in ("runAgent", "runChecks"):
+            return False
+        if action.get("started"):
+            return False
+        action["started"] = True
+        return True
 
     def on_actionLost(self, event):
         action = self.pending(event["action"])

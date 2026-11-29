@@ -13,9 +13,9 @@ NexKit adds one workflow (`.github/workflows/nexkit.yml`) and one config file
 
 Run the NexKit CLI that ships with this plugin as
 `python3 <base directory of this skill>/../../bin/nexkit`. It needs Python 3.12 or newer and no
-packages. If the installed Python is older, ask the user to install 3.12 first. Below, `nexkit`
-means that command. Show the user what you will change before you change files or repository
-settings, and wait for confirmation.
+packages. If the installed Python is older, ask the user to install that version or a newer one
+first. Below, `nexkit` means that command. Show the user what you will change before you change
+files or repository settings, and wait for confirmation.
 
 1. **Check prerequisites.** The current directory must be a git repository whose `origin` is on
    GitHub, and `gh auth status` must succeed. The pipeline runs on GitHub-hosted `ubuntu-24.04`

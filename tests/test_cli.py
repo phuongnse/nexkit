@@ -2073,7 +2073,7 @@ class InstallAgentsTests(unittest.TestCase):
 class SupportedVersionTests(unittest.TestCase):
     """The workflows, NexKit's composite actions and the caller template use the tested versions.
     They repeat the runner and Python as copies of the pins, and the Claude Code pin has one
-    source."""
+    source. Comments count too: any runner or Python version written in a file must be the pin."""
 
     def test_workflows_use_the_tested_versions(self):
         wanted_python = ".".join(map(str, nexkit.PYTHON))
@@ -2090,6 +2090,9 @@ class SupportedVersionTests(unittest.TestCase):
             self.assertLessEqual(
                 set(re.findall(r'python-version: "([^"]+)"', text)), {wanted_python}, name
             )
+            # Comments name the runner and Python too, so every written version is checked.
+            self.assertLessEqual(set(re.findall(r"ubuntu-\d+\.\d+", text)), {nexkit.RUNNER}, name)
+            self.assertLessEqual(set(re.findall(r"Python (\d+\.\d+)", text)), {wanted_python}, name)
             # Every setup-python step names the pinned Python, so no step falls back to another.
             self.assertEqual(
                 text.count("actions/setup-python@"),

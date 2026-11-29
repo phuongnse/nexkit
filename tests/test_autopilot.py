@@ -199,6 +199,10 @@ class AutopilotCase(unittest.TestCase):
 class ParentTests(AutopilotCase):
     """A parent issue whose sub-issues are all closed, one of them completed."""
 
+    # Not on the switch yet. Under the `created` first state a parent with no split is refused a
+    # close, so four of these tests fail: their parents are split by hand or by a NexKit 6 plan,
+    # and no engine step here stores that split.
+
     def setUp(self):
         super().setUp()
         self.issue(5)
@@ -4898,6 +4902,10 @@ class PriorityTests(AutopilotCase):
 
 class HoldTests(AutopilotCase):
     """`autopilot.labels` with `hold`: autopilot starts nothing for the issue."""
+
+    # Not on the switch yet. The test of the conflict round that a release starts needs the
+    # item's plan and its round with a change, which no engine step here stores, so it fails
+    # under the `created` first state.
 
     def setUp(self):
         super().setUp()

@@ -175,14 +175,13 @@ none for a person's command, so that both wait for a person as in NexKit 6, with
 up. What counts as lost stays `autopilot`'s, as does the choice of autopilot's record.
 
 The three results of a merge (`required_failed`, `accept_answer`, `update_failed`) decide on
-the stored state alone. A result names the pending action
-that it answers by its id and its change version (`_pending_action`): the `accept`, or the
-`updateChange` of a branch update that GitHub refused. NexKit 6's run id (`first_state.RUN_ID`)
-stands in for none: a NexKit 6 merge on its way is imported with that id, so its action is found,
-and when the stored state holds no such action the decision is refused, with the reason that the
-item has no pending action to answer, nothing is stored, and the merge waits for a person. The
-ids of the result events include the action's id (`accept-<pr>-<action id>`), so that the second
-refusal of the same commit, answering the next `accept`, is not taken for a repeat of the first.
+the stored state alone. A result names the pending action that it answers by its id and its
+change version (`_pending_action`): the `accept`, or the `updateChange` of a branch update that
+GitHub refused. When the stored state holds no such action the decision is refused, with the
+reason that the item has no pending action to answer, nothing is stored, and the merge waits for
+a person. The ids of the result events include the action's id (`accept-<pr>-<action id>`), so
+that the second refusal of the same commit, answering the next `accept`, is not taken for a
+repeat of the first.
 The fix rounds used, the conflict rounds, the updates and the start of the wait for required
 checks are the stored ones, and NexKit 6's counts of them only word a round's comment.
 
@@ -464,7 +463,7 @@ from . import autopilot, first_state, item_state, program, protocol, usage
 from . import config as configuration
 from .checks import failing_signatures
 from .github import TRUSTED_ASSOCIATIONS, GitHubError
-from .protocol.size import BLOCKERS, DIAGNOSES, MOST
+from .protocol.size import BLOCKERS, DIAGNOSES, LONGEST, MOST
 from .report import TOO_LARGE
 from .schema import filled
 from .state import (
@@ -738,7 +737,6 @@ def _result(number, plan, data, run, change=None):
         number,
         plan.get("created_at"),
         _run_event_id(run.get("url")),
-        action=first_state.RUN_ID,
         changeVersion=version,
         result={**AGENT, "changeVersion": version, "output": plan_output(plan, data, run)},
     )
@@ -1154,18 +1152,18 @@ def _command_answer(state, event, number, at):
 
 def pending_id(doc, kind, stage=None):
     """The id of the first action of `doc`'s outbox that is a `kind` (and runs `stage`, when
-    given), which the result of that action names, or the id that NexKit 6's runs on their way
-    stand for (`first_state.RUN_ID`) when `doc` has none."""
+    given), which the result of that action names. Raises `Refused` when `doc` holds none: a
+    result never names an action that is not pending."""
     for action in doc.get("pending") or []:
         if action["kind"] == kind and (stage is None or action.get("stage") == stage):
             return action["id"]
-    return first_state.RUN_ID
+    raise Refused(f"The item has no pending {kind} to answer.")
 
 
 def _pending_action(state, kind):
     """The first action of `state`'s outbox that is a `kind`, which the result of a merge
     answers, or `Refused` when the stored state holds none: the result never names an action
-    that is not pending, and NexKit 6's run id (`first_state.RUN_ID`) stands in for none."""
+    that is not pending."""
     for action in (state or {}).get("pending") or []:
         if action["kind"] == kind:
             return action
@@ -1228,7 +1226,8 @@ def decide_all(
     """The engine's answers to `events` sent in a row on work item `number`, as (state,
     [(event sent, actions), ...]): decided on the item's stored document, or on the import in
     memory when it has none (`stored`), with `action`, (kind, stage), as the id of the pending
-    action that an `actionFinished` or `actionLost` event answers (`pending_id`), or a list of
+    action that an `actionFinished` or `actionLost` event answers (`pending_id`, which raises
+    `Refused` when the stored state holds none), or a list of
     them, one for each event of the row (None for one that answers no action), each read on the
     state that the event before it gave, or a function of the row that gives either, and with the
     id of the wait of kind `wait` in the document that a `tick` names (`wait_id`). `events` may be
@@ -1307,9 +1306,9 @@ def decide(
     """The engine's answer to `event` on work item `number`, as (state, actions): decided on
     the item's stored document, or on the import in memory when it has none (`stored`), with
     `action`, (kind, stage), the id of the pending action that the event's result answers
-    (`pending_id`), or with `wait`, the kind of a wait, the id of the wait of that kind that the
-    tick answers (`wait_id`). `found_policies` default to the configuration's. With no `cfg` it
-    raises `Refused` before it reads anything.
+    (`pending_id`, and `Refused` when none is pending), or with `wait`, the kind of a wait, the
+    id of the wait of that kind that the tick answers (`wait_id`). `found_policies` default to the
+    configuration's. With no `cfg` it raises `Refused` before it reads anything.
 
     A run of the item's concurrency group passes `write`: when the item has a state comment,
     the answer is stored with `item_state.apply`, only on the revision that was read, and
@@ -1590,7 +1589,6 @@ def plan_carried_on(gh, cfg, issue, decision, output, ran=None, write=False):
         number,
         None,
         _run_event_id(),
-        action=first_state.RUN_ID,
         changeVersion=version,
         result=result,
     )
@@ -1635,7 +1633,6 @@ def plan_waits_for(output, gh=None, cfg=None, number=None):
         number,
         None,
         "plan",
-        action=first_state.RUN_ID,
         changeVersion=version,
         result=result,
     )
@@ -1850,6 +1847,25 @@ def round_output(run):
     }
 
 
+def _round_result(number, comment, run):
+    """The end of the `/nexkit go` whose run comment `comment` holds the marker `run`: a
+    blocked round's result, or for any other failed round an agent error, worded from NexKit's
+    own marker and never from agent text. `decide`'s `action=` names the pending run it answers."""
+    if run.get("outcome") == "agent_blocked":
+        result = {**AGENT, "output": round_output(run)}
+    else:
+        text = str(run.get("attention") or "The round failed.")[: LONGEST["reason"]]
+        result = {**AGENT, "error": text, "output": None}
+    return _event(
+        "actionFinished",
+        number,
+        comment.get("created_at"),
+        _run_event_id(run.get("url")),
+        changeVersion=None,
+        result=result,
+    )
+
+
 def after_go(gh, cfg, issue, comment, run, record, start, comments, write=False):
     """The step after the `/nexkit go` of `issue` whose run comment `comment`, with the
     marker `run`, says it stopped as blocked, with questions or protected paths or with
@@ -1875,7 +1891,7 @@ def after_go(gh, cfg, issue, comment, run, record, start, comments, write=False)
     if doc is None:
         raise Refused("The item has no state to decide on.")
     seen = set(doc["recentEvents"])
-    result = first_state._round_result(number, comment, run)
+    result = _round_result(number, comment, run)
     waiting = any(a["kind"] == "runAgent" and a.get("stage") == "implement" for a in doc["pending"])
     send_result = result["id"] not in seen and waiting
     events = [result] if send_result else []
@@ -2091,7 +2107,6 @@ def round_carried_on(gh, cfg, issue, decision, agent, ran=None, write=False):
         issue["number"],
         None,
         _run_event_id(),
-        action=first_state.RUN_ID,
         changeVersion=None,
         result={**spent(ran), "output": round_output(run)},
     )
@@ -2136,7 +2151,6 @@ def _stop_event(number, name, version, output, timed_out, ran=None):
         number,
         None,
         name,
-        action=first_state.RUN_ID,
         changeVersion=version,
         result=result,
     )
@@ -2607,13 +2621,12 @@ def _branch_updated(gh, cfg, item, change, found, empty=False):
     }
     result = {"change": {"id": change["id"], "version": version}, "refused": None}
     result["observed"] = observed
-    # `action` names the pending update in place of `first_state.RUN_ID`.
+    # `decide`'s `action=` names the pending update.
     event = _event(
         "actionFinished",
         item,
         None,
         f"{name}-updated",
-        action=first_state.RUN_ID,
         changeVersion=old,
         result=result,
     )
@@ -2878,7 +2891,15 @@ def round_ended(
             # Nothing is stored, so the answer is a preview and the review result cannot be
             # decided on a stored answer to the checks: both go in a row.
             def both(state):
-                return [*row(state), reviewed(pending_id(state, "runAgent", "review"))]
+                # The engine issues the review only in answer to the checks, and the preview
+                # stores nothing, so a review that the stored state does not hold yet is named
+                # by a fixed id. `names` gives the event the review that the engine issued.
+                reviews = [
+                    a["id"]
+                    for a in (state or {}).get("pending") or []
+                    if a["kind"] == "runAgent" and a.get("stage") == "review"
+                ]
+                return [*row(state), reviewed(reviews[0] if reviews else "preview")]
 
             def names(rows):
                 return [None] * (len(rows) - 2) + [("runChecks", None), named]
@@ -3046,7 +3067,7 @@ def conflicting(gh, cfg, decision, pr, head, held, write=False):
     # an earlier event named, and the engine takes a repeated id for a duplicate. The observation
     # has an id of its own, so that a later move of the base branch on this head is no repeat.
     run = _run_event_id()
-    fields = {"action": first_state.RUN_ID, "changeVersion": None, "result": result}
+    fields = {"changeVersion": None, "result": result}
     finished = _event("actionFinished", number, None, f"publish-{pr}-{head}-{run}", **fields)
     observed = _event("changeObserved", number, None, f"conflict-{pr}-{head}-{run}", **seen)
 
@@ -3605,7 +3626,7 @@ def no_change_found(gh, cfg, decision, finding, write=False):
     number = decision["issue"]
     output = {**round_output({}), "status": "done", "no_change": finding}
     result = {**AGENT, "changeVersion": None, "output": output}
-    fields = {"action": first_state.RUN_ID, "changeVersion": None, "result": result}
+    fields = {"changeVersion": None, "result": result}
     event = _event("actionFinished", number, None, _run_event_id(), **fields)
     state, actions = decide(gh, cfg, number, event, action=("runAgent", "implement"), write=write)
     if state["state"] == "noChange" and any(action["kind"] == "close" for action in actions):
@@ -3735,19 +3756,26 @@ def stopped_counts(gh, cfg, issue, pr, head, by_host, write=False):
     agent stopped by itself and whose result `stop_carried_on` stored in this run, which the
     stored events seen show (`_run_event_id`), sends nothing more: the stored `rounds.counted`
     is the count, and a second result would overwrite the answer stored for the stop. Raises
-    `Refused`."""
+    `Refused`. With `write` and a result of a round whose agent stopped by itself, the stored
+    state holding no pending fix run to answer gives the stored `rounds.counted` too, and
+    sends nothing, since the result would be refused."""
     version = str(head or pr)
     action = None
     if write and not by_host:
         doc = stored(gh, cfg, issue, pr)[1] if cfg is not None else None
         if doc is not None and _run_event_id() in doc["recentEvents"]:
             return _stored_count(doc, 0, "counted")
+        pending = (doc or {}).get("pending") or []
+        if doc is not None and not any(
+            a["kind"] == "runAgent" and a.get("stage") == "fix" for a in pending
+        ):
+            return _stored_count(doc, 0, "counted")
     if by_host:
         text = "The host stopped the round before its review."
         event = _event("stopped", issue, None, f"stop-{pr}-{version}", outcome="other", text=text)
     else:
         result = {**AGENT, "changeVersion": version, "output": None, "error": "The round stopped."}
-        fields = {"action": first_state.RUN_ID, "changeVersion": version, "result": result}
+        fields = {"changeVersion": version, "result": result}
         event = _event("actionFinished", issue, None, f"stop-{pr}-{version}", **fields)
         action = ("runAgent", "fix")
     state, _ = decide(gh, cfg, issue, event, pull=pr, found_policies={}, action=action, write=write)
@@ -3801,7 +3829,7 @@ def stage_limited(gh, cfg, decision, reset, label=None, write=False):
     message = "The agent stopped at its usage limit."
     limit = {"message": message, "reset": _time(reset)}
     result = {**AGENT, "changeVersion": version, "output": None, "limit": limit}
-    fields = {"action": first_state.RUN_ID, "changeVersion": version, "result": result}
+    fields = {"changeVersion": version, "result": result}
     finished = _event("actionFinished", number, None, _run_event_id(), **fields)
     _, answers = decide_all(
         gh,
@@ -3834,7 +3862,7 @@ def stage_transient(gh, cfg, decision, now, error, label=None, write=False):
     version = _stage_version(decision)
     result = {**AGENT, "changeVersion": version, "output": None, "transient": True}
     result["error"] = str(error)
-    fields = {"action": first_state.RUN_ID, "changeVersion": version, "result": result}
+    fields = {"changeVersion": version, "result": result}
     finished = _event("actionFinished", number, usage.iso(now), _run_event_id(), **fields)
     state, answers = decide_all(
         gh,
@@ -3862,7 +3890,7 @@ def stage_untrusted(gh, cfg, decision, text, write=False):
     version = _stage_version(decision)
     result = {**AGENT, "changeVersion": version, "output": None, "untrusted": True}
     result["error"] = str(text or "") or None
-    fields = {"action": first_state.RUN_ID, "changeVersion": version, "result": result}
+    fields = {"changeVersion": version, "result": result}
     event = _event("actionFinished", number, None, _run_event_id(), **fields)
     state, _ = decide(
         gh,
@@ -4059,10 +4087,13 @@ def lost_again(
         head = gh.pull(pull)["head"]["sha"] if updating else None
         # The events of the row that was read last, and how many of them were answered.
         sent = [0, []]
+        # The action that the row found for the stage, which names a loss that `action` does not.
+        sent_asked = [None]
 
         def row(state):
             count = ((state or {}).get("again") or {}).get("lost", 0)
             asked = _pending_of(state or {}, stage)
+            sent_asked[:] = [asked]
             both = (state or {}).get("pending") or []
             old = next((a for a in both if a["kind"] == "updateChange"), None)
             updated = []
@@ -4087,7 +4118,7 @@ def lost_again(
                         number,
                         None,
                         name,
-                        action=first_state.RUN_ID,
+                        action=old["id"],
                         changeVersion=version,
                         result=result,
                     )
@@ -4098,7 +4129,6 @@ def lost_again(
                 number,
                 at,
                 f"lost-{number}-{count}",
-                action=first_state.RUN_ID,
                 changeVersion=version,
                 tokens=None,
                 seconds=None,
@@ -4113,8 +4143,11 @@ def lost_again(
             # An update's result names the update, and the loss then the checks of the new head.
             ended = any(one["id"].startswith("lost-updated-") for one in rows)
             kind = ("runChecks", None) if ended else action
+            found = sent_asked[0]
+            if kind is None and found is not None:
+                kind = (found["kind"], found.get("stage"))
             return [
-                ("updateChange", None)
+                None
                 if one["id"].startswith("lost-updated-")
                 else kind
                 if one["kind"] == "actionLost"

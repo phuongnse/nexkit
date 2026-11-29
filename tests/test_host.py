@@ -1877,12 +1877,36 @@ class DecideTest(HostCase):
 
     def test_pending_id_names_the_action_that_a_result_answers(self):
         doc = planning_doc()
-        self.assertEqual(host.pending_id(doc, "runAgent", "plan"), first_state.RUN_ID)
         doc["pending"][0]["id"] = "a3.1"
         self.assertEqual(host.pending_id(doc, "runAgent"), "a3.1")
         self.assertEqual(host.pending_id(doc, "runAgent", "plan"), "a3.1")
-        self.assertEqual(host.pending_id(doc, "runAgent", "fix"), first_state.RUN_ID)
-        self.assertEqual(host.pending_id(doc, "runChecks"), first_state.RUN_ID)
+        # An action that is not pending is refused, naming its kind, and no id stands in for it.
+        with self.assertRaisesRegex(host.Refused, "no pending runAgent to answer"):
+            host.pending_id(doc, "runAgent", "fix")
+        with self.assertRaisesRegex(host.Refused, "no pending runChecks to answer"):
+            host.pending_id(doc, "runChecks")
+        with self.assertRaisesRegex(host.Refused, "no pending runAgent to answer"):
+            host.pending_id({**doc, "pending": []}, "runAgent")
+
+    def test_a_result_with_no_pending_action_of_its_kind_is_refused_and_stores_nothing(self):
+        comment, doc = self.read()
+        stored = planning_doc(doc)
+        stored.update(revision=2, pending=[])
+        self.assertTrue(item_state.write(self.gh, 5, stored, (comment, doc)))
+        before = copy.deepcopy(self.gh.comments(5))
+        plan = latest_plan(self.gh.comments(5))
+        event = host._result(5, plan, plan_data(plan), self.PLAN_RUN)
+        self.assertNotIn("action", event)
+        with mock.patch.object(host.program, "call", wraps=ANSWER) as answer:
+            with mock.patch.object(host, "step", wraps=host.step) as step:
+                with self.assertRaisesRegex(host.Refused, "no pending runAgent to answer"):
+                    host.decide(
+                        self.gh, self.cfg, 5, event, action=("runAgent", "plan"), write=True
+                    )
+        answer.assert_not_called()
+        step.assert_not_called()
+        self.assertEqual(self.read()[1]["revision"], 2)
+        self.assertEqual(self.gh.comments(5), before)
 
     def test_the_stored_state_alone_decides(self):
         # A plan that waits, which a comment changes: the plan of `#5` is running, and ignores one.
@@ -1922,7 +1946,6 @@ class DecideTest(HostCase):
         # The stored document is what the result is decided on.
         self.assertEqual((sent["revision"], sent["pending"][0]["id"]), (2, "a2.1"))
         self.assertEqual(seen[0][1]["action"], "a2.1")
-        self.assertNotEqual(seen[0][1]["action"], first_state.RUN_ID)
         self.assertEqual(self.read()[1], found["state"])
 
     def test_a_tick_names_the_wait_of_the_document_it_is_decided_on(self):
@@ -7763,6 +7786,20 @@ class StoredStopsTest(HostCase):
                 counted = host.stopped_counts(self.gh, self.cfg, 5, 6, "c" * 40, False, write=True)
         self.assertEqual(sent, [])
         self.assertEqual(counted, stored["rounds"]["counted"])
+        self.assertEqual(self.read()[1], stored)
+
+    def test_the_count_of_a_stopped_round_with_no_pending_fix_run_is_the_stored_one(self):
+        self.fix_running()
+        comment, doc = self.read()
+        emptied = {**doc, "revision": doc["revision"] + 1, "pending": []}
+        emptied["rounds"] = {**doc["rounds"], "counted": 2}
+        self.assertTrue(item_state.write(self.gh, 5, emptied, (comment, doc)))
+        stored = self.read()[1]
+        sent, spy = self.sent()
+        with mock.patch.dict(os.environ, {"GITHUB_RUN_ID": "7"}), spy:
+            counted = host.stopped_counts(self.gh, self.cfg, 5, 6, "c" * 40, False, write=True)
+        self.assertEqual(sent, [])
+        self.assertEqual(counted, 2)
         self.assertEqual(self.read()[1], stored)
 
     def test_the_count_of_a_stopped_round_that_report_did_not_store_sends_its_event(self):

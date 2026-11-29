@@ -41,11 +41,14 @@ from tests.support import (
     FIX_OUTPUT,
     IMPLEMENT_OUTPUT,
     FakeGitHub,
+    created_first_states,
     interpret_claude,
     make_config,
     plan_running,
     prompt_texts,
+    store_fields,
     store_pending,
+    store_steps,
 )
 
 HEAD = "c" * 40
@@ -245,6 +248,13 @@ class ReportCase(unittest.TestCase):
             default_branch="main",
         )
 
+    def forget_state(self):
+        """Remove the state comment of item 5, so that the next round on it is stored again from
+        the engine's `created` state (`store_round`), as a round that starts anew finds it."""
+        for comment in list(self.gh.issue_comments[5]):
+            if item_state.PREFIX in comment["body"]:
+                self.gh.issue_comments[5].remove(comment)
+
     def statuses(self):
         return {(s["context"], s["state"]) for s in self.gh.statuses}
 
@@ -254,9 +264,7 @@ class ReportCase(unittest.TestCase):
         group stores the reopened round on its way from the engine's `created` state
         (`store_round`), not imported from NexKit 6's run comment."""
         self.gh.reopen(6, 5)
-        for comment in list(self.gh.issue_comments[5]):
-            if item_state.PREFIX in comment["body"]:
-                self.gh.issue_comments[5].remove(comment)
+        self.forget_state()
         # The new round's run has its own id, which its report keeps: a run that starts twice
         # under one id keeps its first comment.
         self.started_run = str(next(self.run_ids))
@@ -269,6 +277,7 @@ class ReportCase(unittest.TestCase):
 class EditedIssueTests(ReportCase):
     def setUp(self):
         super().setUp()
+        created_first_states(self, keep=())
         self.gh.issues[5]["user"] = {"login": "bob"}
         self.gh.human_comment(5, "/nexkit trust", "alice")
         self.gh.edits[5] = [("bob", "2026-01-02T00:00:00Z")]
@@ -305,6 +314,7 @@ class MergeGuardTests(ReportCase):
 
     def setUp(self):
         super().setUp()
+        created_first_states(self, keep=())
         self.cfg = make_config(merge={"auto": True})
         self.target = {"pr": 6, "head": HEAD, "issue": 5, "base": "main"}
         # The merge answers the `accept` that the stored state holds, before the tests close or
@@ -394,13 +404,34 @@ class MergeGuardTests(ReportCase):
 class PersonsPullRequestTests(ReportCase):
     def setUp(self):
         super().setUp()
+        created_first_states(self, keep=())
         self.auto = make_config(merge={"auto": True}, conflicts={"auto_resolve": False})
 
     def person(self, **kw):
         fields = {"pr": 6, "issue": 6, "target": 6, "head": HEAD, "person": True}
         return decision("review", branch="upgrade/nexkit", **{**fields, **kw})
 
+    def store_person(self, cfg=None):
+        """Store the round on its way on the person's pull request, item 6, as its run leaves it:
+        `checking` with the checks pending on the head. Built from `host.created_state`, and
+        stored only when item 6 has no state. The review is of pull request 6, not of item 5, so
+        `store_round` leaves it to this helper."""
+        if item_state.read(self.gh, 6)[1] is not None:
+            return
+        doc = host.created_state(self.gh, cfg or self.auto, 6)
+        pending = [{"id": "a2.1", "next": None, "kind": "runChecks", "changeVersion": HEAD}]
+        doc = {
+            **doc,
+            "state": "checking",
+            "change": {"id": "6", "version": HEAD},
+            "rounds": {**doc["rounds"], "started": 1},
+            "waits": [],
+            "pending": pending,
+        }
+        assert item_state.write(self.gh, 6, doc, (None, None)), "#6 cannot store its state"
+
     def report_person(self, cfg=None, **kw):
+        self.store_person(cfg)
         return self.run_report(self.person(**kw), cfg or self.auto, published=False, start=True)
 
     def test_an_approved_pull_request_gets_both_statuses_and_stays_as_it_is(self):
@@ -483,6 +514,7 @@ class PersonsPullRequestTests(ReportCase):
         needs = {"review": {"result": "failure"}}
         with mock.patch.dict(os.environ, {"GITHUB_RUN_ID": "9"}):
             progress.start(self.gh, self.person())
+            self.store_person()
             found = report(
                 self.gh,
                 self.person(),
@@ -523,6 +555,50 @@ class PersonsPullRequestTests(ReportCase):
 
 
 class ReportTests(ReportCase):
+    def setUp(self):
+        super().setUp()
+        created_first_states(self, keep=())
+
+    def split_parent(self, cfg, parent):
+        """Store item `parent` as its split leaves it once its sub-issues are filed: `split`,
+        waiting for its parts, with the end of each sub-issue that is already closed. The engine
+        answers the `createParts` action with the sub-issues it names, then the end of each closed
+        one. `close_parent` decides on that state. A copy of test_host's `split_stored`, which this
+        file cannot import, since test_host imports it."""
+        subs = self.gh.sub_issues(parent)
+        keys = range(1, len(subs) + 1)
+        parts = [
+            {"key": k, "title": f"Part {k}", "body": {"name": f"part-{k}", "ref": "1"}, "needs": []}
+            for k in keys
+        ]
+        filing = {"id": "a2.1", "next": None, "kind": "createParts", "parts": parts}
+        found = item_state.read(self.gh, parent)
+        doc = found[1] or host.created_state(self.gh, cfg, parent)
+        doc = {**doc, "state": "split", "pending": [filing], "parts": [], "waits": []}
+        doc["revision"] = found[1]["revision"] + 1 if found[1] else 1
+        assert item_state.write(self.gh, parent, doc, found), f"#{parent} cannot store its split"
+        named = [{"key": k, "item": str(s["number"])} for k, s in zip(keys, subs, strict=True)]
+        events = [
+            host._event(
+                "actionFinished",
+                parent,
+                None,
+                f"filed-{parent}",
+                action="a2.1",
+                changeVersion=None,
+                result={"parts": named},
+            )
+        ]
+        for sub in subs:
+            if sub["state"] == "closed":
+                closed_as = sub.get("state_reason")
+                how = "dropped" if closed_as not in (None, "completed") else "accepted"
+                end = f"ended-{parent}-{sub['number']}"
+                events.append(
+                    host._event("partEnded", parent, None, end, part=str(sub["number"]), state=how)
+                )
+        store_steps(self.gh, cfg, parent, events)
+
     def no_change(self, cfg=None):
         output = {
             "status": "done",
@@ -536,14 +612,17 @@ class ReportTests(ReportCase):
             "publish": {"outputs": {"result": json.dumps({"published": False, "no_change": True})}}
         }
         os.environ["GITHUB_RUN_ID"] = str(next(self.run_ids))
+        cfg = cfg or make_config()
         # The implement round is on its way, which the stored state holds, and runs only while no
         # NexKit pull request is open.
         self.gh.pulls[6]["state"] = self.gh.issues[6]["state"] = "closed"
         progress.start(self.gh, decision())
+        self.forget_state()
+        self.store_round(decision(), cfg, published=False)
         return report(
             self.gh,
             decision(),
-            cfg or make_config(),
+            cfg,
             needs,
             self.artifacts,
             workflow_ref=WORKFLOW,
@@ -580,7 +659,9 @@ class ReportTests(ReportCase):
     def test_a_round_that_finds_no_change_needed_closes_the_issue_with_the_finding(self):
         self.gh.add_issue(3)
         self.gh.parents[5] = 3
-        outcome = self.no_change(make_config(close_parent_issues=True))
+        cfg = make_config(close_parent_issues=True)
+        self.split_parent(cfg, 3)
+        outcome = self.no_change(cfg)
         self.assertEqual((outcome["outcome"], outcome.get("attention")), ("no_change", None))
         self.assertEqual(self.gh.issues[5]["state_reason"], "completed")
         [row] = self.gh.run_comments(5)
@@ -868,6 +949,9 @@ class ReportTests(ReportCase):
         needs = {"publish": {"outputs": {"result": json.dumps(result)}}}
         os.environ["GITHUB_RUN_ID"] = str(next(self.run_ids))
         progress.start(self.gh, decision())
+        # Each run stores its own round, not the state that the run before it left.
+        self.forget_state()
+        self.store_round(decision(), ONCE, published=False)
         outcome = report(
             self.gh,
             decision(),
@@ -886,6 +970,8 @@ class ReportTests(ReportCase):
         needs = {"publish": {"outputs": {"result": json.dumps(result)}}}
         os.environ["GITHUB_RUN_ID"] = str(next(self.run_ids))
         progress.start(self.gh, decision())
+        self.forget_state()
+        self.store_round(decision(), ONCE, published=False)
         outcome = report(
             self.gh,
             decision(),
@@ -901,6 +987,8 @@ class ReportTests(ReportCase):
         needs = {"publish": {"result": "failure", "outputs": {}}}
         os.environ["GITHUB_RUN_ID"] = str(next(self.run_ids))
         progress.start(self.gh, decision())
+        self.forget_state()
+        self.store_round(decision(), ONCE, published=False)
         outcome = report(
             self.gh,
             decision(),
@@ -955,6 +1043,10 @@ class ReportTests(ReportCase):
             os.environ["GITHUB_RUN_ID"] = str(next(self.run_ids))
             fix = decision("fix", pr=6, target=6, head=HEAD, auto=auto)
             progress.start(self.gh, fix)
+            self.forget_state()
+            self.store_round(fix, ONCE, published=False)
+            # The automatic fix round that the PR's `auto_fixes` records is counted in the round.
+            store_fields(self.gh, 5, rounds={"counted": 1})
             outcome = report(
                 self.gh,
                 fix,
@@ -1132,8 +1224,10 @@ class ReportTests(ReportCase):
         self.candidate(output=IMPLEMENT_OUTPUT)
         self.run_report(cfg=make_config(merge={"auto": True}))
         self.assertEqual(self.gh.issues[1]["state"], "open")  # the setting is off
-        self.reopened(make_config(merge={"auto": True}, close_parent_issues=True))
-        self.run_report(cfg=make_config(merge={"auto": True}, close_parent_issues=True))
+        cfg = make_config(merge={"auto": True}, close_parent_issues=True)
+        self.reopened(cfg)
+        self.split_parent(cfg, 1)
+        self.run_report(cfg=cfg)
         self.assertEqual(self.gh.issues[1]["state"], "closed")
         row = self.gh.run_comments(6)[-1]
         self.assertIn("Closed #5 as completed.\nClosed #1 as completed", row["body"])
@@ -1150,7 +1244,7 @@ class ReportTests(ReportCase):
                 self.gh.add_issue(5)
                 self.gh.add_pull(6, 5, head_sha=HEAD)
                 # The item's state was stored while its issue was open.
-                host.store_import(self.gh, cfg, 5)
+                self.store_round(cfg=cfg)
                 # GitHub closed the issue through the pull request's `Closes` line.
                 self.gh.issues[5].update(state="closed", state_reason="completed")
                 self.gh.pulls[6].update(state="closed", merged=merged)
@@ -1173,7 +1267,7 @@ class ReportTests(ReportCase):
         merge = {"auto": True, "after_workflows": ["ci.yml"]}
         cfg = make_config(merge=merge, notify=["olivia"])
         # The item's state was stored while its issue was open.
-        host.store_import(self.gh, cfg, 5)
+        self.store_round(cfg=cfg)
         self.gh.issues[5].update(state="closed", state_reason="not_planned")
         outcome = self.run_report(cfg=cfg)
         self.assertEqual(outcome["outcome"], "merge_issue_closed")
@@ -1212,6 +1306,7 @@ class ReportTests(ReportCase):
         self.candidate()
         self.gh.closed_by_other.add(5)
         cfg = make_config(merge={"auto": True}, close_parent_issues=True, notify=["owner"])
+        self.split_parent(cfg, 1)
         outcome = self.run_report(cfg=cfg)
         self.assertEqual((outcome["outcome"], outcome["attention"]), ("merged", None))
         self.assertEqual(self.gh.issues[5]["state"], "closed")
@@ -1734,10 +1829,18 @@ class ReportTests(ReportCase):
         self.write("nexkit-agent", "result.json", {"status": "done", "tokens": TOKENS})
         needs = {"publish": {"outputs": {"result": json.dumps(published)}}}
         os.environ["GITHUB_RUN_ID"] = str(next(self.run_ids))
+        d = d or decision()
+        cfg = cfg or make_config(conflicts={"auto_resolve": True})
+        self.store_round(
+            d,
+            cfg,
+            head=published.get("head") or HEAD,
+            published=bool(published.get("published")),
+        )
         return report(
             self.gh,
-            d or decision(),
-            cfg or make_config(conflicts={"auto_resolve": True}),
+            d,
+            cfg,
             needs,
             self.artifacts,
             workflow_ref=WORKFLOW,
@@ -1769,20 +1872,16 @@ class ReportTests(ReportCase):
         self.assertEqual(state["feedback"], {"head": HEAD, "checks": None, "review": None})
 
     def test_a_head_that_conflicts_after_the_conflict_rounds_are_used_up_waits(self):
-        earlier = {
-            "round": 1,
-            "trigger": "fix (auto, conflicts)",
-            "conflicts": True,
-            "base_sha": "b" * 40,
-            "status": "success",
-            "outcome": "ready",
-            "url": "https://github.com/acme/app/actions/runs/90",
-            "head": "a" * 40,
-        }
-        self.gh.comment(6, render_run(earlier, "Merged."))
         cfg = make_config(conflicts={"auto_resolve": True, "max_rounds": 1}, notify=["olivia"])
         conflicting = {"published": True, "pr": 6, "head": HEAD, "conflicts": ["calc.py"]}
         fix = decision("fix", pr=6, target=6, head="a" * 40, auto=True)
+        # The fix round is on its way, with the earlier conflict round counted in it. The publish
+        # job stores the agent's result of a conflicting commit before the report does
+        # (`host.round_published`), so the report sends the publish result that is left pending.
+        self.store_round(fix, cfg, head=HEAD, published=False)
+        store_fields(self.gh, 5, rounds={"conflicts": 1})
+        agent = {"status": "done", "output": FIX_OUTPUT}
+        host.round_published(self.gh, cfg, fix, 6, HEAD, agent, None, True)
         outcome = self.report_published(conflicting, d=fix, cfg=cfg)
         self.assertEqual(outcome["outcome"], "conflicting")
         self.assertIn("NexKit started no round to resolve it", outcome["attention"])
@@ -1849,7 +1948,9 @@ class ReportTests(ReportCase):
             setup="0" * 16,
             skipped_checks=[{"name": "e2e", "since": since}],
         )
-        self.assertEqual(self.run_report(d=d, cfg=cfg, published=False)["outcome"], "ready")
+        self.assertEqual(
+            self.run_report(d=d, cfg=cfg, published=False, stored=True)["outcome"], "ready"
+        )
         [row] = self.gh.run_comments(6)
         self.assertIn("`e2e` skipped: no path it reads changed since `aaaaaaa`.", row["body"])
         self.assertEqual(row["run"]["checks"], "passed")
@@ -1869,7 +1970,9 @@ class ReportTests(ReportCase):
         self.write("nexkit-review", "result.json", review_result())
         skipped = [{"name": "e2e", "since": "a" * 40}]
         d = decision("review", pr=6, target=6, head=HEAD, auto=True, skipped_checks=skipped)
-        self.assertEqual(self.run_report(d=d, cfg=cfg, published=False)["outcome"], "ready")
+        self.assertEqual(
+            self.run_report(d=d, cfg=cfg, published=False, stored=True)["outcome"], "ready"
+        )
         [row] = self.gh.run_comments(6)
         self.assertEqual(row["run"]["checks"], "passed")
         self.assertEqual(row["run"]["passed"], {"e2e": check_fingerprint("make e2e")})
@@ -2044,8 +2147,6 @@ class ReportTests(ReportCase):
 
     def test_a_check_that_fails_the_same_way_twice_gets_a_diagnosis_round(self):
         self.candidate(checks_pass=False, review=review_result("request_changes"))
-        # The stored state that the implement run left, as every run of the item's group stores.
-        self.assertTrue(host.store_import(self.gh, make_config(), 5))
         self.failing("Running 3 tests\n  ✘ 1 desk.spec.ts:42 › picks an option (12.3s)\n")
         self.run_report(cfg=make_config(fix={"max_auto_rounds": 5}))
         self.assertNotIn("diagnose", self.next_round())  # no fix round has run yet
@@ -2161,7 +2262,7 @@ class ReportTests(ReportCase):
         self.candidate()
         (self.artifacts / "nexkit-agent" / "result.json").unlink()
         d = decision("review", pr=6, target=6, head=HEAD)
-        self.assertEqual(self.run_report(d=d, published=False)["outcome"], "ready")
+        self.assertEqual(self.run_report(d=d, published=False, stored=True)["outcome"], "ready")
 
     def test_state_keeps_the_previous_round_for_the_next_review(self):
         blocking = {"severity": "blocking", "file": "calc.py", "line": 2, "body": "Wrong sign"}
@@ -2588,6 +2689,10 @@ class ShortenedTextsTests(ReportCase):
     """The round's comment names the texts an agent's prompt shortened, so the person who
     answers the agent knows why it asks."""
 
+    def setUp(self):
+        super().setUp()
+        created_first_states(self, keep=())
+
     def test_a_blocked_round_names_the_shortened_texts(self):
         blocked = {"status": "blocked", "error": "Which file?", "shortened": SHORTENED}
         self.write("nexkit-agent", "result.json", blocked)
@@ -2647,6 +2752,10 @@ class LinkedTextsTests(ReportCase):
     """The round's comment names the texts NexKit read for the agents and the links it could
     not read, so a person sees what the plan and the change were made from."""
 
+    def setUp(self):
+        super().setUp()
+        created_first_states(self, keep=())
+
     def test_a_posted_plan_names_what_its_agent_read_and_did_not(self):
         linked = {"read": ["comment 12 on #2", "#3 with its discussion"], "skipped": []}
         linked["skipped"] = ["other/repo#9: not this repository"]
@@ -2688,6 +2797,10 @@ class LinkedTextsTests(ReportCase):
 class FindingPlaceTests(unittest.TestCase):
     """A finding points at a `location`, which GitHub's comments and markers show as the
     `file` and `line` they always held."""
+
+    def setUp(self):
+        super().setUp()
+        created_first_states(self, keep=())
 
     def test_a_location_is_a_file_and_a_line_or_the_file_alone(self):
         self.assertEqual(place({"location": "nexkit/report.py:262"}), ("nexkit/report.py", 262))

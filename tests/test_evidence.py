@@ -122,9 +122,30 @@ class EvidenceTests(EvidenceCase):
             self.assertIn("the artifact `test-results-e2e` expired", text)
             self.assertIn("run 1 of other/app: not this repository", text)
             self.assertIn("actions/workflows/e2e.yml: not a run", text)
-            self.assertIn("it ran on a fork, mallory/app", text)
+            self.assertIn("run 404: it ran on a fork, mallory/app", text)
         self.assertIn("its log: GitHub API 410", section)
-        self.assertEqual([run["id"] for run in found["runs"]], [303, 404])
+        self.assertEqual([run["id"] for run in found["runs"]], [303])
+        self.assertIn(
+            "run 404: it ran on a fork, mallory/app, which NexKit leaves alone", found["skipped"]
+        )
+        self.assertFalse((self.folder / "run-404").exists())
+
+    def test_a_fork_run_takes_none_of_the_five_places(self):
+        for run_id in (303, 304, 305):
+            self.add_run(run_id)
+        self.add_run(404, head_repository={"full_name": "mallory/app"})
+        self.issue(
+            "Failed in "
+            + ", ".join(f"https://github.com/acme/app/actions/runs/{r}" for r in (101, 202, 303))
+            + " and https://github.com/acme/app/actions/runs/304 and "
+            "https://github.com/acme/app/actions/runs/305."
+        )
+        self.gh.human_comment(5, "Also https://github.com/acme/app/actions/runs/404")
+        found = self.prompt_texts()["ci_evidence"]
+        self.assertEqual([run["id"] for run in found["runs"]], [101, 202, 303, 304, 305])
+        self.assertEqual(
+            found["skipped"], ["run 404: it ran on a fork, mallory/app, which NexKit leaves alone"]
+        )
         self.assertFalse((self.folder / "run-404").exists())
 
     def test_the_runs_the_issue_records_count_after_many_nexkit_rounds(self):

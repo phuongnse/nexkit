@@ -94,9 +94,10 @@ def named_runs(gh, issue, comments):
 
 
 def _latest(gh, runs, workflow):
-    """The latest `MAX_RUNS` of `runs` that are not runs of NexKit's own workflow, the file
-    `workflow`, in the order they were named, each with the run GitHub returned or the
-    error reading it. Returns (runs, lines saying what was skipped)."""
+    """The latest `MAX_RUNS` of `runs` that are neither runs of NexKit's own workflow, the file
+    `workflow`, nor runs from a fork, in the order they were named, each with the run GitHub
+    returned or the error reading it. A run GitHub cannot read still takes a place. Returns
+    (runs, lines saying what was skipped)."""
     chosen, skipped = [], []
     for run_id, attempts in reversed(runs):
         if len(chosen) == MAX_RUNS:
@@ -109,6 +110,10 @@ def _latest(gh, runs, workflow):
             path = (run.get("path") or "").split("@", 1)[0]
             if workflow and path.rsplit("/", 1)[-1] == workflow:
                 skipped.append(f"run {run_id}: a run of NexKit's own workflow, `{workflow}`")
+                continue
+            head = (run.get("head_repository") or {}).get("full_name")
+            if head and head.lower() != gh.repository.lower():
+                skipped.append(f"run {run_id}: it ran on a fork, {head}, which NexKit leaves alone")
                 continue
         chosen.append((run_id, attempts, run))
     return chosen[::-1], skipped[::-1]
@@ -279,7 +284,8 @@ def _since(gh, run, branch, item):
 
 def collect(gh, cfg, runs, folder, redact, workflow="", budget=None):
     """Download the evidence of the latest `MAX_RUNS` of `runs`, from `named_runs`, into
-    `folder`, leaving out runs of NexKit's own workflow, the file `workflow`. Returns a
+    `folder`, leaving out runs of NexKit's own workflow, the file `workflow`, and runs from
+    a fork. Returns a
     record for the prompt: the folder, for each run its files, what is missing and the
     newer run of its workflow that passed on the default branch since, if any, and the
     runs skipped."""
@@ -296,10 +302,6 @@ def collect(gh, cfg, runs, folder, redact, workflow="", budget=None):
             item["missing"].append(f"the run could not be read: {run}")
             continue
         item["url"] = run.get("html_url") or ""
-        head = (run.get("head_repository") or {}).get("full_name")
-        if head and head.lower() != gh.repository.lower():
-            item["missing"].append(f"it ran on a fork, {head}, which NexKit leaves alone")
-            continue
         folder = root / f"run-{run_id}"
         try:
             branch = gh.default_branch() if branch is None else branch

@@ -444,12 +444,15 @@ Both statuses are set on that head.
   until a writer comments the command again.
 
 **After an automatic merge.** NexKit closes the issue the pull request implements, unless
-GitHub closed it first through the pull request's `Closes` line. GitHub's close can land
-while NexKit closes it, and GitHub then refuses NexKit's close; NexKit reads the issue
+GitHub closed it first through the pull request's `Closes` line. Before it closes the issue,
+NexKit comments on it that it merged the pull request, with the merge commit. GitHub's close
+can land while NexKit closes it, and GitHub then refuses NexKit's close; NexKit reads the issue
 again, and a closed issue counts as closed, parents included, with nothing left for a
-person. When the repository's
-*Automatically delete head branches* setting (`delete_branch_on_merge`) is on, NexKit
-deletes the pull request's head branch, if GitHub has not. It deletes
+person. Any other failed close is named in the round's comment, which asks a person to
+close the issue; the merge stays. When the repository's
+*Automatically delete head branches* setting (`delete_branch_on_merge`, under
+**Settings → General → Pull Requests**) is on, NexKit deletes the pull request's head
+branch, if GitHub has not. It deletes
 only a `nexkit/issue-<number>` branch of this repository, never the base branch, and keeps
 one that an open pull request targets or another comes from, since deleting it would close
 that pull request.

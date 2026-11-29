@@ -130,6 +130,7 @@ HOW_IT_WORKS = (
     "how-it-works.md",
     "stages.md",
     "work-without-a-command.md",
+    "ci-on-the-default-branch.md",
     "agents-and-profiles.md",
     "failure-handling.md",
 )
@@ -938,19 +939,35 @@ class ReadmeTests(unittest.TestCase):
         self.assertTrue(checked, "the README and its pages name no option of a nexkit command")
 
 
+class PluginSkillTests(unittest.TestCase):
+    def test_each_skill_of_the_plugin_holds_at_most_1000_words(self):
+        skills = sorted((ROOT / "skills").glob("*/SKILL.md"))
+        self.assertTrue(skills, "skills/ has no skill of the plugin")
+        for skill in skills:
+            with self.subTest(skill=skill.parent.name):
+                count = words(skill.read_text())
+                self.assertLessEqual(
+                    count,
+                    1000,
+                    f"{skill.relative_to(ROOT)} holds {count} words, more than 1,000",
+                )
+
+
 class SetupSkillTests(unittest.TestCase):
     def test_each_nexkit_option_the_setup_skill_names_exists(self):
         commands = people_commands()
-        # A code span that starts with -- names an option of nexkit init, as the skill's steps do.
-        checked = named_options(SETUP_SKILL.read_text(), bare="init")
+        # The skill's files, SKILL.md and those beside it. A code span that starts with -- names an
+        # option of nexkit init, as the skill's steps do.
+        text = "\n".join(page.read_text() for page in sorted(SETUP_SKILL.parent.glob("*.md")))
+        checked = named_options(text, bare="init")
         for name, option in checked:
             with self.subTest(command=name, option=option):
                 self.assertIn(
                     option,
                     commands[name],
-                    f"skills/setup/SKILL.md names nexkit {name} {option}, which it lacks",
+                    f"skills/setup/ names nexkit {name} {option}, which it lacks",
                 )
-        self.assertTrue(checked, "skills/setup/SKILL.md names no option of a nexkit command")
+        self.assertTrue(checked, "skills/setup/ names no option of a nexkit command")
 
     def test_the_setup_skill_names_each_command_of_the_pipeline(self):
         text = SETUP_SKILL.read_text()
@@ -2306,10 +2323,10 @@ VALUES = (
         "the blocking findings (keeping their start, down to "
         f"{progress.FIT_STEPS[4][1]} characters)",
     ),
-    ("work-without-a-command.md", f"last {github.DOWNLOAD_LIMIT // 1_000_000} MB"),
+    ("ci-on-the-default-branch.md", f"last {github.DOWNLOAD_LIMIT // 1_000_000} MB"),
     ("work-without-a-command.md", f"at most {NUMBERS[context.MAX_EARLIER]} of those parts"),
     ("work-without-a-command.md", f"{NUMBERS[context.MAX_EARLIER * 2]} oldest blockers"),
-    ("work-without-a-command.md", f"at most {autopilot.ISSUES_LIMIT:,} of each"),
+    ("ci-on-the-default-branch.md", f"at most {autopilot.ISSUES_LIMIT:,} of each"),
     (
         "work-without-a-command.md",
         f"has not run within {NUMBERS[int(autopilot.LOST.total_seconds() // 3600)]} hours",
@@ -2325,10 +2342,10 @@ VALUES = (
     ("work-without-a-command.md", f"in the last {NUMBERS[usage.PAUSE_WINDOW.days]} days"),
     ("work-without-a-command.md", f"at most {NUMBERS[autopilot.MAX_DEPTH]} levels deep"),
     ("work-without-a-command.md", f"an issue at level {autopilot.MAX_DEPTH}"),
-    ("work-without-a-command.md", f"among the newest {autopilot.CI_RUNS_LIMIT}"),
-    ("work-without-a-command.md", f"GitHub's {textutil.TEXT_LIMIT:,} characters"),
+    ("ci-on-the-default-branch.md", f"among the newest {autopilot.CI_RUNS_LIMIT}"),
+    ("ci-on-the-default-branch.md", f"GitHub's {textutil.TEXT_LIMIT:,} characters"),
     (
-        "work-without-a-command.md",
+        "ci-on-the-default-branch.md",
         f"more than {NUMBERS[autopilot.CI_NEW_ISSUES]} issues",
     ),
     ("work-without-a-command.md", f"at most {config.MAX_WAIT}"),

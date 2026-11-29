@@ -157,8 +157,7 @@ every open issue in scope, in order, and starts the one command that moves it on
   run, and how long a run that a round started next may go unstarted. A run whose comment
   still says running after its workflow run ended is marked as ended without a report. A
   run that NexKit started itself starts again in the same way, and a person's command waits
-  for a person. The details are under [Work NexKit starts by itself](work-without-a-command.md#autopilot),
-  in *A command starts once* and *Runs that never end*.
+  for a person. The details are in [A command starts once](work-without-a-command.md#a-command-starts-once) and [Runs that never end](work-without-a-command.md#runs-that-never-end).
 
 - **Answers.** Plans, and implement and fix rounds that stop as `blocked`, give each
   question its options and the one NexKit recommends, if any; the plan comment marks it
@@ -340,7 +339,7 @@ Autopilot pairs well with `merge.auto`, `conflicts.auto_resolve`, `close_parent_
 
 Sweeps, the runs that decide this, start at the end of NexKit runs, when issues change,
 when a watched workflow finishes on the default branch, and on the hourly schedule, which
-catches anything the others missed. [Work NexKit starts by itself](work-without-a-command.md#autopilot)
+catches anything the others missed. [Work NexKit starts by itself](work-without-a-command.md#what-starts-a-sweep)
 lists them under *What starts a sweep*. They run one at a time, run no agent and use no agent
 credential. The workflow must listen to the events that start them, as `nexkit init` writes
 it, and to `workflow_run` as *When a finished run is noticed* shows; `nexkit doctor` warns

@@ -326,7 +326,7 @@ check that failed, at the first try or while the merge waits, gets an automatic 
 within `fix.max_auto_rounds`, and while the merge waits, a new commit on the branch gets
 `/nexkit review`. What is left
 is a rule that needs a person, such as a required approval, required checks that neither
-passed nor failed within the time that [Autopilot](autopilot.md#autopilot) gives them, or a
+passed nor failed within the time that [What autopilot does with each issue](autopilot.md#what-autopilot-does-with-each-issue) gives them, or a
 required check that failed with no automatic fix
 round left. Merge the pull request yourself, comment `/nexkit fix` on it, or change the
 rule (see [Automatic merge](merges-and-waits.md#automatic-merge)).

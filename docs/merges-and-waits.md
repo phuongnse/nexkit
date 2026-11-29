@@ -92,7 +92,7 @@ starts every listed workflow that is due on the base branch with `workflow_dispa
   input without a default, and a `push` trigger that also runs it on the default branch: by
   `branches`, by a `branches-ignore` that leaves that branch out, or by no filter.
 - With autopilot, a finished run starts a sweep, so a failure is noticed within minutes;
-  see *When a finished run is noticed* under [Autopilot](autopilot.md#autopilot).
+  see [When a finished run is noticed](autopilot.md#when-a-finished-run-is-noticed).
 - The run uses the base branch's newest commit when it starts, normally the merge commit.
   Its event is `workflow_dispatch`, so steps limited to `push` events are skipped.
 - The round's comment links each workflow it started, or says why a start failed. A

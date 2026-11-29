@@ -197,20 +197,20 @@ so the round stopped before its agent (see [Pull requests and merges](troublesho
 ### An implement or fix round ran out of time again
 
 NexKit asked for one split plan already, and a part inherits the time-outs of the issues
-above it (see [Autopilot](autopilot.md#autopilot)). Do not split it again blindly.
+above it (see [Parts of a split](autopilot.md#parts-of-a-split)). Do not split it again blindly.
 Read the plan, the run log and the result files in the round's `nexkit-checks` artifact.
 When they show why the round did not finish, comment
 `/nexkit plan <the cause, with the evidence, and the smallest change that removes it>`.
 When they show no cause, find it first, for example by running the slow check locally;
 then split the issue by hand with the `request` skill, or comment a smaller plan. NexKit
 does not split an issue again once it is at the deepest level of parts that
-[Autopilot](autopilot.md#autopilot) allows; split it by hand.
+[Parts of a split](autopilot.md#parts-of-a-split) allows; split it by hand.
 
 ### A plan is too large again
 
 Autopilot already planned once more after a plan that was too large and suggested no
 parts, suggested parts titled like the issue, or suggested more parts than a plan may suggest (see
-[Autopilot](autopilot.md#autopilot)), and the second plan did the same; or the issue is at the
+[Parts of a split](autopilot.md#parts-of-a-split)), and the second plan did the same; or the issue is at the
 deepest level of parts that Autopilot allows, where NexKit splits no further. Read the plan: its *What changes* and implementation notes
 usually show the steps. Split the issue by hand into parts that each fit one session, with
 the [`request` skill](../skills/request/SKILL.md), or make the issue smaller and comment
@@ -437,7 +437,7 @@ Read the comment and its history. Then either:
 ### An issue in a later wave does not start
 
 `nexkit status` names the open issues of lower waves in its milestone that it waits for
-(see *Labels* under [Autopilot](autopilot.md#autopilot)). Each carries on by itself or
+(see [Labels](autopilot.md#order-issues-and-steer-them-with-labels)). Each carries on by itself or
 waits for a person, listed under *Needs a person*; once they are closed it starts. Without a
 milestone it never starts: give it one, or take the label off.
 
@@ -486,7 +486,7 @@ protected.
 An issue for a run whose failures would open more issues than autopilot opens for one run, or one from an older
 release that holds every failure of a workflow, can hold records of several failures
 while its plan and pull request cover only some (see [Flaky
-runs](autopilot.md#autopilot)). Before it closes, account for every record as one of:
+runs](ci-on-the-default-branch.md#flaky-runs)). Before it closes, account for every record as one of:
 
 - fixed by a named commit, whose change matches the failure's message or log line;
 - tracked by an issue of its own. When no issue covers it, open one in the CI issue's

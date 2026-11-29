@@ -31,7 +31,7 @@ session.
    soon as it is open and nothing blocks it, so open only issues that may start. Autopilot starts
    nothing for an issue with a label that `"hold": true` gives
    ([Autopilot](../../docs/autopilot.md#autopilot)). A pull request takes its issue's milestone and
-   labels ([Labels and milestones](../../docs/delivery.md#labels-and-milestones)), so give each
+   labels, except those with `"hold": true` ([Stages](../../docs/stages.md#stages)), so give each
    issue the labels its change should carry.
 
 5. **Decide what waits for what.** Mark an issue *blocked by* another open issue when, and only
@@ -72,10 +72,9 @@ session.
    relationships, never text such as "Depends on #12". Create each issue, sub-issue and
    *blocked by* mark that step 5 allows, with the commands in [GitHub commands](github.md). Add
    an issue's relationships right after creating it, since with autopilot opening an issue starts
-   a sweep. Write the `Depends on #N: …` line beside each relationship, never in its place. Do not
-   block a part only because it comes later in the list. Issues without a *blocked by* mark can
-   run at the same time. These are guidelines for good issues. NexKit does not check how issues
-   are written.
+   a sweep. Write the `Depends on #N: …` line beside each relationship, never in its place.
+   Issues without a *blocked by* mark can run at the same time. These are guidelines for good
+   issues. NexKit does not check how issues are written.
 
 8. **Start the pipeline.** With autopilot on, the user does nothing for an issue that autopilot
    takes: it plans the issue once nothing blocks it, and starts `/nexkit go` on a plan that needs

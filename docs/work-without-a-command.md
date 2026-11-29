@@ -21,11 +21,11 @@ sub-issue, NexKit looks at its parent's sub-issues:
   comments both counts and that a person should open the missing parts as sub-issues or
   close it. A parent that a person split by hand has the parts that person chose, but see
   the next item for one that NexKit stored before it was split.
-- NexKit decides on the parent's stored state, which lists at most ten sub-issues. A parent
-  with an open sub-issue that its state does not list stays open. A parent that NexKit stored
-  before it had sub-issues, such as one a person split by hand after a plan that was too
-  large, waits for a person, and so does a parent whose only completed sub-issue is the
-  eleventh. See [Parent issues](merges-and-waits.md#parent-issues).
+- NexKit decides on the parent's stored state, which lists only some of its sub-issues. A
+  parent with an open sub-issue that its state does not list stays open. A parent that NexKit
+  stored before it had sub-issues, such as one a person split by hand after a plan that was too
+  large, waits for a person, and so does a parent whose only completed sub-issue is one its
+  state does not list. See [Parent issues](merges-and-waits.md#parent-issues).
 - A parent that is already closed, or that still has an open sub-issue, stays as it is.
   Reopening a sub-issue does not reopen its parent.
 - A parent in another repository is left alone.
@@ -72,11 +72,10 @@ base branch, so a conflict that needs a choice ends as `blocked` with its questi
 
 - **What starts the check.** A push to the default branch, such as a merge by a person,
   starts it through the `push` trigger. A merge by NexKit starts no `push` workflow, so
-  `report` checks the other pull requests right after its merge. The end of every NexKit
-  run, except one that waits for a usage limit or started the next round itself, starts
-  a sweep that checks every open NexKit pull request, as autopilot's sweeps do; a run
-  whose `report` did not finish starts it from its `finish` job, once the run ended. So
-  a round held back while another ran starts when that round ends, unless it failed. The
+  `report` checks the other pull requests right after its merge. The end of a NexKit run
+  starts a sweep that checks every open NexKit pull request, as autopilot's sweeps do (see
+  *What starts a sweep* under [Autopilot](#autopilot)). So a round held back while another
+  ran starts when that round ends, unless it failed. The
   hourly schedule checks too, which catches anything the others missed. NexKit decides from
   the item's stored state alone, so a pull request whose round failed, or ended waiting
   for CI, gets no conflict round: a person decides, or the fix round that is due merges the
@@ -89,8 +88,8 @@ base branch, so a conflict that needs a choice ends as `blocked` with its questi
   conflicts, the round that tried the merge starts a conflict round right away. Its own
   comment still says running while it reports, so it does not count as a running round;
   the limits below still apply.
-- **Limits.** Each pull request gets at most `conflicts.max_rounds` such rounds (3 by
-  default), apart from `fix.max_auto_rounds`. A round starts once for each base commit
+- **Limits.** Each pull request gets at most `conflicts.max_rounds` such rounds, apart from
+  `fix.max_auto_rounds`. A round starts once for each base commit
   and each round of the pull request that ended since, so a blocked round is not
   repeated until the base branch moves again or another round ran. The start is
   recorded on the pull request's latest round, so a sweep that looks before the new
@@ -161,9 +160,10 @@ next step writes, which carries it out:
    [Dependabot advisories](autopilot.md#dependabot-advisories), then for flaky runs go
    before all others. An issue for an advisory has no milestone and is in either scope.
 2. For each issue, it reads the markers of NexKit's run comments on the issue and its pull
-   request, the latest plan, the issue's *blocked by* relationships and whether it
-   has sub-issues. From these alone it decides: start `/nexkit plan`, start `/nexkit go`,
-   leave it to a run or pull request that carries it on, or leave it to a person.
+   request, the latest plan, the issue's *blocked by* relationships, its labels in
+   `autopilot.labels` and whether it has sub-issues. From these alone it decides: start
+   `/nexkit plan`, start `/nexkit go`, leave it to a run or pull request that carries it
+   on, or leave it to a person.
 3. It sends a `step` for each issue whose step writes, in that order, while fewer than
    `autopilot.max_parallel` issues are in progress: a start, a split, a close, a merge, a
    run that ended without a report to show as ended, or a person to mention. It writes none
@@ -178,9 +178,10 @@ next step writes, which carries it out:
 5. It deletes the branches of closed work (see *Branches of closed work* under
    [Stages](stages.md#stages)).
 
-Only the *blocked by* relationships make one issue wait for another, so a relationship
-belongs only where an issue really needs another first; a needless one only slows the
-work. The
+A *blocked by* relationship and the waves of `autopilot.labels` make one issue wait for
+another. A label with `"hold": true` starts nothing for its issue (see *Labels* under
+[Autopilot](autopilot.md#autopilot)). A *blocked by* relationship belongs only where an
+issue really needs another first; a needless one only slows the work. The
 [`request` skill](../skills/request/SKILL.md) says when to make one.
 
 A sweep is a `workflow_dispatch` with the command `autopilot`. Its `number` input is
@@ -243,17 +244,14 @@ same step and sends it again.
   the same note: at once, then 30, 60 and 120 minutes after its last start, so an outage
   of GitHub Actions costs no person's time and no agent time; when the fifth start does
   not run either, the issue waits for a person, with a reason that names the outage. A
-  sweep notices it at once: a
-  run whose `route` refuses a command that NexKit started by itself starts a sweep that
-  waits for the run to end, and the run that replaced it starts one at its end, unless it
-  waits for a usage limit or started the next round itself (see *What starts a sweep*). A
-  dispatch that names no run, as on older GitHub Enterprise Servers,
-  or whose run cannot be read, counts as lost after `autopilot.lost_after_minutes` (30
-  by default), and only the first sweep after that time notices it: at the end of any
-  NexKit run, or on the hourly schedule.
+  sweep notices it at once, since the run that refused a command and the run that replaced
+  it each start one (see *What starts a sweep*). A dispatch that names no run, as on older
+  GitHub Enterprise Servers, or whose run cannot be read, counts as lost after
+  `autopilot.lost_after_minutes`, and only the first sweep after that time notices it: at
+  the end of any NexKit run, or on the hourly schedule.
 - **Runs that never end.** A sweep reads the workflow run behind each run comment that
   still says running. When that run has ended, its `report` never wrote the outcome. The
-  run's own `finish` job starts a sweep that waits for the run to end, so this is handled
+  run's own `finish` job starts a sweep (see *What starts a sweep*), so this is handled
   within minutes; any later sweep handles it too. The sweep sends a `step` run, which marks
   the comment as ended without a report and sets the round's pending statuses to errors (the `maintain` job
   has `statuses: write` for this). A command autopilot started, or an automatic round,
@@ -270,8 +268,8 @@ same step and sends it again.
   such as an automatic fix round or a run again after a transient error, records
   the command it started; when that command's run has posted nothing after
   `autopilot.lost_after_minutes`, a sweep starts it once more, and the issue waits for a
-  person when that one does not start either. A round from before NexKit recorded this
-  waits for a person after six hours.
+  person when that one does not start either. A round whose comment records no command it
+  started waits for a person after six hours.
 - **People stay in charge.** A person's command, a plan's questions, a blocked or failed
   run and a `needs_human` pull request all stop autopilot on that issue, exactly where they
   stop NexKit without it. Such an issue waits for a person, with the reason that `nexkit
@@ -329,7 +327,7 @@ same step and sends it again.
   the behaviour they rely on, such as a request that goes through every service a later
   part calls, not only that the part starts or answers. The plan of a part that needs
   earlier parts gets the text, state and latest plan of at most six of those parts, the
-  oldest first, found among the first twelve blockers it lists, and must name what it
+  oldest first, found among its twelve oldest blockers, and must name what it
   assumes those parts do and check it in the code before it plans on top of them: each
   assumption goes in `decisions` with the code that shows it, and one the code does not
   bear out, or a part still open, goes in `risks` or `questions`. A NexKit pull request
@@ -424,10 +422,10 @@ same step and sends it again.
   broken runner, records those on one issue for the run instead; failures that have an
   issue still get their records there. Every bug and flaky-run report ends with a marker
   that lists the run attempts it covers, so each run and attempt is recorded once per
-  failure, and a sweep reads no attempt that a marker covers. The first sweep after an upgrade looks
-  back one day, as every sweep does; sweeps run at least hourly. To know which runs are
-  recorded, a sweep reads the open issues NexKit opened and those updated within
-  that day, at most 1,000 of each: a record is written after its run started,
+  failure, and a sweep reads no attempt that a marker covers. Sweeps run at least hourly, so
+  the day they look back covers a missed sweep. To know which runs are recorded, a sweep
+  reads the open issues NexKit opened and those updated within that day, at most 1,000 of
+  each: a record is written after its run started,
   so its issue was updated since. A finished run starts a
   sweep within minutes through the `workflow_run` trigger, when the run is one a sweep
   acts on: it failed or was run again, or it passed while a `bug` issue about its
@@ -480,7 +478,7 @@ cannot have them.
 - NexKit recognises the limit only from the CLI's own message, never from what the model
   wrote, so an issue about rate limits cannot pause a run.
 - When NexKit cannot read the reset time from the message, it tries again after
-  `usage_limit.retry_minutes` (one hour by default), and says so. If that run stops at
+  `usage_limit.retry_minutes`, and says so. If that run stops at
   the limit again, it waits for a person, so a limit that does not reset cannot start a
   run again and again.
 - Once the command runs again, the paused run's comment shows ⏭️ `continued` instead of

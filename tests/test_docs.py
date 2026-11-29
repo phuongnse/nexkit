@@ -39,6 +39,7 @@ from nexkit import (
     state,
     status,
     textutil,
+    usage,
 )
 from nexkit.engine import cli as engine_cli
 from nexkit.engine import machine, prompt
@@ -2244,8 +2245,39 @@ VALUES = (
     ),
     ("work-without-a-command.md", f"last {github.DOWNLOAD_LIMIT // 1_000_000} MB"),
     ("work-without-a-command.md", f"at most {NUMBERS[context.MAX_EARLIER]} of those parts"),
-    ("work-without-a-command.md", f"first {NUMBERS[context.MAX_EARLIER * 2]} blockers"),
+    ("work-without-a-command.md", f"{NUMBERS[context.MAX_EARLIER * 2]} oldest blockers"),
     ("work-without-a-command.md", f"at most {autopilot.ISSUES_LIMIT:,} of each"),
+    (
+        "work-without-a-command.md",
+        f"has not run within {NUMBERS[int(autopilot.LOST.total_seconds() // 3600)]} hours",
+    ),
+    (
+        "work-without-a-command.md",
+        f"waits for a person after {NUMBERS[int(autopilot.LOST.total_seconds() // 3600)]} hours",
+    ),
+    (
+        "work-without-a-command.md",
+        f"paused more than {NUMBERS[usage.PAUSE_WINDOW.days]} days ago",
+    ),
+    ("work-without-a-command.md", f"in the last {NUMBERS[usage.PAUSE_WINDOW.days]} days"),
+    ("work-without-a-command.md", f"at most {NUMBERS[autopilot.MAX_DEPTH]} levels deep"),
+    ("work-without-a-command.md", f"an issue at level {autopilot.MAX_DEPTH}"),
+    ("work-without-a-command.md", f"among the newest {autopilot.CI_RUNS_LIMIT}"),
+    ("work-without-a-command.md", f"GitHub's {textutil.TEXT_LIMIT:,} characters"),
+    (
+        "work-without-a-command.md",
+        f"more than {NUMBERS[autopilot.CI_NEW_ISSUES]} issues",
+    ),
+    ("work-without-a-command.md", f"at most {config.MAX_WAIT}"),
+    ("work-without-a-command.md", f"plus {cli.MAINTAIN_MINUTES} minutes"),
+    (
+        "work-without-a-command.md",
+        f"every {NUMBERS[int(maintain.POLL.total_seconds() // 60)]} minutes",
+    ),
+    (
+        "work-without-a-command.md",
+        f"A split has at most {NUMBERS[textutil.MAX_PARTS]} parts",
+    ),
     ("work-without-a-command.md", f"{restart_delays()} after its last start"),
     ("failure-handling.md", f"{restart_delays()} after its last start"),
     ("failure-handling.md", f"its first {checks.SIGNATURE_LIMIT} characters"),

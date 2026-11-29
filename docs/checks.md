@@ -150,7 +150,7 @@ round starts, instead of being listed once per shard:
 
 **Many checks at once.** The checks after a fix round are compared with the checks before it
 to find those that failed the same way, which the next automatic fix round diagnoses (see
-[Failure handling](failure-handling.md#failure-handling)). The comparison reads at most the first
+[Diagnosis rounds](failure-handling.md#diagnosis-rounds)). The comparison reads at most the first
 300 failing results of the checks before the round, which 15 checks of 20 shards each reach.
 A check whose failing result comes after those is not compared, so it never makes the next
 automatic fix round a diagnosis round. NexKit keeps at most 150 checks that repeated, and a

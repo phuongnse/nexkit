@@ -222,7 +222,7 @@ rather than copy the rules they hold.
 ### A diagnosis round stopped as `blocked`
 
 It found no cause in the evidence (see [Diagnosis
-rounds](failure-handling.md#failure-handling)). Do not pick a cause without evidence. Read
+rounds](failure-handling.md#diagnosis-rounds)). Do not pick a cause without evidence. Read
 what it found, the run log, the result files and the CI evidence the round downloaded;
 its *Collect issue context* log lists it. When they show the cause, post
 `/nexkit fix <the cause, with the evidence>`. Otherwise answer its question, or find the

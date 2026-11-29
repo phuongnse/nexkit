@@ -313,6 +313,9 @@ when a list of what the code defines misses an entry. These rules close each of 
    - `test_each_nexkit_option_the_setup_skill_names_exists`: each option that [the setup
      skill](../skills/setup/SKILL.md) names exists for its `nexkit` command, `nexkit init` for a
      flag named alone.
+   - `test_the_setup_skill_names_each_command_of_the_pipeline`: the [setup
+     skill](../skills/setup/SKILL.md) names `/nexkit <command>` for each command that
+     `nexkit/host.py` defines in `COMMANDS`.
    - `test_the_outcome_table_lists_each_outcome_the_code_defines_and_no_other`: the outcome table of
      [how it works](how-it-works.md) lists each outcome the code defines and no other.
    - `test_the_label_table_lists_each_label_the_code_creates_and_no_other`: the label table of [the

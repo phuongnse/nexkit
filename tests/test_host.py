@@ -272,13 +272,49 @@ def stage_untrusted_stop(gh, cfg, number, stage, pull, run, head=None):
         return host.stage_untrusted(gh, cfg, decision, "An edit stopped it.", write=True)
 
 
+# The attention that the import gave an open pull request whose checks passed and whose accept a
+# person decides.
+ACCEPT_ATTENTION = {
+    "reason": "accept",
+    "text": "The change passed, and a person decides its accept.",
+    "ref": None,
+}
+
+
+def round_stored(gh, cfg, number=5, pull=6, head=None, state="checking", pending=None, **fields):
+    """Store item `number` with its round on the NexKit pull request `pull`, as the import built
+    an open pull request: a change on its head (`head`, or the pull request's own head commit),
+    the round started, no waits, and `state` (`checking` by default, with its checks pending). The
+    document is the stored state, or `host.created_state` when none is stored, and it is written
+    at revision 1 when nothing was stored, else at the next revision. `pending` is the outbox,
+    given or set by `state`, and `rounds` in `fields` adds to the counts. Gives the document."""
+    read = item_state.read(gh, number)
+    doc = read[1] or host.created_state(gh, cfg, number)
+    head = head or gh.pull(pull)["head"]["sha"]
+    if pending is None:
+        pending = [action("runChecks", "a2.1", changeVersion=head)] if state == "checking" else []
+    rounds = fields.pop("rounds", {})
+    doc = {
+        **doc,
+        "state": state,
+        "change": {"id": str(pull), "version": head},
+        "pending": pending,
+        "waits": [],
+        "rounds": {**doc["rounds"], "started": max(doc["rounds"]["started"], 1), **rounds},
+        **fields,
+        "revision": read[1]["revision"] + 1 if read[1] else 1,
+    }
+    assert item_state.write(gh, number, doc, read), f"#{number}'s state moved"
+    return doc
+
+
 def conflicting_round(gh, cfg, conflicts=0, number=5, pull=6, version=HEAD):
     """Item `number` after a fix round on `pull` ended on the commit `version`, which conflicts
     with its base branch, as the report leaves it: the agent's result stored
     (`host.round_published`), the `publish` of the stage pending, and `conflicts` conflict rounds
-    used. Seeds the item when it has no state."""
+    used. Stores the round on `pull` first when nothing is stored."""
     if item_state.read(gh, number)[1] is None:
-        seed(gh, cfg, number)
+        round_stored(gh, cfg, number, pull, version)
     change = {"id": str(pull), "version": version}
     rounds = item_state.read(gh, number)[1]["rounds"]
     restate(
@@ -300,8 +336,11 @@ def conflicting_round(gh, cfg, conflicts=0, number=5, pull=6, version=HEAD):
 def merging(gh, cfg, number=5, since=None, **fields):
     """Seed item `number` and store a merge that waits for required checks over it: `accepting`
     with its `requiredChecks` wait, and `checksSince` when `since` (a time) is given. `fields`
-    replace stored fields, such as `observed` or `attention`."""
+    replace stored fields, such as `observed` or `attention`. The change is the round's when the
+    seeded state has none (`round_stored`)."""
     doc = seed(gh, cfg, number)[1]
+    if doc["change"] is None:
+        doc = round_stored(gh, cfg, number)
     version = doc["change"]["version"]
     wait = {"id": "w1.1", "for": "requiredChecks", "until": None, "on": None}
     stored = {"state": "accepting", "pending": [], "waits": [wait], "observed": None}
@@ -312,8 +351,11 @@ def merging(gh, cfg, number=5, since=None, **fields):
 
 def refused_merge(gh, cfg, number=5, **fields):
     """Seed item `number` and store a merge that GitHub refused, left to a person: `ready` with
-    `acceptRefused`, and the observation of its head. `fields` replace stored fields."""
+    `acceptRefused`, and the observation of its head. `fields` replace stored fields. The change
+    is the round's when the seeded state has none (`round_stored`)."""
     doc = seed(gh, cfg, number)[1]
+    if doc["change"] is None:
+        doc = round_stored(gh, cfg, number)
     version = doc["change"]["version"]
     seen = {"changeId": doc["change"]["id"], "version": version, "conflicts": False}
     seen.update(merged=False, empty=False)
@@ -358,6 +400,16 @@ def planning_doc(doc=None):
 def runs_of(doc):
     """The stages of the agent runs that the outbox of the state `doc` holds."""
     return [a["stage"] for a in doc["pending"] if a["kind"] == "runAgent"]
+
+
+def round_requests(answer):
+    """The requests that a stand-in for the engine got during a round. The `created` requests
+    that come first are the round's setup: `RoundCase.store_round` asks for them to store the
+    round's first state before the report. Any later `created` request stays in the list."""
+    requests = [call.args[1] for call in answer.call_args_list]
+    while requests and requests[0].get("event", {}).get("kind") == "created":
+        requests.pop(0)
+    return requests
 
 
 def asked_step(answer):
@@ -457,6 +509,15 @@ class RoundCase(ReportCase):
         if published or stored or start:
             self.store_round(d, cfg, head, published)
         return super().run_report(d, cfg, published, head, needs_review, start, stored)
+
+    def reopened(self, cfg, d=None):
+        """`ReportCase.reopened`, with the reopened round stored as its fix round on its way: the
+        import of the reopened item held that round, and the created state holds none."""
+        super().reopened(cfg, d)
+        for comment in list(self.gh.issue_comments[5]):
+            if item_state.PREFIX in comment["body"]:
+                self.gh.issue_comments[5].remove(comment)
+        self.store_round(d, cfg, published=False)
 
 
 class AfterPlanTest(HostCase):
@@ -4112,12 +4173,16 @@ class MergeDecideTest(ReportCase):
         self.assertEqual(without["wait"], "w1.1")
 
 
-class ChecksWaitedTest(ReportCase):
+class ChecksWaitedTest(RoundCase):
     """A sweep's tick of a merge that waits for required checks: the six hours are the
     engine's, counted from the stored `checksSince`."""
 
     HEAD = "c" * 40
     SINCE = datetime(2026, 11, 23, 15, 0, 0, tzinfo=UTC)
+
+    def setUp(self):
+        super().setUp()
+        support.created_first_states(self)
 
     def cfg(self, resolve=False):
         return make_config(merge={"auto": True}, conflicts={"auto_resolve": resolve})
@@ -4219,12 +4284,16 @@ class ChecksWaitedTest(ReportCase):
                 host.checks_waited(self.gh, self.cfg(), 5, 6, self.HEAD, self.SINCE)
 
 
-class RefusalClearedTest(ReportCase):
+class RefusalClearedTest(RoundCase):
     """A sweep's look at a merge that GitHub refused: the engine accepts it again only for a
     head that GitHub would accept now and did not refuse while it would, which the stored
     state holds as `refusedAcceptable`."""
 
     HEAD = "c" * 40
+
+    def setUp(self):
+        super().setUp()
+        support.created_first_states(self)
 
     def cleared(self, acceptable, refused_clean=False, auto=True):
         cfg = make_config(merge={"auto": auto})
@@ -4255,7 +4324,7 @@ class RefusalClearedTest(ReportCase):
         with mock.patch.object(host, "step", wraps=host.step) as step:
             first = host.refusal_cleared(self.gh, cfg, 5, 6, self.HEAD, True, write=True)
             # GitHub refused the merge again, which leaves it to a person once more.
-            text = first_state.SAYS["acceptRefused"]
+            text = "The accept was refused."
             attention = {"reason": "acceptRefused", "text": text, "ref": None}
             restate(self.gh, 5, state="ready", pending=[], attention=attention)
             second = host.refusal_cleared(self.gh, cfg, 5, 6, self.HEAD, True, write=True)
@@ -4269,22 +4338,28 @@ class RefusalClearedTest(ReportCase):
                 self.cleared(True)
 
 
-class RoundEndTest(ReportCase):
+class RoundEndTest(RoundCase):
     """`report` sends every round's checks and review to the engine: a person's own pull
     request, a review that paused, failed or stopped on a transient error, and a round whose
     change conflicts,
     and keeps the checks the engine finds repeated for the next automatic fix round."""
 
+    def setUp(self):
+        super().setUp()
+        support.created_first_states(self)
+
     def answers(self, **kw):
         with mock.patch.object(host.program, "call", wraps=ANSWER) as answer:
             outcome = self.run_report(**kw)
-        return outcome, [call.args[1] for call in answer.call_args_list]
+        return outcome, round_requests(answer)
 
     def fix(self, **kw):
         return decision("fix", pr=6, target=6, head=HEAD, **kw)
 
     def test_a_person_s_own_pull_request_is_a_review_only_item(self):
         self.gh.add_pull(7, 0, head_sha=HEAD, branch="feature/x")
+        # The person's pull request is its own item, stored with its change as the import built it.
+        round_stored(self.gh, make_config(), 7, pull=7)
         self.candidate(checks_pass=False)
         d = decision("review", issue=7, pr=7, target=7, head=HEAD, person=True)
         outcome, calls = self.answers(d=d, published=False, start=True)
@@ -4324,7 +4399,7 @@ class RoundEndTest(ReportCase):
 
         with mock.patch.object(host.program, "call", side_effect=answer) as engine_answer:
             outcome = self.run_report(d=d, cfg=cfg or self.WAITS)
-        return outcome, [call.args[1] for call in engine_answer.call_args_list]
+        return outcome, round_requests(engine_answer)
 
     def test_a_review_that_stopped_on_a_transient_error_runs_again_as_the_engine_answers(self):
         now = datetime.now(UTC)
@@ -4428,9 +4503,13 @@ class RoundEndTest(ReportCase):
         self.assertNotIn("repeated", found["feedback"])
 
 
-class ManyChecksTest(ReportCase):
+class ManyChecksTest(RoundCase):
     """The checks that repeat are found however many checks a pull request runs, and a
     diagnosis round looks into the first ten, as in NexKit 6."""
+
+    def setUp(self):
+        super().setUp()
+        support.created_first_states(self)
 
     def checks(self, failing, count=40):
         return [
@@ -4505,16 +4584,19 @@ class ManyChecksTest(ReportCase):
         self.assertIn(f"{MOST['repeated']} checks", text)
 
 
-class ConflictingTest(ReportCase):
+class ConflictingTest(RoundCase):
     """A round whose change conflicts with its base branch, and a hold on its conflict
     round, follow the engine."""
+
+    def setUp(self):
+        super().setUp()
+        support.created_first_states(self)
 
     def conflicting(self, cfg, used=0):
         self.write("nexkit-agent", "result.json", {"status": "done", "tokens": TOKENS})
         result = {"published": True, "pr": 6, "head": HEAD, "conflicts": ["a.py"]}
         needs = {"publish": {"outputs": {"result": json.dumps(result)}}}
-        for n in range(used):
-            self.gh.round_comment(6, n + 1, "b" * 40, "failed", conflicts=True, base_sha="d" * 40)
+        conflicting_round(self.gh, cfg, used)
         d = decision("fix", pr=6, target=6, head="b" * 40)
         with mock.patch.object(host.program, "call", wraps=ANSWER) as answer:
             found = report(
@@ -4548,15 +4630,24 @@ class ConflictingTest(ReportCase):
 
     def held_conflict(self, used):
         """A pull request whose conflict round a label held back, after `used` conflict rounds,
-        as a run of the item's group stored it, once the label is gone."""
+        as a run of the item's group stored it, once the label is gone: `hold` on the round's
+        state, which is `checking` with no action pending."""
         gh = FakeGitHub()
-        gh.add_issue(5)
+        gh.add_issue(5, milestone=1)
+        gh.add_milestone(1)
         gh.add_pull(6, 5, head_sha=HEAD)
-        for n in range(used):
-            gh.round_comment(6, n + 1, "b" * 40, "failed", conflicts=True, base_sha="d" * 40)
-        gh.round_comment(6, used + 1, HEAD, "failed", outcome="held", held_back="conflicts")
         gh.issues[5]["labels"] = [{"name": "on-hold"}]
-        seed(gh, make_config(autopilot=self.HOLD), 5)
+        self.assertTrue(seed(gh, make_config(autopilot=self.HOLD), 5)[1]["hold"])
+        rounds = {"started": used + 1, "conflicts": used}
+        store_fields(
+            gh,
+            5,
+            state="checking",
+            change={"id": "6", "version": HEAD},
+            pending=[],
+            waits=[],
+            rounds=rounds,
+        )
         gh.issues[5]["labels"] = []
         return gh
 
@@ -4564,7 +4655,7 @@ class ConflictingTest(ReportCase):
         cfg = make_config(conflicts={"auto_resolve": True, "max_rounds": 2}, autopilot=self.HOLD)
         run = {"head": HEAD, "held_back": "conflicts"}
         released = host.conflicts_released
-        # The conflict rounds used are the stored ones: the round comments that the import counts.
+        # The conflict rounds used are the stored `rounds.conflicts` of the held round.
         gh = self.held_conflict(1)
         self.assertEqual(released(gh, cfg, 5, 6, run, HEAD, True), "round")
         gh = self.held_conflict(2)
@@ -4580,6 +4671,10 @@ class ConflictingTest(ReportCase):
 
 class DiagnosisTest(HostCase):
     """The fix round that `route` starts diagnoses what the engine names."""
+
+    def setUp(self):
+        super().setUp()
+        support.created_first_states(self)
 
     def test_only_an_automatic_round_diagnoses_the_repeated_failures(self):
         # It reads nothing from GitHub and asks the engine nothing.
@@ -4600,6 +4695,21 @@ class DiagnosisTest(HostCase):
         self.gh.comment(6, render_state(state))
         found, fixes = {}, {}
         for auto in ("true", "conflicts", "false"):
+            # Each command starts from the same round, as the import of the open pull request
+            # built it, with the checks that repeat: the engine's fix run takes its diagnosis from
+            # them. A command stores the engine's answer, which would leave the next one a pending
+            # action, so the item's state is stored again first.
+            self.gh.issue_comments[5] = []
+            round_stored(
+                self.gh,
+                self.cfg,
+                5,
+                head="c" * 40,
+                state="ready",
+                pending=[],
+                attention=ACCEPT_ATTENTION,
+                rounds={"repeated": ["test"]},
+            )
             event = {"inputs": {"command": "fix", "number": "6", "note": "", "auto": auto}}
             replies = []
 
@@ -4641,8 +4751,13 @@ class RoundPublishedTest(HostCase):
     REVIEW = ("done", {"verdict": "approve", "criteria": [], "findings": []})
     OUTPUT = {"status": "done", "summary": "Fixed.", "checks_run": []}
 
+    # Tests that still test the import's own state, which the last part of removing the import
+    # deletes with it.
+    KEEP = ("test_a_round_that_the_import_placed_in_its_checks_sends_nothing",)
+
     def setUp(self):
         super().setUp()
+        support.created_first_states(self, keep=self.KEEP)
         self.cfg = make_config(fix={"max_auto_rounds": 3}, conflicts={"auto_resolve": True})
         self.issue(5)
         self.gh.add_pull(6, 5, head_sha=HEAD)
@@ -4676,10 +4791,13 @@ class RoundPublishedTest(HostCase):
         self.assertEqual(self.read()[1]["revision"], 1)
 
     def test_a_round_without_a_checked_result_or_a_state_sends_nothing(self):
-        with mock.patch.object(host, "step", side_effect=AssertionError("step was called")):
-            # No state comment: the import is only in memory.
+        # No state comment: the created state is only in memory, and the engine is asked only
+        # for that, which the publish sends nothing for.
+        with mock.patch.object(host, "step", wraps=host.step) as step:
             self.assertFalse(self.publish(HEAD))
-        seed(self.gh, self.cfg, 5)
+        self.assertEqual([call.args[1]["kind"] for call in step.call_args_list], ["created"])
+        self.assertIsNone(self.read()[1])
+        round_stored(self.gh, self.cfg, 5)
         with mock.patch.object(host, "step", side_effect=AssertionError("step was called")):
             for agent in (None, {"status": "done"}, {"status": "done", "output": "text"}):
                 self.assertFalse(self.publish(HEAD, agent=agent or {}))
@@ -4689,7 +4807,7 @@ class RoundPublishedTest(HostCase):
         self.assertEqual(self.read()[1]["revision"], 1)
 
     def test_a_fix_round_stores_its_results_in_one_write_and_a_call_after_it_sends_none(self):
-        seed(self.gh, self.cfg, 5)
+        round_stored(self.gh, self.cfg, 5)
         self.fail_the_checks()
         before = self.read()[1]
         self.assertTrue(self.publish(self.NEW))
@@ -4712,14 +4830,14 @@ class RoundPublishedTest(HostCase):
         self.assertEqual(self.read()[1], doc)
 
     def test_a_fix_round_that_changed_nothing_stores_the_head_it_checks_again(self):
-        seed(self.gh, self.cfg, 5)
+        round_stored(self.gh, self.cfg, 5)
         self.fail_the_checks()
         self.assertTrue(self.publish(HEAD))
         rounds = self.read()[1]["rounds"]
         self.assertEqual((rounds["recheck"], rounds["fixed"]), (HEAD, HEAD))
 
     def test_a_conflicting_commit_stores_only_the_agent_result_and_conflicting_the_publish(self):
-        seed(self.gh, self.cfg, 5)
+        round_stored(self.gh, self.cfg, 5)
         self.fail_the_checks()
         before = self.read()[1]
         self.assertFalse(self.publish(self.NEW, conflicts=True))
@@ -4745,6 +4863,7 @@ class ConflictingStoredTest(HostCase):
 
     def setUp(self):
         super().setUp()
+        support.created_first_states(self)
         self.cfg = make_config(
             fix={"max_auto_rounds": 3},
             conflicts={"auto_resolve": True, "max_rounds": 2},
@@ -4793,7 +4912,7 @@ class ConflictingStoredTest(HostCase):
         self.assertEqual(found, ("fixing", ["fix"], 2))
 
     def test_a_state_in_its_checks_gets_the_conflict_as_an_observation_and_starts_the_round(self):
-        seed(self.gh, self.cfg, 5)
+        round_stored(self.gh, self.cfg, 5)
         self.assertEqual([a["kind"] for a in self.read()[1]["pending"]], ["runChecks"])
         seen, real = [], host.step
 
@@ -4810,7 +4929,7 @@ class ConflictingStoredTest(HostCase):
         self.assertEqual((runs_of(doc), doc["rounds"]["conflicts"]), (["fix"], 1))
 
     def test_a_conflict_on_a_state_in_its_checks_with_no_round_left_is_refused(self):
-        seed(self.gh, self.cfg, 5)
+        round_stored(self.gh, self.cfg, 5)
         restate(self.gh, 5, rounds={**self.read()[1]["rounds"], "conflicts": 2})
         with self.assertRaises(host.Refused):
             self.conflicting(write=True)
@@ -4825,6 +4944,7 @@ class DispatchedTest(HostCase):
 
     def setUp(self):
         super().setUp()
+        support.created_first_states(self)
         self.cfg = make_config(fix={"max_auto_rounds": 3})
         self.issue(5)
         self.gh.add_pull(6, 5, head_sha=self.HEAD)
@@ -4833,7 +4953,15 @@ class DispatchedTest(HostCase):
         state = {**empty_state(5), "feedback": {"head": self.HEAD, "repeated": ["test"]}}
         self.gh.comment(6, render_state(state))
         opened(self.gh, 6, self.HEAD)
-        seed(self.gh, self.cfg, 5)
+        round_stored(
+            self.gh,
+            self.cfg,
+            5,
+            state="ready",
+            pending=[],
+            attention=ACCEPT_ATTENTION,
+            rounds={"repeated": ["test"]},
+        )
 
     def pend(self, action, **fields):
         """Store the state again with `action`, changed by `fields`, as its only pending
@@ -4844,7 +4972,7 @@ class DispatchedTest(HostCase):
         return found
 
     def fix_round(self, **fields):
-        return self.pend(first_state.agent_run("fix", self.HEAD), **{"id": "a2.1", **fields})
+        return self.pend(engine_run("fix", self.HEAD), **fields)
 
     def dispatch(self, command, auto="true", run="1001", on_pull=True, **options):
         number = "6" if on_pull else "5"
@@ -4870,7 +4998,7 @@ class DispatchedTest(HostCase):
             self.assertNotIn("diagnose", self.dispatch("fix", auto=auto))
 
     def test_diagnosis_reads_the_pending_action_alone(self):
-        action = {**first_state.agent_run("fix", self.HEAD), "diagnose": ["lint"]}
+        action = {**engine_run("fix", self.HEAD), "diagnose": ["lint"]}
         with mock.patch.object(host, "step", side_effect=AssertionError("asked the engine")):
             self.assertEqual(host.diagnosis(True, ["test"], action), ["lint"])
             self.assertEqual(host.diagnosis(False, [], action), [])
@@ -4888,9 +5016,9 @@ class DispatchedTest(HostCase):
     def test_every_dispatched_command_carries_out_its_pending_action(self):
         checks = {"id": "a2.1", "next": None, "kind": "runChecks", "changeVersion": self.HEAD}
         for command, action in (
-            ("fix", first_state.agent_run("fix", self.HEAD)),
+            ("fix", engine_run("fix", self.HEAD)),
             ("review", checks),
-            ("go", first_state.agent_run("implement", self.HEAD)),
+            ("go", engine_run("implement", self.HEAD)),
         ):
             with self.subTest(command):
                 stored = self.pend(action, id="a2.1")

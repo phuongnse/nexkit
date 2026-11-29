@@ -942,46 +942,75 @@ def store_steps(gh, cfg, number, events, policies=None):
     return doc
 
 
+def _plan_started(gh, cfg, number, state):
+    """The engine's answer to a request that starts a plan of item `number` on `state`, and the
+    plan run that answer leaves. `state` is the stored state, or the `created` first state
+    (`host.created_state`) when none is stored. A `new` item takes a `start`, as autopilot sends
+    it. An item that waits for a person takes a `plan`, which the engine accepts from there.
+    The test steps the engine itself, as `store_steps` does: NexKit's guard refuses a `created`
+    step on a stored item. It raises `AssertionError` when the answer is not `planning` with one
+    pending plan `runAgent`: an open blocker, a lower wave or a hold label keeps the item from
+    planning."""
+    from nexkit import host
+
+    found = host.policies(cfg, host.item_profile(cfg, gh.comments(number)))
+    what = "start" if state["state"] == "new" else "plan"
+    fields = {"what": what, "by": None, "note": "", "plan": None, "title": state["title"]}
+    name = f"{what}-{number}-{state['revision']}"
+    answer = host.step(state, host._event("requested", number, None, name, **fields), found)
+    runs = [
+        action
+        for action in answer["state"]["pending"]
+        if action["kind"] == "runAgent" and action.get("stage") == "plan"
+    ]
+    assert answer["state"]["state"] == "planning" and len(runs) == 1, (
+        f"#{number} does not plan on a start"
+    )
+    return answer["state"], runs[0]
+
+
 def plan_running(gh, cfg, number, **fields):
     """Store a state of item `number` while its plan runs, which the plan's result answers:
-    `planning` with the plan run pending and no earlier answers, as the engine's answer to a
-    plan's start leaves it. With no state stored, it is the first state at revision 1
-    (`host.store_import`), the import made over; otherwise the stored state at the next
-    revision (`store_fields`). `fields` replace fields of the document, such as `asked`, which
-    is empty unless the marks of an earlier plan fill it. Gives the stored document."""
-    from nexkit import first_state, host, item_state
+    `planning` with the plan run pending and no earlier answers. The plan run is the engine's
+    answer to a request that starts the plan (`_plan_started`). With no state stored, that
+    answer is written on the `created` first state at revision 1. Otherwise the plan run, with
+    the stored change's version, is written on the stored state at the next revision
+    (`store_fields`). `fields` replace fields of the document, such as `asked`, which is empty
+    unless the marks of an earlier plan fill it. Gives the stored document."""
+    from nexkit import host, item_state
 
-    def planning(doc):
-        version = (doc["change"] or {}).get("version")
+    found = item_state.read(gh, number)[1]
+    if found is not None:
+        _, run = _plan_started(gh, cfg, number, found)
+        version = (found["change"] or {}).get("version")
         stored = {
             "state": "planning",
             "plan": None,
-            "pending": [first_state.agent_run("plan", version)],
+            "pending": [{**run, "changeVersion": version}],
             "attention": None,
             "asked": [],
             "recentEvents": [],
         }
-        return {**doc, **stored, **fields}
-
-    if item_state.read(gh, number)[1] is not None:
-        return store_fields(gh, number, **planning(item_state.read(gh, number)[1]))
-    real = first_state.import_item
-    with mock.patch.object(first_state, "import_item", lambda *a, **k: planning(real(*a, **k))):
-        assert host.store_import(gh, cfg, number), f"#{number} cannot store its state"
+        return store_fields(gh, number, **{**stored, **fields})
+    state, _ = _plan_started(gh, cfg, number, host.created_state(gh, cfg, number))
+    doc = {**state, "attention": None, "asked": [], "recentEvents": [], **fields, "revision": 1}
+    assert item_state.write(gh, number, doc, (None, None)), f"#{number} cannot store its state"
     return item_state.read(gh, number)[1]
 
 
 def store_pending(gh, cfg, number, pull, head, kind="accept", action_id="a2.1", **fields):
     """Store the state of item `number` as a merge on its way leaves it: `accepting` its pull
     request `pull` on `head`, with an action of `kind` (`accept`, or `updateChange`) pending, as
-    the engine's answer stores it before the host carries it out. The first state is imported
-    first, as `nexkit route` stores it (`host.store_import`), when none is stored. `fields`
+    the engine's answer stores it before the host carries it out. When none is stored, the
+    `created` first state (`host.created_state`) is written at revision 1 first. `fields`
     replace fields of the document (`store_fields`), such as `rounds` or `checksSince`, and the
     rest of a stored state stays, so a second call is the next action that follows a refused
     one, named `action_id`. Gives the stored document."""
-    from nexkit import host
+    from nexkit import host, item_state
 
-    host.store_import(gh, cfg, number)
+    if item_state.read(gh, number)[1] is None:
+        first = host.created_state(gh, cfg, number)
+        assert item_state.write(gh, number, first, (None, None)), f"#{number} cannot store it"
     version = str(head)
     action = {"id": action_id, "next": None, "kind": kind, "changeVersion": version}
     if kind == "accept":

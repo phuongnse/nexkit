@@ -6,7 +6,7 @@ This page is for a person with autopilot on whose issue does not move. After it,
 
 Start with `nexkit status`. Its *Autopilot* section gives each open issue in scope a `state` and a `reason`, and its *Needs a person* section lists the issues that wait for you. Then:
 
-1. Read the issue's `state` and `reason` under *Autopilot*. The entries below cover the reasons for `waits` and `held`.
+1. Read the issue's `state` and `reason` under *Autopilot*. This page covers issues that autopilot does not start, parent issues, CI issues and runs that did not start. For any other `waits` reason, such as a changed comment of NexKit's, a question asked again or a failed plan, see [When NexKit waits for a person](needs-a-person.md#when-nexkit-waits-for-a-person).
 2. Find the entry with the same reason, and do what it says.
 
 An issue that needs a person's answer is also on [When a person is needed](needs-a-person.md). To sweep again at once, run `gh workflow run nexkit.yml -f command=autopilot -f number=autopilot`. To move an issue on by one step, dispatch `step` as [Move an issue on by hand](autopilot.md#move-an-issue-on-by-hand) says. The full table of what autopilot does with each state is [What autopilot does with each issue](autopilot.md#what-autopilot-does-with-each-issue).
@@ -40,15 +40,15 @@ Autopilot does not work on the blocker, so the issue waits. Bring the blocker in
 
 ## Parent issues
 
-NexKit closes a parent issue only by the rules of [Parent issues](merges-and-waits.md#parent-issues). These two entries cover a parent that waits.
+NexKit closes a parent issue only by the rules of [Parent issues](merges-and-waits.md#parent-issues). These two entries cover a parent that stays open.
 
-### A parent's parts all closed and none was completed
+### A parent's parts all closed and it stays open
 
-NexKit leaves the parent open, since nothing it asked for was delivered. Decide whether the parent is done: close it, or open new parts for what is left.
+With `close_parent_issues` off, the default, NexKit never closes a parent. The reason in `nexkit status` names the setting, autopilot lists the parent under *Needs a person*, and NexKit posts no comment. With the setting on, NexKit closes the parent once a part was completed. Without a completed part it leaves the parent open with a comment that lists how each sub-issue closed. [Parent issues](merges-and-waits.md#parent-issues) gives the other cases. Decide whether the parent is done: close it, or open new parts for what is left.
 
 ### A parent has fewer sub-issues than its plan lists parts
 
-Autopilot split the parent, but its latest plan lists more parts than the parent has sub-issues. A split can stop partway, such as when GitHub refused to create a part. A split that an older release filed was cut to the most parts a plan may suggest. A person may also have unlinked a part. NexKit leaves the parent open, with a comment of both counts, so it never closes with work left out. Compare the plan's *Suggested split* with the sub-issues. Open each missing part as a sub-issue of the parent with the [`request` skill](../skills/request/SKILL.md), or close the parent once its work is done.
+Autopilot split the parent, but its latest plan lists more parts than the parent has sub-issues. A split can stop partway, such as when GitHub refused to create a part. A split that an older release filed was cut to the most parts a plan may suggest. A person may also have unlinked a part. `nexkit status` gives both counts as soon as autopilot filed the parts, even while parts are open. Once the last sub-issue closes, and `close_parent_issues` is on, NexKit leaves the parent open and comments both counts, so it never closes with work left out. Compare the plan's *Suggested split* with the sub-issues. Open each missing part as a sub-issue of the parent with the [`request` skill](../skills/request/SKILL.md), or close the parent once its work is done.
 
 ## CI issues
 
@@ -76,7 +76,7 @@ Autopilot starts a command or a run again when it never ran, and waits for a per
 
 ### A command or round did not start
 
-Autopilot starts again a command that never ran, and a run that a round started, as [A command starts once](work-without-a-command.md#a-command-starts-once) and [Runs that never end](work-without-a-command.md#runs-that-never-end) say. These starts cost no agent time when GitHub creates no job. When the last start does not run either, the issue waits for a person. The reason says that GitHub created no job or ended the runs without a report, as in an outage of GitHub Actions. See also [Autopilot does not start an issue](troubleshooting.md#autopilot-does-not-start-an-issue).
+Autopilot starts again a command that never ran, and a run that a round started, as [A command starts once](work-without-a-command.md#a-command-starts-once) and [Runs that never end](work-without-a-command.md#runs-that-never-end) say. These starts cost no agent time when GitHub creates no job. When the last start does not run either, the issue waits for a person. The reason names what did not run. After several starts it adds that GitHub created no job or ended its runs without a report, as in an outage of GitHub Actions. A run that autopilot started only once more, such as a round that started the next round itself, says "after autopilot started it once more". A person's command says "the run ended without a report", as [A run kept ending without a report](#a-run-kept-ending-without-a-report) says. See also [Autopilot does not start an issue](troubleshooting.md#autopilot-does-not-start-an-issue).
 
 Read the dispatched run in the Actions tab, or the reply on the issue or pull request, for why it did not run. Causes include a refusal by `route`, a run cancelled in the queue, or [an outage](https://www.githubstatus.com). Once the cause is gone, post the command yourself, once.
 

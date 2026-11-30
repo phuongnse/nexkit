@@ -78,10 +78,11 @@ session.
 
 8. **Start the pipeline.** With autopilot on, the user does nothing for an issue that autopilot
    takes: it plans the issue once nothing blocks it, and starts `/nexkit go` on a plan that needs
-   nobody. Autopilot leaves an issue it does not trust to a person, and a held one until a person
-   removes its `hold` label. A writer who has read an untrusted issue comments `/nexkit trust`
-   ([Vouching for an issue](../../docs/autopilot.md#vouching-for-an-issue)). `nexkit status` lists
-   each under *Needs a person* ([Autopilot](../../docs/autopilot.md#autopilot)). Without autopilot,
+   nobody. Autopilot leaves untrusted issues to a person, and held ones until a person
+   removes the label that holds each. A writer who has read one comments `/nexkit trust`
+   ([Vouching for an issue](../../docs/autopilot.md#vouching-for-an-issue)). `nexkit status`
+   lists untrusted issues under *Needs a person* and shows held ones as `held`
+   ([Autopilot](../../docs/autopilot.md#autopilot)). Without autopilot,
    and only if the user wants to, comment `/nexkit plan` on each issue that nothing blocks
    ([GitHub commands](github.md)). A person with write access then reviews the plan and comments
    `/nexkit go` to implement it.

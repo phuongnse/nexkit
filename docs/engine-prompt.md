@@ -20,7 +20,7 @@ For the call's signature and its purity, see [The engine](engine.md#the-engine).
 | `evidence` | What the host kept of the runs the item names, with the host's own description: its `name` for the heading ("the CI runs") and a paragraph on where the files are and what they hold, each run's files, what is missing from it and its `since` text, which says whether a newer run passed, and the most bytes the host keeps; and the result files of failing checks, with the host's note on how much its checks keep of them. The engine writes no word about the kind of evidence |
 | `parts` | The earlier parts of the same split that a part relies on |
 | `diff` | The change against its base, its `since` the last review (null when the host cannot show it), the merge of the base that the newest fix record made, and the files a merge conflicted in. A fix round's `merging` holds the base's `version` that it merges in and the files |
-| `workspace` | The checks the agent can run, what only a person changes (`protected`), and the host's texts on how the agent sees and edits the change |
+| `workspace` | The checks, each with its `name` and `run`, whether it is `slow`, and whether only the host can run it (`hostOnly`): the implement and fix prompts list such a check as one the system runs after the round, and ask the agent to run none of them. Also what only a person changes (`protected`), and the host's texts on how the agent sees and edits the change |
 
 - **The host's words.** The call's `words` object names, as the host's people see them, what the
   prompts say in place of one host's own:

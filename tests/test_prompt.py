@@ -1687,6 +1687,41 @@ class PromptInputTests(unittest.TestCase):
                 for line in shown:
                     self.assertIn(line, text)
 
+    def test_a_host_only_check_is_one_the_system_runs_and_the_agent_does_not(self):
+        """The implement and fix prompts list a `hostOnly` check, also one marked `slow`, as one
+        the system runs after the round, and never among the checks the agent runs."""
+        workspace = {
+            "checks": [
+                {"name": "unit", "run": "unit"},
+                {"name": "e2e", "run": "e2e", "slow": True},
+                {
+                    "name": "validate",
+                    "run": "the menu's validation",
+                    "hostOnly": True,
+                    "slow": True,
+                },
+            ],
+            "protected": [],
+            "text": APP_TEXT,
+        }
+        host_line = "    - `validate`: `the menu's validation`"
+        cases = {
+            "implement": ({"item": self.needs("implement")["item"], "plan": None}, None),
+            "fix": (self.needs("fix"), self.fix_state("v", [])),
+        }
+        for stage, (inputs, state) in cases.items():
+            with self.subTest(stage):
+                request = self.request(stage, {**inputs, "workspace": workspace}, state)
+                text = engine.answer(request)["text"]
+                head, _, rest = text.partition("Ledger runs these checks after your round")
+                self.assertTrue(rest, text)
+                self.assertIn("Run none of them, and do not wait for them", rest)
+                self.assertIn(host_line, rest)
+                self.assertEqual(text.count("`validate`"), 1)
+                self.assertNotIn("validate", head)
+                self.assertIn("    - `e2e`: `e2e`", head)
+                self.assertIn("Ledger runs these slow checks", head)
+
     def test_a_host_gives_the_workspace_texts_its_prompts_hold(self):
         cases = (
             ("plan", False, "## Protected settings", ("each as a setting in the application",)),

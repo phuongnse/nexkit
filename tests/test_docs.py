@@ -91,6 +91,7 @@ PLACES = {"Issue": "issue", "NexKit PR": "pull request", "Your PR": "pull reques
 LOCAL_COMMANDS_HEADER = "| Command | What it does |"
 COMMAND = re.compile(r"`nexkit ([\w-]+)`")
 CONFIG_PAGE = DOCS / "configuration.md"
+WORKFLOW_FILE_PAGE = DOCS / "workflow-file.md"
 CHECKS_PAGE = DOCS / "checks.md"
 AUTOPILOT_PAGE = DOCS / "autopilot.md"
 # A field, as the bullets of a field list name it: a check's on the checks page, a cache entry's
@@ -1595,17 +1596,17 @@ class ConfigurationTests(unittest.TestCase):
                 )
 
     def test_the_workflow_file_table_lists_each_trigger_of_the_template(self):
-        listed = {cells[0].strip("`") for cells in table(CONFIG_PAGE, TRIGGERS_HEADER)}
-        self.assertTrue(listed, "docs/configuration.md has no trigger table under Workflow file")
+        listed = {cells[0].strip("`") for cells in table(WORKFLOW_FILE_PAGE, TRIGGERS_HEADER)}
+        self.assertTrue(listed, "docs/workflow-file.md has no trigger table")
         for trigger in sorted(listed - workflow_triggers()):
             with self.subTest(trigger=trigger):
                 self.fail(
-                    f"the trigger table of docs/configuration.md lists {trigger}, "
+                    f"the trigger table of docs/workflow-file.md lists {trigger}, "
                     "which nexkit/templates/workflow.yml lacks"
                 )
         for trigger in sorted(workflow_triggers() - listed):
             with self.subTest(trigger=trigger):
-                self.fail(f"the trigger table of docs/configuration.md has no row for {trigger}")
+                self.fail(f"the trigger table of docs/workflow-file.md has no row for {trigger}")
 
     def test_the_app_upgrade_lists_each_workflow_permission_of_the_template(self):
         match = UPGRADE_PERMISSIONS.search(CONFIG_PAGE.read_text())

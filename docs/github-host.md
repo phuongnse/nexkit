@@ -76,7 +76,16 @@ The GitHub host sets each policy and its own settings as follows. The first colu
 
 ## GitHub's runner
 
-The agent job builds each stage's action from the configuration with `agent.action_for`, and `agent.run_action` runs it. Before any agent starts, it refuses an action that does not fit the protocol, or that names another agent, model, effort or access than the configuration gives the stage. The engine's `runAgent` names those values because the host fills the `agents` policy from the configuration, with the profile of the item's latest plan. For the plan stage they are null when there are profiles, since triage chooses the profile in the plan job. The runner is Claude Code, behind the `Runtime` and `Provider` classes in `nexkit/runtimes/`. It saves its result as `run.json`, beside the stage's `result.json`. Its session and change version are null: the publish job makes the commit, and nothing asks the same session again.
+The agent job builds each stage's action from the configuration with `agent.action_for`, and
+`agent.run_action` runs it. Before any agent starts, it refuses an action that does not fit the
+protocol, or that names another agent, model, effort or access than the configuration gives the
+stage. The engine's `runAgent` names those values because the host fills the `agents` policy from
+the configuration, with the profile of the item's latest plan. For the plan stage they are null when
+there are profiles, since triage chooses the profile in the plan job.
+
+The runner is Claude Code, behind the `Runtime` and `Provider` classes in `nexkit/runtimes/`. It
+saves its result as `run.json`, beside the stage's `result.json`. Its session and change version are
+null: the publish job makes the commit, and nothing asks the same session again.
 
 ## What the GitHub host observes
 
@@ -93,7 +102,15 @@ This section covers how a run in an item's group takes its events and stores the
 
 ### Take an item's events
 
-An issue's commands and its NexKit pull request's rounds share one concurrency group keyed by the issue. The workflow's `item` job derives the key with `nexkit item` (a person's pull request is its own item). A newer run may replace a run that waits, so a run in the group takes every event of the item still at its source (`host.take`): comments, reviews and hold-label changes after the state comment's cursor, oldest first, where the *Hold* row of [the table](#the-engines-words-on-github) says which hold-label changes count. Each has its stable id, so that it counts once ([Events and actions arrive more than once](engine-duties.md#events-and-actions-arrive-more-than-once)).
+An issue's commands and its NexKit pull request's rounds share one concurrency group keyed by the
+issue. The workflow's `item` job derives the key with `nexkit item` (a person's pull request is its
+own item).
+
+A newer run may replace a run that waits, so a run in the group takes every event of the item still
+at its source (`host.take`): comments, reviews and hold-label changes after the state comment's
+cursor, oldest first, where the *Hold* row of [the table](#the-engines-words-on-github) says which
+hold-label changes count. Each has its stable id, so that it counts once ([Events and actions arrive
+more than once](engine-duties.md#events-and-actions-arrive-more-than-once)).
 
 `nexkit route`, the first job of every run in the group, takes the events before the run's own work. It fails the run when every write loses, and the event stays for the next run.
 
@@ -105,7 +122,17 @@ A command whose run was replaced is answered by the run that ran. `nexkit route`
 
 ### Store the first state
 
-Before taking, the first run of an open item with no state comment stores its first state as the App's state comment at revision 1, with no cursor, so that what came after it is taken. A closed item stores none. That state is the engine's answer to `created`, then to `held` when a hold label is on an issue that autopilot takes, built from GitHub's facts alone: the title, the open issues that block the item, a part's depth and a split that autopilot's record on an issue above it says was asked, or a person's pull request with its head commit. No comment on the item sets any of it. A decision on an item with no state comment decides in memory on that first state, and nothing is stored when the engine refuses it.
+Before taking, the first run of an open item with no state comment stores its first state as the
+App's state comment at revision 1, with no cursor, so that what came after it is taken. A closed
+item stores none.
+
+That state is the engine's answer to `created`, then to `held` when a hold label is on an issue that
+autopilot takes, built from GitHub's facts alone: the title, the open issues that block the item, a
+part's depth and a split that autopilot's record on an issue above it says was asked, or a person's
+pull request with its head commit.
+
+No comment on the item sets any of it. A decision on an item with no state comment decides in memory
+on that first state, and nothing is stored when the engine refuses it.
 
 ### Refuse a state comment that cannot be trusted
 
@@ -113,11 +140,30 @@ A state comment of the App whose document the current schema refuses, or that so
 
 ### Store a decision
 
-A decision reads the stored state document and, in the item's group, stores the engine's answer at the next revision (`host.decide`, `host.decide_all`). The decisions come after a plan, for a new issue's first plan, after a writer's vouch, at a merge, with the wait for required checks and the refusals of a merge, after a blocked or failed `/nexkit go`, after a stopped or timed-out round, at a usage limit or a transient error, when a resume comes due, for a lost command and about a pull request's rounds (a round's end, its conflicts, the end of a wait for a hold or the base branch, and which rounds count). The `publish` job after a round's push, the `report` after a stage, a round or at a merge, the `step` run, the approval's merge and the `step` that starts a due resume write them. A decision that sends several events in a row, such as a hold and then the stop, stores one answer, the state after the last event, at the revision it read plus one.
+A decision reads the stored state document and, in the item's group, stores the engine's answer at
+the next revision (`host.decide`, `host.decide_all`).
+
+The decisions come after a plan, for a new issue's first plan, after a writer's vouch, at a merge,
+with the wait for required checks and the refusals of a merge, after a blocked or failed `/nexkit
+go`, after a stopped or timed-out round, at a usage limit or a transient error, when a resume comes
+due, for a lost command and about a pull request's rounds (a round's end, its conflicts, the end of
+a wait for a hold or the base branch, and which rounds count).
+
+The `publish` job after a round's push, the `report` after a stage, a round or at a merge, the
+`step` run, the approval's merge and the `step` that starts a due resume write them. A decision that
+sends several events in a row, such as a hold and then the stop, stores one answer, the state after
+the last event, at the revision it read plus one.
 
 ### Carry out a plan's result
 
-The plan's `report` sends the plan's result once for every plan of an issue that autopilot takes and stores the answer. `plan_waits_for` reads the stored state alone, stores nothing and refuses without GitHub, a configuration or an item. The sweep and the step run (`after_plan`) carry out the stored outbox after a plan: they send the engine only the plan's result, while the stored state still waits for that plan run and has seen neither its result nor a comment after the plan, and a collaborator's comment after the plan that the state has not taken. An item whose stored state holds nothing to carry out waits for a person.
+The plan's `report` sends the plan's result once for every plan of an issue that autopilot takes and
+stores the answer. `plan_waits_for` reads the stored state alone, stores nothing and refuses without
+GitHub, a configuration or an item.
+
+The sweep and the step run (`after_plan`) carry out the stored outbox after a plan: they send the
+engine only the plan's result, while the stored state still waits for that plan run and has seen
+neither its result nor a comment after the plan, and a collaborator's comment after the plan that
+the state has not taken. An item whose stored state holds nothing to carry out waits for a person.
 
 ### Store a round's publish, checks and review
 
@@ -157,7 +203,14 @@ A collaborator's comment that the group took before the run's start replaces the
 
 ### Answer a command from the stored state
 
-A command's answer reads the stored state alone. A writer's `/nexkit plan` or `/nexkit go` whose note picks the option that only closes the issue, among the questions that the state waits for, is taken as an `answered` event while no change is open, so that the engine closes the issue, and the run carries out the stored `close`. A command that the engine does not take on the stored state, such as `/nexkit plan` while a NexKit pull request is ready or a round runs on it, or `/nexkit fix` on an item with no change, gets the reply that `route` writes.
+A command's answer reads the stored state alone. A writer's `/nexkit plan` or `/nexkit go` whose
+note picks the option that only closes the issue, among the questions that the state waits for, is
+taken as an `answered` event while no change is open, so that the engine closes the issue, and the
+run carries out the stored `close`.
+
+A command that the engine does not take on the stored state, such as `/nexkit plan` while a NexKit
+pull request is ready or a round runs on it, or `/nexkit fix` on an item with no change, gets the
+reply that `route` writes.
 
 A host check refuses a command on a closed issue or pull request before the engine is asked ("The issue is closed", "The pull request is closed"). A state comment stays after an item closes, and `take` only moves the cursor past it, so no command changes a closed item's stored state.
 
@@ -171,7 +224,15 @@ An implement round that finds no change is needed, and a fix round that finds it
 
 ### Keep the host deciding through the engine
 
-Two tests keep the host deciding only through the engine. `tests/test_host.py` fails any `step` that NexKit's code asks for on a state other than the stored document, the state the row's previous event gave, or the created state in memory while nothing is stored. `tests/test_answers.py` reads every module outside `nexkit/engine/` except `nexkit/github.py`, which defines the writes, and fails on a write with no engine call before it. `NAMED` of `tests/answers.py` names, with reasons, the writes that serve no item and those that carry out an answer an earlier job took from the engine. The docstring of `nexkit/host.py` holds the detail of each decision.
+Two tests keep the host deciding only through the engine. `tests/test_host.py` fails any `step` that
+NexKit's code asks for on a state other than the stored document, the state the row's previous event
+gave, or the created state in memory while nothing is stored.
+
+`tests/test_answers.py` reads every module outside `nexkit/engine/` except `nexkit/github.py`, which
+defines the writes, and fails on a write with no engine call before it. `NAMED` of
+`tests/answers.py` names, with reasons, the writes that serve no item and those that carry out an
+answer an earlier job took from the engine. The docstring of `nexkit/host.py` holds the detail of
+each decision.
 
 ### Write the state comment
 

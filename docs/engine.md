@@ -46,16 +46,17 @@ language can therefore run it, and [D12](decisions/d12-a-host-runs-the-engine-as
 - **Only for its host.** `serve` asks no one who they are, and does not limit how many clients
   connect or how slowly they send. Put it where only its host reaches it, such as the host's
   own machine or a private network beside it.
-- **The image.** Each release publishes `ghcr.io/phuongnse/nexkit-engine:<version>`, built from
-  the release's commit on `main`. It runs `serve` on port 8080 of the container. Its base is a
-  Python image pinned by digest; every week a proposed change sets the digest its tag names now, when that moved, so the image takes the base's security fixes. A release never
-  replaces an image: one whose version is already in the registry fails before it pushes.
-  Each image carries an attestation of its build provenance, so a host can check the commit
-  and workflow that built it with
-  `gh attestation verify oci://ghcr.io/phuongnse/nexkit-engine:<version> --repo phuongnse/nexkit`.
-  Every proposed change, push to `main` and release builds the image and plays the whole
-  [conformance suite](#conformance) against it over HTTP; an answer that differs fails the build,
-  so no such image is published.
+- **The image.** Each release publishes `ghcr.io/phuongnse/nexkit-engine:<version>`, built from the
+  release's commit on `main`. It runs `serve` on port 8080 of the container. Its base is a Python
+  image pinned by digest; every week a proposed change sets the digest its tag names now, when that
+  moved, so the image takes the base's security fixes. A release never replaces an image: one whose
+  version is already in the registry fails before it pushes.
+
+  Each image carries an attestation of its build provenance, so a host can check the commit and
+  workflow that built it with `gh attestation verify oci://ghcr.io/phuongnse/nexkit-engine:<version>
+  --repo phuongnse/nexkit`. Every proposed change, push to `main` and release builds the image and
+  plays the whole [conformance suite](#conformance) against it over HTTP; an answer that differs
+  fails the build, so no such image is published.
 
 ## The engine
 
@@ -96,69 +97,89 @@ How a host fetches a stage's inputs, and what `prompt` reads and answers, are in
   back as it came, with no actions, so the host writes nothing.
 - **It holds decisions and the history that the prompts show, not other prose.** The state keeps
   what the engine decides from: the state name, the change, questions, criteria and checklist
-  outcomes, findings in short, failure signatures, counts, and the tokens and time its
-  agents spent. It also keeps the history that the next fix and review prompts show: the latest
-  fix rounds' records, each with its number, who started it, whether it diagnosed, its note, the
-  agent's summary and cause, and the checks that still failed after it with their failure
-  signatures, and the last review's round, version, verdict and findings with severity, location
-  and body. A location is the host's own text for where a finding points, which the agent writes in
-  the form that `locationForm` gives. The engine keeps it as it came, clipped, without reading it,
-  and shows it to the next fix and review prompts, or shows "general" when it is empty. The question that the engine asks for an open conflict of a fix round starts with the conflict's location, clipped, in backticks. The engine records a fix round when its agent returns a result that is not blocked, and
-  the checks after it complete the record. A round under way keeps who started it, whether it
-  diagnoses and its note until then (`rounds.fixRound`). Other long texts, such as a plan's prose,
-  check output, a discussion and evidence, stay with the host as texts that the state names, and
-  reach the engine only in `prompt`.
+  outcomes, findings in short, failure signatures, counts, and the tokens and time its agents spent.
+
+  It also keeps the history that the next fix and review prompts show: the latest fix rounds'
+  records, each with its number, who started it, whether it diagnosed, its note, the agent's summary
+  and cause, and the checks that still failed after it with their failure signatures, and the last
+  review's round, version, verdict and findings with severity, location and body.
+
+  A location is the host's own text for where a finding points, which the agent writes in the form
+  that `locationForm` gives. The engine keeps it as it came, clipped, without reading it, and shows
+  it to the next fix and review prompts, or shows "general" when it is empty. The question that the
+  engine asks for an open conflict of a fix round starts with the conflict's location, clipped, in
+  backticks.
+
+  The engine records a fix round when its agent returns a result that is not blocked, and the checks
+  after it complete the record. A round under way keeps who started it, whether it diagnoses and its
+  note until then (`rounds.fixRound`). Other long texts, such as a plan's prose, check output, a
+  discussion and evidence, stay with the host as texts that the state names, and reach the engine
+  only in `prompt`.
 - **It has a size.** The protocol sets the largest state document: 48,000 bytes as JSON in UTF-8
-  with its keys sorted and no spaces, so that its base64 fits a text field of 65,536 characters. What results and events bring is bounded as it comes in. Each list keeps at most as
-  many items as `maxItems` in its schema says: 10 questions of 6 options each, 20 protected paths,
-  10 split parts, each needing only earlier parts, 30 findings with the blocking ones first, 30
-  failure signatures, 300 failing checks, each kept as a 12-digit digest of its name and signature,
-  150 checks that repeated, and 50 criteria and 50 checklist answers with those a decision reads
-  first. A split of more parts keeps none of them, only how many it named, so a split is never filed
-  cut. Each text is clipped to what a person needs to read: a question at 1,500 characters, an option at 500,
-  the item's title and a part's at 256, a path at 300, a finding at 300, a finding's location at 300, a reason for a person at
-  1,000 and a check's name at 40, enough to compare failures by. The history is clipped as the
-  prompts clip it: a note at 2,000 characters, a summary at 4,000, a cause at 2,000, a finding's
-  body at 1,500 and the failure signature of a fix record at 200. The state keeps the latest 5 fix
-  records, each with at most 30 failing checks, and the last review's 30 findings, in the
-  reviewer's order, or the blocking ones first when there are more, with how many were left out.
-  A long failure signature is kept as its hash, never cut, because rounds compare signatures.
+  with its keys sorted and no spaces, so that its base64 fits a text field of 65,536 characters.
+  What results and events bring is bounded as it comes in.
+
+  Each list keeps at most as many items as `maxItems` in its schema says: 10 questions of 6 options
+  each, 20 protected paths, 10 split parts, each needing only earlier parts, 30 findings with the
+  blocking ones first, 30 failure signatures, 300 failing checks, each kept as a 12-digit digest of
+  its name and signature, 150 checks that repeated, and 50 criteria and 50 checklist answers with
+  those a decision reads first. A split of more parts keeps none of them, only how many it named, so
+  a split is never filed cut.
+
+  Each text is clipped to what a person needs to read: a question at 1,500 characters, an option at
+  500, the item's title and a part's at 256, a path at 300, a finding at 300, a finding's location
+  at 300, a reason for a person at 1,000 and a check's name at 40, enough to compare failures by.
+
+  The history is clipped as the prompts clip it: a note at 2,000 characters, a summary at 4,000, a
+  cause at 2,000, a finding's body at 1,500 and the failure signature of a fix record at 200. The
+  state keeps the latest 5 fix records, each with at most 30 failing checks, and the last review's
+  30 findings, in the reviewer's order, or the blocking ones first when there are more, with how
+  many were left out. A long failure signature is kept as its hash, never cut, because rounds
+  compare signatures.
+
   When a document would still pass the limit, the engine shortens texts that a person reads in full
   where the host keeps them, each to the most that fits, in this order: the findings, the questions
   and their options, the protected paths, the attention's text, and the names of repeated checks
-  past the 10 that a diagnosis round looks into, which only the host keeps for people. Only
-  then does it shorten the history: the last review's suggestions and then its blocking findings,
-  the fix records' notes, summaries and causes and the note of the round under way, the check
-  names, failure signatures and conflicting files of the fix records, and the locations of the
-  last review's findings. If the document still does not fit, the oldest fix records leave out the
-  checks that still failed after them, which a prompt then shows as unknown. It never shortens a
-  count, a status, an id, a title or a signature, which decisions read, and a host that builds a
-  first document keeps it the same way. The engine never answers a state that its own schema refuses, such as an outbox past its
+  past the 10 that a diagnosis round looks into, which only the host keeps for people.
+
+  Only then does it shorten the history: the last review's suggestions and then its blocking
+  findings, the fix records' notes, summaries and causes and the note of the round under way, the
+  check names, failure signatures and conflicting files of the fix records, and the locations of the
+  last review's findings.
+
+  If the document still does not fit, the oldest fix records leave out the checks that still failed
+  after them, which a prompt then shows as unknown. It never shortens a count, a status, an id, a
+  title or a signature, which decisions read, and a host that builds a first document keeps it the
+  same way. The engine never answers a state that its own schema refuses, such as an outbox past its
   `maxItems` when a host never reports its actions: it refuses that event instead.
 - **It is the truth.** A host may keep columns or markers that copy parts of it, for its own
   lists and pages, written in the same transaction, but the engine reads only the document.
 
 ## The sweep
 
-Waits, holds and *blocked by* links live in each item's state, so `step` decides whether an item
-may start. `sweep` only chooses among the items that may: it orders them by priority, group,
-wave and age, applies how many items run at once and which accounts are at a usage limit,
-and answers the items to start. The host sends each a `requested` event of the kind `start`.
-`step` takes it only for an item that waits to start, with no blocker wait, and that does not
-only review a person's change. In `new` with no hold, the start begins a plan. In a later state
-that is not final, with nothing else holding its work back (a hold, attention, another wait or
-running work), it drops the start wait and resumes that state's work. Every other start changes
-nothing, so a late or repeated start is harmless. A host that starts each item when it is made, as
-an application may, needs no sweep, but still sends `blockerClosed` when a part's earlier part
-ends, and still observes every open change from time to time.
+Waits, holds and *blocked by* links live in each item's state, so `step` decides whether an item may
+start. `sweep` only chooses among the items that may: it orders them by priority, group, wave and
+age, applies how many items run at once and which accounts are at a usage limit, and answers the
+items to start. The host sends each a `requested` event of the kind `start`.
 
-The `sweep` call trusts its items. The host lists, oldest first, only the items that may start,
-and gives each its `tags`, the rank of its group in the host's order (`group`, none when it has no
+`step` takes it only for an item that waits to start, with no blocker wait, and that does not only
+review a person's change. In `new` with no hold, the start begins a plan. In a later state that is
+not final, with nothing else holding its work back (a hold, attention, another wait or running
+work), it drops the start wait and resumes that state's work. Every other start changes nothing, so
+a late or repeated start is harmless.
+
+A host that starts each item when it is made, as an application may, needs no sweep, but still sends
+`blockerClosed` when a part's earlier part ends, and still observes every open change from time to
+time.
+
+The `sweep` call trusts its items. The host lists, oldest first, only the items that may start, and
+gives each its `tags`, the rank of its group in the host's order (`group`, none when it has no
 group), its wave within the group, whether other changes wait for it (`awaited`) and its account.
+
 The call refuses only a request that breaks its schema or names one item twice. It orders the items
-by the first of the `priority` tags that an item has, then by group with no group last, then by
-wave among items of the same group, then by the order the host listed them in. An item with no
-group ignores its wave.
+by the first of the `priority` tags that an item has, then by group with no group last, then by wave
+among items of the same group, then by the order the host listed them in. An item with no group
+ignores its wave.
 
 Starts stay within `maxParallel`, counting the items that already run. Each start takes a place. An
 `awaited` item starts even when the limit is reached, and its start is flagged `beyondLimit`. An
@@ -179,39 +200,45 @@ text, which fits the answer's schema.
 
 A case may start from an example state of the protocol. After every call, the suite checks the
 answer against the protocol, that the same request gives the same answer, and the outbox: every
-action of the answer is pending, and an action leaves `pending` only with its result, its cancel
-or its loss. It also checks NexKit's rule: every item that is not final has an action that works
-on it (`runAgent`, `runChecks`, `publish`, `accept`, `createParts`, `replaceChange`, `updateChange` or `wait`), a
-wait, a hold or attention. The suite also checks that a fix round waits to be issued
-(`rounds.due`) only in `fixing`. The [random walker](testing.md#which-check-covers-what) checks that
-a round counts only when its agent ran to its end or published. Its `give-back` and `counts`
-invariants check that rule and the engine's other rules of rounds. A state keeps a round's
-questions only while they wait for answers: in `awaitingApproval`, with attention naming them.
-Across the cases,
-every transition of the [states table](engine-states.md#states) is played, no case makes one that
-that table does not name for its policies and for whether the item had a change, and an item is
-dropped from every state that is not final. The cases also play everything the protocol's schemas
-define, which the suite reads from them: every value of each policy, every kind of event and every
-kind of action. The engine passes the suite in this repository, and each
-host runs it through its own adapter. A new rule of the engine comes with a case.
+action of the answer is pending, and an action leaves `pending` only with its result, its cancel or
+its loss.
 
-The cases are short forms that only the test runner reads. `python3 scripts/conformance.py build OUT`
-writes the cases of both folders as one JSON file that anyone can read. It names the protocol's
+It also checks NexKit's rule: every item that is not final has an action that works on it
+(`runAgent`, `runChecks`, `publish`, `accept`, `createParts`, `replaceChange`, `updateChange` or
+`wait`), a wait, a hold or attention. The suite also checks that a fix round waits to be issued
+(`rounds.due`) only in `fixing`.
+
+The [random walker](testing.md#which-check-covers-what) checks that a round counts only when its
+agent ran to its end or published. Its `give-back` and `counts` invariants check that rule and the
+engine's other rules of rounds. A state keeps a round's questions only while they wait for answers:
+in `awaitingApproval`, with attention naming them.
+
+Across the cases, every transition of the [states table](engine-states.md#states) is played, no case
+makes one that that table does not name for its policies and for whether the item had a change, and
+an item is dropped from every state that is not final. The cases also play everything the protocol's
+schemas define, which the suite reads from them: every value of each policy, every kind of event and
+every kind of action. The engine passes the suite in this repository, and each host runs it through
+its own adapter. A new rule of the engine comes with a case.
+
+The cases are short forms that only the test runner reads. `python3 scripts/conformance.py build
+OUT` writes the cases of both folders as one JSON file that anyone can read. It names the protocol's
 version and NexKit's version. Each case has its name and its requests in order. A sweep case's name
-starts with `sweeps/`. Each request is whole and comes with the exact text of the engine's
-answer, a refusal's included. The file fits
-`nexkit/protocol/v1/conformance.schema.json`. It is not committed, because it is large and carries
-NexKit's version. Build it when you need it, or take the suite of the version you pin: each release
-attaches the file that its image passed as `nexkit-engine-conformance-<version>.json`, which
-`gh release download v<version> --repo phuongnse/nexkit --pattern 'nexkit-engine-conformance-*'`
-fetches.
+starts with `sweeps/`. Each request is whole and comes with the exact text of the engine's answer, a
+refusal's included. The file fits `nexkit/protocol/v1/conformance.schema.json`.
 
-`python3 scripts/conformance.py check FILE` plays a file against an engine. With `--url URL` it sends
-each request to `POST URL/<call>`, as `nexkit-engine serve` answers. With `--program COMMAND` it runs
-`COMMAND <call>` and writes the request on its standard input, as `nexkit-engine` reads it. It prints
-each answer that differs from the file's, naming the case and the request's number, and exits 1. An
-answer differs when its text is not the file's, or when its status is not 200 or 0 for an answer and
-400 or 1 for a refusal. It exits 0 when every answer matches. A file that does not fit
+It is not committed, because it is large and carries NexKit's version. Build it when you need it, or
+take the suite of the version you pin: each release attaches the file that its image passed as
+`nexkit-engine-conformance-<version>.json`, which `gh release download v<version> --repo
+phuongnse/nexkit --pattern 'nexkit-engine-conformance-*'` fetches.
+
+`python3 scripts/conformance.py check FILE` plays a file against an engine. With `--url URL` it
+sends each request to `POST URL/<call>`, as `nexkit-engine serve` answers. With `--program COMMAND`
+it runs `COMMAND <call>` and writes the request on its standard input, as `nexkit-engine` reads it.
+It prints each answer that differs from the file's, naming the case and the request's number, and
+exits 1.
+
+An answer differs when its text is not the file's, or when its status is not 200 or 0 for an answer
+and 400 or 1 for a refusal. It exits 0 when every answer matches. A file that does not fit
 `nexkit/protocol/v1/conformance.schema.json` makes `check` print its problems and exit 2, without
 sending any request.
 
@@ -224,17 +251,22 @@ adapter's tests and the answers as what its adapter carries out.
 - **Integers carry no fraction.** A field the protocol types as an integer refuses `60.0`, though
   JSON Schema 2020-12 takes it as one: the engine and NexKit count and index with these values,
   and so does every check of `schema.problems`, the agents' results included.
-- **Two versions.** The protocol has a version, and the state document has a schema version of
-  its own. Every change to the state document raises its schema version ([D18](decisions/d18-every-change-to-the-state-document-raises-its-schema-version.md)).
+- **Two versions.** The protocol has a version, and the state document has a schema version of its
+  own. Every change to the state document raises its schema version
+  ([D18](decisions/d18-every-change-to-the-state-document-raises-its-schema-version.md)).
+
   The change that raises it adds a step, which the engine runs before it checks the request, and
-  keeps the old schema, which a host checks a stored document of that version against. The engine
-  and a host check any other document against the current schema, so a document of a version that
-  no step leads from, a later one included, is refused and an engine rolled back never guesses. A
-  host that stores a document the schema refuses stops the item for a person and never builds its
-  state again. `tests/golden/state/v<N>/` holds a stored document for every state of each schema version,
-  and a test steps each one with a `tick`: the engine must read it and answer at the current
-  version. Until the copy that the next bullets describe exists, the golden documents' test holds
-  the rule, and a change that keeps the version but breaks no golden is the review's to catch.
+  keeps the old schema, which a host checks a stored document of that version against.
+
+  The engine and a host check any other document against the current schema, so a document of a
+  version that no step leads from, a later one included, is refused and an engine rolled back never
+  guesses. A host that stores a document the schema refuses stops the item for a person and never
+  builds its state again.
+
+  `tests/golden/state/v<N>/` holds a stored document for every state of each schema version, and a
+  test steps each one with a `tick`: the engine must read it and answer at the current version.
+  Until the copy that the next bullets describe exists, the golden documents' test holds the rule,
+  and a change that keeps the version but breaks no golden is the review's to catch.
 - **Major and minor.** Every message carries the protocol's major version, `"protocol": 1`.
   The release of NexKit 7.0 freezes it as 1.0. From 1.0 on, each additive change raises the
   minor version, and every field it adds carries `"x-since": "1.<minor>"` in its schema; a new
@@ -242,13 +274,14 @@ adapter's tests and the answers as what its adapter carries out.
   `protocol.MINOR` in `nexkit/protocol/` is the one place the minor version lives, and `load`
   leaves `x-since` out, as it does `$comment`.
 - **A test holds each released minor version.** `scripts/protocol_freeze.py` writes the schemas to
-  `tests/golden/protocol/`: in the release of 7.0, and in each release that raises
-  the minor version. Whenever that folder holds a copy, a test compares the tree with it. It
-  allows a new optional property whose `x-since` is above the copy's minor version, and a changed
+  `tests/golden/protocol/`: in the release of 7.0, and in each release that raises the minor
+  version. Whenever that folder holds a copy, a test compares the tree with it.
+
+  It allows a new optional property whose `x-since` is above the copy's minor version, and a changed
   `$comment`. It refuses every other change, a changed `description` or `default` included: a
-  removed or renamed property, a new required one, a changed type, enum, `const` or limit, and a
-  new or removed schema file, such as an event or action kind. `state.schema.json` instead needs a
-  new state schema version. The script refuses to replace a copy that the tree breaks.
+  removed or renamed property, a new required one, a changed type, enum, `const` or limit, and a new
+  or removed schema file, such as an event or action kind. `state.schema.json` instead needs a new
+  state schema version. The script refuses to replace a copy that the tree breaks.
 - **A host asks which version it talks to.** The `describe` call carries the major version the
   host speaks, and answers the protocol's major and minor version, the engine's own version and
   the calls it answers; an engine that does not serve that major version answers an error. A host
@@ -275,16 +308,18 @@ adapter's tests and the answers as what its adapter carries out.
 This section gives what `serve` and the program read and refuse of a request, and how each refusal answers.
 
 Both read the request as UTF-8 and refuse one that nests deeper than 64 arrays and objects. An error
-answer names at most 20 ways in which a request breaks the protocol. On `SIGTERM` it exits at once: a request
-in flight gets no answer, and its host sends it again, which the engine allows since it keeps
-no state and answers a request the same each time. It refuses a body over the limit of its
-call, `MAX_BODY` or for `prompt` the larger `MAX_BODIES`, without one `Content-Length` (zeros
-before its number do not count) or that stops coming, a method other than `POST`, a call it
-does not know and a request that HTTP does not allow. A host whose `prompt` request is over its
-limit sends the same request to `nexkit-engine prompt` on standard input, which has no limit
-and answers it the same. Such a request holds only the input kinds `runAgent` names, with
-diffs and outputs cut, so only whole texts and many comments make it large. Each refusal is an
-error answer (`calls/error.schema.json`) with its own status.
+answer names at most 20 ways in which a request breaks the protocol. On `SIGTERM` it exits at once:
+a request in flight gets no answer, and its host sends it again, which the engine allows since it
+keeps no state and answers a request the same each time.
+
+It refuses a body over the limit of its call, `MAX_BODY` or for `prompt` the larger `MAX_BODIES`,
+without one `Content-Length` (zeros before its number do not count) or that stops coming, a method
+other than `POST`, a call it does not know and a request that HTTP does not allow.
+
+A host whose `prompt` request is over its limit sends the same request to `nexkit-engine prompt` on
+standard input, which has no limit and answers it the same. Such a request holds only the input
+kinds `runAgent` names, with diffs and outputs cut, so only whole texts and many comments make it
+large. Each refusal is an error answer (`calls/error.schema.json`) with its own status.
 
 ## Why
 

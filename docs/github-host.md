@@ -25,7 +25,7 @@ This section maps the engine's words onto GitHub.
 | Observed merge | The pull request's `merged`, which needs no `mergeable` |
 | Observed as empty | No file differs between the base and the head |
 | Observed as behind | `mergeable_state` is `behind`, and after a move of the base branch the base branch's rules want pull requests up to date while the head lacks its tip; left out of an observation when it is not |
-| Observed as acceptable | `mergeable_state` is `clean`, `unstable` or `has_hooks`; left out of an observation when it is not. The sweep sends it for a pull request whose merge GitHub refused, so that the engine tries the merge again |
+| Observed as acceptable | `mergeable_state` is `clean`, `unstable` or `has_hooks`; left out of an observation when it is not. The sweep sends it for a pull request whose merge GitHub refused, so that the engine tries the merge again; a merge's report sends it before a refusal while GitHub calls the head mergeable, so that the engine does not try that head again |
 | Observes on | A push to the base branch, for each open change (the push run); each sweep; a merge's report; a command's run in the item's group |
 | A change closed unmerged | Not an observation: the host tells a person, who drops the item or asks for the work again |
 | Part | A sub-issue of the work item it was split from |

@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "nexkit"
 version = "7.0.0"
-description = "Turn GitHub issues into reviewed, tested pull requests with coding agents. NexKit's engine decides each step of plan, change, checks and review; its GitHub host carries them out."
+description = "An engine that carries an AI agent's work from request to accepted change: it decides every step (plan, change, checks, review, fix rounds, accept) through a versioned protocol, so any application can host it with any agent runtime. A GitHub host and a Claude Code runner come with it."
 readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"

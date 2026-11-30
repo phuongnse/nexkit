@@ -143,7 +143,7 @@ A deviation whose reason holds, such as a change a collaborator asked for while 
 
 Every review is a fresh session, so the reviewer stays independent of the agent that wrote the code. When the pull request already has a NexKit review, the prompt adds a *Previous round* section. It holds that review's findings, as the [state comment](how-it-works.md#state) keeps them. The state comment says how many were left out of a longer review, and the reviewer reports only on those listed.
 
-It also holds each fix round since then, with the note that started it and the fix agent's summary, which may reject a finding with a reason. And it holds the diff from the reviewed commit to the current one, next to the full diff.
+The *Previous round* section also holds each fix round since then, with the note that started it and the fix agent's summary, which may reject a finding with a reason. And it holds the diff from the reviewed commit to the current one, next to the full diff.
 
 The reviewer first returns a `resolution` for each earlier finding (`resolved`, `unresolved` or `rejection_accepted`) with evidence. It does not raise an accepted rejection again. It treats changes asked for in a note as in scope, and it adds new blocking findings only for real defects. It also repeats each earlier finding's severity, so the pull request review can list the resolutions with these marks:
 

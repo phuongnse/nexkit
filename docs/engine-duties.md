@@ -36,8 +36,8 @@ The protocol is built for delivery at least once, in any order a host's queues g
   what it was made on, and whether it was merged or became empty, as the host reads them while it
   handles the event.
 
-  Only when they are true, it also gives whether the change is behind the base it was made on
-  (`behind`) and whether the host's accept of it would be accepted now (`acceptable`). The state
+  `changeObserved` also gives, only when true, whether the change is behind the base it was made
+  on (`behind`) and whether the host's accept of it would be accepted now (`acceptable`). The state
   keeps both, and they decide when the engine updates a behind branch and when it tries an accept
   again, as [States](engine-states.md#states) says. A host sends one whenever something may have
   changed, such as a push, a move of the base, a merge or a sweep, and may send one at any time.

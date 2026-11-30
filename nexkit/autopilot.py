@@ -1983,7 +1983,7 @@ def _assess(gh, cfg, issue, open_pulls, now=None, where=None, write=False):
         if _vouched_again(gh, issue, found[-1][0]):
             return _vouched(gh, cfg, issue, *found[-1], record, start, write=write)
         return _step(issue, "waits", last.get("attention") or UNTRUSTED_REASON)
-    if last is None or plan is None:
+    if last is None or (plan is None and last["command"] != "go"):
         return _first_plan(gh, cfg, issue, record, start, write)
     if last["command"] == "go":
         if last.get("outcome") == "issue_closed":

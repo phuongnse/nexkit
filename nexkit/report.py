@@ -2631,6 +2631,22 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
                 reason = refused
             if outcome == autopilot.UNTRUSTED_ROUND and action in ("implement", "fix"):
                 _untrusted_stop(gh, cfg, decision, reason)
+            if (
+                action == "implement"
+                and not decision.get("pr")
+                and agent
+                and not error
+                and not agent.get("timed_out")
+                and outcome in ("agent_blocked", "agent_error")
+            ):
+                # The result of a stopped `/nexkit go` reaches the item's state for every issue,
+                # so that a writer's answers start the round again and the sweep decides on it.
+                from . import host
+
+                try:
+                    host.go_stopped(gh, cfg, decision["issue"], agent, agent_ran, write=True)
+                except (host.Refused, GitHubError) as exc:
+                    print(f"::warning::{host.refused_reason(exc)}")
             if reason and autopilot.carries_on(gh, cfg, decision, outcome, agent, ran=agent_ran):
                 reason = None
                 message += "\n\nNexKit autopilot carries on from here."

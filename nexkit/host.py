@@ -30,8 +30,10 @@ close of an issue that blocks it (`afterFailure`). So does one that failed on an
 pull request, and not on time: the host sends it as an agent error, and the engine plans it again
 after a collaborator's comment or the same close. These decisions (`after_go`, `round_carried_on`)
 read the item's stored state alone. `report` sends the round's result on the stored `working`
-state. The sweep and the `step` run send it only while the stored state still waits for the
-implement run and does not hold the result's event yet, so no second result reaches the engine. A
+state, for every issue whether or not autopilot takes it (`go_stopped`), and an issue that
+autopilot does not take gets the policies without autopilot (`item_taken`). The sweep and the
+`step` run send it only while the stored state still waits for the implement run and does not
+hold the result's event yet, so no second result reaches the engine. A
 collaborator's comment or a blocker's close that the stored state holds (its id is in the events
 seen, because `take` stored it) is not sent again, and a writer's closing answer names the
 question reference that the state holds. When nothing is left to send, the step carries out what
@@ -531,12 +533,26 @@ def item_profile(cfg, comments):
     return name if name in cfg["profiles"] else None
 
 
-def policies(cfg, profile=None):
+def item_taken(gh, cfg, number):
+    """Whether autopilot takes issue `number` now: it is on, and the issue is in its scope and
+    from someone it trusts. False when GitHub cannot be read."""
+    if not autopilot.takes(cfg):
+        return False
+    try:
+        return bool(autopilot.taken(gh, cfg, gh.issue(number)))
+    except GitHubError:
+        return False
+
+
+def policies(cfg, profile=None, taken=None):
     """The engine's policies for the GitHub host's configuration
     (docs/engine-hosts.md#what-a-host-decides). `profile` is the profile that the item's runs
     use (`item_profile`): its stage settings give the budgets and agents of every stage but
-    triage, which no profile changes."""
-    taken = autopilot.takes(cfg)
+    triage, which no profile changes. `taken` says whether autopilot takes the item
+    (`item_taken`); it defaults to whether autopilot is on, and an item that it does not take
+    gets the policies without autopilot: a person approves its plan, and nothing replans,
+    splits or waits for a lost run."""
+    taken = autopilot.takes(cfg) if taken is None else taken
     variant = configuration.with_profile(cfg, profile) if profile in cfg["profiles"] else cfg
     stages = [
         stage
@@ -1012,7 +1028,6 @@ def _take(gh, cfg, number, tries, sleep):
     pull = _pull(doc)
     sources = [one for one in _sources(gh, number, pull, comments) if _newer(one, cursor, comment)]
     holds = {name for name, does in autopilot.autopilot_labels(cfg).items() if does.get("hold")}
-    found_policies = policies(cfg, item_profile(cfg, comments))
     closed = {}
 
     def is_closed(on):
@@ -1025,14 +1040,19 @@ def _take(gh, cfg, number, tries, sleep):
     autopilot_takes = []
 
     def takes_it():
-        """Whether autopilot takes the issue now, read once for this run, and only when a hold
-        label was added."""
+        """Whether autopilot takes the issue now, read once for this run, when a hold label was
+        added and for the policies of the events taken."""
         if not autopilot_takes:
             autopilot_takes.append(
                 autopilot.takes(cfg) and autopilot.taken(gh, cfg, gh.issue(number))
             )
         return autopilot_takes[0]
 
+    # An issue that autopilot does not take gets the policies without autopilot, whose rounds
+    # nobody carries on but a person.
+    found_policies = (
+        policies(cfg, item_profile(cfg, comments), taken=takes_it()) if sources else None
+    )
     taken = []
     for one in sources:
         event = _taken_event(gh, number, pull, comments, holds, one, takes_it)
@@ -2074,35 +2094,48 @@ def _carries_on(actions):
     return any(action["kind"] in ("runAgent", "close") for action in actions)
 
 
+def go_stopped(gh, cfg, number, agent, ran=None, write=False):
+    """The engine's actions after the `/nexkit go` of issue `number` stopped with the agent's
+    result `agent`, which the item's stored state, waiting for the implement run, takes: a
+    blocked round's result, with its questions and the protected paths its change needs, and for
+    any other failure an agent error, worded from the clipped text of `agent`. Time-outs and
+    transient stops are not sent here. Nothing is sent when the stored state holds no implement
+    run to answer, or already holds the event of this run (`report` stored it, or the sweep's
+    `after_go` did): the actions are then what the state holds (`_held`). With `write`, which the
+    `report` of the item's group passes, the answer is stored (`decide`). Raises `Refused`, with
+    no configuration or no state to decide on."""
+    from .report import _autopilot_fields
+
+    agent = agent or {}
+    doc = stored(gh, cfg, number)[1] if cfg is not None else None
+    if doc is None:
+        raise Refused("The item has no state to decide on.")
+    waiting = any(a["kind"] == "runAgent" and a.get("stage") == "implement" for a in doc["pending"])
+    if not waiting or _run_event_id() in doc["recentEvents"]:
+        return _held(doc)
+    if agent.get("status") == "blocked":
+        found = _autopilot_fields(agent)
+        run = {**found, "protected_paths": protected_of(agent.get("output"))}
+        result = {**spent(ran), "output": round_output(run)}
+    else:
+        text = str(agent.get("error") or "The round failed.")[: LONGEST["reason"]]
+        result = {**spent(ran), "error": text, "output": None}
+    event = _event(
+        "actionFinished", number, None, _run_event_id(), changeVersion=None, result=result
+    )
+    _, actions = decide(gh, cfg, number, event, action=("runAgent", "implement"), write=write)
+    return actions
+
+
 def round_carried_on(gh, cfg, issue, decision, agent, ran=None, write=False):
     """Whether autopilot carries on after the `/nexkit go` that a run of `decision` ran and
     that stopped as blocked, with the agent's result `agent`, as the engine decides what
     follows it on the item's stored state, which waits for the implement run, so that `report`
     mentions nobody. A wait for a person, the closing answer included, makes `report` mention
     them. With `write`, which the `report` of the item's group passes, the answer is stored
-    (`decide`), and the sweep's `after_go` then does not send the result again. Raises
-    `Refused`."""
-    from .report import _autopilot_fields
-
-    found = _autopilot_fields(agent)
-    run = {**found, "protected_paths": protected_of(agent.get("output"))}
-    event = _event(
-        "actionFinished",
-        issue["number"],
-        None,
-        _run_event_id(),
-        changeVersion=None,
-        result={**spent(ran), "output": round_output(run)},
-    )
-    _, actions = decide(
-        gh,
-        cfg,
-        issue["number"],
-        event,
-        action=("runAgent", "implement"),
-        write=write,
-    )
-    return _carries_on(actions)
+    (`go_stopped`), unless `report` stored it before, and the sweep's `after_go` then does not
+    send the result again. Raises `Refused`."""
+    return _carries_on(go_stopped(gh, cfg, issue["number"], agent, ran, write))
 
 
 # -- a fix round that stopped, and a round that ran out of time --------------------------
@@ -2501,7 +2534,13 @@ def command(
             # NexKit's own automatic fix round: the engine counts and marks it as its own.
             request = {**request, "by": None, "automatic": True}
             first_round = True
-    _, actions = decide(gh, cfg, item, request, pull=pull, write=True)
+    # A person's command on an issue that autopilot does not take starts a round that nobody
+    # carries on but a person, so the engine decides it with the policies without autopilot.
+    own = by is not None and not automatic
+    found_policies = policies(cfg, taken=item_taken(gh, cfg, item)) if own else None
+    _, actions = decide(
+        gh, cfg, item, request, pull=pull, found_policies=found_policies, write=True
+    )
     if carried is not None and first_round:
         # The fix run that the engine started names the checks that the round diagnoses.
         fix = [a for a in actions if a["kind"] == "runAgent" and a.get("stage") == "fix"]

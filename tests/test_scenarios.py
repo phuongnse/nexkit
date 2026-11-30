@@ -449,6 +449,31 @@ class Pipeline:
         self.gh.runs[run_id] = {"status": "completed"}
         self.played.append((inputs["command"], decision["target"], result["outcome"]))
 
+    def carry_out(self, decision):
+        """The run of a command that a person's comment started, which `route` decided
+        (`decision`): the script's outcome for its command, then the stages and the report, as
+        `run` plays a dispatch."""
+        run_id = next(self.runs)
+        command = {"implement": "go"}.get(decision["action"], decision["action"])
+        inputs = {"command": command, "number": str(decision["issue"])}
+        outcome = self.script(self, inputs)
+        os.environ["GITHUB_RUN_ID"] = str(run_id)
+        self.gh.runs[run_id] = {"status": "in_progress"}
+        progress.start(self.gh, decision)
+        artifacts = Path(self.tmp.name) / str(run_id)
+        needs = self.stages(decision, outcome, artifacts)
+        result = report(
+            self.gh,
+            decision,
+            self.cfg,
+            needs,
+            artifacts,
+            workflow_ref=WORKFLOW,
+            default_branch="main",
+        )
+        self.gh.runs[run_id] = {"status": "completed"}
+        self.played.append((command, decision["target"], result["outcome"]))
+
     def stages(self, decision, outcome, artifacts):
         """Write what the agent, checks and review jobs leave, and publish a plan, a pull
         request or a new head as `publish` would. Returns `needs`."""
@@ -3147,6 +3172,66 @@ class ScenarioTests(unittest.TestCase):
                     collect(pipe.gh, pipe.cfg, workers=1)["needs_person"],
                     [{"number": 5, "kind": "issue", "reason": autopilot.CLOSE_UNFOUNDED}],
                 )
+
+    def outside_scope_go(self):
+        """A pipeline whose issue 5 has no milestone, so autopilot does not take it, and no plan,
+        and whose `/nexkit go` from a writer stopped as blocked with one question. Gives the
+        pipeline."""
+
+        def script(pipe, inputs):
+            return blocked()
+
+        pipe = Pipeline(self, config(), script)
+        pipe.gh.add_issue(5, title="Issue 5")
+        asked = pipe.gh.human_comment(5, "/nexkit go", login="olivia")
+        event = {"action": "created", "issue": {"number": 5}, "comment": asked}
+        decision, _ = self.routed(pipe.gh, pipe.cfg, event)
+        self.assertEqual(decision["action"], "implement")
+        pipe.carry_out(decision)
+        self.assertEqual(pipe.played, [("go", 5, "agent_blocked")])
+        return pipe
+
+    def test_a_blocked_go_on_an_issue_autopilot_does_not_take_stores_its_questions(self):
+        pipe = self.outside_scope_go()
+        state = item_state.read(pipe.gh, 5)[1]
+        self.assertEqual(state["state"], "awaitingApproval")
+        self.assertEqual(state["attention"]["reason"], "question")
+        self.assertEqual(
+            [item["question"] for item in state["questions"]["items"]],
+            ["Who downloads the artifacts?"],
+        )
+        self.assertFalse(any(a["kind"] == "runAgent" for a in state["pending"]))
+        # Nobody carries it on but a person, who is mentioned once.
+        self.assertEqual(len(pipe.gh.comments_matching(5, "a person is needed")), 1)
+
+    def test_a_persons_answers_after_that_blocked_go_start_the_round_again(self):
+        pipe = self.outside_scope_go()
+        answers = "Someone with gh downloads them"
+        asked = pipe.gh.human_comment(5, f"/nexkit go {answers}", login="olivia")
+        event = {"action": "created", "issue": {"number": 5}, "comment": asked}
+        decision, sent = self.routed(pipe.gh, pipe.cfg, event)
+        self.assertEqual(decision["action"], "implement")
+        self.assertEqual(decision["note"], answers)
+        self.assertFalse(pipe.gh.comments_matching(5, "refused to decide"))
+        state = item_state.read(pipe.gh, 5)[1]
+        self.assertEqual(state["state"], "working")
+        pending = [a["stage"] for a in state["pending"] if a["kind"] == "runAgent"]
+        self.assertEqual(pending, ["implement"])
+
+    def test_an_issue_with_that_blocked_go_that_comes_into_scope_is_decided_on_its_stored_result(
+        self,
+    ):
+        pipe = self.outside_scope_go()
+        pipe.gh.issues[5]["milestone"] = {"number": 1}
+        _, steps = autopilot.preview(pipe.gh, pipe.cfg)
+        [step] = [one for one in steps if one["number"] == 5]
+        self.assertNotIn("starts no plan", step["reason"])
+        # The round stopped under the policies without autopilot, so a person answers it.
+        self.assertEqual((step["state"], step["person"]), ("waits", True))
+        self.assertIn("Who downloads the artifacts?", step["reason"])
+        pipe.sweep()
+        self.assertFalse(pipe.gh.comments_matching(5, "starts no plan"))
+        pipe.check()
 
     def test_a_plan_whose_recommended_answer_only_closes_the_issue_mentions_once(self):
         close = "Close the issue as not wanted, with no change"

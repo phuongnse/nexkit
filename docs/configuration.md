@@ -85,7 +85,7 @@ Checks, autopilot, and merges and waits have their own pages: [Configuring check
 |---|---|---|
 | `fix.max_auto_rounds` | `2` | Repair rounds NexKit may start by itself per pull request, from 0 to 10. Rounds people request do not count. See [Diagnosis rounds](failure-handling.md#diagnosis-rounds). |
 | `merge.auto` | `false` | Merge (squash) when every check passes and the AI review approves. See [Automatic merge](merges-and-waits.md#automatic-merge). |
-| `merge.after_workflows` | `[]` | Workflow files, like `["ci.yml"]`, started on the base branch after each merge, each listed once. `{"workflow": "ci.yml", "every": 5}` starts `ci.yml` once 5 commits reached the base branch since its latest run there, from 1 to 1000; a file name alone is `"every": 1`. See [Running a workflow every few merges](merges-and-waits.md#run-a-workflow-every-few-merges). |
+| `merge.after_workflows` | `[]` | Workflow files, like `["ci.yml"]`, that NexKit starts on the base branch after it merges. File names only, each listed once. `{"workflow": "ci.yml", "every": 5}` starts `ci.yml` once 5 commits reached the base branch since its latest run there, from 1 to 1000; a file name alone is `"every": 1`. See [Running a workflow every few merges](merges-and-waits.md#run-a-workflow-every-few-merges). |
 | `conflicts.auto_resolve` | `false` | Start a fix round by itself when a NexKit pull request conflicts with its base branch. See [Conflicts with the base branch](merges-and-waits.md#conflicts-with-the-base-branch). |
 | `conflicts.max_rounds` | `3` | Those rounds per pull request, from 1 to 10, apart from `fix.max_auto_rounds`. A behind branch's updates have the same limit, counted apart. |
 | `usage_limit.resume` | `true` | Run the same command again after the usage limit resets. See [Usage limits](merges-and-waits.md#usage-limits). |
@@ -102,7 +102,7 @@ Checks, autopilot, and merges and waits have their own pages: [Configuring check
 | `autopilot.labels` | `{}` | `{"wave": N}` holds an issue until the lower waves of its milestone close; `{"hold": true}` makes autopilot start nothing for it. See [Labels](autopilot.md#order-issues-and-steer-them-with-labels). |
 | `autopilot.trusted_workflows` | `[]` | Workflow files, such as `["docs-audit.yml"]`, whose issues autopilot takes. See [Issues from a workflow](autopilot.md#issues-from-a-workflow). |
 | `autopilot.dependabot` | `null` | The lowest Dependabot alert severity that gets an issue: `"low"`, `"medium"`, `"high"` or `"critical"`. `null` opens none. See [Dependabot advisories](autopilot.md#dependabot-advisories). |
-| `autopilot.watch_workflows` | `[]` | Workflow files, such as `["ci.yml"]`, whose default-branch runs autopilot watches. Each listed once, and none also in `merge.after_workflows`. See [Watch CI on the default branch](autopilot.md#watch-ci-on-the-default-branch). |
+| `autopilot.watch_workflows` | `[]` | Workflow files, such as `["ci.yml"]`, whose default-branch runs autopilot watches. File names only, each listed once, and none also in `merge.after_workflows`. See [Watch CI on the default branch](autopilot.md#watch-ci-on-the-default-branch). |
 | `notify` | `[]` | GitHub logins to mention when a run needs a person, such as `["owner"]`, each listed once. See [Mentions](merges-and-waits.md#mentions). |
 
 ### Limits and safety
@@ -128,7 +128,7 @@ Without caches, every agent and `verify` job installs dependencies from scratch.
 ```
 
 - `name`: short lowercase identifier, part of the key. Two names cannot be the same, or one another followed by `-`.
-- `paths`: what to restore, as for `actions/cache`. Each path starts with `~/` or `/`; a `!` before it excludes. A path inside the repository would not land where your workflow saved it, since NexKit checks the repository out in a subdirectory.
+- `paths`: what to restore, as for `actions/cache`. Each path starts with `~/` or `/`; a `!` before it excludes. A path inside the repository would not land where your workflow saved it, since NexKit checks the repository out in a subdirectory. Cache what lives outside the repository: package manager caches (`~/.npm`, `~/.cargo/registry`), toolchains (`~/.rustup`, an SDK under `~`) and downloaded browsers (`~/.cache/ms-playwright`).
 - `key_files`: patterns inside the repository, as for `hashFiles`, usually lock files. Their contents decide the key; `!` excludes.
 - At most 8 entries. The agent job restores them for `go` and fix rounds; a plan runs no `setup`.
 
@@ -156,7 +156,7 @@ The action saves each entry at the end of a successful job when its key had no c
 
 NexKit never saves a cache itself: its agent and `verify` jobs run code the agent wrote, in the base branch's cache scope, where a saved cache would reach your CI too (see [Tokens and secrets](architecture.md#tokens-and-secrets)).
 
-A miss is not a failure: neither a missing cache nor a failed restore fails a run. The *Restore caches* step lists each entry as restored, restored from an older key, or missed.
+A miss is not a failure: neither a missing cache nor a failed restore fails a run. The *Restore caches* step lists each entry, with the key it looked for, as restored, restored from an older key, or missed.
 
 ## Review checklist
 
@@ -174,11 +174,11 @@ Rules that live only in CLAUDE.md or AGENTS.md rely on the agent's memory. `revi
 
 - **The plan** states how it meets each item, in its *Checklist* section. A plan that leaves an item out is still posted, because the review decides.
 - **The review** answers each item as `met`, `not_met` or `not_applicable`, with its evidence from the diff.
-- **An item not met** requests changes as a blocking finding does, so an automatic fix round addresses it, within `fix.max_auto_rounds`.
+- **An item not met** requests changes as a blocking finding does, whatever verdict the review returned, so an automatic fix round addresses it, within `fix.max_auto_rounds`.
 - **An item a person decides**, written `{"text": "...", "person": true}`, is one a fix cannot meet without undoing the change, such as one that accepts a risk. It is marked ⚖️ when not met and starts no fix round of its own, though blocking findings or failing checks beside it still start one. When nothing else blocks, the round ends `ready`, `nexkit/review` fails with "A person decides …", and `notify` hears once. A writer's approval of that commit accepts it. An approval of an older commit does nothing, and a new commit needs a new review and a new approval. See [Review](stages.md#review).
 - **A review that leaves an item out** is incomplete: it gives no verdict, nothing merges, `nexkit/review` shows an error, and `/nexkit review` tries again.
 
-Write each item as something an agent can check in the code and change, in at most 300 characters; a list holds at most 20. An item about what agents cannot change, such as an approval, can never be met. An empty list leaves plans and reviews as they are.
+Write each item as something an agent can check in the code and change, in at most 300 characters; a list holds at most 20. An item about what agents cannot change, such as the pull request's text or an approval, can never be met. A list stays short and covers more when each item names the doc, or the section, that holds a kind of rules, so a new rule goes into that doc, not into the list. An empty list leaves plans and reviews as they are.
 
 ## Agents
 
@@ -276,11 +276,12 @@ Profiles let a repository use cheaper models on easy issues and stronger ones on
 
 ### Writing profiles
 
-- Order profiles by risk and novelty: the costlier a mistake, the stronger the profile.
+- Order profiles by risk and novelty: the costlier a mistake, and the less the repository has done such work before, the stronger the profile.
 - Keep the cheap profile's `when` narrow, naming only work the repository already does. Anything else goes to the stronger profile.
 - Make plan and review at least as strong as implement.
 - Say in `when` what a mistake would cost, not where the code is. Name no files or milestones; they go stale.
-- Compare failures per profile: a cheap profile that fails more often than a stronger one has a `when` that is too wide.
+- Compare failures per profile: a cheap profile that fails more often than a stronger one has a `when` that is too wide. A failure is a round that stopped on an error, ran out of time or failed its checks.
+- Look at the profiles again when a new kind of work starts and when new models come out, and check whether newer models make a profile's models out of date.
 
 ## Logs and transcripts
 
@@ -305,7 +306,7 @@ Both are redacted either way. See [Read a run's logs and artifacts](logs-and-art
 
 ## The GitHub App
 
-NexKit acts on GitHub only as a GitHub App. Its pushes and merges start your workflows, its runs send `workflow_run`, and it can change `.github/workflows/`, which the Actions token (`github.token`) may not do. The App belongs to no person; its tokens expire within an hour. Each owner brings an App of their own.
+NexKit acts on GitHub only as a GitHub App. Its pushes and merges start your workflows, its runs send `workflow_run`, and it can change `.github/workflows/`, none of which the Actions token (`github.token`) may do. The App belongs to no person; its tokens expire within an hour. Each owner brings an App of their own.
 
 `nexkit init` creates the first App with GitHub's manifest flow: your browser opens a page with the permissions below, you confirm the name, and the App id and private key go into the repository's secrets. Install the App at the link it prints. "NexKit" is taken, so the page proposes "NexKit <owner>", or choose a name with `nexkit init --app-name NAME`. Its comments show as `<slug>[bot]`.
 
@@ -321,7 +322,7 @@ Each job asks for only the permissions it uses:
 
 | Permission | Level | For |
 |---|---|---|
-| Actions | write | Starting and stopping rounds, sweeps and `merge.after_workflows`; reading runs |
+| Actions | write | Starting rounds, sweeps and `merge.after_workflows`, and stopping rounds; reading runs |
 | Checks | read | Failures of required checks and of default-branch runs |
 | Contents | write | Pushing branches, merging pull requests |
 | Issues | write | Comments, labels, reactions; opening and closing issues |
@@ -335,7 +336,7 @@ Each job that writes mints its installation token in a step of its own, with [`a
 `nexkit doctor` checks the settings, the secrets and the App's permissions. Only the App can say where it is installed, so `nexkit doctor --app-id ID --app-private-key FILE` also checks its installation; without that option, doctor says it could not tell. A run without `github_app`, or one that gets no token, stops at its start and says what to do.
 
 - **Your CI runs what agents wrote.** NexKit's pushes start your `pull_request` and `push` workflows on code an agent wrote. Give them only what they need, with `permissions:` or a read-only default under *Settings → Actions → General*, as for a contributor's pull request. Their secrets are reachable from that code.
-- **Comments of the Actions bot.** NexKit reads markers only in its App's comments, never in the Actions bot's. See [The Actions bot](security.md#the-actions-bot).
+- **Comments of the Actions bot.** NexKit counts markers only in what its App wrote and no one else changed, so what the Actions bot wrote proves nothing. See [The Actions bot](security.md#the-actions-bot).
 
 ## Reviewing your own pull requests
 

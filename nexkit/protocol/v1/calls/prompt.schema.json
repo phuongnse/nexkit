@@ -957,7 +957,7 @@
       ]
     },
     "workspace": {
-      "$comment": "What the agent's workspace gives it: the checks it can run, the paths only a person changes and the host's own sentences on how the agent sees and edits the change, as `text`.",
+      "$comment": "What the agent's workspace gives it: the checks, and which of them only the host can run, the paths only a person changes and the host's own sentences on how the agent sees and edits the change, as `text`.",
       "type": "object",
       "properties": {
         "checks": {
@@ -972,6 +972,10 @@
                 "type": "string"
               },
               "slow": {
+                "type": "boolean"
+              },
+              "hostOnly": {
+                "$comment": "True when no agent session can run the check: the host runs it after the round, and the implement and fix prompts ask the agent to run none of these checks.",
                 "type": "boolean"
               },
               "shards": {

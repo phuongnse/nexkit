@@ -23,7 +23,7 @@ When an issue closes and it is a sub-issue, NexKit checks its parent by the rule
 - A parent a person split by hand has the parts that person chose. A parent that NexKit stored before it had sub-issues is left to a person, as [Parent issues](merges-and-waits.md#parent-issues) says.
 - A parent in another repository is left alone.
 
-A merge by a person closes the issue through GitHub, and the `issues: closed` event starts the check. After an automatic merge, `report` runs the same check in its own run, so the event's run finds nothing left. With autopilot and `close_parent_issues`, each sweep also sends a `step` run that closes an open parent in scope with every sub-issue closed and one completed. That covers a check that did not run or failed. Otherwise such a parent waits for a person, as [Parent issues](merges-and-waits.md#parent-issues) says.
+A merge by a person closes the issue through GitHub, and the `issues: closed` event starts the check. After an automatic merge, `report` runs the same check in its own run, so the event's run finds nothing left. With autopilot and `close_parent_issues`, each sweep also sends a `step` run that closes an open parent in scope by the same rules as the closing check, with the same exceptions, once every sub-issue is closed and one was completed. That covers a check that did not run or failed. Otherwise such a parent waits for a person, as [Parent issues](merges-and-waits.md#parent-issues) says.
 
 A part's close also sends its end to the parent's queue, where a `step` run stores it in the parent's state and writes nothing else. Whichever closes the parent first posts its one comment, after the close. A run whose close another request beat leaves the parent, and its comment, to that request.
 
@@ -35,7 +35,7 @@ The approval's run has its own group, `nexkit-approved-<pr>`, so it never replac
 
 An approval also accepts the checklist items a person decides, and turns `nexkit/review` green on that head. With `merge.auto` off, the person still merges.
 
-An approval of a commit that is not the head merges nothing, so approve the new head. A head that moved since the round's checks gets `/nexkit review` instead of a merge. An approval during a round, or of a pull request whose round ended otherwise, starts nothing.
+An approval of a commit that is not the head merges nothing and starts no review, so approve the new head. A head that moved since the round's checks gets `/nexkit review` instead of a merge. An approval during a round, or of a pull request whose round ended otherwise, starts nothing.
 
 A pull request that a person merged or closed before the step ran is left as it is, and nobody is mentioned. Its round comment stays as it was. With autopilot, each sweep also sends a `step` run that merges a `merge_refused` pull request that GitHub reports as mergeable (see [Merge after a person's part](merges-and-waits.md#merge-after-a-persons-part)).
 
@@ -129,7 +129,7 @@ Each part is reviewed only against its own acceptance criteria. So the plan prom
 
 The plan of a part that needs earlier parts gets the text, state and latest plan of at most six of those parts, the oldest first, found among its twelve oldest blockers. It must name what it assumes those parts do, and check it in the code. Each assumption goes in `decisions`, with the code that shows it. One the code does not bear out, or a part still open, goes in `risks` or `questions`.
 
-An implement or fix agent that ran out of time leads to one re-plan, with a note to split the work. A second time waits for a person (see [An implement or fix round ran out of time again](needs-a-person.md#an-implement-or-fix-round-ran-out-of-time-again)). The note asks the plan to say why the round did not finish. A failure whose cause was not found makes the first part a diagnosis, with evidence, before the change. Apart from the runs again after a transient error (see [Failure handling](failure-handling.md#failure-handling)), this is the only case where an agent error leads to more agent work, and it changes the plan rather than repeating the run.
+An implement or fix agent that ran out of time leads to one re-plan, with a note to split the work. A second time waits for a person (see [An implement or fix round ran out of time again](needs-a-person.md#an-implement-or-fix-round-ran-out-of-time-again)). The note asks the plan to say why the round did not finish. A failure whose cause was not found makes the first part a diagnosis, with evidence, before the change. With profiles, triage picks that part's profile like any other part's, and does not force it onto `hard`. Apart from the runs again after a transient error (see [Failure handling](failure-handling.md#failure-handling)), this is the only case where an agent error leads to more agent work, and it changes the plan rather than repeating the run.
 
 A blocked `/nexkit go` that recommends an option changing the issue's scope, named in `replans`, gets `/nexkit plan` with the answers. Another `/nexkit go` cannot carry that option out. The plan splits the issue as any plan that is too large does, and the `/nexkit go` after it counts as the round the answers started. A blocked fix round with such an option waits for a person, since a new plan would leave its pull request behind.
 
@@ -139,7 +139,7 @@ A split has at most ten parts, as the plan prompt says, and autopilot never file
 
 A part inherits the time-outs of the issues above it, found through GitHub's sub-issue parents. So when an issue above it already asked for a split, a part that runs out of time waits for a person, however deep it is. A part titled like its parent, or one that starts with the parent's title (ignoring case, spaces and trailing punctuation), is not created. Autopilot plans once more with a note that names those titles. A second such plan waits for a person.
 
-Parts go at most three levels deep, and the issue that was split first is level 0. So an issue at level 3 is not split after a plan that is too large or a time-out. A person splits it by hand into sub-issues, which read every issue above them, or implements it. The limit is fixed, not a setting. `nexkit status` shows each of these reasons.
+Parts go at most three levels deep, and the issue that was split first is level 0. So an issue at level 3 is not split after a plan that is too large or a time-out. A person splits it by hand into sub-issues, which read every issue above them only when someone with write access files them, or implements it. The limit is fixed, not a setting. `nexkit status` shows each of these reasons.
 
 ### Done notices
 
@@ -171,7 +171,7 @@ Each runtime says whether it reports usage limits, and recognises them from its 
 
 ### Resuming after the reset
 
-After the reset, NexKit starts the same command again, once, with the same note. When the reset is at most `usage_limit.wait_minutes` away, the paused run starts a `resume` run that waits for it, in the `nexkit-resume` group, so it never holds up a command. That run writes nothing on the issue. It sends a `step` into each due command's own group, which starts the command. Its job may run `wait_minutes` plus 15 minutes, which is why `wait_minutes` is at most 330: a GitHub-hosted job ends after six hours. It runs no agent and no repository code. It looks for due commands every ten minutes, and resumes runs that pause meanwhile. It also sends the steps for commands that wait after a transient error (see [Failure handling](failure-handling.md#failure-handling)). Resets further away wait for the hourly `schedule`. The settings are in [Usage limits](merges-and-waits.md#usage-limits).
+After the reset, NexKit starts the same command again, once, with the same note. When the reset is at most `usage_limit.wait_minutes` away, the paused run starts a `resume` run that waits for it, in the `nexkit-resume` group, so it never holds up a command. That run writes nothing on the issue. It sends a `step` into each due command's own group, which starts the command. Its job may run for the longer of `usage_limit.wait_minutes` and the longest `retry.wait_minutes`, plus 15 minutes, which is why `wait_minutes` is at most 330: a GitHub-hosted job ends after six hours. It runs no agent and no repository code. It looks for due commands every ten minutes, and resumes runs that pause meanwhile. It also sends the steps for commands that wait after a transient error (see [Failure handling](failure-handling.md#failure-handling)). Resets further away wait for the hourly `schedule`. The settings are in [Usage limits](merges-and-waits.md#usage-limits).
 
 When NexKit cannot read the reset time from the message, it tries again after `usage_limit.retry_minutes`, and says so. If that run stops at the limit again, it waits for a person. So a limit that does not reset cannot start a run again and again.
 

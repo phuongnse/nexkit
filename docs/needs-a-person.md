@@ -119,7 +119,7 @@ NexKit already asked for one split plan, and a part inherits the time-outs of th
 
 Autopilot already planned once more after a plan that was too large. That plan suggested no parts, or parts titled like the issue, or more parts than a plan may suggest (see [Parts of a split](autopilot.md#parts-of-a-split)), and the second plan did the same. Or the issue is at the deepest level of parts that autopilot allows, where NexKit splits no further.
 
-Read the plan's *What changes* and implementation notes, which usually show the steps. Split the issue by hand into parts that each fit one session, with the [`request` skill](../skills/request/SKILL.md), or make it smaller and comment the change, which with autopilot plans it again. File each part as a sub-issue of the issue. It then reads every issue above it, as NexKit's parts do, so link rather than copy the rules. At the deepest level, the scope was set levels above, so split it by hand or implement it yourself.
+Read the plan's *What changes* and implementation notes, which usually show the steps. Split the issue by hand into parts that each fit one session, with the [`request` skill](../skills/request/SKILL.md), or make it smaller and comment the change, which with autopilot plans it again. File each part as a sub-issue of the issue. It then reads every issue above it, as NexKit's parts do, only when someone with write access files it, so link rather than copy the rules. At the deepest level, the scope was set levels above, so split it by hand or implement it yourself.
 
 ### A diagnosis round stopped as `blocked`
 

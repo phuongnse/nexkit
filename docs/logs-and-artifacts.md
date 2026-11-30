@@ -147,7 +147,7 @@ are. It replaces what it finds with `***`:
 - `password=` and `pwd=` values in connection strings and the password in
   `scheme://user:password@host`, in any case.
 
-Ordinary text, such as Git SHAs, stays as it is. Plans, pull request text and
+Git SHAs, UUIDs, hashes and other ordinary text stay as they are. Plans, pull request text and
 review findings published from `result.json` are redacted too, but the patch is never changed.
 
 Redaction is best-effort: a value split across lines, transformed, or not shaped like a known token

@@ -1,0 +1,184 @@
+# The GitHub host
+
+This page is for people who change `nexkit/host.py` or a job of the GitHub host. After reading it, you know how GitHub carries out the engine's work: its words, policies and settings, its runner, what only GitHub shows, and how an item's runs take and store events. [Runners, policies and hosts](engine-hosts.md) holds what any host gives the engine.
+
+## The engine's words on GitHub
+
+This section maps the engine's words onto GitHub.
+
+| Engine word | GitHub |
+| --- | --- |
+| Work item | An issue, or a person's pull request for a review-only item |
+| Change | A pull request on `nexkit/issue-<n>`, its version a commit |
+| Where the state lives | One comment of NexKit's App on the work item, ending with the marker `nexkit:item-state` |
+| Events from | GitHub's events, commands and the hourly schedule |
+| Runs actions in | Workflow runs, a round as one run |
+| A run begins | The route job of NexKit's own dispatch that carries a pending action sends `actionStarted` before any agent runs, and carries the action out only while the stored state still holds it |
+| Checks | The repository's `checks` |
+| Accept | A squash merge |
+| People who decide | `notify` |
+| Tells people | A mention |
+| Tags and group in the sweep | An issue's labels; the index of its milestone among the open milestones by due date |
+| Hold | A hold label, whose name is the reason. Adding one counts only when autopilot takes the issue, and removing one always |
+| Version | The head commit of the pull request's branch, read from the branch's ref; the pull request's `head.sha` once the branch is deleted, as after a merge, or for a fork |
+| Observed conflict | `mergeable` is false (`mergeable_state` is `dirty`). While `mergeable` is null, as just after a push, the host reads again before it sends; a merged pull request keeps it null, and its observation says `conflicts` false |
+| Observed merge | The pull request's `merged`, which needs no `mergeable` |
+| Observed as empty | No file differs between the base and the head |
+| Observed as behind | `mergeable_state` is `behind`, and after a move of the base branch the base branch's rules want pull requests up to date while the head lacks its tip; left out of an observation when it is not |
+| Observed as acceptable | `mergeable_state` is `clean`, `unstable` or `has_hooks`; left out of an observation when it is not. The sweep sends it for a pull request whose merge GitHub refused, so that the engine tries the merge again |
+| Observes on | A push to the base branch, for each open change (the push run); each sweep; a merge's report; a command's run in the item's group |
+| A change closed unmerged | Not an observation: the host tells a person, who drops the item or asks for the work again |
+| Part | A sub-issue of the work item it was split from |
+| Blocker | Work that the item waits for, named by its *blocked by* links |
+| Trust | A writer's vouch, as [vouching for an issue](autopilot.md#vouching-for-an-issue) says |
+| Event ids | `comment-<id>` for a comment, whether it is a remark, an answer or a command; `review-<id>`; `issue-event-<id>` from the issue events API; `dispatch-<run id>`; `dispatch-<run id>-started` for the start of a dispatched run; and `run-<run id>` for an agent's result, so that the publish job, the report job and the sweep give one result the same id. An id is built only from GitHub's number, never from a text, and a comment and a review with one number stay apart by kind |
+| Cursor | A hidden line before the state marker, with the time and the event id of the newest source taken |
+| State size | The state document as base64 in one comment, of at most 65,536 characters (`TEXT_LIMIT`) |
+| State for `prompt` | Built from the pull request's state comment |
+| Stopped | Stops a run for an agent it may not run, a change already on the base branch, or checks that the base branch's move stopped |
+| Session limit | `stages.*.timeout_minutes`, the seconds one session may run |
+| Runner | The agent job runs `agent.run_action` on the action that `agent.action_for` builds from the configuration, as [GitHub's runner](#githubs-runner) says |
+| One event at a time | One concurrency group for each issue, which takes each event of the item in turn, as [Take and store events one at a time](#take-and-store-events-one-at-a-time) says |
+| One writer of the state | The item's concurrency group is the state comment's only writer, which stands for the compare-and-set, as [Take and store events one at a time](#take-and-store-events-one-at-a-time) says |
+
+What exists only because of GitHub stays in the GitHub host: the GitHub App, statuses, branch clean-up, watching CI and flaky runs, Dependabot, shards, artifacts, carrying a review over a base merge, and up-to-date rules. Each reaches the engine as an event or a result. A failure the base branch has is a `runChecks` result. A branch behind its base is an `accept` refused as `behind`, or an observation while its checks run, which the engine answers with an `updateChange` that the host carries out by merging the base into the branch.
+
+## Policies and settings
+
+The GitHub host sets each policy and its own settings as follows. The first column names each one, as [What a host decides](engine-hosts.md#what-a-host-decides) does.
+
+| Setting | GitHub |
+| --- | --- |
+| Plan approval (`planApproval`) | `person`; `autoWhenClean` with autopilot |
+| Answers (`answers`) | `never`; `recommended` with `autopilot.answer` |
+| Review after failing checks (`reviewAfterFailingChecks`) | `always`: one fix round takes the failures and the findings |
+| Accept (`accept`) | `person`; `autoWhenPassed` with `merge.auto` |
+| Fix rounds (`fixRounds`) | `fix.max_auto_rounds`: rounds a person asked for, resumed, retried and stopped rounds do not count |
+| When fix rounds run out (`whenRoundsRunOut`) | `person` |
+| Conflicts (`conflicts`, `conflictRounds`) | `person`; `resolve` with `conflicts.auto_resolve`, at most `conflicts.max_rounds` |
+| Budgets (`budgets`) | Each stage's `stages.*.timeout_minutes` as its seconds |
+| Retries (`retryWaits`) | `retry.wait_minutes` |
+| Lost work (`lostWaits`) | None; the waits of `autopilot.AGAIN` with autopilot, given at each loss: only the first for a start that may run only once more, none for a person's command |
+| Agents (`agents`) | `agent`, `model`, `effort` and `stages`, with the profile triage chose; plan null when there are profiles |
+| Splits (`splits`, `splitParts`, `splitDepth`) | Off; on with autopilot, at most `MAX_PARTS` parts (`nexkit/textutil.py`) and `autopilot.MAX_DEPTH` levels |
+| A parent's end (`parentEnd`) | `whenPartAccepted` with `close_parent_issues`, else `person`: the engine's default differs from GitHub's, where `close_parent_issues` is off by default |
+| After a failure (`afterFailure`) | `person`; `replan` with autopilot |
+| Start | On a request, and by the sweep with autopilot |
+| Checklist (`checklist`) | `review.checklist` |
+| No-change findings (`noChange`) | A commit on the default branch that already fixed it, and a failure of CI from outside the repository that a newer run passed since |
+| Evidence and required checks | The text of its CI runs (`the CI runs`, the folder the agent job downloaded them to, and no GitHub access in the session), a *Since* text that says whether a newer run of the workflow passed on the default branch, "GitHub refused the merge" with the sentence on branch protection, and the note on result files of `RESULTS_LIMIT_TEXT` (`nexkit/context.py`). It builds them from fixed text, numbers and the runner's own folder, never from what anyone wrote, and its prompts match [`tests/prompts/`](../tests/prompts/)'s goldens, as [Testing](testing.md#which-check-covers-what) says. |
+| Words (`words`) | `prompt_words` in `nexkit/agent.py`: the issue's and the pull request's numbers, as in "GitHub issue #5" and "pull request #6", with fixed text for the rest, such as `/nexkit go` for the approval command. It never builds a word from what anyone wrote. |
+| Workspace text (`workspace.text`) | `WORKSPACE_TEXT` in `nexkit/agent.py`, all fixed strings, never built from what anyone wrote: where the agent works, what runs the checks, a protected path, a version and its base, what each side of a conflict changed, a location's form (`locationForm`, the file and line, such as `nexkit/report.py:262`) and the rule to remove git's conflict markers (`conflictRule`). It sends `workspace.versionLength` 7, so its prompts show a commit as 7 characters. |
+| What only a person changes (`workspace.protected`, `protected` in a result) | `protected_paths` of the configuration, sent as `protected`. It keeps only the paths that the configuration protects in a result's list, reads `protected` or `protected_paths` from result files and stored comments, and writes `protected_paths` in its comments' and markers' records |
+| `maxParallel` and `priority` | `autopilot.max_parallel` and `autopilot.priority` |
+| Usage limits (`limit`, `limited`) | `limit` and its `reset` follow `usage_limit.*`, and the reset is null when `usage_limit.resume` is off. `limited` is always empty, since a usage limit pauses only the run that met it. |
+| Item budget (`budgets.item`) | None |
+
+## GitHub's runner
+
+The agent job builds each stage's action from the configuration with `agent.action_for`, and `agent.run_action` runs it. Before any agent starts, it refuses an action that does not fit the protocol, or that names another agent, model, effort or access than the configuration gives the stage. The engine's `runAgent` names those values because the host fills the `agents` policy from the configuration, with the profile of the item's latest plan. For the plan stage they are null when there are profiles, since triage chooses the profile in the plan job. The runner is Claude Code, behind the `Runtime` and `Provider` classes in `nexkit/runtimes/`. It saves its result as `run.json`, beside the stage's `result.json`. Its session and change version are null: the publish job makes the commit, and nothing asks the same session again.
+
+## What the GitHub host observes
+
+Only GitHub shows these facts, so the host gives them to the engine as they are, and the engine decides from them.
+
+- Which reset a usage limit gives, and what counts as a lost run. The count of losses is the stored one.
+- Whether a pull request conflicts, is behind or is acceptable, which [the table above](#the-engines-words-on-github) reads from GitHub's state.
+- A hold label, a fork, a writer's vouch, an edit after a vouch, a person's own pull request and an unknown command.
+- Parts that were never filed as sub-issues, and an implement round that still runs.
+
+## Take and store events one at a time
+
+This section covers how a run in an item's group takes its events and stores the engine's answers.
+
+### Take an item's events
+
+An issue's commands and its NexKit pull request's rounds share one concurrency group keyed by the issue. The workflow's `item` job derives the key with `nexkit item` (a person's pull request is its own item). A newer run may replace a run that waits, so a run in the group takes every event of the item still at its source (`host.take`): comments, reviews and hold-label changes after the state comment's cursor, oldest first, where the *Hold* row of [the table](#the-engines-words-on-github) says which hold-label changes count. Each has its stable id, so that it counts once ([Events and actions arrive more than once](engine.md#events-and-actions-arrive-more-than-once)).
+
+`nexkit route`, the first job of every run in the group, takes the events before the run's own work. It fails the run when every write loses, and the event stays for the next run.
+
+A command whose run was replaced is answered by the run that ran. `nexkit route` carries out the answer that `take` stored for the run's own command and does not send the command to the engine again, which would be a duplicate: each command is stored as one revision.
+
+- A command that an earlier run took starts nothing and gets no reply.
+- A command whose own run a newer run replaced starts its stage in the run that ran, when that run's own event starts nothing, and gets 👀 as in its own run.
+- A run whose own event starts a stage or a `maintain` task starts nothing else, so the person posts the other command again.
+
+### Store the first state
+
+Before taking, the first run of an open item with no state comment stores its first state as the App's state comment at revision 1, with no cursor, so that what came after it is taken. A closed item stores none. That state is the engine's answer to `created`, then to `held` when a hold label is on an issue that autopilot takes, built from GitHub's facts alone: the title, the open issues that block the item, a part's depth and a split that autopilot's record on an issue above it says was asked, or a person's pull request with its head commit. No comment on the item sets any of it. A decision on an item with no state comment decides in memory on that first state, and nothing is stored when the engine refuses it.
+
+### Refuse a state comment that cannot be trusted
+
+A state comment of the App whose document the current schema refuses, or that someone other than the App changed, counts for nothing. The run stores and takes nothing for the item, warns and goes on, and the item waits for a person. Deleting the comment has the next run store the first state again.
+
+### Store a decision
+
+A decision reads the stored state document and, in the item's group, stores the engine's answer at the next revision (`host.decide`, `host.decide_all`). The decisions come after a plan, for a new issue's first plan, after a writer's vouch, at a merge, with the wait for required checks and the refusals of a merge, after a blocked or failed `/nexkit go`, after a stopped or timed-out round, at a usage limit or a transient error, when a resume comes due, for a lost command and about a pull request's rounds (a round's end, its conflicts, the end of a wait for a hold or the base branch, and which rounds count). The `publish` job after a round's push, the `report` after a stage, a round or at a merge, the `step` run, the approval's merge and the `step` that starts a due resume write them. A decision that sends several events in a row, such as a hold and then the stop, stores one answer, the state after the last event, at the revision it read plus one.
+
+### Carry out a plan's result
+
+The plan's `report` sends the plan's result once for every plan of an issue that autopilot takes and stores the answer. `plan_waits_for` reads the stored state alone, stores nothing and refuses without GitHub, a configuration or an item. The sweep and the step run (`after_plan`) carry out the stored outbox after a plan: they send the engine only the plan's result, while the stored state still waits for that plan run and has seen neither its result nor a comment after the plan, and a collaborator's comment after the plan that the state has not taken. An item whose stored state holds nothing to carry out waits for a person.
+
+### Store a round's publish, checks and review
+
+The publish job of an implement or fix round stores its agent's result and then the publish result of a commit that does not conflict, as one write right after it pushes the commit, each only while the stored state has that action pending, so that the state waits for the round's checks on the published head. The round's `report` finds it stored and sends nothing again, or stores it when the publish job could not. A conflicting commit's publish result is sent by the decision about the conflict (`host.round_published`).
+
+GitHub shows a round's checks and its review separately, so each is stored as its own revision, and a round's end decides on the stored state alone:
+
+- With the round's checks pending, a hold goes first while the state is not held, then the checks' result and then the review's.
+- With the review's agent pending, as after a usage limit or a transient stop of the review, only the review's result goes.
+- With neither, the round waits for a person with that reason.
+
+The automatic fix rounds used, a transient review's runs again and the conflict rounds used are the stored counts.
+
+### Count a conflict round and a branch update
+
+A conflict round that the push run, the schedule or another item's merge dispatches is counted by its own run in the item's group, which sends the conflict through the engine, stores one more conflict round used and the pending fix round, and starts the round only when the engine answers one.
+
+The review that follows a branch update is stored the same way: it sends the update's result for the pending update, after the observation that the old head was behind, so that the update is counted and the checks of the new head follow. When the push run stopped the checks of a counted automatic fix round, the run that it started (the conflict round or that review) gives the round's count back in the stored state.
+
+### Preview without storing
+
+The sweep, `nexkit status`, the run in `resume`, the push run, the hourly schedule and another item's merge only preview the engine's answers and store nothing, and an item with no state comment stores nothing from them. The sweep keeps the time of its first wait for required checks in the stored state. The `autopilot`, `resume` and `approved-N` groups are groups of their own, and no run in them takes an item's events (`nexkit/templates/workflow.yml`).
+
+### Send a `step` into the item's group
+
+The sweep carries out no item's step itself: it sends a `step` event into each item's group, and that run carries it out. The sweep still writes NexKit's own labels, CI bug issues, done notices and its conflict rounds on pull requests, from the `autopilot` group.
+
+An approval's run in `approved-N` writes nothing. It previews the engine's answer on the stored state and sends one `step` event for the item's issue, and the run that takes it in the item's group merges and stores the answer.
+
+The run in `resume` that waits for paused commands writes nothing either. For each resume that is due it sends a `step` event into the item's group, where that run reads the paused run comment again, starts the command, clears the wait in the stored state and marks the comment continued.
+
+### Start a dispatched action
+
+A run that NexKit dispatches to carry out a pending action (a plan, go, fix or review) first stores `actionStarted` for that action, named `dispatch-<run id>-started` (`host.command`), and then carries the action out only while the stored state still holds it. A run attempted again has the same run id, so the engine answers its start as unchanged and the run carries the action out again.
+
+A collaborator's comment that the group took before the dispatch may have replaced the automatic go with a plan. The dispatch is then a new request, which the engine refuses while the item plans, so no agent runs, and autopilot's next step starts `/nexkit plan`. A comment taken after the start leaves the go running.
+
+### Answer a command from the stored state
+
+A command's answer reads the stored state alone. A writer's `/nexkit plan` or `/nexkit go` whose note picks the option that only closes the issue, among the questions that the state waits for, is taken as an `answered` event while no change is open, so that the engine closes the issue, and the run carries out the stored `close`. A command that the engine does not take on the stored state, such as `/nexkit plan` while a NexKit pull request is ready or a round runs on it, or `/nexkit fix` on an item with no change, gets the reply that `route` writes.
+
+A host check refuses a command on a closed issue or pull request before the engine is asked ("The issue is closed", "The pull request is closed"). A state comment stays after an item closes, and `take` only moves the cursor past it, so no command changes a closed item's stored state.
+
+### Store a merge, a close and a part's end
+
+A merge that goes through is stored as the `accept` action's `accepted` result, whether or not the issue has a parent. The `close` action that the engine asked for is stored as finished once GitHub shows the item closed, so that a closed item keeps no `close` pending. The merge's `report`, the `step` run of a parent that its last part closed, and the item's own `issues: closed` run store it, each in the item's own group.
+
+A part's end reaches its parent's state the same way. The `issues: closed` run of a sub-issue previews the parent's answer, closes the parent, and sends a `step` event with the note `part N` into the parent's group, where the run that takes it reads the part back from GitHub, stores the engine's answer to the part's end and writes nothing else.
+
+An implement round that finds no change is needed, and a fix round that finds its change on the base branch, store the engine's answer from the `report` of the item's group.
+
+### Keep the host deciding through the engine
+
+Two tests keep the host deciding only through the engine. `tests/test_host.py` fails any `step` that NexKit's code asks for on a state other than the stored document, the state the row's previous event gave, or the created state in memory while nothing is stored. `tests/test_answers.py` reads every module outside `nexkit/engine/` except `nexkit/github.py`, which defines the writes, and fails on a write with no engine call before it. `NAMED` of `tests/answers.py` names, with reasons, the writes that serve no item and those that carry out an answer an earlier job took from the engine. The docstring of `nexkit/host.py` holds the detail of each decision.
+
+### Write the state comment
+
+The state comment's write checks the revision too, as a backstop to the item's concurrency group. The host writes a state only as the next revision of the one its caller read, and reads the comment again by its id just before it edits it, making no write when the stored revision moved. GitHub has no compare-and-set, so a write by anyone else between that read and the edit is still overwritten: the check narrows the race and does not close it.
+
+A write that loses reads the state again and handles the event again, after a short random wait, a few times. When every try lost, the outcome depends on the write:
+
+- The run that takes events (`host.take`) fails, and each event stays at its source, past the cursor, so that the next run takes it, never dropped.
+- A decision's write (`host.decide`, `host.decide_all`) only warns, and the run carries out the answer, which was not stored, because failing would lose the run's report or step. The next decision stores its own.
+- The publish job's store of a round only warns too, and the round's report stores it.

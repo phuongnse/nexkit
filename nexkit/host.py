@@ -1,4 +1,4 @@
-"""The GitHub host's calls of the engine's `step` (docs/engine-hosts.md#hosts).
+"""The GitHub host's calls of the engine's `step` (docs/github-host.md).
 
 Every decision that moves an item is the engine's. Each reads the item's stored state document,
 the one in its state comment or, when it has none, the first state in memory that the engine
@@ -580,7 +580,7 @@ def policies(cfg, profile=None):
 
 def parent_policies(cfg):
     """`policies` with `parentEnd`, which only a split parent's decision reads: `whenPartAccepted`
-    with `close_parent_issues`, else `person` (docs/engine-hosts.md#hosts)."""
+    with `close_parent_issues`, else `person` (docs/github-host.md#policies-and-settings)."""
     end = "whenPartAccepted" if cfg["close_parent_issues"] else "person"
     return {**policies(cfg), "parentEnd": end}
 
@@ -978,12 +978,12 @@ def take(gh, cfg, number, tries=item_state.TRIES, sleep=time.sleep):
     comment's cursor, oldest first, and give [(event, actions)] of those whose answer was
     stored. A run of an item's concurrency group calls it, so that a command whose run GitHub
     replaced with a newer one is answered by the run that ran, not lost
-    (docs/engine-hosts.md#hosts). The sources are a writer's `/nexkit` comments, other people's
-    comments, a writer's approving or *Request changes* review of the change, and the adding
-    of a label of `autopilot.labels` that holds the item: the adding counts only when autopilot
-    takes the issue, as autopilot reads a hold label only then (`autopilot.held`), and the removing
-    always counts. A comment of someone outside the repository's collaborators, or text of a
-    command that is not
+    (docs/github-host.md#take-and-store-events-one-at-a-time). The sources are a writer's
+    `/nexkit` comments, other people's comments, a writer's approving or *Request changes* review
+    of the change, and the adding of a label of `autopilot.labels` that holds the item: the
+    adding counts only when autopilot takes the issue, as autopilot reads a hold label only then
+    (`autopilot.held`), and the removing always counts. A comment of someone outside the
+    repository's collaborators, or text of a command that is not
     taken as one, is sent with the role `outside`, which the engine ignores, as autopilot ignores it
     (`autopilot._commented_after`). A writer's comment that picks the option that only closes the
     issue, on questions that the state holds, is sent as an `answered` event, and so is a writer's
@@ -2070,7 +2070,7 @@ def _carries_on(actions):
     """Whether the engine's `actions` after a stopped round start a run or close the issue.
     Any wait for a person, the recommended answer that only closes the issue included, needs
     that person now, so `report` mentions them and the sweep does not (see
-    `docs/engine-hosts.md#hosts`)."""
+    `docs/github-host.md#the-engines-words-on-github`)."""
     return any(action["kind"] in ("runAgent", "close") for action in actions)
 
 

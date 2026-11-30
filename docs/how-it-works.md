@@ -99,7 +99,7 @@ With autopilot on, its sweeps give the same answers for the issues in scope, and
 
 ### One run at a time
 
-[The GitHub host's page](engine-hosts.md#one-event-at-a-time-on-github) says how runs take an item's events and send `step` runs.
+[The GitHub host's page](github-host.md#take-and-store-events-one-at-a-time) says how runs take an item's events and send `step` runs.
 
 A work item is an issue with its NexKit pull request (`nexkit/issue-<n>`), or a person's pull request on its own, forks included. The `item` job names the item with `nexkit item`, and the run joins the group `nexkit-<item>`. If GitHub's API fails while `item` reads a pull request, the item is that pull request's own number.
 
@@ -137,7 +137,7 @@ The comment always fits GitHub's 65,536 characters. When the record would not, N
 
 With autopilot, each issue it worked on has one record comment, edited in place, that names the command it started last. Apart from those artifacts, nothing else is stored. A pull request with an older-format state comment keeps that comment, and NexKit posts a new one in the current format and reads that one from then on.
 
-On each open issue, and on each person's pull request that gets a non-approving review or a `/nexkit` command, the App keeps one `### NexKit state` comment with the engine's state document and its revision. [The GitHub host's page](engine-hosts.md#one-event-at-a-time-on-github) says how runs store and take it, and [D18](decisions/d18-every-change-to-the-state-document-raises-its-schema-version.md) governs a change to the document. A state comment that the current schema refuses, or cannot be read, stops the item: its runs store and take nothing and warn, and the item waits for a person. A comment that someone other than the App changed counts for nothing, and the item waits for a person ([troubleshooting](needs-a-person.md#a-comment-of-nexkit-was-changed-by-someone-else)). Deleting the comment has the next run store the first state again.
+On each open issue, and on each person's pull request that gets a non-approving review or a `/nexkit` command, the App keeps one `### NexKit state` comment with the engine's state document and its revision. [The GitHub host's page](github-host.md#take-and-store-events-one-at-a-time) says how runs store and take it, and [D18](decisions/d18-every-change-to-the-state-document-raises-its-schema-version.md) governs a change to the document. A state comment that the current schema refuses, or cannot be read, stops the item: its runs store and take nothing and warn, and the item waits for a person. A comment that someone other than the App changed counts for nothing, and the item waits for a person ([troubleshooting](needs-a-person.md#a-comment-of-nexkit-was-changed-by-someone-else)). Deleting the comment has the next run store the first state again.
 
 A writer edits the state comment, and autopilot's record comment, only while it still holds what the writer read ([D1](decisions/d1-state-lives-only-on-github.md)). When another write came first, the writer applies its own changes to the newer state and tries again, a few times: for the count of automatic fix rounds it adds its own difference, and for any other field, its value wins. After the last try it fails and changes nothing. The check narrows the race without closing it, since GitHub has no compare-and-set. Run and round comments skip this check, so a write between a run's read and its edit can be lost.
 

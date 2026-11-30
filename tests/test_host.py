@@ -1,7 +1,7 @@
 """The GitHub host's calls of the engine: what follows a plan is the engine's answer, which
 autopilot and `route` carry out in the GitHub host's words. The decisions store their answer in
 the item's group, on the item's stored state
-(docs/engine-hosts.md#one-event-at-a-time-on-github). A guard on the engine's
+(docs/github-host.md#take-and-store-events-one-at-a-time). A guard on the engine's
 answer, active for the whole module, fails any `step` that NexKit's code asks for on another
 state: the item's stored one, the state that the row's previous event gave, or the created
 state in memory while nothing is stored."""
@@ -86,7 +86,7 @@ ASKED = {
 }
 
 
-# The guard of docs/engine-hosts.md#one-event-at-a-time-on-github: a `step` that NexKit's code
+# The guard of docs/github-host.md#take-and-store-events-one-at-a-time: a `step` that NexKit's code
 # asks for gets only the item's stored state, the state the previous event of its row returned,
 # or the created state in memory while nothing is stored.
 REAL_REPLY = engine.reply
@@ -887,7 +887,7 @@ LATER = "2026-01-02T00:00:00Z"
 
 class TakeTest(TestCase):
     """A run takes its item's events from their sources, after the state comment's cursor
-    (docs/engine-hosts.md#hosts)."""
+    (docs/github-host.md#take-and-store-events-one-at-a-time)."""
 
     CFG = make_config(
         autopilot={"enabled": True, "scope": None, "labels": {"on-hold": {"hold": True}}}
@@ -1244,7 +1244,7 @@ class CreatedStateTest(TestCase):
 
 class StoreCreatedTest(TestCase):
     """The first run of an open item stores its first state as a new work item
-    (docs/engine-hosts.md#hosts)."""
+    (docs/github-host.md#take-and-store-events-one-at-a-time)."""
 
     CFG = make_config(autopilot={"enabled": True})
 

@@ -686,8 +686,9 @@ class ItemGroup:
     """One work item's concurrency group, as GitHub keeps it: one run runs and one waits, and a
     run queued while another waits replaces it, so its event is never answered by its own run.
     Each run takes the item's events from their sources as `nexkit route` does at its start
-    (`cli._take`, docs/engine-hosts.md#hosts), on a state comment that is already stored, or,
-    with `stored` off, with none, so that the first run stores the item's first state. With
+    (`cli._take`, docs/github-host.md#take-and-store-events-one-at-a-time), on a state comment
+    that is already stored, or, with `stored` off, with none, so that the first run stores the
+    item's first state. With
     `routes`, a run that is queued with the comment of its event also routes it (`route`) on what
     it took, as `nexkit route` does, and `decisions` holds each run's decision."""
 

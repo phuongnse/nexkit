@@ -296,7 +296,8 @@ def cmd_app(args):
 def _take(gh, cfg, event_name, event):
     """Take the events of the work item whose group this run joins from their sources
     (`host.take`), before the run's own work, so that a command whose run GitHub replaced is
-    answered by the run that ran (docs/engine-hosts.md#hosts). An open item with no state
+    answered by the run that ran
+    (docs/github-host.md#take-and-store-events-one-at-a-time). An open item with no state
     comment first stores its first state as a new work item
     (`host.store_created`). A run in a group of its own takes nothing. The engine refusing an
     event, a state comment that someone else changed, a state that cannot be stored, or GitHub

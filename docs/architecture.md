@@ -205,14 +205,14 @@ refusal: the item waits for a person, as when the engine itself refuses. When th
 prompt, the round ends with an error result and runs no agent, and triage falls back to its
 previous or default profile. The host sends `step` every decision that moves an item and gives it
 what only GitHub shows, as [What the GitHub host
-observes](engine-hosts.md#what-the-github-host-observes) says.
+observes](github-host.md#what-the-github-host-observes) says.
 
 A runner runs one agent session for one stage. For agent CLIs such as Claude Code, it is
 `agent.run_action` in `nexkit/agent.py`.
 
 [The parts](engine.md#the-parts) lists each part and where it lives, and
-[Hosts](engine-hosts.md#hosts) compares the GitHub host with the other hosts that the design
-names. The reasons for splitting the engine from its hosts are in
+[The GitHub host](github-host.md) maps GitHub onto the engine's words, and
+[Hosts](engine-hosts.md#hosts) says what any host gives. The reasons for splitting the engine from its hosts are in
 [D10](decisions/d10-an-engine-decides-hosts-carry-out.md).
 
 ## The plugin

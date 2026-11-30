@@ -344,6 +344,44 @@ def opening_findings(text, limit):
     return []
 
 
+def shared_passages(files, limit):
+    """Each run of at least `limit` words that a paragraph or list item shares with one of an
+    earlier file, as (path, line, first path, first line, passage). Words are split on
+    whitespace and compared in lower case, and an item's marker is not a word. A passage that
+    repeats within one file is not a finding, and each passage is reported once."""
+    first = {}
+    found = []
+    for path, text in files:
+        for block_line, kind, block in blocks(text):
+            if kind not in ("paragraph", "item"):
+                continue
+            rows = block.split("\n")
+            rows[0] = ITEM.sub("", rows[0], count=1)
+            tokens = [
+                (block_line + n, word.lower()) for n, row in enumerate(rows) for word in row.split()
+            ]
+            count = len(tokens) - limit + 1
+            if count < 1:
+                continue
+            seen = []
+            for i in range(count):
+                window = tuple(word for _, word in tokens[i : i + limit])
+                seen.append(first.setdefault(window, (path, tokens[i][0])))
+            shared = [entry[0] != path for entry in seen]
+            i = 0
+            while i < count:
+                if not shared[i]:
+                    i += 1
+                    continue
+                j = i
+                while j + 1 < count and shared[j + 1]:
+                    j += 1
+                passage = " ".join(word for _, word in tokens[i : j + limit])
+                found.append((path, tokens[i][0], seen[i][0], seen[i][1], passage))
+                i = j + 1
+    return found
+
+
 def rule_9_line(test):
     """The line of rule 9 that lists the test `test`."""
     match = RULE_9.search(WRITING_DOCS.read_text())
@@ -1182,6 +1220,45 @@ class TextReadsTests(unittest.TestCase):
                 f"{path}:{line}: rule 9, each page opens with a short paragraph: {what}"
                 for line, what in opening_findings(text, limit)
             ]
+        self.assertEqual(found, [], "\n".join(found))
+
+    def test_no_passage_is_in_two_files(self):
+        match = re.search(r"at least (\d+) words", rule_9_line("test_no_passage_is_in_two_files"))
+        self.assertIsNotNone(match, "rule 9 states no word limit for a shared passage")
+        limit = int(match.group(1))
+        shared = " ".join(f"w{n}" for n in range(limit))
+        pair = [
+            ("a.md", SAMPLE.replace("Words.", f"Start {shared} end.")),
+            ("b.md", f"# B\n\n- Other {shared} tail.\n"),
+        ]
+        self.assertEqual(shared_passages(pair, limit), [("b.md", 3, "a.md", 7, shared)])
+        short = " ".join(f"w{n}" for n in range(limit - 1))
+        near = [
+            ("a.md", SAMPLE.replace("Words.", f"Start {short} end.")),
+            ("b.md", f"# B\n\n- Other {short} tail.\n"),
+        ]
+        self.assertEqual(shared_passages(near, limit), [])
+        paragraph = ("a.md", f"# A\n\n{shared}\n")
+        skipped = {
+            "front matter": SAMPLE.replace("title: Front matter", f"title: {shared}"),
+            "fenced code": SAMPLE.replace("   # Notes", f"   {shared}"),
+            "table": SAMPLE.replace("| # Notes | x |", f"| {shared} | x |"),
+        }
+        for part, text in skipped.items():
+            with self.subTest(part=part):
+                self.assertEqual(shared_passages([paragraph, ("b.md", text)], limit), [])
+        twice = ("a.md", f"# A\n\n{shared}\n\nAnd {shared}\n")
+        self.assertEqual(shared_passages([twice], limit), [])
+        found = []
+        files = [
+            (path, (ROOT / path).read_text(encoding="utf-8"))
+            for path in docs_audit.audited(docs_audit.tracked())
+        ]
+        for path, line, first, first_line, passage in shared_passages(files, limit):
+            found.append(
+                f"{path}:{line}: rule 9, no passage is in two files: "
+                f"also {first}:{first_line}: {passage}"
+            )
         self.assertEqual(found, [], "\n".join(found))
 
 

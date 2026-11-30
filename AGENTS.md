@@ -1,8 +1,7 @@
 # Working on NexKit
 
-NexKit turns GitHub issues into reviewed, tested pull requests with coding agents. Its engine
-decides each step of plan, change, checks and review; its GitHub host carries them out. Read
-[How it works](docs/how-it-works.md) before changing behaviour,
+This page is for anyone, a person or an agent, who changes NexKit. What NexKit is lives in the
+[README](README.md). Read [How it works](docs/how-it-works.md) before changing behaviour,
 [Architecture](docs/architecture.md) for how the parts are built,
 [Delivery](docs/delivery.md) before taking an issue, and [Testing](docs/testing.md) for the
 checks.

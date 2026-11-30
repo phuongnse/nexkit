@@ -137,9 +137,9 @@ marked, untrusted text, and what they do never starts work.
   - **A writer vouched for it** with [`/nexkit trust`](autopilot.md#vouching-for-an-issue), a
     comment that autopilot reads itself, so nothing an agent wrote into a comment of NexKit's can
     stand in for it.
-- **An edit by anyone else ends the trust.** The issue's author may still edit such an issue, so
-  each round NexKit starts, and each merge, looks for an edit by anyone else right after it read the
-  text, before any agent or setup.
+    - **An edit by anyone else after a writer vouched ends the trust.** The issue's author may
+      still edit such an issue, so each round NexKit starts, and each merge, looks for an edit by
+      anyone else right after it read the text, before any agent or setup.
 
 ## Secrets
 

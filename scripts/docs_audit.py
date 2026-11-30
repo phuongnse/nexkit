@@ -156,11 +156,15 @@ def tracked(root=ROOT):
     return out.splitlines()
 
 
+def audited(files):
+    """The sorted files among `files` that the audit reads."""
+    return sorted(f for f in files if AUDITED.match(f))
+
+
 def pages_for(files, run):
     """The pages of a run: of the audited files in order, those whose index modulo SHARES
     is the run's, so every page is read once in SHARES runs."""
-    audited = sorted(f for f in files if AUDITED.match(f))
-    return [page for index, page in enumerate(audited) if index % SHARES == run % SHARES]
+    return [page for index, page in enumerate(audited(files)) if index % SHARES == run % SHARES]
 
 
 def prompt_for(page):
@@ -401,7 +405,7 @@ def milestone_findings(rows, milestones):
 def planned_markers(files, root=ROOT):
     """Each planned marker of the audited pages, as (page, line, issue number)."""
     found = []
-    for page in sorted(f for f in files if AUDITED.match(f)):
+    for page in audited(files):
         text = (root / page).read_text(encoding="utf-8")
         for number, line in enumerate(text.splitlines(), 1):
             found += [(page, number, int(n)) for n in PLANNED.findall(line)]

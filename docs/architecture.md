@@ -1,10 +1,11 @@
 # Architecture
 
 This page is for the people and agents who change NexKit's code or workflows. After it, you know
-which module, job, token or part of the engine a change touches. A *job* is one unit of a GitHub
-Actions workflow. The *App* is the GitHub App that a repository installs for NexKit, and the
-pipeline writes on GitHub only as the App. To learn what NexKit does on a repository, read
-[How it works](how-it-works.md) first.
+which module, job, token or part of the engine a change touches. To learn what NexKit does on a
+repository, read [How it works](how-it-works.md) first.
+
+A *job* is one unit of a GitHub Actions workflow. The *App* is the GitHub App that a repository
+installs for NexKit, and the pipeline writes on GitHub only as the App.
 
 ## The package
 

@@ -7,8 +7,9 @@ description: How the owner's own session works NexKit on this repository - writi
 
 This skill carries out the owner's work on NexKit's repository. The rules are in
 [Delivery](../../../docs/delivery.md), and each task below links the section it follows and adds
-only what is specific to this repository. A session outside NexKit takes only the issues that
-Delivery
+only what is specific to this repository.
+
+A session outside NexKit takes only the issues that Delivery
 [leaves to it](../../../docs/delivery.md#nexkit-on-this-repository), and it never merges, pushes a
 tag or releases. Where a task ends in one of those steps, give the owner the command and stop.
 

@@ -70,9 +70,10 @@ and a review's findings.
 With [`parallel_checks`](checks.md#parallel-checks), the `combine` job's summary shows the round's
 checks as a whole, from the Actions API and each `checks.json`. It gives the run's time so far, the
 wait before its first job, and the time from the first check job's start to the last one's end.
+
 Then one row per check job, longest first: its result, its time and its check time, without `setup`
-and the cache restore. A job that ended last without being the first row, as after a runner wait,
-is marked with how late it started. A failed, cancelled or result-less job is listed too, with what
+and the cache restore. A job that ended last without being the first row, as after a runner wait, is
+marked with how late it started. A failed, cancelled or result-less job is listed too, with what
 happened. A job whose checks `route` skipped all ran on no runner and has no row. If the Actions API
 cannot be read, the times are `N/A` and the summary says why.
 

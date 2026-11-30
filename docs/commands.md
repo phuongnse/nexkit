@@ -46,20 +46,21 @@ These commands run on your machine. Use them to set a repository up, check its s
 
 ### Which release a local command runs
 
-One installed `nexkit` serves every repository, whatever release each pins. `nexkit doctor`
-and `nexkit status` judge a repository by the rules of the release that the checkout's
-`.github/workflows/nexkit.yml` pins in `nexkit_ref` (the checkout around the current
-directory, or `--repo`), so when that is another release they run it. They fetch it once
-from `phuongnse/nexkit` into `~/.cache/nexkit/releases` (`$XDG_CACHE_HOME`, or
-`%LOCALAPPDATA%` on Windows, when set), say on stderr which release runs and from which
-folder, and reuse it after. A branch, such as `main`, is looked up each time and fetched
-again when it moved. They fetch only a release tag or a branch, by its full ref, never a
-commit or a pull request's ref, which anyone could have added: for such a `nexkit_ref` they
-say so and run the installed release. `--own-release`, or `NEXKIT_OWN_RELEASE=1`, runs the
-installed release instead; `nexkit init` always does. When the workflow's
-`nexkit_repository` names another repository, such as a fork, they fetch and run nothing
-unless you name it in `NEXKIT_KIT_REPOSITORY=OWNER/REPO`: otherwise cloning a repository
-and running `nexkit status` would run whatever code it points at.
+One installed `nexkit` serves every repository, whatever release each pins. `nexkit doctor` and
+`nexkit status` judge a repository by the rules of the release that the checkout's
+`.github/workflows/nexkit.yml` pins in `nexkit_ref` (the checkout around the current directory, or
+`--repo`), so when that is another release they run it. They fetch it once from `phuongnse/nexkit`
+into `~/.cache/nexkit/releases` (`$XDG_CACHE_HOME`, or `%LOCALAPPDATA%` on Windows, when set), say
+on stderr which release runs and from which folder, and reuse it after.
+
+A branch, such as `main`, is looked up each time and fetched again when it moved. They fetch only a
+release tag or a branch, by its full ref, never a commit or a pull request's ref, which anyone could
+have added: for such a `nexkit_ref` they say so and run the installed release. `--own-release`, or
+`NEXKIT_OWN_RELEASE=1`, runs the installed release instead; `nexkit init` always does.
+
+When the workflow's `nexkit_repository` names another repository, such as a fork, they fetch and run
+nothing unless you name it in `NEXKIT_KIT_REPOSITORY=OWNER/REPO`: otherwise cloning a repository and
+running `nexkit status` would run whatever code it points at.
 
 To try your working copy's `status` or `doctor` in a repository that pins another ref, such
 as `main`, pass `--own-release`: otherwise `bin/nexkit` runs the pinned release.

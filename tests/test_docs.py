@@ -875,6 +875,9 @@ def release_files():
 def files_with_version():
     """The files a release ships that hold nexkit.__version__."""
     pattern = re.compile(rf"(?<![\d.]){re.escape(nexkit.__version__)}(?![\d.])")
+    # An action pinned by its commit names its own release in a comment, such as
+    # `actions/setup-python@<sha> # v7.0.0`, which is not NexKit's version.
+    action_pin = re.compile(r"^\s*(?:-\s+)?uses:\s+\S+@[0-9a-f]{40}\s+#.*$", re.M)
     paths = [ROOT / "pyproject.toml", README, SETUP_PAGE]
     for top in ("nexkit", ".claude-plugin", "skills"):
         paths.extend(sorted((ROOT / top).rglob("*")))
@@ -886,7 +889,7 @@ def files_with_version():
             body = path.read_text(encoding="utf-8")
         except UnicodeDecodeError:
             continue
-        if pattern.search(body):
+        if pattern.search(action_pin.sub("", body)):
             found.add(path.relative_to(ROOT).as_posix())
     return found
 

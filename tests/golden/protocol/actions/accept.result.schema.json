@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/phuongnse/nexkit/protocol/v1/actions/accept.result.schema.json",
+  "$comment": "The result of accept, in actionFinished. A refusal as `untrusted` says the host did not try the accept, because an edit by someone without write access changed the text it reads.",
+  "type": "object",
+  "properties": {
+    "accepted": {
+      "type": "boolean"
+    },
+    "refusal": {
+      "anyOf": [
+        {
+          "enum": [
+            "transient",
+            "waitingForChecks",
+            "checkFailed",
+            "behind",
+            "headMoved",
+            "conflict",
+            "notAccepted",
+            "needsPerson",
+            "untrusted"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "text": {
+      "type": "string"
+    },
+    "baseFailure": {
+      "$comment": "For a refusal as `checkFailed`: the work item about a failure the base branch has, when every required check that failed fails as it does there, as the host compares them; null or left out otherwise. The fix round waits for that failure to end rather than fix it again.",
+      "anyOf": [
+        {
+          "$ref": "../common.schema.json#/$defs/id"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "accepted",
+    "refusal",
+    "text"
+  ]
+}

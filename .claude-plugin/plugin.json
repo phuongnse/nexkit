@@ -1,6 +1,6 @@
 {
   "name": "nexkit",
-  "version": "6.13.1",
+  "version": "7.0.0",
   "description": "Turn GitHub issues into reviewed, tested pull requests with coding agents. NexKit's engine decides each step of plan, change, checks and review; its GitHub host carries them out.",
   "author": {
     "name": "Phuong Nguyen"

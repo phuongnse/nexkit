@@ -1,0 +1,406 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/phuongnse/nexkit/protocol/v1/policies.schema.json",
+  "$comment": "A host's policies, which come with every call, as docs/engine-hosts.md#what-a-host-decides lists them. A policy left out takes its `default`. Plans, accepts, conflicts and failures wait for a person, splits are off, two fix rounds and three retries run automatically, and a split parent ends once a part was accepted, since nothing is left to do then. These are the policies the engine decides with.",
+  "type": "object",
+  "properties": {
+    "planApproval": {
+      "enum": [
+        "person",
+        "autoWhenClean"
+      ],
+      "default": "person"
+    },
+    "reviewAfterFailingChecks": {
+      "enum": [
+        "always",
+        "onlyAfterPassing"
+      ],
+      "default": "always"
+    },
+    "accept": {
+      "enum": [
+        "person",
+        "autoWhenPassed"
+      ],
+      "default": "person"
+    },
+    "fixRounds": {
+      "$comment": "How many fix rounds run before a person decides, from 0 to 10.",
+      "type": "integer",
+      "default": 2,
+      "minimum": 0,
+      "maximum": 10
+    },
+    "whenRoundsRunOut": {
+      "enum": [
+        "person",
+        "failed"
+      ],
+      "default": "person"
+    },
+    "conflicts": {
+      "enum": [
+        "person",
+        "resolve",
+        "redo"
+      ],
+      "default": "person"
+    },
+    "conflictRounds": {
+      "$comment": "How many rounds may resolve or redo conflicts, when `conflicts` is resolve or redo, from 1 to 10.",
+      "type": "integer",
+      "default": 3,
+      "minimum": 1,
+      "maximum": 10
+    },
+    "splits": {
+      "$comment": "Whether an approved plan that is too large and names its parts is split into them.",
+      "type": "boolean",
+      "default": false
+    },
+    "answers": {
+      "$comment": "With automatic approval, whether the engine answers a plan's questions with their recommended options when every question has one, at most once in a row; otherwise a person answers them.",
+      "enum": [
+        "never",
+        "recommended"
+      ],
+      "default": "never"
+    },
+    "afterFailure": {
+      "$comment": "What follows a failed round that has nothing for a person to answer. Under `replan`, an item that failed because its round was blocked with nothing to answer, on no change, is planned again after a person's comment or a blocker's close.",
+      "enum": [
+        "person",
+        "replan"
+      ],
+      "default": "person"
+    },
+    "splitParts": {
+      "$comment": "The most parts a split files, from 1 to 10; with automatic approval a plan with more is planned once more for fewer, and a person's approval of one goes on as one change.",
+      "type": "integer",
+      "default": 10,
+      "minimum": 1,
+      "maximum": 10
+    },
+    "splitDepth": {
+      "$comment": "How deep parts go, from 1 to 10: the item first split is at depth 0, and an item at this depth is not split again.",
+      "type": "integer",
+      "default": 3,
+      "minimum": 1,
+      "maximum": 10
+    },
+    "parentEnd": {
+      "$comment": "Whether a split parent ends when its parts did: whenPartAccepted ends it as accepted once every part ended and one was accepted, and person leaves it to a person (splitIncomplete). Only a split parent reads it, so a round's stored policies leave it out. A host that leaves it out gets whenPartAccepted.",
+      "enum": [
+        "whenPartAccepted",
+        "person"
+      ],
+      "default": "whenPartAccepted"
+    },
+    "retryWaits": {
+      "$comment": "The waits in minutes before an agent run that stopped on a transient error runs again, one for each run again, at most 10, each from 0 to 330; a wait of 0 runs it again at once, and after the last a person decides.",
+      "type": "array",
+      "items": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 330
+      },
+      "maxItems": 10,
+      "default": [
+        15,
+        30,
+        60
+      ]
+    },
+    "lostWaits": {
+      "$comment": "The waits in minutes before an agent run or checks that the engine started by itself and the host lost start again, one for each start again, at most 10, each from 0 to 330; a wait of 0 starts them again at once, and after the last a person decides. The engine reads it as the host gives it at each loss and never keeps it. The default, none, fails a lost action for a person.",
+      "type": "array",
+      "items": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 330
+      },
+      "maxItems": 10,
+      "default": []
+    },
+    "budgets": {
+      "$comment": "What each stage's agent run may spend, by stage (`triage`, `plan`, `implement`, `fix`, `review`): tokens, seconds and model calls, each from 1, or null for no limit, and no money. `item` limits one work item across all its stages and rounds: its tokens count every run as input plus output, and its seconds count from `used.since`. The engine caps each implement, fix and review run's budget by what is left, and fails the item when either runs out. The engine copies the stage's into each `runAgent.budget`, `modelCalls` only when it is set, and reads `budgets` as the host gives it at each step and never keeps it. A limit on one session is the runner's to enforce, as docs/engine-hosts.md#runners says.",
+      "type": "object",
+      "properties": {
+        "triage": {
+          "type": "object",
+          "properties": {
+            "tokens": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1
+            },
+            "seconds": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1
+            },
+            "modelCalls": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1
+            }
+          }
+        },
+        "plan": {
+          "type": "object",
+          "properties": {
+            "tokens": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1
+            },
+            "seconds": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1
+            },
+            "modelCalls": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1
+            }
+          }
+        },
+        "implement": {
+          "type": "object",
+          "properties": {
+            "tokens": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1
+            },
+            "seconds": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1
+            },
+            "modelCalls": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1
+            }
+          }
+        },
+        "fix": {
+          "type": "object",
+          "properties": {
+            "tokens": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1
+            },
+            "seconds": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1
+            },
+            "modelCalls": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1
+            }
+          }
+        },
+        "review": {
+          "type": "object",
+          "properties": {
+            "tokens": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1
+            },
+            "seconds": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1
+            },
+            "modelCalls": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1
+            }
+          }
+        },
+        "item": {
+          "type": "object",
+          "properties": {
+            "tokens": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1
+            },
+            "seconds": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1
+            }
+          }
+        }
+      },
+      "default": {}
+    },
+    "agents": {
+      "$comment": "The agent, model and effort of each stage's run, by stage (`triage`, `plan`, `implement`, `fix`, `review`), each a string or null for the runner's own choice. The engine copies the stage's values into each `runAgent` and gives null for a value the host leaves out. It reads `agents` as the host gives it at each step and never keeps it. An agent's fallbacks are the runner's: it runs them in turn within the one action, as docs/engine-hosts.md#runners says.",
+      "type": "object",
+      "properties": {
+        "triage": {
+          "type": "object",
+          "properties": {
+            "agent": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "model": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "effort": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        },
+        "plan": {
+          "type": "object",
+          "properties": {
+            "agent": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "model": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "effort": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        },
+        "implement": {
+          "type": "object",
+          "properties": {
+            "agent": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "model": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "effort": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        },
+        "fix": {
+          "type": "object",
+          "properties": {
+            "agent": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "model": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "effort": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        },
+        "review": {
+          "type": "object",
+          "properties": {
+            "agent": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "model": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "effort": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        }
+      },
+      "default": {}
+    }
+  },
+  "required": []
+}

@@ -135,9 +135,12 @@ marked, untrusted text, and what they do never starts work.
   person's approval of the plan and an outsider must not start an implement session by opening or
   editing an issue. A label grants no trust. A source is trusted when:
   - **A person with write access opened the issue.**
-  - **NexKit's App opened it with its marker at the start of its text.** That covers the parts of a
-    split and the issues for CI failures, flaky runs and Dependabot advisories, unless a workflow
-    of the repository that holds the App's key writes untrusted text there.
+  - **NexKit's App opened it with its marker at the start of its text,** for a CI failure, flaky
+    runs or a Dependabot advisory. A part that the App opened needs more than its marker. It counts
+    only while it is a sub-issue, in this repository, of the issue its marker names, and autopilot
+    still trusts that parent. So a part inherits its parent's trust and loses it with the parent,
+    as [Parts of a split](autopilot.md#parts-of-a-split) explains. This holds unless a workflow of
+    the repository that holds the App's key writes untrusted text there.
   - **A workflow in `autopilot.trusted_workflows` opened it,** and GitHub's record of the run its
     marker names confirms it: the listed file, the default branch, an event a writer or a schedule
     controls, and a run that was running when the issue was opened. See [Issues from a

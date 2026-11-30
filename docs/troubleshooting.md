@@ -150,7 +150,9 @@ The secret the agent names does not hold a working credential. It is a subscript
 
 ### "returned a result that does not fit the `<stage>` schema"
 
-NexKit shows this when the agent finished, but its structured result lacks a field or has one of the wrong type. NexKit shows "stopped (error_max_structured_output_retries)" instead when Claude Code gives up on a result that fits the schema after its retries. NexKit handles either case itself, as [a result that does not fit](agents-and-profiles.md#a-result-that-does-not-fit) says. When the result still does not fit, NexKit runs the command again, as after a transient error. A person is needed only when the run after the last wait of `retry.wait_minutes` stops the same way (see [a run kept stopping on a transient error](needs-a-person.md#a-run-kept-stopping-on-a-transient-error)). Then run the command again. If it keeps happening with one model, use a stronger model for that stage.
+NexKit shows this when the agent finished, but its structured result lacks a field or has one of the wrong type. NexKit shows "stopped (error_max_structured_output_retries)" instead when Claude Code gives up on a result that fits the schema after its retries.
+
+NexKit handles either case itself, as [a result that does not fit](agents-and-profiles.md#a-result-that-does-not-fit) says. When the result still does not fit, NexKit runs the command again, as after a transient error. A person is needed only when the run after the last wait of `retry.wait_minutes` stops the same way (see [a run kept stopping on a transient error](needs-a-person.md#a-run-kept-stopping-on-a-transient-error)). Then run the command again. If it keeps happening with one model, use a stronger model for that stage.
 
 ### The agent timed out
 
@@ -187,7 +189,9 @@ A 403 that never reached the API, such as Cloudflare's challenge page for the ru
 
 The implement or fix agent found nothing to change. The comment says what it found.
 
-When an automatic fix round after failing checks names a cause outside the code, such as a package registry or a service that failed while a check ran (`cause_outside`), NexKit runs the checks and the review once more on the same commit. It does so within the same automatic round, and merges or reports as usual when they pass. When they fail again, the round ends as `recheck_failed` and waits for a person. The mention gives the agent's finding. Check the service, then comment `/nexkit review`. Or comment `/nexkit fix <instructions>` if the failure does come from the code. See [failing checks the base branch fixed](base-branch.md#failing-checks-the-base-branch-fixed).
+When an automatic fix round after failing checks names a cause outside the code, such as a package registry or a service that failed while a check ran (`cause_outside`), NexKit runs the checks and the review once more on the same commit. It does so within the same automatic round, and merges or reports as usual when they pass. When they fail again, the round ends as `recheck_failed` and waits for a person.
+
+The mention gives the agent's finding. Check the service, then comment `/nexkit review`. Or comment `/nexkit fix <instructions>` if the failure does come from the code. See [failing checks the base branch fixed](base-branch.md#failing-checks-the-base-branch-fixed).
 
 ### "Note from the implement agent" in a round's comment
 

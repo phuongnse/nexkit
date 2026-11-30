@@ -68,6 +68,7 @@ its token allow, so what the job holds decides the damage.
 - **Setup and check commands get no secrets,** and `verify` holds none, so a check that runs an
   agent's code cannot read a credential. Its read-only token reaches only the fetch of the base
   branch's history, which runs before setup and leaves the token in no file or later step.
+  They also get none of the step files through their environment, which stops accidental writes only.
 - **The checks and `setup` come from the default branch's configuration.** A change to them counts
   from its merge on, so a pull request cannot widen its own checks.
 

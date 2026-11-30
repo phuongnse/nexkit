@@ -39,6 +39,8 @@ nexkit init --check "e2e=scripts/e2e.sh" --check-timeout e2e=40 --check-slow e2e
 
 Checks run in a separate job, on the exact commit NexKit published. That job has no secrets and a read-only token (see [Tokens and secrets](architecture.md#tokens-and-secrets)). With [`parallel_checks`](#parallel-checks), several such jobs run at once. A setup failure counts as a failed check. With no checks configured, NexKit can still run, but nothing verifies the change except the AI review.
 
+Setup and check commands, like a sharded check's `count`, run without the files of the step that runs them (`GITHUB_OUTPUT`, `GITHUB_ENV`, `GITHUB_PATH`, `GITHUB_STATE` and `GITHUB_STEP_SUMMARY`). That keeps what a project's tests write there out of the job's summary, and away from the outputs and environment of the job's later steps. It stops accidental writes only: a command that searches the runner's temp folder can still find those files.
+
 ### Slow checks
 
 The implement and fix prompts list the checks and ask the agent to run them before it finishes. A long suite, such as end-to-end tests, can use up the agent's time. Mark such a check `"slow": true`:

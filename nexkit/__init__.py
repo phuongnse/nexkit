@@ -13,7 +13,7 @@ PYTHON_IMAGE = (
 # proposes the newest stable version of each runtime every week, and CI tests it before it is
 # merged.
 RUNNER = "ubuntu-24.04"
-CLAUDE_CODE = "2.1.323"
+CLAUDE_CODE = "2.1.326"
 
 
 def python_supported(version_info):

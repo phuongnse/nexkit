@@ -1,9 +1,10 @@
 # Security
 
 This page is for anyone who changes a job, a token, a secret or code that reads text from GitHub,
-and for anyone who decides how far to trust an agent or a stranger. After it, you know
-what NexKit trusts, what each untrusted input could reach, the rule that contains it and the tests
-that check the rule.
+and for anyone who decides how far to trust what an agent or a stranger wrote.
+
+After it, you know what NexKit trusts, what each untrusted input could reach, the rule that
+contains it and the tests that check the rule.
 
 What a user configures to meet these rules is in [How it
 works](how-it-works.md#decide-what-to-trust) and the [configuration reference](configuration.md).

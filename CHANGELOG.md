@@ -1,5 +1,53 @@
 # Changelog
 
+## 7.0.0
+
+Every decision of the loop is the engine's, `nexkit-engine`, and the GitHub host only reads
+GitHub, carries out the engine's actions and shows the results. The engine speaks protocol 1.0,
+which is now frozen, so a host other than GitHub can carry work through it. See
+[The engine](docs/engine.md) and [Runners, policies and hosts](docs/engine-hosts.md).
+
+- Each work item keeps its state in one state document, in a `### NexKit state` comment that only
+  the App writes. Every command, approval, round end, merge, wait, retry and sweep step is the
+  engine's answer to an event on that document. A test fails on a decision or a write outside the
+  engine that no engine answer comes before (#536, #589).
+- A host reaches the engine as a program, `nexkit-engine <call>`, or over HTTP with
+  `nexkit-engine serve` ([D12](docs/decisions/d12-a-host-runs-the-engine-as-a-program-or-over-http.md)).
+  The engine writes every stage's prompt from the host's words, workspace text and locations, so
+  a finding, a conflict and what an agent may not change point at the host's own places (#864,
+  #865, #900). A host can mark a check that no agent session can run (#1216).
+- The protocol is 1.0. Its schemas are kept in `tests/golden/protocol/`, and a test fails on a
+  change that 1.0 does not allow (#605). A new optional field is a minor version, as
+  [Versions](docs/engine.md#versions) says.
+- Each release publishes the engine's image, `ghcr.io/phuongnse/nexkit-engine:<version>`, after it
+  passes the whole conformance suite over HTTP, and attaches the suite as
+  `nexkit-engine-conformance-<version>.json` (#599, #600).
+- Each agent run gets its stage's budget in tokens, time and model calls, and an item stops when
+  its token or time budget runs out (#553, #554). NexKit keeps no money: `max_budget_usd` is
+  removed (#539).
+- Autopilot orders and holds issues by labels with a wave, which replace
+  `autopilot.last_in_milestone_label` (#640).
+- The pipeline's checkouts fetch only the base branch and the head, not every branch and tag
+  (#1198).
+- NexKit 6's open work is not imported. An issue that has NexKit 6's comments and no state
+  document starts as a new work item, and those comments set none of its state (#916).
+- The docs are rewritten as short pages that start from the reader's task, and tests keep each
+  page, paragraph and list item within its size (#1071 to #1083, #1204).
+- `nexkit-sandbox` proves both kinds of host on this release: `verify github` carried issues
+  through the GitHub pipeline, and `verify app` carried requests through an application host
+  whose agent works only through an MCP server (#320).
+
+### Upgrade
+
+- Change the refs only once no NexKit run is in progress and no NexKit pull request is open,
+  since NexKit 7.0 does not read the open work of 6.x.
+- Remove `autopilot.last_in_milestone_label`, and give that label a wave in `autopilot.labels`, as
+  [Wave labels replace the last-in-milestone label in 7.0](docs/configuration.md#wave-labels-replace-the-last-in-milestone-label-in-70)
+  says.
+- Remove `max_budget_usd` from every stage and profile stage, as
+  [Money limits removed](docs/configuration.md#money-limits-removed) says.
+- After the upgrade, start each open issue again with `/nexkit go`.
+
 ## 6.13.1
 
 - The release publishes the engine's image (#526). The release of 6.13.0 checked out one

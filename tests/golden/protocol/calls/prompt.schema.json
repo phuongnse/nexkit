@@ -1,0 +1,1302 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/phuongnse/nexkit/protocol/v1/calls/prompt.schema.json",
+  "$comment": "A prompt call: the prompt of one stage, written from the texts the host fetched for it, by the kinds runAgent names. `texts` is the absolute path, POSIX or Windows, of the folder outside the working tree where the host keeps the whole texts a prompt shortens, which the agent reads; null when it reads no files. With `unfit`, why a session's result did not fit its schema, the answer is the prompt that asks the same session for its result alone. `words` are the host's own words for the work item, the change and where people read, which a stage's prompt needs, and the host's name for the system that runs the work and the mark before another item's id. Beside the host's policies, `checklist`, `profiles` and `noChange` feed the prompts. The host also describes the evidence it fetched in its own words (`evidence`).",
+  "type": "object",
+  "required": [
+    "protocol",
+    "call",
+    "state",
+    "stage",
+    "inputs",
+    "policies"
+  ],
+  "properties": {
+    "protocol": {
+      "const": 1
+    },
+    "call": {
+      "const": "prompt"
+    },
+    "state": {
+      "$comment": "The fix and review prompts read the earlier fix rounds from `rounds.fixes`, the last review from `rounds.lastReview` and the change's current version from `change.version`; a request without a state, or whose state holds none of them, shows no earlier rounds. The newest fix record is the round a review follows.",
+      "anyOf": [
+        {
+          "$ref": "../state.schema.json"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "stage": {
+      "$ref": "../common.schema.json#/$defs/stage"
+    },
+    "inputs": {
+      "$ref": "#/$defs/inputs"
+    },
+    "policies": {
+      "$comment": "The host's policies, as every call has them, and three that only the prompts read: `checklist`, the items the plan and the review answer, `noChange`, the host's findings that show a plan or implement stage no change is needed (one to five, each a text whose line breaks the engine keeps and whose bullet it writes; the engine refuses a plan or implement call without them), and `profiles`, the profiles triage chooses from, each name with an object whose `when` is a string. A plan needs `budgets.implement.seconds` as an integer, the implement stage's time, which its prompt names; the engine refuses a plan without it, and a profile without a string `when`.",
+      "$ref": "../policies.schema.json",
+      "properties": {
+        "checklist": {
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "text": {
+                    "type": "string"
+                  },
+                  "person": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "text"
+                ]
+              }
+            ]
+          }
+        },
+        "noChange": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 1000
+          },
+          "minItems": 1,
+          "maxItems": 5
+        },
+        "profiles": {
+          "type": "object"
+        }
+      }
+    },
+    "texts": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "unfit": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "words": {
+      "$ref": "#/$defs/words"
+    }
+  },
+  "$defs": {
+    "number": {
+      "$comment": "An id as the host shows it to people, such as a number.",
+      "type": [
+        "string",
+        "integer"
+      ]
+    },
+    "inputs": {
+      "$comment": "The texts the host fetched, by the kinds that runAgent names (protocol.stages.INPUTS). Every stage needs `item`; implement, fix and review need `plan`, which may be null; fix and review need `diff`; every stage but triage needs `workspace`. A kind left out is empty.",
+      "type": "object",
+      "properties": {
+        "item": {
+          "$ref": "#/$defs/item"
+        },
+        "discussion": {
+          "$ref": "#/$defs/discussion"
+        },
+        "notes": {
+          "$comment": "The note of the request that started the stage, \"\" without one.",
+          "type": "string"
+        },
+        "plan": {
+          "$comment": "The approved plan, null without one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "previousPlan": {
+          "$ref": "#/$defs/previousPlan"
+        },
+        "checks": {
+          "$ref": "#/$defs/checks"
+        },
+        "linked": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/linked"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "evidence": {
+          "$ref": "#/$defs/evidence"
+        },
+        "parts": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/parts"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "diff": {
+          "$ref": "#/$defs/diff"
+        },
+        "workspace": {
+          "$ref": "#/$defs/workspace"
+        }
+      },
+      "required": []
+    },
+    "item": {
+      "$comment": "The work item: its text, its change when it has one, and what the change did outside the plan.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/number"
+        },
+        "title": {
+          "type": "string"
+        },
+        "body": {
+          "type": "string"
+        },
+        "change": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "person": {
+          "$comment": "A change a person made, reviewed as its own work item, with no plan.",
+          "type": "boolean"
+        },
+        "outsidePlan": {
+          "$comment": "What the implement round did outside the plan, as it wrote it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "body"
+      ]
+    },
+    "entry": {
+      "$comment": "One entry of a discussion, oldest first. The host leaves out what nobody it trusts wrote, and commands without a note.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/number"
+        },
+        "author": {
+          "type": "string"
+        },
+        "at": {
+          "$ref": "../common.schema.json#/$defs/time"
+        },
+        "text": {
+          "type": "string"
+        },
+        "kind": {
+          "$comment": "A person's comment, a note on a command, which only some stages read, or the answers a policy gave for the people who decide.",
+          "enum": [
+            "comment",
+            "note",
+            "answers"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "author",
+        "at",
+        "text",
+        "kind"
+      ]
+    },
+    "discussion": {
+      "$comment": "The discussion on the work item and on its change, and what people said on the change's version.",
+      "type": "object",
+      "properties": {
+        "item": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/entry"
+          }
+        },
+        "change": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/entry"
+          }
+        },
+        "said": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/said"
+          }
+        }
+      },
+      "required": []
+    },
+    "previousPlan": {
+      "$comment": "The latest plan, which a new plan revises.",
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "before": {
+          "$comment": "How many entries of the item's discussion came before it.",
+          "type": "integer"
+        },
+        "profile": {
+          "$comment": "The profile it used, which triage reads.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": []
+    },
+    "check": {
+      "$comment": "A check's result with the end of its output and earlier lines that report a failure.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "run": {
+          "type": "string"
+        },
+        "passed": {
+          "type": "boolean"
+        },
+        "exitCode": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "output": {
+          "$comment": "The end of its output, at most the last 12000 characters.",
+          "type": "string",
+          "maxLength": 12000
+        },
+        "failureLines": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 20
+        },
+        "outputCut": {
+          "type": "boolean"
+        },
+        "shard": {
+          "type": "string"
+        },
+        "skipped": {
+          "$comment": "The version it passed on, when it did not run again.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "run",
+        "passed"
+      ]
+    },
+    "required": {
+      "$comment": "A required check of the host's CI that failed, so the accept was refused. `refused` is why it was refused, the end of the heading \"Required check `name` failed, so …\", and `about` says what the check is, in the host's words, both outside the `<untrusted>` tags; the engine refuses a check without them.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "commands": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "tests": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "refused": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "about": {
+          "type": "string",
+          "maxLength": 1000
+        }
+      },
+      "required": [
+        "refused",
+        "about"
+      ]
+    },
+    "checks": {
+      "$comment": "The results of the checks: in a fix round the last recorded, in a review this round's. `diagnose` holds the checks a diagnosis round looks into.",
+      "type": "object",
+      "properties": {
+        "results": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/check"
+          }
+        },
+        "required": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/required"
+          }
+        },
+        "diagnose": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "signature": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "signature"
+            ]
+          }
+        }
+      },
+      "required": []
+    },
+    "said": {
+      "$comment": "What a person said on the change's version: a review with its state, or a comment on a line.",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "review"
+            },
+            "id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "author": {
+              "type": "string"
+            },
+            "state": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "author",
+            "state",
+            "text"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "comment"
+            },
+            "id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "author": {
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            },
+            "line": {
+              "type": "integer"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "author",
+            "path",
+            "line",
+            "text"
+          ]
+        }
+      ]
+    },
+    "linkedText": {
+      "$comment": "A text the item links to: a comment, the engine's plan, or the text of an item or a change.",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "enum": [
+                "comment",
+                "plan"
+              ]
+            },
+            "id": {
+              "$ref": "#/$defs/number"
+            },
+            "author": {
+              "type": "string"
+            },
+            "at": {
+              "$ref": "../common.schema.json#/$defs/time"
+            },
+            "on": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "id",
+            "author",
+            "at",
+            "text"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "item"
+            },
+            "id": {
+              "$ref": "#/$defs/number"
+            },
+            "author": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "title": {
+              "type": "string"
+            },
+            "change": {
+              "type": "boolean"
+            },
+            "nexkit": {
+              "type": "boolean"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "id",
+            "text"
+          ]
+        }
+      ]
+    },
+    "above": {
+      "$comment": "An item a part was split from.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/number"
+        },
+        "title": {
+          "type": "string"
+        },
+        "body": {
+          "$comment": "Null when the host did not read its text.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "discussion": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/entry"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "body",
+        "discussion"
+      ]
+    },
+    "linked": {
+      "$comment": "What the item refers to and the agent cannot open itself.",
+      "type": "object",
+      "properties": {
+        "texts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/linkedText"
+          }
+        },
+        "chain": {
+          "$comment": "The items the item was split from, nearest first.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/above"
+          }
+        },
+        "notRead": {
+          "$comment": "Each link the host did not read, and why, in its words; the host bounds how many it lists.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": []
+    },
+    "run": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/number"
+        },
+        "url": {
+          "type": "string"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "missing": {
+                "type": "string"
+              },
+              "count": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path"
+            ]
+          }
+        },
+        "missing": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "since": {
+          "$comment": "The host's words on whether a newer run of the same kind passed since, shown as the run's Since line; left out when it has none.",
+          "type": "string",
+          "maxLength": 1000
+        }
+      },
+      "required": [
+        "id",
+        "url",
+        "files",
+        "missing"
+      ]
+    },
+    "ciEvidence": {
+      "$comment": "What the runs the item names left, downloaded outside the working tree, in the host's own description: `name` is what the heading calls them (\"the CI runs\" becomes \"Evidence from the CI runs this issue names\"), and `about` is a paragraph, outside the `<untrusted>` tags, that says where the files are and what they hold. The engine writes no word about the evidence's kind.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "$comment": "What the heading calls the evidence, such as \"the CI runs\".",
+          "type": "string",
+          "maxLength": 200
+        },
+        "about": {
+          "$comment": "The host's paragraph on where the files are and what they hold.",
+          "type": "string",
+          "maxLength": 2000
+        },
+        "runs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/run"
+          }
+        },
+        "leftOut": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "skipped": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "keeps": {
+          "$comment": "The most bytes a round keeps of the runs.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "about",
+        "runs",
+        "keeps"
+      ]
+    },
+    "resultsEvidence": {
+      "$comment": "The result files the failing checks kept, downloaded outside the working tree. `limit` is the host's sentence on how much its checks keep of them, shown after the number of files left out.",
+      "type": "object",
+      "properties": {
+        "folder": {
+          "type": "string"
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "run": {
+                "type": "string"
+              },
+              "folder": {
+                "type": "string"
+              },
+              "paths": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "path": {
+                      "type": "string"
+                    },
+                    "folder": {
+                      "type": "boolean"
+                    },
+                    "files": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "path",
+                    "folder",
+                    "files"
+                  ]
+                }
+              },
+              "leftOut": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "name",
+              "run",
+              "folder",
+              "paths"
+            ]
+          }
+        },
+        "limit": {
+          "type": "string",
+          "maxLength": 500
+        }
+      },
+      "required": [
+        "folder",
+        "checks",
+        "limit"
+      ]
+    },
+    "evidence": {
+      "type": "object",
+      "properties": {
+        "ci": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ciEvidence"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "results": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/resultsEvidence"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": []
+    },
+    "parts": {
+      "$comment": "The earlier parts of the same split that a part relies on, oldest first.",
+      "type": "object",
+      "properties": {
+        "parent": {
+          "$ref": "#/$defs/number"
+        },
+        "parts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/number"
+              },
+              "title": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string"
+              },
+              "body": {
+                "type": "string"
+              },
+              "plan": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "title",
+              "state",
+              "body"
+            ]
+          }
+        }
+      },
+      "required": [
+        "parent",
+        "parts"
+      ]
+    },
+    "diff": {
+      "$comment": "The change, from the host's workspace. `merging` is the version of the base a fix round merges in and the files it conflicts in. `merged` is the merge of the base that the newest fix record in `state.rounds.fixes` made, the round a review follows.",
+      "type": "object",
+      "properties": {
+        "base": {
+          "$comment": "What the change goes onto, such as a branch.",
+          "type": "string"
+        },
+        "text": {
+          "$comment": "The change against its base. At most 80001 characters: the prompt shows 80000 and says so when there are more, so the host sends no more.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 80001
+        },
+        "since": {
+          "$comment": "The change since the version the last review read; null when the host cannot show it. At most 80001 characters: the prompt shows 80000 and says so when there are more, so the host sends no more.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 80001
+        },
+        "merging": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "version": {
+                  "$comment": "The version of the base that the round merges in.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "files": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "version",
+                "files"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sides": {
+          "$comment": "In the files a merge of the base in this run's fix round conflicted in: the base's changes, then the change's, each at most 20001 characters; null when the host cannot show them.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "maxItems": 2,
+          "items": {
+            "type": "string",
+            "maxLength": 20001
+          }
+        },
+        "merged": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "head": {
+                  "$comment": "The version the round started from.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "base": {
+                  "$comment": "The version of the base it merged in.",
+                  "type": "string"
+                },
+                "conflicts": {
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "base"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "base"
+      ]
+    },
+    "workspace": {
+      "$comment": "What the agent's workspace gives it: the checks, and which of them only the host can run, the paths only a person changes and the host's own sentences on how the agent sees and edits the change, as `text`.",
+      "type": "object",
+      "properties": {
+        "checks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "run": {
+                "type": "string"
+              },
+              "slow": {
+                "type": "boolean"
+              },
+              "hostOnly": {
+                "$comment": "True when no agent session can run the check: the host runs it after the round, and the implement and fix prompts ask the agent to run none of these checks.",
+                "type": "boolean"
+              },
+              "shards": {
+                "type": "object",
+                "properties": {
+                  "max": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "max"
+                ]
+              }
+            },
+            "required": [
+              "name",
+              "run"
+            ]
+          }
+        },
+        "protected": {
+          "$comment": "The host's text for what only a person changes, one string for each, which the engine keeps without reading it.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "text": {
+          "$ref": "#/$defs/workspaceText"
+        },
+        "versionLength": {
+          "$comment": "How many leading characters of a version the prompts show; without it they show a version whole.",
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "checks",
+        "protected",
+        "text"
+      ]
+    },
+    "workspaceText": {
+      "$comment": "The host's own sentences on how the agent sees and edits the change, which the plan, implement, fix and review prompts, and the sections of a review about a merge of the base and the round before, use in place of any host's. Each is a string of at most 500 characters and every field is required, in every call with a `workspace`, as the host's own text outside the `<untrusted>` tags: a host builds them only from its own fixed text, never from what people wrote. Each replaces one span of a prompt's line, so none holds a line break, except `mergeRule`, `conflictRule` and `sideHistory`, whose one sentence a template wraps over two lines. The engine refuses a `workspace` without `text`, or without one of its fields, and names the missing field.",
+      "type": "object",
+      "properties": {
+        "location": {
+          "$comment": "Where the agent works, as the end of \"You are the planning agent, ...\", such as \"working through the application's tools on request R-12\".",
+          "type": "string",
+          "maxLength": 500
+        },
+        "reviewLocation": {
+          "$comment": "A sentence on what the review sees, such as \"The review sees draft 3 as it is now.\".",
+          "type": "string",
+          "maxLength": 500
+        },
+        "candidate": {
+          "$comment": "The version of the change that the checks ran on and the review sees, such as \"the candidate draft\".",
+          "type": "string",
+          "maxLength": 500
+        },
+        "instructions": {
+          "$comment": "Where the host keeps the project's instructions, in parentheses after \"conventions and instructions\", such as \"(the application's style notes)\".",
+          "type": "string",
+          "maxLength": 500
+        },
+        "saving": {
+          "$comment": "The rule on how the agent's edits are kept, a whole sentence, such as \"Do not publish the draft. The application saves your edits.\".",
+          "type": "string",
+          "maxLength": 500
+        },
+        "leftovers": {
+          "$comment": "The rule on what the agent leaves behind, a whole sentence, such as \"Leave no scratch records in the draft.\".",
+          "type": "string",
+          "maxLength": 500
+        },
+        "summaryUse": {
+          "$comment": "What the agent's summary becomes, such as \"the draft's note\".",
+          "type": "string",
+          "maxLength": 500
+        },
+        "checksOn": {
+          "$comment": "Where the checks ran, after \"Project checks,\" in a heading, such as \"run on this exact draft\".",
+          "type": "string",
+          "maxLength": 500
+        },
+        "diffHeading": {
+          "$comment": "The heading of the change's diff, before the base, such as \"Changes against\".",
+          "type": "string",
+          "maxLength": 500
+        },
+        "pipeline": {
+          "$comment": "What runs the checks, as the review limits name it, such as \"the application's validation rules\".",
+          "type": "string",
+          "maxLength": 500
+        },
+        "pipelineFiles": {
+          "$comment": "The plural of what a person's change to the pipeline may touch, such as \"validation rules\".",
+          "type": "string",
+          "maxLength": 500
+        },
+        "pipelineFile": {
+          "$comment": "One of them with its article, such as \"a validation rule\".",
+          "type": "string",
+          "maxLength": 500
+        },
+        "protectedExample": {
+          "$comment": "An example of what `protected` lists, with its code marks, such as \"`settings/limits`\".",
+          "type": "string",
+          "maxLength": 500
+        },
+        "protectedKind": {
+          "$comment": "The noun for one thing only a person changes, such as \"setting\". The engine puts \"a\" or \"an\" before it itself.",
+          "type": "string",
+          "maxLength": 500
+        },
+        "protectedKinds": {
+          "$comment": "The plural of `protectedKind`, such as \"settings\".",
+          "type": "string",
+          "maxLength": 500
+        },
+        "personChange": {
+          "$comment": "Where a person's change is, after \"changes nothing\", such as \"in this draft\".",
+          "type": "string",
+          "maxLength": 500
+        },
+        "fixLocation": {
+          "$comment": "Where the fix agent works, as the end of the fix prompt's first line before the change's name, such as \"working through the application's tools on\".",
+          "type": "string",
+          "maxLength": 500
+        },
+        "earlierWork": {
+          "$comment": "A whole sentence that says the change already holds earlier work, such as \"The draft already holds earlier edits.\".",
+          "type": "string",
+          "maxLength": 500
+        },
+        "mergeRule": {
+          "$comment": "The rule against merging by hand, a whole sentence, such as \"Do not take in the published request yourself. The application does that when the round needs it.\". It may hold line breaks, and indents its own further lines by two spaces as a bullet's continuation.",
+          "type": "string",
+          "maxLength": 500
+        },
+        "versionKind": {
+          "$comment": "The noun for one version of the change, which the merge and previous-review sections use before an id, such as \"version\".",
+          "type": "string",
+          "maxLength": 500
+        },
+        "baseKind": {
+          "$comment": "The noun for what the change is merged with, after \"the\", such as \"published request\".",
+          "type": "string",
+          "maxLength": 500
+        },
+        "mergeInto": {
+          "$comment": "Where the base was merged and in what state, after the base and its version, such as \"into the draft, without saving it\".",
+          "type": "string",
+          "maxLength": 500
+        },
+        "lastMerged": {
+          "$comment": "When the base last reached the change, after \"has moved since\", such as \"this draft last took it in\".",
+          "type": "string",
+          "maxLength": 500
+        },
+        "mergeUndo": {
+          "$comment": "How the agent leaves a merge in place, after \"Leave the merge in place:\", a whole clause that ends with a full stop, such as \"do not discard or publish it.\".",
+          "type": "string",
+          "maxLength": 500
+        },
+        "sideHistory": {
+          "$comment": "A sentence on how the agent sees what each side changed in a conflicted file, such as \"The draft's history shows what each side changed.\". It may hold line breaks, and indents its own further lines by two spaces as a bullet's continuation.",
+          "type": "string",
+          "maxLength": 500
+        },
+        "sideNote": {
+          "$comment": "A sentence that says a note one side left is no answer to a conflict, such as \"A side's note is not an answer.\".",
+          "type": "string",
+          "maxLength": 500
+        },
+        "conflictRule": {
+          "$comment": "The rule on what a resolved conflict leaves, such as \"Leave each conflicted field with one value.\". It may hold line breaks, and indents its own further lines by two spaces as a bullet's continuation.",
+          "type": "string",
+          "maxLength": 500
+        },
+        "otherVersions": {
+          "$comment": "A sentence for the review after no fix round, such as \"Any later versions were saved without a fix round.\".",
+          "type": "string",
+          "maxLength": 500
+        },
+        "workspaceName": {
+          "$comment": "Where the agent reads the change, in the engine's notes that a version or a diff is not there, such as \"this draft's history\".",
+          "type": "string",
+          "maxLength": 500
+        },
+        "locationForm": {
+          "$comment": "How the agent writes where a review finding or an open conflict of a fix round points, after \"`location` is\" in the review and fix prompts, such as \"the record and its field, such as `form Customer › field Phone`, or an empty string when it is about no record\". The engine keeps what the agent writes, clipped, and shows a finding's to the next fix and review prompts and an open conflict's first in its question, without reading it.",
+          "type": "string",
+          "maxLength": 500
+        }
+      },
+      "required": [
+        "location",
+        "reviewLocation",
+        "candidate",
+        "instructions",
+        "saving",
+        "leftovers",
+        "summaryUse",
+        "checksOn",
+        "diffHeading",
+        "pipeline",
+        "pipelineFiles",
+        "pipelineFile",
+        "protectedExample",
+        "protectedKind",
+        "protectedKinds",
+        "personChange",
+        "fixLocation",
+        "earlierWork",
+        "mergeRule",
+        "versionKind",
+        "baseKind",
+        "mergeInto",
+        "lastMerged",
+        "mergeUndo",
+        "sideHistory",
+        "sideNote",
+        "conflictRule",
+        "otherVersions",
+        "workspaceName",
+        "locationForm"
+      ]
+    },
+    "words": {
+      "$comment": "The host's words, as its people see them, which the prompts of the stages use in place of any host's own. Each is a string of at most 200 characters, and every field is required, as the host's own text and outside the `<untrusted>` tags: a host builds them only from its own fixed text and ids, never from what people wrote. `itemKind` and `changeKind` are nouns the prompts use in rules, such as \"the request's scope\"; `itemKinds` is the plural, which cannot be made from the noun. `systemName` is the name the prompts give the system, used at the start of a sentence and before 's, and `idMark` is what they write before another item's id, \"\" for a bare id. `projectKind` is the noun for the project the change belongs to, used after \"the\" or \"this\". A template breaks a line inside `item` and `changeKind`, which the engine does at their last space. The engine refuses a stage's prompt without `words` and names the missing field; a call with `unfit` needs none.",
+      "type": "object",
+      "properties": {
+        "item": {
+          "$comment": "The work item in a sentence, with its id, such as \"request R-42\".",
+          "type": "string",
+          "maxLength": 200
+        },
+        "itemHeading": {
+          "$comment": "The work item as the heading of its text, such as \"Request R-42\".",
+          "type": "string",
+          "maxLength": 200
+        },
+        "itemKind": {
+          "$comment": "The noun for a work item, such as \"request\".",
+          "type": "string",
+          "maxLength": 200
+        },
+        "itemKinds": {
+          "$comment": "The plural of `itemKind`, such as \"requests\".",
+          "type": "string",
+          "maxLength": 200
+        },
+        "change": {
+          "$comment": "The work item's change with its id, such as \"draft 3\"; \"\" when the item has none.",
+          "type": "string",
+          "maxLength": 200
+        },
+        "changeKind": {
+          "$comment": "The noun for a change, such as \"draft\".",
+          "type": "string",
+          "maxLength": 200
+        },
+        "source": {
+          "$comment": "Where people wrote the texts the prompt shows, such as \"in the app\".",
+          "type": "string",
+          "maxLength": 200
+        },
+        "readers": {
+          "$comment": "Where people read the agent's text, such as \"in the app\".",
+          "type": "string",
+          "maxLength": 200
+        },
+        "approve": {
+          "$comment": "The words that approve a plan, such as \"*Approve*\".",
+          "type": "string",
+          "maxLength": 200
+        },
+        "fixRound": {
+          "$comment": "The words that ask for a fix round, such as \"*Fix*\".",
+          "type": "string",
+          "maxLength": 200
+        },
+        "commands": {
+          "$comment": "The commands people write on the item, with their noun, such as \"the app's actions\".",
+          "type": "string",
+          "maxLength": 200
+        },
+        "systemName": {
+          "$comment": "The name the agents know the system that runs their work by, used at the start of a sentence and before 's, such as \"Ledger\".",
+          "type": "string",
+          "maxLength": 200
+        },
+        "idMark": {
+          "$comment": "What the host writes before another item's id, such as \"\" for a bare id.",
+          "type": "string",
+          "maxLength": 200
+        },
+        "projectKind": {
+          "$comment": "The noun for the project the change belongs to, used after \"the\" or \"this\", such as \"application\".",
+          "type": "string",
+          "maxLength": 200
+        }
+      },
+      "required": [
+        "item",
+        "itemHeading",
+        "itemKind",
+        "itemKinds",
+        "change",
+        "changeKind",
+        "source",
+        "readers",
+        "approve",
+        "fixRound",
+        "commands",
+        "systemName",
+        "idMark",
+        "projectKind"
+      ]
+    }
+  }
+}

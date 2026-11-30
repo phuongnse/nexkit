@@ -1,0 +1,1 @@
+- Do not modify these protected $protected_kinds: $protected. $system_name rejects such changes.

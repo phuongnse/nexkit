@@ -49,8 +49,9 @@ For the call's signature and its purity, see [The engine](engine.md#the-engine).
   keep the line breaks they had. [A host's own page](github-host.md#policies-and-settings) gives its
   words.
 - **What only a person changes.** The `workspace` input's `protected` is a list of the host's own
-  text, one string for each thing an agent may not change, such as a path or a record. The plan,
-  implement and fix prompts list them, and the engine keeps them without reading them. A plan,
+  text, one string for each thing an agent may not change, such as a path or a record. The plan
+  prompt lists them. The implement and fix prompts state their rules about them only when the list
+  holds anything. The engine keeps them without reading them. A plan,
   implement or fix result names what the change needs of them `protected`, a list of the same kind.
 
   When a plan holds one, is not too large and finds that a change is needed, or when a blocked

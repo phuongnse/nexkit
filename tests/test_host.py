@@ -14,6 +14,7 @@ import json
 import os
 import subprocess
 import sys
+import types
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest import TestCase, mock
@@ -138,6 +139,13 @@ def _test_id(frame):
     return "outside a test"
 
 
+def _holder(stack):
+    """The first frame of `stack` whose locals hold both `gh` and `number`, or None. A set's
+    `issubset` takes any iterable of the names: a dict's, and the list that a function frame's
+    `f_locals.keys()` gives since Python 3.13 (PEP 667)."""
+    return next((f for f in stack if {"gh", "number"}.issubset(f.f_locals)), None)
+
+
 def _guarded_reply(call, data):
     if call != "step":
         return REAL_REPLY(call, data)
@@ -146,7 +154,7 @@ def _guarded_reply(call, data):
     if not stack:
         return REAL_REPLY(call, data)  # A test asks the engine directly.
     request = json.loads(data)
-    holder = next((f for f in stack if {"gh", "number"} <= f.f_locals.keys()), None)
+    holder = _holder(stack)
     if holder is None:
         accepted, key = False, None
     else:
@@ -1464,6 +1472,20 @@ class StepGuardTest(HostCase):
         self.assertEqual(seen[0][0], doc)
         self.assertNotEqual(seen[1][0], item_state.read(self.gh, 5)[1])
         self.assertEqual(len(VIOLATIONS), before)
+
+    def test_the_holder_is_found_when_a_frame_lists_its_names(self):
+        class ListKeys(dict):
+            """Stands in for a frame's `f_locals` since Python 3.13: `keys()` gives a list."""
+
+            def keys(self):
+                return list(super().keys())
+
+        gh, number = object(), 5
+        only_gh = types.SimpleNamespace(f_locals=ListKeys(gh=gh))
+        both = types.SimpleNamespace(f_locals=ListKeys(gh=gh, number=number))
+        only_number = types.SimpleNamespace(f_locals=ListKeys(number=number))
+        self.assertIs(_holder([only_gh, both, only_number]), both)
+        self.assertIsNone(_holder([only_gh, only_number]))
 
     def test_a_created_state_for_an_item_with_a_stored_state_fails(self):
         self.issue(5)

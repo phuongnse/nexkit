@@ -4,9 +4,11 @@ Status: **Agreed**
 
 ## Context
 
-GitHub's Actions token cannot start other workflows, and it cannot change files under
-`.github/workflows/`. A GitHub App's writes count like a person's, so they start workflows and
-may change workflow files. NexKit's pipeline needs both, so it needs an identity that can do them.
+The pushes, pull requests and issues that GitHub's Actions token makes start no workflow. The
+token can still dispatch a workflow, which asks GitHub to run one by name. It cannot change files
+under `.github/workflows/`. A GitHub App's writes count like a person's, so they start workflows
+and may change workflow files. NexKit's pipeline needs both, so it needs an identity that can do
+them.
 
 NexKit's own repository also runs jobs that maintain it: they publish the engine's image,
 attach its conformance suite to the release, propose pin updates, file the docs audit's issues
@@ -45,8 +47,9 @@ The detail is in [The GitHub App](../configuration.md#the-github-app),
 
 - A shared App that NexKit's author publishes. It would need its private key in one place for
   every repository that uses it.
-- The Actions token for the pipeline. It is simpler, but it cannot start workflows or change
-  workflow files, which the pipeline needs to do.
+- The Actions token for the pipeline. It is simpler, but its pushes and merges start no workflow,
+  and it cannot change workflow files. The pipeline needs writes that start workflows and change
+  those files.
 - An App token for the maintenance jobs too. Their pull requests and issues would start
   workflows by themselves. But each of those jobs would hold the App's key, so a broken action in
   one of them could act on every repository where the App is installed, for as long as the key

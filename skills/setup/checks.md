@@ -29,7 +29,9 @@ NexKit keeps them for the next fix round, within the limits of
 Offer `unaffected_by` for a check that never reads whole parts of the repository, such as an
 integration suite that docs, workflows or another app cannot affect. Give globs of those paths,
 such as `["docs/**", "**/*.md", "web/**", "!web/package.json"]`. A `!` pattern takes paths back
-out, and the last pattern that matches a path decides. Leave out paths the check may read, and
+out, and the last pattern that matches a path decides.
+
+Leave out paths the check may read, and
 `.nexkit/**` unless the check depends on nothing there. When NexKit brings the branch up to date
 and only such paths changed since the check passed, the check gets no runner. Flag:
 `--check-unaffected "NAME=GLOB"`, once for each pattern, in order and quoted

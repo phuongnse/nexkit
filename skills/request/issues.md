@@ -14,10 +14,13 @@ plan and implement it in one session.
 - **Expected behaviour**: concrete and observable.
 - **Acceptance criteria**: two to five checks that a test in the change or a project check can
   show. NexKit's review runs nothing, so a manual probe is not a criterion. For a flaky failure,
-  ask for a test that reproduces the cause every time. An issue that covers every case of
+  ask for a test that reproduces the cause every time.
+
+  An issue that covers every case of
   something needs a criterion whose test finds the cases from the code, not from a fixed list,
   and fails on a case that is not covered, so a case that a later issue adds cannot be left out
   unnoticed.
+
   When the work may prove unneeded, say when to stop with no change, such as "If a commit already
   fixed it, close the issue with that evidence". NexKit then closes the issue with its finding
   ([No change needed](../../docs/stages.md#when-no-change-is-needed)). A criterion never asks for

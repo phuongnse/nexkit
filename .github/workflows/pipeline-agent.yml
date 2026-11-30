@@ -79,9 +79,15 @@ jobs:
         with:
           ref: ${{ inputs.agent_ref }}
           path: repo
-          # A fix round needs the history of the branch and its base to merge them.
-          fetch-depth: ${{ inputs.action == 'fix' && '0' || '1' }}
           persist-credentials: false
+      # A fix round needs the history of the branch and its base to merge them, and no
+      # other ref (the action says why). Before any repository code runs.
+      - if: inputs.action == 'fix'
+        uses: ./kit/.github/actions/fetch-history
+        with:
+          repo: repo
+          base: ${{ fromJSON(inputs.decision).base }}
+          token: ${{ github.token }}
       # Restore only, before setup: this job runs code the agent wrote (see the action).
       - name: Restore caches
         if: inputs.action != 'plan' && fromJSON(inputs.config).cache[0]

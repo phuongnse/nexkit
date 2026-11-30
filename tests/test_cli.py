@@ -2270,7 +2270,15 @@ class WorkflowSafetyTests(unittest.TestCase):
     def test_verify_holds_no_secrets(self):
         for name in ("verify", "combine"):
             self.assertNotIn("secrets", self.jobs[name], name)
-        self.assertNotIn("github.token", self.jobs["verify"])
+        # Verify's read-only token reaches only the fetch of the base branch's history, which
+        # runs before restore and setup and leaves the token in no file or later step.
+        verify = self.jobs["verify"]
+        fetch = "uses: ./kit/.github/actions/fetch-history\n"
+        self.assertEqual(verify.count("github.token"), 1)
+        step = verify.split(fetch, 1)[1].split("\n      - ", 1)[0]
+        self.assertIn("token: ${{ github.token }}", step)
+        self.assertLess(verify.index(fetch), verify.index("- name: Restore caches"))
+        self.assertLess(verify.index(fetch), verify.index("- name: Run setup and checks"))
         # Combine runs no repository code: its read-only token reads only the run's job
         # times, in the step that joins the results.
         combine = self.jobs["combine"]
@@ -2640,17 +2648,53 @@ class WorkflowSafetyTests(unittest.TestCase):
             self.assertIn(f"'{name}' }}}}\n" if job == "verify" else f"name: {name}\n", upload, job)
 
     def test_fix_rounds_check_out_the_history_they_merge(self):
-        checkout = self.jobs["agent"].split("ref: ${{ inputs.agent_ref }}", 1)[1]
-        self.assertIn(
-            "fetch-depth: ${{ inputs.action == 'fix' && '0' || '1' }}",
-            checkout.split("- name:", 1)[0],
-        )
-        self.assertIn("fetch-depth: 0", self.jobs["publish"])
-        self.assertIn("fetch-depth: 0", self.jobs["review"])
-        # The merge base with the base branch, for NEXKIT_BASE_SHA in the checks.
-        self.assertIn("fetch-depth: 0", self.jobs["verify"])
+        # Each job that reads history fetches its checkout's and the base branch's, and no
+        # other branch or tag: fetch-depth: 0 fetched them all. It does so right after the
+        # checkout, before any repository code or agent runs.
+        uses = "uses: ./kit/.github/actions/fetch-history\n"
+        bases = {
+            "publish": "${{ needs.route.outputs.base }}",
+            "shards": "${{ needs.route.outputs.base }}",
+            "verify": "${{ needs.route.outputs.base }}",
+            "review": "${{ fromJSON(inputs.decision).base }}",
+            "agent": "${{ fromJSON(inputs.decision).base }}",
+        }
+        for name, job in self.jobs.items():
+            self.assertNotIn("fetch-depth", job, name)
+            if name not in bases:
+                self.assertNotIn("fetch-history", job, name)
+                continue
+            self.assertEqual(job.count(uses), 1, name)
+            step = job.split(uses, 1)[1].split("\n      - ", 1)[0]
+            self.assertIn("repo: repo\n", step, name)
+            self.assertIn(f"base: {bases[name]}", [line.strip() for line in step.splitlines()])
+            # The checkout of repository code keeps no token; the fetch gets a read token.
+            # Publish's checkout kept the App's, and runs no repository code.
+            token = "token: ${{ github.token }}"
+            self.assertEqual(token in step, name != "publish", name)
+            # The step right after the checkout of the repository.
+            after = job.split("path: repo\n", 1)[1].split("\n      - ", 1)[1]
+            # A plan and an implement round read no history beyond their commit.
+            fix = "if: inputs.action == 'fix'\n        "
+            self.assertTrue(after.startswith((fix if name == "agent" else "") + uses), name)
         checks = self.jobs["verify"].split("- name: Run setup and checks", 1)[1]
         self.assertIn("NEXKIT_DECISION: ${{ needs.route.outputs.decision }}", checks)
+
+    def test_the_history_fetch_names_only_the_base_branch_and_keeps_no_token(self):
+        action = (ROOT / ".github/actions/fetch-history/action.yml").read_text()
+        run = action.split("      run: |\n", 1)[1]
+        fetch = [line for line in run.splitlines() if "git -C" in line and " fetch " in line]
+        self.assertEqual(len(fetch), 1, fetch)
+        self.assertIn("--no-tags", fetch[0])
+        self.assertIn('origin "$refspec"', fetch[0])
+        self.assertIn('refspec="+refs/heads/$NEXKIT_BASE:refs/remotes/origin/$NEXKIT_BASE"', run)
+        # The token reaches git through this step's environment only, never its config,
+        # GITHUB_ENV or a command's arguments.
+        self.assertNotIn("git config", run)
+        self.assertNotIn("GITHUB_ENV", run)
+        self.assertIn('GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"', run)
+        self.assertNotIn("${{", run)
+        self.assertNotIn("secrets.", action)
 
     def test_agent_and_verify_restore_caches_but_never_save(self):
         # Both jobs run code the agent wrote; a cache they saved would reach the base branch.

@@ -201,8 +201,13 @@ jobs:
         with:
           ref: ${{ needs.route.outputs.base }}
           path: repo
-          fetch-depth: 0
           token: ${{ steps.token.outputs.token }}
+      # The base branch's history, which publish merges and checks ancestry against, and
+      # no other ref (the action says why). The checkout kept the App's token for it.
+      - uses: ./kit/.github/actions/fetch-history
+        with:
+          repo: repo
+          base: ${{ needs.route.outputs.base }}
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: nexkit-agent
@@ -249,9 +254,13 @@ jobs:
         with:
           ref: ${{ needs.publish.outputs.head || needs.route.outputs.head }}
           path: repo
-          # All history, for NEXKIT_BASE_SHA and for the paths changed since a shard passed.
-          fetch-depth: 0
           persist-credentials: false
+      # All history, for NEXKIT_BASE_SHA and for the paths changed since a shard passed.
+      - uses: ./kit/.github/actions/fetch-history
+        with:
+          repo: repo
+          base: ${{ needs.route.outputs.base }}
+          token: ${{ github.token }}
       - id: shards
         name: Count the shards
         run: ${{ steps.python.outputs.python-path }} kit/bin/nexkit shards --repo repo
@@ -298,9 +307,13 @@ jobs:
         with:
           ref: ${{ needs.publish.outputs.head || needs.route.outputs.head }}
           path: repo
-          # All history, for the merge base in NEXKIT_BASE_SHA and for NEXKIT_VERIFIED_SHA.
-          fetch-depth: 0
           persist-credentials: false
+      # All history, for the merge base in NEXKIT_BASE_SHA and for NEXKIT_VERIFIED_SHA.
+      - uses: ./kit/.github/actions/fetch-history
+        with:
+          repo: repo
+          base: ${{ needs.route.outputs.base }}
+          token: ${{ github.token }}
       # Restore only, before setup: this job runs code the agent wrote (see the action).
       - name: Restore caches
         if: fromJSON(needs.route.outputs.config).cache[0]

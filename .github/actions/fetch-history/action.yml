@@ -1,0 +1,54 @@
+# Complete the history of a shallow checkout of the repository under test, and fetch its
+# base branch as origin/<base>: no other branch and no tag. The publish, shards, verify,
+# review and fix-round agent jobs read only the commit they checked out, its history and
+# origin/<base>, and publish fetches the pull request's branch itself. actions/checkout's
+# fetch-depth: 0 fetched every branch and tag of the repository instead, and logged a line
+# for each.
+#
+# The jobs that run repository code or an agent keep no credential in their checkout. The
+# token given here reaches git only through this step's environment, before any such code
+# runs; it is never written to .git/config and leaves with the step.
+name: Fetch NexKit's history
+description: Complete a shallow checkout's history and fetch origin/<base>, and no other ref
+inputs:
+  repo:
+    description: The repository checkout, relative to the workspace
+    required: true
+  base:
+    description: The base branch, fetched as origin/<base>
+    required: true
+  token:
+    description: A token that reads the repository, for a checkout that kept none; empty when the checkout kept its own
+    required: false
+    default: ""
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        NEXKIT_REPO: ${{ inputs.repo }}
+        NEXKIT_BASE: ${{ inputs.base }}
+        NEXKIT_TOKEN: ${{ inputs.token }}
+        NEXKIT_SERVER: ${{ github.server_url }}
+      run: |
+        if [ -n "$NEXKIT_TOKEN" ]; then
+          auth=$(printf 'x-access-token:%s' "$NEXKIT_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.$NEXKIT_SERVER/.extraheader"
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+        fi
+        deepen=()
+        if [ "$(git -C "$NEXKIT_REPO" rev-parse --is-shallow-repository)" = true ]; then
+          deepen=(--unshallow)
+        fi
+        refspec="+refs/heads/$NEXKIT_BASE:refs/remotes/origin/$NEXKIT_BASE"
+        for wait in 10 30 0; do
+          if git -C "$NEXKIT_REPO" fetch --no-tags --no-recurse-submodules "${deepen[@]}" origin "$refspec"; then
+            exit 0
+          fi
+          if [ "$wait" = 0 ]; then
+            exit 1
+          fi
+          echo "The fetch failed; it runs again in $wait seconds."
+          sleep "$wait"
+        done

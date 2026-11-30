@@ -88,8 +88,14 @@ jobs:
         with:
           ref: ${{ inputs.head }}
           path: repo
-          fetch-depth: 0
           persist-credentials: false
+      # The history of the checkout and of the base branch, and no other ref (the action
+      # says why). Before any repository code runs.
+      - uses: ./kit/.github/actions/fetch-history
+        with:
+          repo: repo
+          base: ${{ fromJSON(inputs.decision).base }}
+          token: ${{ github.token }}
       # After NexKit merged the base branch into an approved pull request that branch
       # protection wants up to date: no review agent when the change is the approved one.
       - name: Carry over the approved review

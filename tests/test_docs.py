@@ -466,6 +466,14 @@ class DocsMapTests(unittest.TestCase):
             else:
                 self.assertIn(doc.resolve(), listed, f"docs/README.md has no row for {doc.name}")
 
+    def test_each_doc_under_docs_holds_at_most_5000_words(self):
+        for doc in sorted(DOCS.rglob("*.md")):
+            with self.subTest(doc=doc.name):
+                count = words(doc.read_text())
+                self.assertLessEqual(
+                    count, 5000, f"{doc.relative_to(ROOT)} holds {count} words, more than 5,000"
+                )
+
     def test_the_map_names_each_skill_of_the_plugin(self):
         paragraphs = re.split(r"\n\s*\n", (DOCS / "README.md").read_text())
         found = next((p for p in paragraphs if p.startswith("The plugin's skills")), None)

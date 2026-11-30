@@ -35,9 +35,7 @@ steps in order:
    the cap leaves out. What it adds on its own, which the next audit finds again:
    - each milestone whose close disagrees with the [roadmap](../../../docs/roadmap.md): closed
      while its row is not under *Done*, open while it is, or with no row;
-   - a `built` finding for each planned marker of any page whose issue is closed;
-   - each doc under `docs/` past 10,000 words, where
-     [structure](../../../docs/writing-docs.md#structure) splits a doc.
+   - a `built` finding for each planned marker of any page whose issue is closed.
 
    For each issue with a broken link that has a home, it also writes the issue's text as read, with
    the link replaced.
@@ -78,7 +76,7 @@ lines, and one kind:
 | `missing` | The code does something that a user, a writer or an author of NexKit meets, and no page says it |
 | `unbuilt` | An agreed rule, with no planned marker, that the code does not follow |
 | `untested-list` | A list of what the code defines with no test that compares it with the code |
-| `standard` | Only the owner's session reports it, and the workflow files none. The page breaks [writing the docs](../../../docs/writing-docs.md): progress or history, a rule stated twice, a marker inside a sentence, a page past its size, a buried common path, a restated page, a sentence that serves no reader's job, a heading that names no task |
+| `standard` | Only the owner's session reports it, and the workflow files none. The page breaks [writing the docs](../../../docs/writing-docs.md): progress or history, a rule stated twice, a marker inside a sentence, a buried common path, a restated page, a sentence that serves no reader's job, a heading that names no task |
 | `route` | A row of a reading path leads to a page whose first section does not give what the row promises, or that needs more than one more link |
 
 - Report only findings with evidence.

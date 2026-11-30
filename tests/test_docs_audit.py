@@ -92,7 +92,7 @@ class PlanTests(unittest.TestCase):
                 "route",
                 "The row 'Find why a run stopped' leads to a page that opens with setup.",
             ),
-            finding("README.md", "standard"),
+            finding("README.md", "wrong"),
         ]
         [issue], left = audit.plan(findings, [], "7", REPO)
         self.assertEqual(left, [])
@@ -101,6 +101,16 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(issue["body"].splitlines()[-1], "<!-- docs-audit docs README.md -->")
         self.assertEqual(issue["body"].count("- [ ] "), 2)
         self.assertIn("fix the row or the page", issue["body"])
+
+    def test_a_standard_finding_is_not_filed(self):
+        standard = finding("docs/a.md", "standard", "Heading names no task.")
+        [issue], left = audit.plan([standard, finding("docs/a.md", "wrong")], [], "1", REPO)
+        self.assertEqual(left, [])
+        self.assertEqual(issue["title"], "The docs of docs/a.md match the code")
+        self.assertEqual(issue["body"].count("- [ ] "), 1)
+        self.assertNotIn("Standard:", issue["body"])
+        self.assertNotIn("Heading names no task", issue["body"])
+        self.assertEqual(audit.plan([standard], [], "1", REPO), ([], []))
 
     def test_the_first_line_is_nexkits_marker_of_the_run(self):
         [issue], _ = audit.plan([finding()], [], "4242", REPO)
@@ -281,8 +291,13 @@ class ReadTests(unittest.TestCase):
         self.assertNotIn("bypassPermissions", args)
         model = nexkit.config.stage(self.cfg, "review")["model"]
         self.assertEqual(args[args.index("--model") + 1], model)
-        self.assertEqual(json.loads(args[args.index("--json-schema") + 1]), audit.FINDINGS)
+        schema = json.loads(args[args.index("--json-schema") + 1])
+        self.assertEqual(schema, audit.FINDINGS)
+        kinds = schema["properties"]["findings"]["items"]["properties"]["kind"]["enum"]
+        self.assertNotIn("standard", kinds)
+        self.assertEqual(kinds, list(audit.FILED_KINDS))
         self.assertIn(f"Read {audit.SKILL}", call["prompt"])
+        self.assertIn("Report no `standard` finding", call["prompt"])
         self.assertIn("- docs/a.md\n", call["prompt"])
         self.assertEqual(call["cwd"], str(ROOT))
         self.assertTrue(call["has_token"])
@@ -497,8 +512,9 @@ class MainTests(unittest.TestCase):
         walk(audit.FINDINGS)
         self.assertEqual(
             set(audit.FINDINGS["properties"]["findings"]["items"]["properties"]["kind"]["enum"]),
-            set(audit.KINDS),
+            set(audit.FILED_KINDS),
         )
+        self.assertEqual(set(audit.FILED_KINDS) | set(audit.OWNER_KINDS), set(audit.KINDS))
         self.assertTrue(re.match(r"^\.claude/skills/", audit.SKILL))
         self.assertTrue((ROOT / audit.SKILL).exists())
 

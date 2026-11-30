@@ -24,7 +24,8 @@ steps in order:
    modulo 4 is the run number's, as `pages_for` does. It
    reads each page in its own session, at most four at a time, with the review stage's agents,
    fallbacks, model, time and read-only tools, and answers in the findings' schema, following
-   [reading a page](#reading-a-page). If a session fails, the step fails once every page has been
+   [reading a page](#reading-a-page). The sessions report every kind except `standard`, which the
+   schema leaves out. If a session fails, the step fails once every page has been
    read.
 3. `homes <links> <out>` asks one session, with the same access, for the new home of each broken
    link, as [broken links](broken-links.md) says, and keeps a home only when its file and heading
@@ -49,7 +50,7 @@ that runs no model and no repository code opens the planned issues and replaces 
 only while it is still the one read, so a page or an issue cannot steer the agent into writing.
 
 In the owner's own session, follow [reading a page](#reading-a-page) for the pages the owner names
-and report the findings instead of opening issues.
+and report the findings, `standard` included, instead of opening issues.
 
 ## Reading a page
 
@@ -61,7 +62,8 @@ For a skill, AGENTS.md or the README, check each command, path, script, setting 
 exists and does what the text says. Check it against the docs it links too: a statement that a
 linked doc contradicts is `wrong`, with that doc's file and line as evidence, and a rule that the page restates instead of linking its home is `standard`.
 
-Read the page against [Style](../../../docs/writing-docs.md#style) too. For `README.md` and
+Only the owner's session reads the page against [Style](../../../docs/writing-docs.md#style) and
+reports `standard`. Both follow the reading paths. For `README.md` and
 `docs/README.md`, follow each "You want to" row to the page it links (in the map, "Start with",
 and "Then" is the one more link). Report `route` when that page's first section does not give what
 the row promises, or the task needs more links. The evidence is the linked page's file and line.
@@ -76,7 +78,7 @@ lines, and one kind:
 | `missing` | The code does something that a user, a writer or an author of NexKit meets, and no page says it |
 | `unbuilt` | An agreed rule, with no planned marker, that the code does not follow |
 | `untested-list` | A list of what the code defines with no test that compares it with the code |
-| `standard` | The page breaks [writing the docs](../../../docs/writing-docs.md): progress or history, a rule stated twice, a marker inside a sentence, a page past its size, a buried common path, a restated page, a sentence that serves no reader's job, a heading that names no task |
+| `standard` | Only the owner's session reports it, and the workflow files none. The page breaks [writing the docs](../../../docs/writing-docs.md): progress or history, a rule stated twice, a marker inside a sentence, a page past its size, a buried common path, a restated page, a sentence that serves no reader's job, a heading that names no task |
 | `route` | A row of a reading path leads to a page whose first section does not give what the row promises, or that needs more than one more link |
 
 - Report only findings with evidence.

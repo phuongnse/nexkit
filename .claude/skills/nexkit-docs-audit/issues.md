@@ -7,8 +7,9 @@ do. It opens them in this order:
 - One issue for each `unbuilt` finding, labelled `bug` and `documentation`, which asks the code to
   follow the rule, and one for each `untested-list` finding, labelled `documentation`, which asks
   for a test that compares the list with the code.
-- One issue per page for its `wrong`, `built`, `missing`, `standard` and `route` findings,
-  labelled `documentation`, with each finding as an acceptance criterion. A `route` criterion names
+- One issue per page for its `wrong`, `built`, `missing` and `route` findings,
+  labelled `documentation`, with each finding as an acceptance criterion. The workflow files no
+  `standard` finding: [reading a page](SKILL.md#reading-a-page) says who reports it. A `route` criterion names
   the row, the page it links and what is missing, and asks to fix the row or the page.
 - One issue per doc past 10,000 words, labelled `documentation`, which asks to split it by topic
   into pages of at most 8,000 words. An open issue whose title names the page and a split counts

@@ -1639,13 +1639,54 @@ class MergeRefusalTests(RoundCase):
             self.gh.merge_error = [GitHubError(405, expected)]
             self.assertEqual(self.run_report(cfg=self.cfg)["outcome"], "merge_waiting")
             self.assertFalse(self.gh.updated)
-        # Without `conflicts.auto_resolve`, a branch that is behind waits too.
+
+    def behind_without_auto_resolve(self, in_scope):
+        """The sent refusals and the outcome of a merge on a `behind` pull request, with
+        `conflicts.auto_resolve` off, for an issue inside autopilot's scope or outside it."""
+        if in_scope:
+            self.gh.add_milestone(1)
+            self.gh.issues[5]["milestone"] = {"number": 1}
+        self.candidate(output=IMPLEMENT_OUTPUT)
         cfg = make_config(merge={"auto": True}, autopilot={"enabled": True})
         self.reopened(cfg)
         self.gh.pulls[6]["mergeable_state"] = "behind"
+        with mock.patch.object(host, "step", wraps=host.step) as step:
+            outcome = self.run_report(cfg=cfg)
+        sent = [
+            call.args[1]["result"]["refusal"]
+            for call in step.call_args_list
+            if call.args[1]["kind"] == "actionFinished" and "refusal" in call.args[1]["result"]
+        ]
+        return sent, outcome
+
+    def assert_a_person_decides_a_branch_behind(self, sent, outcome):
+        self.assertEqual(sent, ["behind"])
+        self.assertEqual(outcome["outcome"], "merge_refused")
+        do, why = _not_up_to_date("behind", "main")
+        self.assertIn(f"**What unblocks it:** {autopilot.person(do, why)}.", outcome["summary"])
+        self.assertNotIn("waiting_since", self.gh.run_comments(6)[-1]["run"])
+        self.assertEqual((self.gh.updated, rounds_started(self.gh)), ([], []))
+
+    def test_required_checks_expected_on_a_branch_behind_without_auto_resolve_are_a_person_s(self):
+        # The checks cannot pass until the branch is updated, so nothing waits for them.
+        expected = "Repository rule violations found\n\n2 of 2 required status checks are expected."
         self.gh.merge_error = [GitHubError(405, expected)]
-        self.assertEqual(self.run_report(cfg=cfg)["outcome"], "merge_waiting")
-        self.assertFalse(self.gh.updated)
+        sent, outcome = self.behind_without_auto_resolve(True)
+        self.assert_a_person_decides_a_branch_behind(sent, outcome)
+
+    def test_required_checks_expected_on_a_branch_behind_outside_autopilot_are_a_person_s(self):
+        expected = "Repository rule violations found\n\n2 of 2 required status checks are expected."
+        self.gh.merge_error = [GitHubError(405, expected)]
+        sent, outcome = self.behind_without_auto_resolve(False)
+        self.assert_a_person_decides_a_branch_behind(sent, outcome)
+        self.assertNotIn("once they pass", outcome["summary"])
+
+    def test_a_pending_required_check_on_a_branch_behind_without_auto_resolve_is_a_person_s(self):
+        self.gh.required = {"e2e"}
+        self.gh.contexts[6] = [{"name": "e2e", "sha": HEAD, "state": "pending"}]
+        self.gh.merge_error = [UNKNOWN_REFUSAL]
+        sent, outcome = self.behind_without_auto_resolve(True)
+        self.assert_a_person_decides_a_branch_behind(sent, outcome)
 
     def test_a_merge_waiting_on_a_branch_behind_its_base_is_updated_by_the_sweep(self):
         from datetime import timedelta
@@ -1773,10 +1814,11 @@ class MergeRefusalTests(RoundCase):
         expected = GitHubError(405, 'Required status check "deploy-preview" is expected.')
         failing = GitHubError(405, 'Required status check "deploy-preview" is failing.')
         # The words count when the token may not read every required check, and GitHub
-        # holds the pull request back; never for a failed check, which GitHub marks.
+        # holds the pull request back (`blocked`; a `behind` one counts as behind first);
+        # never for a failed check, which GitHub marks.
         for complete, state, error, outcome in (
             (False, "blocked", expected, "merge_waiting"),
-            (False, "behind", expected, "merge_waiting"),
+            (False, "behind", expected, "merge_refused"),
             (True, "blocked", expected, "merge_refused"),
             (False, "clean", expected, "merge_refused"),
             (False, "blocked", failing, "merge_refused"),

@@ -1717,10 +1717,12 @@ def _refused(gh, cfg, target, row, message, exc, workflow, default_branch, after
     a review of a head that moved, an automatic fix round for required checks that failed,
     at the first try or while the merge waits (see `_required_failed`), an update of a
     branch that is behind with a review of the new commit, `merge_waiting` for required
-    checks that have not passed yet, which autopilot's next sweeps merge, and otherwise
-    `merge_refused` for a person. GitHub's data decides: the response's status, the pull
+    checks that have not passed yet on a head that is not behind, which autopilot's next
+    sweeps merge, and otherwise `merge_refused` for a person, also for a branch that is behind
+    with `conflicts.auto_resolve` off. GitHub's data decides: the response's status, the pull
     request, the base branch's required checks and the head's checks. The error's text
-    counts only for required checks that have not reported, when the data cannot say. What
+    counts only for required checks that have not reported on a `blocked` pull request, when
+    the data cannot say. What
     follows a head that moved, a refusal after the base branch kept moving (`after_move`) and
     any other refusal only a person clears is the engine's (`host.accept_answer`). A refusal
     while GitHub calls the pull request `clean`, or while the sweep's retry found the head
@@ -1788,8 +1790,10 @@ def _refused(gh, cfg, target, row, message, exc, workflow, default_branch, after
         # Checks that passed on a head behind its base count as "expected" when branch
         # protection wants it up to date: they never pass without an update.
         return _update_branch(gh, cfg, target, row, message, limit, workflow, default_branch)
-    unreported = not complete and state in ("blocked", "behind") and CHECKS_PENDING.search(str(exc))
-    if pending or unreported:
+    # A head that is behind never waits for checks, which cannot pass until it is updated: with
+    # `conflicts.auto_resolve` off, the `behind` refusal below hands it to a person.
+    unreported = not complete and state == "blocked" and CHECKS_PENDING.search(str(exc))
+    if state != "behind" and (pending or unreported):
         if not _swept(gh, cfg, target["issue"]):
             line = "Required checks have not passed yet. Merge it once they pass."
             names = ", ".join(autopilot.quoted(name, 60) for name in pending[:5])
@@ -1850,8 +1854,8 @@ def _refused(gh, cfg, target, row, message, exc, workflow, default_branch, after
         except Refused as error:
             do, why = refused_parts(error)
     elif state == "behind":
-        # Only without `conflicts.auto_resolve` does a refusal for this get here, and a person
-        # decides it (`host.accept_answer`).
+        # Only without `conflicts.auto_resolve` does a refusal for this get here, whatever its
+        # required checks report, and a person decides it (`host.accept_answer`).
         from .host import Refused, accept_answer, refused_parts
 
         result = {"accepted": False, "refusal": "behind", "text": f"It is behind `{base}`."}

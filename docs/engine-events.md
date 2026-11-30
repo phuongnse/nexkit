@@ -1,0 +1,47 @@
+# Events and actions
+
+This page is for people who add an event or an action, or who build how a host sends events and carries out actions. After reading it, they know when each one is sent or carried out, and what each returns. [The states of a work item](engine-states.md) say which state each event moves, and [the engine](engine.md) holds the calls.
+
+## Events
+
+This section lists the events a host sends the engine, and when. A person's role is below the table.
+
+| Event | Sent when |
+| --- | --- |
+| `created` | A work item is made, with its kind, its title and text, how deep a part it is, the open items that block it (`blockers`, at most 32, and none for a review-only item), for a part whether its item above already asked for a split (`splitAsked`), who does each stage and, for an item made with a plan, the plan |
+| `textChanged`, `commented` | A work item's text is edited, which changes nothing, or a person writes on it, with their role: `decides`, `writer`, `reader` or `outside` |
+| `requested` | A person or the sweep asks for something: `plan`, `planFromScratch`, `go`, `fix`, `review`, `retry`, `trust` or `start`, with a note, and the item's title and depth again when the host gives them. A `fix` with no person behind it and automatic true is the host's own round, which the engine counts, as [Rounds and their count](engine-states.md#rounds-and-their-count) says. A `trust` is taken as [Stops and limits](engine-states.md#stops-and-limits) and [Hosts](engine-hosts.md#hosts) say |
+| `planApproved`, `answered`, `changesRequested`, `changeApproved`, `dropRequested` | A person decides: the plan, its questions, the change, a person-only checklist item or criterion on the change's version, or the end |
+| `actionFinished` | An action ended, with its id, the change version and its result |
+| `actionLost` | An action the host started never reported, with any tokens it is known to have used |
+| `actionStarted` | The run of a pending agent run or checks began, naming the action |
+| `changeObserved` | The host read the change: its version, and whether it conflicts, was merged, became empty or, when it says so, is behind its base or acceptable |
+| `stopped` | The host stops the item, with the outcome |
+| `held`, `released` | A hold was set, with the host's reason, which the engine neither reads nor keeps, or taken off |
+| `blockerClosed`, `partEnded` | Work that this item waits for ended |
+| `reopened` | A final item was opened again |
+| `tick` | The time of a wait came, naming the wait |
+
+**A person's role.** The host gives each person who acts one role. `decides` and `writer` are writers, and their answers and `trust` act as [Plans and questions](engine-states.md#plans-and-questions) and [Stops and limits](engine-states.md#stops-and-limits) say. A `reader`'s answer plans the item again, even when it picks that option. A comment from `outside` changes nothing: it plans nothing again, answers nothing again and keeps the engine's answers. A `reader` comments like any other person.
+
+## Actions
+
+This section lists the actions the engine asks a host to carry out, and what each returns.
+
+| Action | The host | Its result |
+| --- | --- | --- |
+| `runAgent` | Runs a runner for a stage, see [runners](engine-hosts.md#runners); for a fix round, the checks it diagnoses first | The stage's result, tokens, a usage limit with its reset, a transient stop, or an untrusted stop before its agent |
+| `publish` | Makes the agent's work the change, such as a commit on a new branch, or a draft | The change's id and version, or why it could not |
+| `replaceChange` | Drops the change and starts a new one from what is current | The new change |
+| `updateChange` | Brings the change up to date with the branch it was made on, without an agent: the same change at a new version | The change's id and new version, or why it could not |
+| `runChecks` | Runs its checks on a version of the change | Each result, its failure signature, whether it matches a known base failure, and the item about that failure when every failing check matches it |
+| `accept` | Accepts the change: a merge, or an accept of a draft | `accepted`, or refused with a kind: `transient`, `waitingForChecks`, `checkFailed`, `behind`, `headMoved`, `conflict`, `notAccepted`, `needsPerson` or `untrusted`; for `checkFailed`, the item about a base failure, as `runChecks` gives it |
+| `createParts` | Makes the parts of a split, each blocked by the earlier parts it needs | The parts' ids |
+| `withdrawChange` | Withdraws the change that a split replaces, such as closing it as superseded | Done |
+| `close` | Ends the work item with its outcome | Done |
+| `cancel` | Stops an action that runs | Done |
+| `needPerson` | Tells the people who decide, once, with the reason and what they decide on (`ref`) | Done |
+| `show` | Shows, where people read the work, a plan (`plan`), a review (`review`) or the answers the engine gave to a plan's or a round's questions (`answers`). The protocol also allows `round`, `stop` and `notice`, which the engine never asks for | Done |
+| `wait` | Sends a `tick` naming the wait at its time | Done |
+
+**One action at a time.** Every action has a `next` field, which the protocol allows to name another action's id or to be null. The engine sets it to null on every action it asks for. So a host carries out each action and sends its result on its own, as an `actionFinished` event.

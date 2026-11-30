@@ -83,18 +83,22 @@ because a fork's pull request gets no secrets, and on the pull request of `updat
 the runtime it updates.
 
 The other pins, of the image's base, the runner and Python, start no smoke test, and
-neither does the pull request of `update-image.yml`: the image's base has its own check,
-`release.yml`. A ruleset on `main` requires its job, `smoke-claude-code`, which GitHub counts as
+neither does the pull request of `update-image.yml`, which dispatches `live.yml` with no runtime:
+the image's base has its own check, `release.yml`. A ruleset on `main` requires its job, `smoke-claude-code`, which GitHub counts as
 passed when `live.yml` skips it, so a pull request from a branch of this repository that breaks
 real Claude Code does not merge. The reasons for keeping every pin in one source and testing only the pinned
 versions are in [D14](decisions/d14-every-pin-has-one-source.md).
 
 ## Where the checks run on a pull request
 
+This section says where each check runs, so that none runs twice on a pull request and none is
+missed.
+
 NexKit's checks, `test`, `lint` and `walks` in `.nexkit/config.json`, run on each pull request once,
 as `nexkit/checks`: on NexKit's own pull requests, and on any other after a writer comments
 `/nexkit review`, such as a hand-made change or the pull request of `update-agents.yml` or
 `update-image.yml`. `ci.yml` runs them again only on `main`, when dispatched, and on a pull request
-that changes `ci.yml`. `live.yml` runs on every pull request what no check job can: the smoke test,
-the caches' jobs and the plugin's validation. The ruleset on `main` requires `nexkit/checks` and
-`smoke-claude-code`.
+that changes `ci.yml`.
+
+`live.yml` runs on every pull request what no check job can: the smoke test, the caches' jobs and
+the plugin's validation. The ruleset on `main` requires `nexkit/checks` and `smoke-claude-code`.

@@ -3211,9 +3211,14 @@ class UpdateImageWorkflowTests(unittest.TestCase):
 
     def test_starts_the_images_build_and_check_on_its_branch(self):
         job = self.jobs["update"]
-        # Only the image's check: NexKit's checks run on `/nexkit review`, and no runtime moved.
-        self.assertEqual(re.findall(r"gh workflow run \S+", job), ["gh workflow run release.yml"])
+        # The image's check, and live.yml with no runtime, so that the smoke test that `main`
+        # requires reports as skipped; NexKit's checks run on `/nexkit review`.
+        self.assertEqual(
+            re.findall(r"gh workflow run \S+", job),
+            ["gh workflow run release.yml", "gh workflow run live.yml"],
+        )
         self.assertIn('gh workflow run release.yml --ref "$BRANCH"', job)
+        self.assertIn('gh workflow run live.yml --ref "$BRANCH" -f runtime=none', job)
         self.assertIn("/nexkit review", job)
         release = (ROOT / ".github/workflows/release.yml").read_text()
         self.assertIn("\n  workflow_dispatch:\n", release.split("\njobs:\n", 1)[0])
@@ -3258,7 +3263,13 @@ class PullRequestWorkflowTests(unittest.TestCase):
             set(jobs_of(live)),
             {"plugin", "cache-save", "cache-restore", "decide-smoke-test", "smoke-claude-code"},
         )
+        # Autopilot watches live.yml as it watches ci.yml: by its file, and by its name in the
+        # `workflow_run` trigger, so a failure on `main` starts a sweep at once.
         self.assertIn("live.yml", cfg["autopilot"]["watch_workflows"])
+        self.assertIn("\nname: Live\n", "\n" + live)
+        nexkit_yml = (ROOT / ".github/workflows/nexkit.yml").read_text()
+        watched = re.search(r"\n  workflow_run:.*\n    workflows: \[([^]\n]*)\]", nexkit_yml)
+        self.assertIn("Live", [n.strip() for n in watched.group(1).split(",")])
 
 
 def run_scripts(job):

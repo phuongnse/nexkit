@@ -9,7 +9,7 @@ milestone holds, and the labels of the rest, are in
 
 ## Done
 
-These features make up NexKit 6, released from 1.0.0 (2026-10-05) to 6.13.1 (2026-11-26).
+These features make up NexKit 6.
 
 | Milestone | What it delivers | Since |
 | --- | --- | --- |
@@ -33,8 +33,7 @@ These features make up NexKit 6, released from 1.0.0 (2026-10-05) to 6.13.1 (202
 
 Built so far: the protocol's schemas, `nexkit-engine describe`, `step`, `prompt`, `sweep` and
 `serve` and the state document. The GitHub host runs the engine only as the `nexkit-engine`
-program, imports none of its code and sends it every decision that moves an item. Left: NexKit 7.0
-is released once the GitHub host runs only through the engine.
+program, imports none of its code and sends it every decision that moves an item.
 
 ## Later
 

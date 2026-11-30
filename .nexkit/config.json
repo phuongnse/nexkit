@@ -96,7 +96,7 @@
       },
       {
         "workflow": "docs-audit.yml",
-        "every": 20
+        "every": 40
       }
     ]
   },

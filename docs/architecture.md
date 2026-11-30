@@ -58,6 +58,11 @@ only restores them, in the agent and verify jobs, and never saves. [`cache/actio
 is the action that a repository's own workflow uses to save them on the base branch, as
 [Caches](configuration.md#caches) says.
 
+[`fetch-history/action.yml`](../.github/actions/fetch-history/action.yml) completes the history of
+a shallow checkout and fetches the base branch, with no other branch and no tag, in the `publish`,
+`shards`, `verify` and `review` jobs and a fix round's `agent` job. Those jobs read only the commit
+they checked out, its history and the base branch.
+
 ## The workflows and their jobs
 
 Each repository that uses NexKit runs one caller workflow, `nexkit/templates/workflow.yml`, which

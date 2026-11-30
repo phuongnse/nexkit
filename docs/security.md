@@ -63,7 +63,8 @@ its token allow, so what the job holds decides the damage.
   agent's credential.** Each writing job mints its own App token in a step of its own.
   [Tokens and secrets](architecture.md#tokens-and-secrets) lists each job's tokens.
 - **Setup and check commands get no secrets,** and `verify` holds none, so a check that runs an
-  agent's code cannot read a credential.
+  agent's code cannot read a credential. Its read-only token reaches only the fetch of the base
+  branch's history, which runs before setup and leaves the token in no file or later step.
 - **The checks and `setup` come from the default branch's configuration.** A change to them counts
   from its merge on, so a pull request cannot widen its own checks.
 

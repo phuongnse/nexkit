@@ -63,7 +63,11 @@ Answer every question in one comment, one short line each:
 - A plan's questions, or a blocked `/nexkit go`'s: with autopilot, comment the answers on the issue, and the next sweep plans again with them (see [Autopilot waits after a `/nexkit go` that was blocked or failed](troubleshooting.md#autopilot-waits-after-a-nexkit-go-that-was-blocked-or-failed)). Without autopilot, comment `/nexkit plan <answers>`, or for a blocked `/nexkit go` whose answers leave the plan as it is, `/nexkit go <answers>`. An option marked *(needs a new plan)*, such as splitting the issue, always takes `/nexkit plan`.
 - A blocked round on a pull request: `/nexkit fix <answers>`, or `/nexkit plan <answers>` on the issue for an option marked *(needs a new plan)*.
 
-To close the issue through an answer, pick the option marked *(NexKit closes the issue as not planned)*, and comment `/nexkit go <that option>` or `/nexkit plan <that option>`. With autopilot, the option alone also works, from someone with write access. Write it as its text, give or take case, quotes and a final full stop, or as its number when NexKit asked one question, such as `/nexkit go 2`. NexKit then closes the issue as not planned, with a comment that quotes the answer and links the run or plan that asked, and runs no agent. An answer that says more goes to the next round as a note. While a NexKit pull request for the issue is open, close both yourself. Agents offer closing only as such an option; a round on a pull request never offers it.
+To close the issue through an answer, pick the option marked *(NexKit closes the issue as not planned)*, and comment `/nexkit go <that option>` or `/nexkit plan <that option>`. With autopilot, the option alone also works, from someone with write access. Write it as its text, give or take case, quotes and a final full stop, or as its number when NexKit asked one question, such as `/nexkit go 2`.
+
+NexKit then closes the issue as not planned, with a comment that quotes the answer and links the run or plan that asked, and runs no agent. An answer that says more goes to the next round as a note.
+
+While a NexKit pull request for the issue is open, close both yourself. Agents offer closing only as such an option; a round on a pull request never offers it.
 
 When a question comes back, the recommended option did not settle it. Read what is new in it and why, and answer from the plan, the issue and the docs, not with the same option again. To wait for another issue, mark the issue *blocked by* it, with its reason line (see the [`request` skill](../skills/request/SKILL.md)). With autopilot, it is planned again once that issue closes. A question that asks you to download or attach a CI run's files is answered as [Evidence from a CI run is missing](#evidence-from-a-ci-run-is-missing) says.
 
@@ -89,7 +93,9 @@ The command, or *Request changes* review, did not run. Post it again once the `/
 
 ### An issue closed as `no_change` that still needs a change
 
-Check the run's or plan's finding and its evidence, such as that the failing test passes on the default branch after the commit the finding names. For a failure from outside the repository, check that the logs name the outside cause, and that the run linked as *Passed since* ran the same jobs. When the evidence contradicts the finding, reopen the issue and comment `/nexkit plan <what still needs changing, with the evidence>`. A blocked round closes its issue only when its one question's recommended option is the one its `closes` names, so a round that recommended waiting never closes it.
+Check the run's or plan's finding and its evidence, such as that the failing test passes on the default branch after the commit the finding names. For a failure from outside the repository, check that the logs name the outside cause, and that the run linked as *Passed since* ran the same jobs. When the evidence contradicts the finding, reopen the issue and comment `/nexkit plan <what still needs changing, with the evidence>`.
+
+A blocked round closes its issue only when its one question's recommended option is the one its `closes` names, so a round that recommended waiting never closes it.
 
 ### A pull request closed as `already_on_base` whose change is not on the base branch
 
@@ -113,7 +119,9 @@ The merge that the round needs, for a conflict in a protected path, is one NexKi
 
 ### An implement or fix round ran out of time again
 
-NexKit already asked for one split plan, and a part inherits the time-outs of the issues above it (see [Parts of a split](autopilot.md#parts-of-a-split)). Do not split it again blindly. Read the plan, the run log and the result files in the round's `nexkit-checks` artifact. When they show why the round did not finish, comment `/nexkit plan <the cause, with the evidence, and the smallest change that removes it>`. When they show no cause, find it first, for example by running the slow check locally; then split the issue by hand with the `request` skill, or comment a smaller plan. NexKit splits no issue again at the deepest level of parts that [Parts of a split](autopilot.md#parts-of-a-split) allows.
+NexKit already asked for one split plan, and a part inherits the time-outs of the issues above it (see [Parts of a split](autopilot.md#parts-of-a-split)). Do not split it again blindly. Read the plan, the run log and the result files in the round's `nexkit-checks` artifact. When they show why the round did not finish, comment `/nexkit plan <the cause, with the evidence, and the smallest change that removes it>`.
+
+When they show no cause, find it first, for example by running the slow check locally; then split the issue by hand with the `request` skill, or comment a smaller plan. NexKit splits no issue again at the deepest level of parts that [Parts of a split](autopilot.md#parts-of-a-split) allows.
 
 ### A plan is too large again
 
@@ -131,7 +139,9 @@ When the run log or the result files show that the plan asked for the wrong thin
 
 ### The plan's change is in protected paths
 
-NexKit rejects a change to a protected path (see [The change modifies protected paths](troubleshooting.md#the-change-modifies-protected-paths)). A plan whose change needs one says so under *Needs a hand-made change*, and autopilot starts no `/nexkit go` for it. A `/nexkit go` or fix round that finds the need stops as `blocked`, with the paths, and autopilot answers none of its questions. A person makes the change by hand, exactly as the plan says, in a pull request that closes the issue. That person runs the repository's checks before merging it, since NexKit's checks do not run on a pull request it did not open. If the plan also changes code outside the protected paths, make the protected part first, then comment `/nexkit plan`, so the plan covers only the rest.
+NexKit rejects a change to a protected path (see [The change modifies protected paths](troubleshooting.md#the-change-modifies-protected-paths)). A plan whose change needs one says so under *Needs a hand-made change*, and autopilot starts no `/nexkit go` for it. A `/nexkit go` or fix round that finds the need stops as `blocked`, with the paths, and autopilot answers none of its questions.
+
+A person makes the change by hand, exactly as the plan says, in a pull request that closes the issue. That person runs the repository's checks before merging it, since NexKit's checks do not run on a pull request it did not open. If the plan also changes code outside the protected paths, make the protected part first, then comment `/nexkit plan`, so the plan covers only the rest.
 
 ### The plan comment says triage failed
 
@@ -151,7 +161,9 @@ The *Restore caches* step lists each entry as missed. Check that a workflow on t
 
 ### A checklist item waits for a person's decision
 
-The review found a [checklist item that a person decides](configuration.md#review-checklist) not met, such as a change that accepts a risk. No fix round starts for it, since a fix cannot meet it without undoing the change. Read the item and the review's evidence in the round's comment. To accept it, approve the commit the round reviewed. NexKit then turns `nexkit/review` green and, with `merge.auto`, merges the pull request. With it off, merge it yourself. After a new commit, wait for its review and approve again: an approval of a commit that is no longer the head merges nothing. To reject it, comment `/nexkit fix <what to change>`, or close the pull request.
+The review found a [checklist item that a person decides](configuration.md#review-checklist) not met, such as a change that accepts a risk. No fix round starts for it, since a fix cannot meet it without undoing the change. Read the item and the review's evidence in the round's comment.
+
+To accept it, approve the commit the round reviewed. NexKit then turns `nexkit/review` green and, with `merge.auto`, merges the pull request. With it off, merge it yourself. After a new commit, wait for its review and approve again: an approval of a commit that is no longer the head merges nothing. To reject it, comment `/nexkit fix <what to change>`, or close the pull request.
 
 ### A review gave no answer for a checklist item
 
@@ -187,7 +199,9 @@ Check each listed criterion as [Reviewing a pull request](how-it-works.md#review
 
 ### NexKit's engine refused to decide the next step
 
-NexKit's engine decides what an issue or pull request does next. When it refuses to decide, the mention and `nexkit status` under *Needs a person* quote its reason: "read why below, then carry the issue on with `/nexkit plan` or `/nexkit go`. NexKit's engine refused to decide its next step: `…`". If the refusal names a NexKit comment that someone else changed, see [A comment of NexKit was changed by someone else](#a-comment-of-nexkit-was-changed-by-someone-else). Otherwise comment `/nexkit plan`, or `/nexkit go` when the plan still holds. If that command stops on the same refusal, report a NexKit issue with the refusal, as for [NexKit stopped on `<exception>`](troubleshooting.md#nexkit-stopped-on-exception).
+NexKit's engine decides what an issue or pull request does next. When it refuses to decide, the mention and `nexkit status` under *Needs a person* quote its reason: "read why below, then carry the issue on with `/nexkit plan` or `/nexkit go`. NexKit's engine refused to decide its next step: `…`".
+
+If the refusal names a NexKit comment that someone else changed, see [A comment of NexKit was changed by someone else](#a-comment-of-nexkit-was-changed-by-someone-else). Otherwise comment `/nexkit plan`, or `/nexkit go` when the plan still holds. If that command stops on the same refusal, report a NexKit issue with the refusal, as for [NexKit stopped on `<exception>`](troubleshooting.md#nexkit-stopped-on-exception).
 
 ### Evidence from a CI run is missing
 

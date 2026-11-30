@@ -355,7 +355,9 @@ A configuration from an earlier release that no longer fits is rejected, with wh
 
 NexKit now writes only as a [GitHub App](#the-github-app), so an existing repository needs one to upgrade. Runs of the new release stop at their start without it, and `publish.push_token_secret` is refused.
 
-Do this between rounds. NexKit no longer reads earlier releases' comments: a planned issue is planned again, a pull request starts its automatic rounds afresh, and a run under way is not picked up. Close the bug issues that autopilot opened as the Actions bot; the next failure opens a new one. Do not close the parts an earlier release created, each with planned work and an open pull request on its `nexkit/issue-<n>` branch. `nexkit status` lists them under *Needs a person*. [`/nexkit trust`](autopilot.md#vouching-for-an-issue) on a part makes autopilot carry it on; each part needs its own comment, even when a writer opened its parent.
+Do this between rounds. NexKit no longer reads earlier releases' comments: a planned issue is planned again, a pull request starts its automatic rounds afresh, and a run under way is not picked up.
+
+Close the bug issues that autopilot opened as the Actions bot; the next failure opens a new one. Do not close the parts an earlier release created, each with planned work and an open pull request on its `nexkit/issue-<n>` branch. `nexkit status` lists them under *Needs a person*. [`/nexkit trust`](autopilot.md#vouching-for-an-issue) on a part makes autopilot carry it on; each part needs its own comment, even when a writer opened its parent.
 
 1. Create the App once per owner. Run `nexkit init --force` in a clone and let it create the App, then restore your `.nexkit/config.json` and workflow file and keep only the new `github_app` block. By hand, create an App with the [permissions above](#the-github-app), no webhook, and *Only on this account*, and generate a private key.
 2. Install the App on the repository.

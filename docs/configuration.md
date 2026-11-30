@@ -338,30 +338,6 @@ Each job that writes mints its installation token in a step of its own, with [`a
 - **Your CI runs what agents wrote.** NexKit's pushes start your `pull_request` and `push` workflows on code an agent wrote. Give them only what they need, with `permissions:` or a read-only default under *Settings → Actions → General*, as for a contributor's pull request. Their secrets are reachable from that code.
 - **Comments of the Actions bot.** NexKit counts markers only in what its App wrote and no one else changed, so what the Actions bot wrote proves nothing. See [The Actions bot](security.md#the-actions-bot).
 
-## Reviewing your own pull requests
-
-NexKit's agents may not change `protected_paths`, so a change to `.github/` or `.nexkit/`,
-such as a NexKit upgrade, is a person's pull request. Comment `/nexkit review` on it, from an
-account with write access. NexKit runs its checks and its review on the head and sets
-`nexkit/checks` and `nexkit/review`, and reviews the protected paths like any other code.
-See [A person's pull request](stages.md#a-persons-pull-request).
-
-A repository whose default-branch rules require those statuses needs no admin bypass: comment the command, read the review, and merge. A new commit needs the command again. The run never pushes, starts a fix round or merges, also with `merge.auto` on.
-
-### CI that runs the same checks
-
-Many CI workflows run on every push, as the only check of a person's branch. With `/nexkit review`, the `checks` commands then run twice: in CI and in NexKit's `verify`. `nexkit doctor` names each workflow whose `run` steps call a `checks` command and whose `push` trigger reaches branches other than the default and `nexkit/`, or whose `pull_request` trigger runs for pulls into the default branch. Let it run on the default branch only, and on a pull request only when it changes the workflow itself:
-
-```yaml
-on:
-  push:
-    branches: [main]
-  pull_request:
-    paths: [.github/workflows/ci.yml]
-```
-
-When the default branch's rules require that workflow's jobs, require `nexkit/checks` and `nexkit/review` instead. A workflow that runs other commands than `checks`, such as a deployment, needs no change, nor does a CodeQL scan (`github/codeql-action`).
-
 ## Workflow file
 
 `nexkit init` writes `.github/workflows/nexkit.yml`, which calls `phuongnse/nexkit/.github/workflows/pipeline.yml` at a fixed release tag. Its triggers start NexKit for these events:
@@ -394,7 +370,7 @@ A person makes the upgrade in one pull request, as the workflow file and `.nexki
 3. Compare this page's tables and sections at the old and new ref, and set each new key or value the repository needs, such as its own CI workflow or artifact names.
 4. Check that the workflow file grants every permission the release asks for.
 5. Run `nexkit doctor` in the checkout of that pull request's branch, and fix every ✗ line. It runs the release the workflow now pins (see [Local commands](commands.md#local-commands)).
-6. Comment [`/nexkit review`](#reviewing-your-own-pull-requests) on the pull request, which checks and reviews it.
+6. Comment [`/nexkit review`](own-pull-requests.md#reviewing-your-own-pull-requests) on the pull request, which checks and reviews it.
 
 A configuration from an earlier release that no longer fits is rejected, with what to change.
 

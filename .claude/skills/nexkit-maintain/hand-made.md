@@ -15,7 +15,7 @@ A hand-made change is one that NexKit's agents may not make, such as a change un
    the issue's labels except the holds, and its milestone, as
    [Labels and milestones](../../../docs/delivery.md#labels-and-milestones) says.
 4. **Ask NexKit to review it.** Comment `/nexkit review` on the pull request, and again after each
-   change, as [Reviewing your own pull requests](../../../docs/configuration.md#reviewing-your-own-pull-requests)
+   change, as [Reviewing your own pull requests](../../../docs/own-pull-requests.md#reviewing-your-own-pull-requests)
    says.
 5. **Answer each finding by changing the pull request.** When a finding is that a decision or a rule
    forbids the change, do what [Decisions](../../../docs/writing-docs.md#decisions) says.

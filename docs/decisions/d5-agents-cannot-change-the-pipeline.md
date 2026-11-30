@@ -18,7 +18,7 @@ see the change before it ran.
   checks and the review. It never pushes, starts a round or merges.
 
 The detail is in [Decide what to trust](../how-it-works.md#decide-what-to-trust) and
-[Reviewing your own pull requests](../configuration.md#reviewing-your-own-pull-requests).
+[Reviewing your own pull requests](../own-pull-requests.md#reviewing-your-own-pull-requests).
 
 ## Consequences
 

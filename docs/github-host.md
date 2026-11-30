@@ -49,7 +49,7 @@ The GitHub host sets each policy and its own settings as follows. The first colu
 
 | Setting | GitHub |
 | --- | --- |
-| Plan approval (`planApproval`) | `person`; `autoWhenClean` with autopilot |
+| Plan approval (`planApproval`) | `person`; `autoWhenClean` on an issue that autopilot takes |
 | Answers (`answers`) | `never`; `recommended` with `autopilot.answer` |
 | Review after failing checks (`reviewAfterFailingChecks`) | `always`: one fix round takes the failures and the findings |
 | Accept (`accept`) | `person`; `autoWhenPassed` with `merge.auto` |
@@ -58,11 +58,11 @@ The GitHub host sets each policy and its own settings as follows. The first colu
 | Conflicts (`conflicts`, `conflictRounds`) | `person`; `resolve` with `conflicts.auto_resolve`, at most `conflicts.max_rounds` |
 | Budgets (`budgets`) | Each stage's `stages.*.timeout_minutes` as its seconds |
 | Retries (`retryWaits`) | `retry.wait_minutes` |
-| Lost work (`lostWaits`) | None; the waits of `autopilot.AGAIN` with autopilot, given at each loss: only the first for a start that may run only once more, none for a person's command |
+| Lost work (`lostWaits`) | None; on an issue that autopilot takes, the waits of `autopilot.AGAIN`, given at each loss: only the first for a start that may run only once more, none for a person's command |
 | Agents (`agents`) | `agent`, `model`, `effort` and `stages`, with the profile triage chose; plan null when there are profiles |
-| Splits (`splits`, `splitParts`, `splitDepth`) | Off; on with autopilot, at most `MAX_PARTS` parts (`nexkit/textutil.py`) and `autopilot.MAX_DEPTH` levels |
+| Splits (`splits`, `splitParts`, `splitDepth`) | Off; on for an issue that autopilot takes, at most `MAX_PARTS` parts (`nexkit/textutil.py`) and `autopilot.MAX_DEPTH` levels |
 | A parent's end (`parentEnd`) | `whenPartAccepted` with `close_parent_issues`, else `person`: the engine's default differs from GitHub's, where `close_parent_issues` is off by default |
-| After a failure (`afterFailure`) | `person`; `replan` with autopilot |
+| After a failure (`afterFailure`) | `person`; `replan` on an issue that autopilot takes |
 | Start | On a request, and by the sweep with autopilot |
 | Checklist (`checklist`) | `review.checklist` |
 | No-change findings (`noChange`) | A commit on the default branch that already fixed it, and a failure of CI from outside the repository that a newer run passed since |
@@ -153,6 +153,12 @@ The `publish` job after a round's push, the `report` after a stage, a round or a
 `step` run, the approval's merge and the `step` that starts a due resume write them. A decision that
 sends several events in a row, such as a hold and then the stop, stores one answer, the state after
 the last event, at the revision it read plus one.
+
+### Store a stopped `/nexkit go`'s result
+
+The `report` of a `/nexkit go` with no pull request that stopped as blocked, or failed on an error that was neither transient nor a time-out, stores its result for every issue, whether or not autopilot takes it and whether or not it has a plan (`host.go_stopped`). The state then waits for a person, whose `/nexkit go <answers>` starts the round again. A later sweep decides on that result (`after_go`) and sends nothing again.
+
+A round keeps the policies it started with. `take` and a person's command start the round of an issue that autopilot does not take under the policies without autopilot, so the engine never answers its questions, plans again or splits for nobody to carry it out.
 
 ### Carry out a plan's result
 

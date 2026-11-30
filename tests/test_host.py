@@ -2502,6 +2502,35 @@ class NoConfigurationTest(HostCase):
 
 
 class PoliciesTest(HostCase):
+    def test_an_issue_that_autopilot_does_not_take_gets_the_policies_without_autopilot(self):
+        cfg = pilot(answer="recommended")
+        self.assertEqual(host.policies(cfg)["planApproval"], "autoWhenClean")
+        found = host.policies(cfg, taken=False)
+        self.assertEqual((found["planApproval"], found["afterFailure"]), ("person", "person"))
+        self.assertEqual((found["splits"], found["lostWaits"]), (False, []))
+        self.gh.add_issue(5)
+        self.assertFalse(host.item_taken(self.gh, cfg, 5))
+        self.gh.issues[5]["milestone"] = {"number": 1}
+        self.gh.add_milestone(1)
+        self.assertTrue(host.item_taken(self.gh, cfg, 5))
+        self.assertFalse(host.item_taken(self.gh, make_config(), 5))
+
+    def test_a_person_s_command_on_an_issue_that_autopilot_does_not_take_gets_those_policies(self):
+        cfg = pilot(answer="recommended")
+        self.gh.add_milestone(1)
+        for number, milestone, approval in (
+            (5, None, "person"),
+            (6, {"number": 1}, "autoWhenClean"),
+        ):
+            with self.subTest(number=number):
+                self.gh.add_issue(number)
+                self.gh.issues[number]["milestone"] = milestone
+                seed(self.gh, cfg, number)
+                with mock.patch.object(host.program, "call", wraps=ANSWER) as answer:
+                    host.command(cfg, number, "go", gh=self.gh, by="alice", source_id=7)
+                [request] = asked_step(answer)
+                self.assertEqual(request["policies"]["planApproval"], approval)
+
     def test_the_policies_follow_the_configuration(self):
         found = host.policies(pilot(answer="recommended"))
         self.assertEqual(
@@ -2745,6 +2774,64 @@ class AfterGoTest(HostCase):
         step = self.step(5)
         self.assertEqual((step["state"], step["command"]), ("start", "plan"))
         self.assertIn("collaborators commented after the stopped", step["reason"])
+
+    def go_stopped(self, number, agent, ran=None):
+        """`host.go_stopped` for the round of run `self.runs` that stopped with `agent`, storing
+        its answer, as `report` does. Gives what the engine sent and the actions it answered."""
+        sent, spy = self.spy()
+        with (
+            mock.patch.dict(os.environ, {"GITHUB_RUN_ID": str(self.runs)}),
+            mock.patch.object(host, "step", spy),
+        ):
+            actions = host.go_stopped(self.gh, self.cfg, number, agent, ran, write=True)
+        return sent, actions
+
+    def test_a_blocked_round_s_result_is_stored_once_for_an_issue_with_no_plan(self):
+        self.issue(5)
+        seed(self.gh, self.cfg, 5)
+        restate(self.gh, 5, state="working", pending=[engine_run("implement", None)])
+        self.stored(5, outcome="agent_blocked")
+        agent = {"status": "blocked", "stage": "implement", "output": {"questions": [ASKED]}}
+        sent, actions = self.go_stopped(5, agent)
+        self.assertEqual(sent, ["actionFinished"])
+        stored = item_state.read(self.gh, 5)[1]
+        found = (stored["state"], stored["attention"]["reason"])
+        self.assertEqual(found, ("awaitingApproval", "question"))
+        self.assertEqual(
+            [item["question"] for item in stored["questions"]["items"]], [ASKED["question"]]
+        )
+        self.assertEqual([action["kind"] for action in actions], ["needPerson"])
+        # The sweep and a second store find the result in the state and send nothing.
+        sent, again = self.go_stopped(5, agent)
+        waits = [(a["kind"], a["reason"]) for a in again]
+        self.assertEqual((sent, waits), ([], [("needPerson", "question")]))
+        self.assertEqual(item_state.read(self.gh, 5)[1], stored)
+        self.assertEqual(self.after_go(5)["state"], "waits")
+
+    def test_a_failed_round_s_error_is_stored_as_a_failed_round_once(self):
+        self.failed(5)
+        # Autopilot does not take the issue: it is in no milestone.
+        self.gh.issues[5]["milestone"] = None
+        self.assertFalse(autopilot.taken(self.gh, self.cfg, self.gh.issues[5]))
+        agent = {"status": "error", "stage": "implement", "error": "Claude stopped."}
+        sent, actions = self.go_stopped(5, agent)
+        self.assertEqual(sent, ["actionFinished"])
+        stored = item_state.read(self.gh, 5)[1]
+        found = (stored["state"], stored["attention"]["reason"])
+        self.assertEqual(found, ("failed", "roundFailed"))
+        self.assertEqual([action["kind"] for action in actions], ["needPerson"])
+        sent, again = self.go_stopped(5, agent)
+        reason = [("needPerson", "roundFailed")]
+        self.assertEqual((sent, [(a["kind"], a["reason"]) for a in again]), ([], reason))
+        self.assertEqual(item_state.read(self.gh, 5)[1], stored)
+
+    def test_a_stopped_round_with_no_state_or_configuration_is_refused(self):
+        self.failed(5)
+        with self.assertRaises(host.Refused):
+            host.go_stopped(self.gh, None, 5, {"status": "error"}, write=True)
+        with mock.patch.object(host, "stored", return_value=(None, None)):
+            with self.assertRaises(host.Refused):
+                host.go_stopped(self.gh, self.cfg, 5, {"status": "error"}, write=True)
 
     def test_a_writer_s_closing_comment_is_an_answer_and_a_reader_s_a_comment(self):
         cfg = pilot(answer="recommended")
@@ -3072,12 +3159,18 @@ class AfterGoTest(HostCase):
 
     def test_the_round_carries_on_as_the_engine_answers_it(self):
         cfg = pilot(answer="recommended")
-        self.issue(5)
-        self.plan_stored(5, cfg=cfg)
-        self.stored(5, outcome="agent_blocked")
-        decision = {"issue": 5, "pr": None, "action": "implement"}
+        numbers = iter(range(10, 20))
 
-        def carries_on(*asked, **output):
+        def carries_on(*asked, on=None, **output):
+            # Each round is one run's result on an issue of its own: the engine takes a run's
+            # result once, and a second call for the same run finds it stored.
+            number = on
+            if number is None:
+                number = next(numbers)
+                self.issue(number)
+                self.plan_stored(number, cfg=cfg)
+                self.stored(number, outcome="agent_blocked")
+            decision = {"issue": number, "pr": None, "action": "implement"}
             agent = {"status": "blocked", "stage": "implement"}
             agent["output"] = {"questions": list(asked), **output}
             # The round's result comes from the run that stopped, not from the plan's.
@@ -3094,8 +3187,8 @@ class AfterGoTest(HostCase):
         # The round that autopilot's answers started asks again: only a person's comment helps.
         self.answering(6, [ASKED], cfg)
         decision = {"issue": 6, "pr": None, "action": "implement"}
-        self.assertFalse(carries_on(ASKED))
-        self.assertFalse(carries_on({**ASKED, "recommended": 3}))
+        self.assertFalse(carries_on(ASKED, on=6))
+        self.assertFalse(carries_on({**ASKED, "recommended": 3}, on=6))
         with mock.patch.object(host, "step", side_effect=host.Refused("no")):
             self.assertFalse(
                 autopilot.carries_on(self.gh, cfg, decision, "agent_blocked", {"output": {}})

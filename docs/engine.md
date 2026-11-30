@@ -478,13 +478,16 @@ adapter's tests and the answers as what its adapter carries out.
   JSON Schema 2020-12 takes it as one: the engine and NexKit count and index with these values,
   and so does every check of `schema.problems`, the agents' results included.
 - **Two versions.** The protocol has a version, and the state document has a schema version of
-  its own. Every change to the state document raises its schema version, with a step from the
-  version before that the engine runs on a stored document ([D18](decisions/d18-every-change-to-the-state-document-raises-its-schema-version.md)).
-  The engine refuses a document its schema refuses, a later one included, so an engine rolled back
-  never guesses. A host that stores a document the schema refuses stops the item for a person and
-  never builds its state again. `tests/golden/state/v<N>/` keeps a document of each state for each
-  schema version, and a test steps each one with a `tick`: the engine must read it and answer at
-  the current version.
+  its own. Every change to the state document raises its schema version ([D18](decisions/d18-every-change-to-the-state-document-raises-its-schema-version.md)).
+  The change that raises it adds a step, which the engine runs before it checks the request, and
+  keeps the old schema, which a host checks a stored document of that version against. The engine
+  and a host check any other document against the current schema, so a document of a version that
+  no step leads from, a later one included, is refused and an engine rolled back never guesses. A
+  host that stores a document the schema refuses stops the item for a person and never builds its
+  state again. `tests/golden/state/v<N>/` keeps a document of each state for each schema version,
+  and a test steps each one with a `tick`: the engine must read it and answer at the current
+  version. Until the copy that the next bullets describe exists, the golden documents' test holds
+  the rule, and a change that keeps the version but breaks no golden is the review's to catch.
 - **Major and minor.** Every message carries the protocol's major version, `"protocol": 1`.
   The release of NexKit 7.0 freezes it as 1.0. From 1.0 on, each additive change raises the
   minor version, and every field it adds carries `"x-since": "1.<minor>"` in its schema; a new

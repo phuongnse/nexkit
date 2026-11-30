@@ -10,20 +10,29 @@ from one that is broken.
 
 ## Decision
 
-- Every change to the state document raises its `schemaVersion`, with a step from the version
-  before that the engine runs on a stored document before it answers.
+- Every change to the state document raises its `schemaVersion`. The change that raises it adds
+  a step from the version before, which the engine runs on a stored document before it checks it,
+  and keeps the schema of the version it leaves, which a host checks a stored document of that
+  version against.
+- The engine and a host read a document of an earlier version only through the steps from it to
+  the current one. A document of a version that no step leads from, or of a later version, is
+  refused, so a rolled-back engine never guesses.
 - `tests/golden/state/v<N>/` keeps a document of each state for each schema version, and a test
-  steps each one.
+  steps each one, so a change that refuses a stored document fails. Once the protocol's schemas
+  are frozen, a test also refuses a change to the state schema that keeps its version.
 - A stored document that the schema refuses stops the item for a person. A host never builds the
   item's state again over it.
-- The engine refuses a document of a later schema version, so a rolled-back engine never guesses.
 
 The detail is in [Versions](../engine.md#versions) and [State](../how-it-works.md#state).
 
 ## Consequences
 
-- Each change to the state document carries a step and goldens for the version it leaves.
-- A stored item always moves on to the current version, and none of what it held is lost.
+- Each change to the state document carries a step, the schema of the version it leaves and
+  goldens for that version.
+- A stored item of a version that a step leads from moves on to the current version, and none of
+  what it held is lost.
+- Before the protocol's schemas are frozen, a change that keeps the version and fits every golden,
+  such as a new optional field, passes the tests, so its review has to catch it.
 - A comment whose document is broken needs a person, who deletes it. The next run then stores the
   item's state again, as for an item with no state comment. An edit by hand cannot repair it: a
   state comment that someone other than the App changed counts for nothing, and the item keeps

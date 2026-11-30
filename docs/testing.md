@@ -19,9 +19,9 @@ requests and on `main`, and NexKit's rounds on this repository run the commands 
 | Prompt goldens | `tests/prompts/` | The prompt each stage writes on the GitHub host. A change to a prompt edits its golden by hand and says why. `NEXKIT_WRITE_PROMPTS=1` writes only a golden that does not exist yet |
 | Application prompt goldens | `tests/app-prompts/`, read by `tests/test_apphost.py` | The plan, implement, fix and review prompts that the application host of `tests/apphost.py` gets from `nexkit-engine serve`, in its own words and workspace texts. Edited by hand like the goldens above, and `NEXKIT_WRITE_APP_PROMPTS=1` writes only a golden that does not exist yet |
 | Agent schemas | `tests/golden/agent-schemas.json`, read by `tests/test_protocol.py` | The result schema each stage gives its agent |
-| Random walks | `tests/walk.py`, a fixed sample in `tests/test_walk.py` | The engine against its invariants. Unit tests play a fixed sample of walks of seed 349 in a few seconds, some with an application's policies, and fail on a broken invariant that `KNOWN` does not list. The script plays longer walks: the `walks` job of `ci.yml` and NexKit's `walks` check play 1,000 of them |
+| Random walks | `tests/walk.py`, a fixed sample in `tests/test_walk.py` | The engine against its invariants. Unit tests play a fixed sample of walks of seed 349 in a few seconds, some with an application's policies, and fail on a broken invariant that `KNOWN` does not list. The script plays longer walks, as many as its `--walks` option asks: the `walks` job of `ci.yml` and NexKit's `walks` check run it |
 | Engine mutation check | `tests/mutants.py`, run by hand | Each mutant breaks one rule of the engine in a copy of the tree, and the conformance suite or the walker must see it. `tests/test_mutants.py` checks that each mutant still applies, since the check runs by hand |
-| Protocol compatibility | `tests/golden/protocol/`, written by `scripts/protocol_freeze.py`, and `tests/golden/state/`, both read by `tests/test_protocol.py` | The schemas of the last released minor version, which the tree may change only as [versions](engine.md#versions) allows, and a state document of each state at each schema version, which the engine must read and answer at the current one. The copy of the schemas is empty until the release of 7.0; the test proves its rules on copies it makes |
+| Protocol compatibility | `tests/golden/protocol/`, written by `scripts/protocol_freeze.py`, and `tests/golden/state/`, both read by `tests/test_protocol.py` | The schemas of the last released minor version, which the tree may change only as [versions](engine.md#versions) allows, and a state document of each state at each schema version, which the engine must read and answer at the current one. Whenever `tests/golden/protocol/` holds a copy of the schemas, the test compares the tree with it, and it proves its rules on copies it makes |
 | Application host | `tests/apphost.py`, played by `tests/test_apphost.py` | A host other than GitHub that carries requests from plan to end, or to a wait for a person, over HTTP to `nexkit-engine serve` alone. After every step each action it carried out was pending, and each request that is not final has work, a wait, a hold or attention. It imports only the standard library, which a test checks with `ast`. A test fails on an action kind of the protocol that no scenario carried out |
 | Lint | `scripts/lint.sh` | ruff on the Python code, and actionlint on the workflows |
 | Caches | the jobs `cache-save` and `cache-restore` of `ci.yml` | The composite action `.github/actions/restore-caches`, which the agent and verify jobs run. `cache-save` saves a cache as [caches](configuration.md#caches) says, and `cache-restore` checks that the action finds it and skips a missing one |
@@ -58,8 +58,10 @@ instead.
 
 A change adds no exception to a check and loosens none: no new entry in the walker's `KNOWN`, and
 no rule of a check or of its test removed, narrowed or skipped. A change that needs one says why in
-its pull request. Only the owner accepts it: the review's checklist leaves it to the owner, starts
-no fix round for it, and the owner's approval of the reviewed commit accepts it.
+its pull request. A person decides it: the review's checklist leaves it to a person, starts
+no fix round for it, and an approval of the reviewed commit by a person with write access accepts
+it, as [the review checklist](configuration.md#review-checklist) says. On this repository the
+owner decides such items and approves them ([Delivery](delivery.md#issues-and-pull-requests)).
 
 ## The smoke test
 

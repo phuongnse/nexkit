@@ -1007,7 +1007,10 @@ def take(gh, cfg, number, tries=item_state.TRIES, sleep=time.sleep):
     `/nexkit plan` or `/nexkit go` whose note picks that option while no change is open: the engine
     closes the issue only on an answer. Each is answered by
     `item_state.apply`, which moves the cursor past it, even when the answer changes nothing,
-    so that an old remark is never answered on a state that moved on. A work item with no
+    so that an old remark is never answered on a state that moved on. A writer's `/nexkit review`
+    on a pull request whose head is not the stored change's version is sent after an observation
+    of that head (`_moved_head`), in the same write, so that the checks the engine starts are on
+    the head that the run checks. A work item with no
     state comment has nothing to take: `store_created` stores its first state before.
 
     Raises `item_state.Moved` when every try to store an answer lost to other writes: the run
@@ -1037,6 +1040,14 @@ def _take(gh, cfg, number, tries, sleep):
             found = gh.pull(on) if on != number and on == pull else gh.issue(on)
             closed[on] = found.get("state") != "open"
         return closed[on]
+
+    heads = {}
+
+    def head_of(on):
+        """The head of the pull request `on`, read once for this run."""
+        if on not in heads:
+            heads[on] = gh.pull(on)["head"]["sha"]
+        return heads[on]
 
     autopilot_takes = []
 
@@ -1082,9 +1093,15 @@ def _take(gh, cfg, number, tries, sleep):
                 or _command_answer(state, event, number, one.at)
                 or event
             )
-            found = step(state, event, found_policies)
-            stored[:] = [found["changed"], event]
-            return found["state"], found["actions"], found["changed"]
+            moved = _moved_head(number, state, event, head_of)
+            found = {"state": state, "actions": [], "changed": False}
+            if moved:
+                found = step(state, moved, found_policies)
+            actions, changed = list(found["actions"]), found["changed"]
+            found = step(found["state"], event, found_policies)
+            changed = changed or found["changed"]
+            stored[:] = [changed, event]
+            return found["state"], [*actions, *found["actions"]], changed
 
         _, actions = item_state.apply(
             gh, number, answer, tries=tries, sleep=sleep, since=one.cursor
@@ -1092,6 +1109,29 @@ def _take(gh, cfg, number, tries, sleep):
         if stored and stored[0]:
             taken.append((stored[1], actions))
     return taken
+
+
+def _moved_head(item, doc, request, head):
+    """The `changeObserved` event of the pull request's head that `head`, a function of the pull
+    request's number that reads it, gives, to send before the `/nexkit review` request `request`
+    on the stored state `doc` when `doc`'s change has another version; otherwise None. Without it
+    the engine starts the checks on the version it last saw, the run checks the head that the
+    pull request has now, and the engine refuses that result. The engine checks a new version as
+    soon as it observes it, so the observation, named by the request's id and `-moved`, starts
+    the checks the request asks for. It says the head has no conflict, as `head_observed` does:
+    a conflict would start a conflict round in place of the review. A fix round and a *Request
+    changes* review are not sent one: their results follow the head that the round publishes."""
+    if request["kind"] != "requested" or request["what"] != "review":
+        return None
+    change = doc.get("change")
+    if not change or not str(change["id"]).isdigit():
+        return None
+    pull = int(change["id"])
+    version = head(pull)
+    if change["version"] == version:
+        return None
+    moved = head_observed(item, pull, version)
+    return {**moved, "id": f"{request['id']}-moved"}
 
 
 def _closing_answer(gh, number, event, one, state):
@@ -2445,9 +2485,13 @@ def command(
     counts it, marks it automatic and diagnoses the repeated checks, as it does its own due round,
     and the run it starts is added to `carried`. A person's own dispatch, and any other command with
     nothing pending, is a new request of that name from the person, decided on the stored state
-    (`decide`, which stores the answer in the item's group). No closed issue or pull request reaches
-    it: `route._decide` refuses a command on one before, in the GitHub host's own words, so that
-    no command changes the stored state of a closed item.
+    (`decide_all`, which stores the answer in the item's group). A `review` request is sent after
+    an observation of the pull request's head (`_moved_head`) when the stored change has another
+    version, in the same write: the engine then checks the head that the run checks, and answers
+    `review` on that observation, where it refuses the request as already checking. A `review`
+    that an earlier run answered with such an observation is `answered` too. No closed issue or
+    pull request reaches it: `route._decide` refuses a command on one before, in the GitHub
+    host's own words, so that no command changes the stored state of a closed item.
 
     The item's state decides all of it: nothing is built from markers in comments. `change`,
     `{"id", "version"}` of the open pull request, names it where the item has no state comment yet
@@ -2491,7 +2535,9 @@ def command(
             return "noChange"
         return starts(mine[0]) or "refused"
     _, seen_doc = stored(gh, cfg, item)
-    if sourced and seen_doc is not None and name in seen_doc["recentEvents"]:
+    if sourced and seen_doc is not None and {name, f"{name}-moved"} & set(seen_doc["recentEvents"]):
+        # The `-moved` observation of a head (`_moved_head`) that started the checks is stored
+        # while the request that it came with, refused as already checking, is not.
         return "answered"
     if any(
         event["kind"] in ("requested", "changesRequested") and starts(actions)
@@ -2539,9 +2585,17 @@ def command(
     # carries on but a person, so the engine decides it with the policies without autopilot.
     own = by is not None and not automatic
     found_policies = policies(cfg, taken=item_taken(gh, cfg, item)) if own else None
-    _, actions = decide(
-        gh, cfg, item, request, pull=pull, found_policies=found_policies, write=True
+    row = [request]
+    if what == "review" and review_id is None and not observed and not updated and seen_doc:
+        # A head that moved since the stored state saw it is observed first, so that the checks
+        # that the engine starts are on the head that this run checks.
+        same = str((seen_doc.get("change") or {}).get("id")) == str(pull)
+        moved = _moved_head(item, seen_doc, request, lambda _: change["version"]) if same else None
+        row = [moved, request] if moved else row
+    _, answers = decide_all(
+        gh, cfg, item, row, pull=pull, found_policies=found_policies, write=True
     )
+    actions = [action for _, found in answers for action in found]
     if carried is not None and first_round:
         # The fix run that the engine started names the checks that the round diagnoses.
         fix = [a for a in actions if a["kind"] == "runAgent" and a.get("stage") == "fix"]

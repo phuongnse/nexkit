@@ -1019,6 +1019,75 @@ class TakeTest(TestCase):
         self.assertEqual(self.state()["state"], "planning")
         self.assertEqual(self.cursor(), (LATER, f"comment-{asked['id']}"))
 
+    def moved_head(self, state="ready"):
+        """The stored state of item 42 as it was after a round on HEAD that waits in `state`,
+        and the pull request pushed to a new head, which the state has not seen."""
+        restate(self.gh, 42, state=state, pending=[])
+        new = "9" * 40
+        self.gh.pulls[6]["head"]["sha"] = new
+        return new
+
+    def test_a_review_command_after_a_push_is_sent_after_the_observation_of_the_new_head(self):
+        new = self.moved_head()
+        asked = self.gh.human_comment(6, "/nexkit review", at=LATER)
+        events = []
+        real = host.step
+
+        def spy(state, event, found_policies):
+            events.append(event)
+            return real(state, event, found_policies)
+
+        with mock.patch.object(host, "step", spy):
+            taken = host.take(self.gh, self.CFG, 42)
+        [(event, actions)] = taken
+        self.assertEqual(event["id"], f"comment-{asked['id']}")
+        self.assertEqual([e["kind"] for e in events], ["changeObserved", "requested"])
+        self.assertEqual(events[0]["id"], f"comment-{asked['id']}-moved")
+        self.assertEqual((events[0]["version"], events[0]["conflicts"]), (new, False))
+        checks = [a for a in actions if a["kind"] == "runChecks"]
+        self.assertEqual([a["changeVersion"] for a in checks], [new])
+        stored = self.state()
+        self.assertEqual(stored["change"]["version"], new)
+        pending = [a for a in stored["pending"] if a["kind"] == "runChecks"]
+        self.assertEqual([a["changeVersion"] for a in pending], [new])
+        # The run carries out what the observation started, and a later run finds it answered.
+        with mock.patch.object(host.program, "call", side_effect=AssertionError("asked again")):
+            answer = host.command(
+                self.CFG,
+                42,
+                "review",
+                gh=self.gh,
+                taken=taken,
+                by="alice",
+                change={"id": "6", "version": new},
+                source_id=asked["id"],
+            )
+        self.assertEqual(answer, "review")
+        later = host.command(
+            self.CFG,
+            42,
+            "review",
+            gh=self.gh,
+            by="alice",
+            change={"id": "6", "version": new},
+            source_id=asked["id"],
+        )
+        self.assertEqual(later, "answered")
+
+    def test_a_review_command_on_the_head_the_state_has_sees_no_observation(self):
+        self.moved_head()
+        self.gh.pulls[6]["head"]["sha"] = HEAD
+        self.gh.human_comment(6, "/nexkit review", at=LATER)
+        kinds = [e["kind"] for e in self.taken_events()]
+        self.assertEqual(kinds, ["requested"])
+
+    def test_a_fix_command_after_a_push_sends_no_observation_of_the_head(self):
+        self.moved_head()
+        self.gh.human_comment(6, "/nexkit fix", at=LATER)
+        events = self.taken_events()
+        self.assertEqual([e["kind"] for e in events], ["requested"])
+        self.assertEqual(events[0]["what"], "fix")
+
     def test_a_command_on_a_closed_issue_is_passed_over_and_a_remark_still_counts(self):
         self.gh.close_issue(42)
         asked = self.gh.human_comment(42, "/nexkit plan", at=LATER)

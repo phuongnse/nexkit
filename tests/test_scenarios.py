@@ -1296,6 +1296,87 @@ class ScenarioTests(unittest.TestCase):
             self.assertEqual(states["nexkit/checks"], good)
             self.assertEqual(states["nexkit/review"], good)
 
+    def test_a_second_review_after_a_push_checks_and_reviews_the_new_head(self):
+        pipe = Pipeline(self, config(), lambda pipe, inputs: done())
+        pull = self.persons_pull_request(pipe)
+        pipe.play()
+        first = pull["head"]["sha"]
+        new = pipe.head(9)
+        inputs = {"command": "review", "number": "9", "note": "", "auto": "false"}
+        pipe.gh.dispatch("nexkit.yml", "main", inputs)
+        pipe.play()
+        self.assertEqual(pipe.played, [("review", 9, "person_reviewed")] * 2)
+        self.assertEqual(pipe.reviews, 2)
+        for sha in (first, new):
+            states = {
+                s["context"]: s["state"]
+                for s in pipe.gh.statuses
+                if s["sha"] == sha and s["context"].startswith("nexkit/")
+            }
+            self.assertEqual(
+                (states["nexkit/checks"], states["nexkit/review"]), ("success", "success")
+            )
+        self.assertEqual(pipe.gh.comments_matching(9, "a person is needed"), [])
+        state = item_state.read(pipe.gh, 9)[1]
+        self.assertEqual((state["state"], state["change"]["version"]), ("ready", new))
+        self.assertFalse([a for a in state["pending"] if a["kind"] == "runChecks"])
+
+    def test_a_writers_review_comment_after_a_push_starts_the_checks_of_the_new_head(self):
+        pipe = Pipeline(self, config(), lambda pipe, inputs: done())
+        self.persons_pull_request(pipe)
+        pipe.play()
+        new = pipe.head(9)
+        asked = pipe.gh.human_comment(9, "/nexkit review", at="2026-01-02T00:00:01Z")
+        event = {"action": "created", "issue": {"number": 9, "pull_request": {}}, "comment": asked}
+        decision, sent = self.routed(pipe.gh, pipe.cfg, event)
+        self.assertEqual((decision["action"], decision["head"]), ("review", new))
+        self.assertEqual(
+            [(one["kind"], one["id"]) for one in sent],
+            [
+                ("changeObserved", f"comment-{asked['id']}-moved"),
+                ("requested", f"comment-{asked['id']}"),
+            ],
+        )
+        state = item_state.read(pipe.gh, 9)[1]
+        checks = [a["changeVersion"] for a in state["pending"] if a["kind"] == "runChecks"]
+        self.assertEqual(
+            (state["state"], state["change"]["version"], checks), ("checking", new, [new])
+        )
+        # A later run of the group finds the command answered and sends nothing more.
+        again, resent = self.routed(pipe.gh, pipe.cfg, event)
+        self.assertEqual(again["action"], "none")
+        self.assertEqual(resent, [])
+
+    def test_a_review_after_a_writer_pushed_to_a_nexkit_pull_request_checks_the_new_head(self):
+        accepted = "The change adds no exception to a check and loosens none"
+        undecided = done()
+        undecided["review"]["output"]["verdict"] = "request_changes"
+        undecided["review"]["output"]["checklist"] = [
+            {"number": 1, "answer": "not_met", "evidence": "scan.json:3", "item": accepted}
+            | {"person": True}
+        ]
+
+        def script(pipe, inputs):
+            return plan() if inputs["command"] == "plan" else undecided
+
+        checklist = [{"text": accepted, "person": True}]
+        pipe = Pipeline(self, config(review={"checklist": checklist}), script)
+        pipe.issue(5)
+        pipe.play()
+        self.assertEqual(item_state.read(pipe.gh, 5)[1]["state"], "ready")
+        new = pipe.head(6)
+        pipe.gh.dispatch(
+            "nexkit.yml", "main", {"command": "review", "number": "6", "note": "", "auto": "false"}
+        )
+        played = pipe.play()
+        self.assertEqual(played[-1], ("review", 6))
+        self.assertEqual(pipe.gh.comments_matching(5, "refused to decide"), [])
+        self.assertEqual(pipe.gh.comments_matching(6, "refused to decide"), [])
+        state = item_state.read(pipe.gh, 5)[1]
+        self.assertEqual(state["change"]["version"], new)
+        self.assertFalse([a for a in state["pending"] if a["kind"] == "runChecks"])
+        self.assertEqual(review_state(pipe.gh, new), "failure")
+
     def test_a_base_branch_move_starts_no_round_on_a_persons_pull_request(self):
         pipe = Pipeline(self, config(), lambda pipe, inputs: done())
         pull = self.persons_pull_request(pipe)

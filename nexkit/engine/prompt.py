@@ -732,19 +732,32 @@ def _checks_text(checks, system=""):
 
 
 def _round_checks_text(checks, system="", project=""):
-    """The checks of the implement and fix prompts. The agent runs the fast ones in full; of
-    a slow check, only the tests that cover its change, since the system runs every check after
-    the round. With no check marked slow, the list is the same as `_checks_text`."""
-    slow = [c for c in checks if c.get("slow")]
-    if not slow:
+    """The checks of the implement and fix prompts, in up to three groups. The agent runs the
+    fast ones in full; of a slow check, only the tests that cover its change, since the system
+    runs every check after the round. A host-only check is one no agent session can run, so
+    the agent runs none of them, even one also marked slow. With no check marked slow or
+    host-only, the list is the same as `_checks_text`."""
+    host = [c for c in checks if c.get("host_only")]
+    slow = [c for c in checks if c.get("slow") and not c.get("host_only")]
+    if not host and not slow:
         return _checks_text(checks, system)
-    lines = _check_lines([c for c in checks if not c.get("slow")], system=system)
-    lines.append(
-        f"  - {system} runs these slow checks after your round. Do not run them in full. Run\n"
-        "    only the tests in them that cover your change or that failed, as narrowly as\n"
-        f"    the {project}'s instructions allow (for example one test file):"
+    lines = _check_lines(
+        [c for c in checks if not c.get("slow") and not c.get("host_only")], system=system
     )
-    return "\n".join(lines + _check_lines(slow, indent="    ", system=system))
+    if slow:
+        lines.append(
+            f"  - {system} runs these slow checks after your round. Do not run them in full. Run\n"
+            "    only the tests in them that cover your change or that failed, as narrowly as\n"
+            f"    the {project}'s instructions allow (for example one test file):"
+        )
+        lines += _check_lines(slow, indent="    ", system=system)
+    if host:
+        lines.append(
+            f"  - {system} runs these checks after your round. No agent session can run them.\n"
+            "    Run none of them, and do not wait for them or report them as not run:"
+        )
+        lines += _check_lines(host, indent="    ", system=system)
+    return "\n".join(lines)
 
 
 def check_results_text(results, shelf=None, words=None, length=None):

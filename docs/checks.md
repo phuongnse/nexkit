@@ -118,7 +118,7 @@ An issue about a failing or flaky CI run, such as a `bug` issue that autopilot o
 
 ### Skipping work that a change cannot affect
 
-Setup and checks get `NEXKIT_BASE_SHA`: the merge base of the checked commit and the base branch, in public and private repositories alike. In a fix round that merges the base branch, it is the merged base commit. It is unset, and the job log says why, when NexKit cannot work out the base. Outside NexKit it is always unset.
+Setup and checks get `NEXKIT_BASE_SHA`: the merge base of the checked commit and the base branch. The checkout has that commit, in public and private repositories alike. In a fix round that merges the base branch, it is the merged base commit. It is unset, and the job log says why, when NexKit cannot work out the base. Outside NexKit it is always unset.
 
 List the paths the pull request changed with this command:
 

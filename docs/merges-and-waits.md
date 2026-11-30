@@ -24,11 +24,11 @@ A pull request whose issue a person closed meanwhile is not merged. The round's 
 
 ### Merge after a person's part
 
-A person's approval can merge a pull request that GitHub refused to merge, so no merge by hand is needed. Which approvals merge, and on which head, is in [Merging after an approval](work-without-a-command.md#merging-after-an-approval). The approval needs the workflow's `pull_request_review` trigger and job condition, as `nexkit init` writes them. `nexkit doctor` says when they are missing.
+A person's approval can merge a pull request that GitHub refused to merge, so no merge by hand is needed. Which approvals merge, and on which head, is in [Merging after an approval](work-without-a-command.md#merging-after-an-approval). The approval needs the workflow's `pull_request_review` trigger, its job condition and the approvals' own concurrency group, as `nexkit init` writes them. `nexkit doctor` says when any of them is missing.
 
 With autopilot, each sweep also merges the pull request once GitHub reports the pull request as mergeable (`clean`, `unstable` for a check it does not require, or `has_hooks` when the server runs hooks before a push). A head that GitHub reported as mergeable and still refused is not tried again by sweeps.
 
-Each try after a refusal has the guards of every merge. Nothing merges when the issue closed, when someone without write access edited the pull request, when a label holds the issue, or when the base branch already holds the change. A head that moved gets `/nexkit review` instead. A refusal for another reason stays `merge_refused`, and the new mention says why. A pull request that a person merged or closed meanwhile is left as it is, with no mention (`pull_closed`).
+Each try after a refusal has the guards of every merge. Nothing merges when the issue closed, when an edit by someone without write access came to the vouched issue after a writer vouched for it, when a label holds the issue, or when the base branch already holds the change. A head that moved gets `/nexkit review` instead. A refusal for another reason stays `merge_refused`, and the new mention says why. A pull request that a person merged or closed meanwhile is left as it is, with no mention (`pull_closed`).
 
 ### Rules that block a merge
 

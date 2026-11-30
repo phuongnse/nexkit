@@ -25,8 +25,8 @@ spec = importlib.util.spec_from_file_location(
 )
 freeze = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(freeze)
-# The pages that hold the engine's states, events and actions, what a host decides, and the GitHub
-# host's words and settings. The events and actions are on engine-events.md.
+# The pages that hold the engine's states, events and actions, what a host decides, a runner's
+# result, and the GitHub host's words and settings. The events and actions are on engine-events.md.
 PAGES = [
     HERE.parent / "docs" / name
     for name in ("engine-states.md", "engine-events.md", "engine-hosts.md", "github-host.md")
@@ -484,6 +484,17 @@ class ProtocolTest(unittest.TestCase):
         self.assertEqual(table_names("What a host decides", every_row=True), sorted(policies))
         for name, policy in policies.items():
             self.assertEqual(problems(policy["default"], policy), [], name)
+
+    def test_the_page_lists_each_field_of_a_runner_s_result_and_no_other(self):
+        # The paragraph under "Runners" that starts "Its result gives" names each field of
+        # runAgent's result in backticks. A list, not a set, so that a field named twice fails too.
+        paragraphs = [
+            text for text in section("Runners").split("\n\n") if text.startswith("Its result gives")
+        ]
+        self.assertEqual(len(paragraphs), 1, "the paragraph on a runner's result changed")
+        names = re.findall(r"`(\w+)`", paragraphs[0])
+        fields = protocol.load("actions/runAgent.result.schema.json")["properties"]
+        self.assertEqual(sorted(names), sorted(fields))
 
     def test_the_github_host_sets_each_policy(self):
         # The GitHub table under "Policies and settings" names each policy in the same first cell

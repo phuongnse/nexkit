@@ -2421,7 +2421,7 @@ VALUES = (
     ("configuration.md", f"first and last {runlog.HEAD_LINES} lines of its output"),
     ("engine-states.md", f"at most {size.MOST['failing']} of them"),
     ("engine-states.md", f"the first {NUMBERS[size.DIAGNOSES]} of them"),
-    ("engine-states.md", f"`blockers`, at most {size.BLOCKERS}"),
+    ("engine-events.md", f"`blockers`, at most {size.BLOCKERS}"),
     ("engine-states.md", f"ticks {NUMBERS[machine.CHECKS_RETRY // 3600]} hour later"),
     ("engine-states.md", f"more than {NUMBERS[machine.CHECKS_END // 3600]} hours (`CHECKS_END`)"),
     ("engine.md", f"deeper than {MAX_DEPTH} arrays and objects"),

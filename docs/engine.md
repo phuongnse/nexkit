@@ -78,9 +78,9 @@ every call, as the host's configuration reads at that moment, and the state keep
 running round started with, but `lostWaits`, `budgets` and `agents`, which apply as the host gives
 them at each step.
 
-The states of a work item, and the events and actions that move it between them, are in [states,
-events and actions](engine-states.md). The runners, the policies a host decides and the hosts are in
-[runners, policies and hosts](engine-hosts.md).
+The states of a work item are in [the states of a work item](engine-states.md), and the events
+and actions that move it between them are in [events and actions](engine-events.md). The runners,
+the policies a host decides and the hosts are in [runners, policies and hosts](engine-hosts.md).
 
 Every decision of the loop is the engine's: plans, questions and answers, splits, approval, fix and diagnosis rounds and how they are counted, the review's rules, budgets, retries after a transient stop, usage limits, holds, waits, and when a person is needed. A host only observes and carries out.
 

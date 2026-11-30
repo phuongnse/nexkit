@@ -66,7 +66,7 @@ and the plugin. Read [the package](docs/architecture.md#the-package) to find a m
 - Prompts judge code behaviour, never what an agent cannot change, such as PR text or workflows. A
   person's pull request may change workflows, but `/nexkit review` there never pushes, starts a
   round or merges. See [Reviewing your own pull
-  requests](docs/configuration.md#reviewing-your-own-pull-requests) and
+  requests](docs/own-pull-requests.md#reviewing-your-own-pull-requests) and
   [D5](docs/decisions/d5-agents-cannot-change-the-pipeline.md).
 - A config key, command or prompt contract changes together with its tests, docs and skills. See
   [How the docs stay correct](docs/writing-docs.md#how-the-docs-stay-correct).

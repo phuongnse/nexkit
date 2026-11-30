@@ -26,10 +26,10 @@ spec = importlib.util.spec_from_file_location(
 freeze = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(freeze)
 # The pages that hold the engine's states, events and actions, what a host decides, and the GitHub
-# host's words and settings.
+# host's words and settings. The events and actions are on engine-events.md.
 PAGES = [
     HERE.parent / "docs" / name
-    for name in ("engine-states.md", "engine-hosts.md", "github-host.md")
+    for name in ("engine-states.md", "engine-events.md", "engine-hosts.md", "github-host.md")
 ]
 EXAMPLES = protocol.ROOT / "examples"
 # What each stage's agent receives as its result schema, as `json.dumps` writes it,

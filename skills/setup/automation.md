@@ -26,7 +26,7 @@ the work that lands ([Running a workflow every few merges](../../docs/merges-and
 When a CI workflow runs the `checks` commands on every branch, `/nexkit review` runs them again on
 a person's pull request. `nexkit doctor` says so. Offer to let that workflow run on the default
 branch only, with a `paths` filter on its own file for pull requests, and to require
-`nexkit/checks` instead of its jobs ([Reviewing your own pull requests](../../docs/configuration.md#reviewing-your-own-pull-requests)).
+`nexkit/checks` instead of its jobs ([Reviewing your own pull requests](../../docs/own-pull-requests.md#reviewing-your-own-pull-requests)).
 
 ## Check the rules that every pull request meets
 

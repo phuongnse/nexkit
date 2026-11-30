@@ -46,7 +46,9 @@ mistake. A plan and a review check a change against each of them.
   `outbox`, `carried`, `counts`, `budget`, `give-back`, `due`, `automatic`, `diagnosis`,
   `usage-limit`, `retry`, `lost`, `hold`, `answers`, `questions`, `after-failure`, `split`,
   `parent-end`, `trust`, `start`, `accept-conflict`, `sweep`, `required-checks`, `accept-behind`,
-  `behind-checks`, `accept-again`, `approvals`, `refusals` and `started`. A rule that only the
+  `behind-checks`, `accept-again`, `approvals`, `refusals` and `started`.
+
+  A rule that only the
   GitHub host observes comes with a unit test that fails when it is broken. A new workflow job
   extends `tests/test_cli.py`. A prompt change edits its golden, as the *Prompt goldens* rows of
   [the table](#which-check-covers-what) say.
@@ -78,7 +80,9 @@ Run it when changing `scripts/smoke.py`, `nexkit/engine/prompts/`, `nexkit/engin
 `nexkit/runtimes/` or a runtime's pin in `nexkit/__init__.py`.
 CI runs it on such a pull request from a branch of this repository, never from a fork, because a
 fork's pull request gets no secrets, and on the pull request of `update-agents.yml` for the runtime
-it updates. The other pins, of the image's base, the runner and Python, start no smoke test, and
+it updates.
+
+The other pins, of the image's base, the runner and Python, start no smoke test, and
 neither does the pull request of `update-image.yml`: the image's base has its own check,
 `release.yml`. A ruleset on `main` requires its job, `smoke-claude-code`, which GitHub counts as
 passed when CI skips it, so a pull request from a branch of this repository that breaks real Claude

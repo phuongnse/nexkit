@@ -177,7 +177,7 @@ The account behind the agent's secret, such as a Claude subscription, used up it
 - When the reset is at most `usage_limit.wait_minutes` away, a dispatched NexKit run with the command `resume` waits for it in the Actions tab. Otherwise the hourly `schedule` trigger in `.github/workflows/nexkit.yml` picks it up, which GitHub can delay by hours.
 - If nothing happens after the reset, look for that run and its log. Check that the trigger is there (`nexkit doctor` warns when it is not), and that scheduled workflows are not disabled for the repository.
 - To continue earlier, or with another note, comment the command yourself. It replaces the paused one, whose comment then shows ⏭️.
-- When the comment says "The reset time is unknown" and asks you to comment the command after the reset, NexKit will not resume it by itself: a resumed run stopped at the limit again without a reset time.
+- When the comment asks you to comment the command after the reset, NexKit does not resume it by itself. It waits for your command. That happens when `usage_limit.resume` is `false`, or when a run that NexKit resumed without a known reset time stopped at the limit again. The second case keeps a limit that never resets from starting a run every hour. The comment gives the reset time when the agent reported one, and otherwise says "The reset time is unknown."
 
 ### "The AI review did not complete"
 

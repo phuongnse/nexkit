@@ -66,11 +66,16 @@ class EvidenceCase(unittest.TestCase):
     def issue(self, body):
         self.gh.add_issue(5, title="Create stays disabled at times", body=body)
 
-    def prompt_texts(self, stage="implement"):
+    def prompt_texts(self, stage="implement", printed=None):
         decision = {"action": stage, "issue": 5, "pr": None, "note": ""}
         with mock.patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": str(self.folder.parent / "s")}):
             return prompt_texts(
-                self.gh, decision, ci=str(self.folder), cfg=self.cfg, workflow="nexkit.yml"
+                self.gh,
+                decision,
+                ci=str(self.folder),
+                cfg=self.cfg,
+                workflow="nexkit.yml",
+                printed=printed,
             )
 
 
@@ -114,8 +119,7 @@ class EvidenceTests(EvidenceCase):
         )
         self.gh.logs.pop(3030)  # the log is gone too
         out = io.StringIO()
-        with mock.patch("sys.stdout", out):
-            found = self.prompt_texts()["ci_evidence"]
+        found = self.prompt_texts(printed=out)["ci_evidence"]
         log = out.getvalue()
         section = ci_evidence_text(found)
         for text in (log, section):
@@ -183,8 +187,7 @@ class EvidenceTests(EvidenceCase):
             5, "\n".join([*links[:3], "https://github.com/acme/app/actions/runs/305", *links[3:]])
         )
         out = io.StringIO()
-        with mock.patch("sys.stdout", out):
-            found = self.prompt_texts()["ci_evidence"]
+        found = self.prompt_texts(printed=out)["ci_evidence"]
         # The five named last that are not NexKit's own fill the five places.
         self.assertEqual([run["id"] for run in found["runs"]], [101, 202, 303, 304, 305])
         own = "a run of NexKit's own workflow, `nexkit.yml`"
@@ -247,8 +250,7 @@ class EvidenceTests(EvidenceCase):
         self.issue("https://github.com/acme/app/actions/runs/101")
         self.gh.zips[106] = zipped({"a": "1", "a/b": "2", "c\n::error::x": "3", "d": "4"})
         out = io.StringIO()
-        with mock.patch("sys.stdout", out):
-            context = self.prompt_texts()
+        context = self.prompt_texts(printed=out)
         artifact = self.folder / "run-101" / "artifacts" / "test-results-e2e"
         self.assertTrue((artifact / "d").exists())
         self.assertNotIn("\n::error::", out.getvalue())

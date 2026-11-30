@@ -34,7 +34,8 @@ class ChecksTests(unittest.TestCase):
                 {"name": "lint", "run": "echo bad; false | cat"},
             ],
         )
-        results = checks.run_checks(cfg, self.root, self.root / "out")
+        with contextlib.redirect_stdout(io.StringIO()):
+            results = checks.run_checks(cfg, self.root, self.root / "out")
         self.assertEqual([r["passed"] for r in results], [True, False])
         self.assertIn("fine", results[0]["output"])
         self.assertNotEqual(results[1]["exit_code"], 0)  # pipefail keeps the failure
@@ -51,14 +52,16 @@ class ChecksTests(unittest.TestCase):
         # Agent secrets by any name: the job lists them.
         names = {"NEXKIT_AGENT_SECRETS": '["PLAIN_NAMED_ENDPOINT"]'}
         with mock.patch.dict(os.environ, {**secrets, **names, "KEEP_ME": "1"}):
-            output = checks.run_checks(cfg, self.root)[0]["output"]
+            with contextlib.redirect_stdout(io.StringIO()):
+                output = checks.run_checks(cfg, self.root)[0]["output"]
         self.assertIn("KEEP_ME=1", output)
         for value in secrets.values():
             self.assertNotIn(value, output)
 
     def test_setup_failure_is_a_failed_check(self):
         cfg = make_config(setup=["exit 3"], checks=[{"name": "unit", "run": "true"}])
-        results = checks.run_checks(cfg, self.root)
+        with contextlib.redirect_stdout(io.StringIO()):
+            results = checks.run_checks(cfg, self.root)
         self.assertEqual(len(results), 1)
         self.assertEqual((results[0]["name"], results[0]["exit_code"]), ("setup", 3))
 
@@ -245,7 +248,8 @@ class ParallelChecksTests(unittest.TestCase):
     def test_a_job_that_left_no_result_fails_its_checks(self):
         self.run_job("fast")
         self.run_job("unit")
-        combined = checks.combine(self.cfg, self.root / "parts", self.root / "out")
+        with contextlib.redirect_stdout(io.StringIO()):
+            combined = checks.combine(self.cfg, self.root / "parts", self.root / "out")
         self.assertEqual([r["name"] for r in combined], ["build", "e2e", "lint", "unit"])
         self.assertFalse(combined[1]["passed"])
         self.assertIn("The check job `e2e` ended without a result.", combined[1]["output"])
@@ -266,7 +270,8 @@ class ParallelChecksTests(unittest.TestCase):
         for item in part.iterdir():
             item.rename(self.root / "parts" / item.name)
         part.rmdir()
-        combined = checks.combine(self.cfg, self.root / "parts", self.root / "out")
+        with contextlib.redirect_stdout(io.StringIO()):
+            combined = checks.combine(self.cfg, self.root / "parts", self.root / "out")
         self.assertEqual([r["name"] for r in combined], ["build", "e2e", "lint", "unit"])
         self.assertIn("e2e failed", combined[1]["output"])
         self.assertIn("ended without a result", combined[0]["output"])
@@ -804,7 +809,8 @@ class FailedTestsTests(unittest.TestCase):
         # So many failures record none.
         with mock.patch.object(checks, "FAILED_TESTS_LIMIT", 3):
             results = [{"name": "unit", "passed": False}]
-            checks.keep_results(cfg, results, repo, repo / "out2")
+            with contextlib.redirect_stdout(io.StringIO()):
+                checks.keep_results(cfg, results, repo, repo / "out2")
         self.assertEqual(results[0]["failed_tests"], [])
 
 
@@ -989,8 +995,10 @@ class BaseCommitTests(CommitCase):
             checks=[{"name": "base", "run": 'cat setup.txt; echo "${NEXKIT_BASE_SHA-unset}"'}],
         )
         with mock.patch.dict(os.environ, {"NEXKIT_BASE_SHA": "stale"}):
-            known = checks.run_checks(cfg, repo, commits={checks.BASE_SHA: self.fork})
-            unknown = checks.run_checks(cfg, repo)
+            with contextlib.redirect_stdout(io.StringIO()):
+                known = checks.run_checks(cfg, repo, commits={checks.BASE_SHA: self.fork})
+            with contextlib.redirect_stdout(io.StringIO()):
+                unknown = checks.run_checks(cfg, repo)
         self.assertEqual(known[0]["output"].split(), [self.fork, self.fork])
         self.assertEqual(unknown[0]["output"].split(), ["unset", "unset"])
 
@@ -1040,8 +1048,10 @@ class VerifiedCommitTests(CommitCase):
             ],
         )
         with mock.patch.dict(os.environ, {"NEXKIT_VERIFIED_SHA": "stale"}):
-            known = checks.run_checks(cfg, repo, commits={checks.VERIFIED_SHA: self.fork})
-            unknown = checks.run_checks(cfg, repo, commits={checks.VERIFIED_SHA: None})
+            with contextlib.redirect_stdout(io.StringIO()):
+                known = checks.run_checks(cfg, repo, commits={checks.VERIFIED_SHA: self.fork})
+            with contextlib.redirect_stdout(io.StringIO()):
+                unknown = checks.run_checks(cfg, repo, commits={checks.VERIFIED_SHA: None})
         self.assertEqual([r["output"].split() for r in known], [[self.fork, self.fork]] * 2)
         self.assertEqual([r["output"].split() for r in unknown], [["unset", "unset"]] * 2)
 

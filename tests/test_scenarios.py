@@ -437,15 +437,16 @@ class Pipeline:
             # NexKit stopped the run in its checks: no `report` or `finish` job runs.
             self.played.append((inputs["command"], decision["target"], "superseded"))
             return
-        result = report(
-            self.gh,
-            decision,
-            self.cfg,
-            needs,
-            artifacts,
-            workflow_ref=WORKFLOW,
-            default_branch="main",
-        )
+        with contextlib.redirect_stdout(io.StringIO()):
+            result = report(
+                self.gh,
+                decision,
+                self.cfg,
+                needs,
+                artifacts,
+                workflow_ref=WORKFLOW,
+                default_branch="main",
+            )
         self.gh.runs[run_id] = {"status": "completed"}
         self.played.append((inputs["command"], decision["target"], result["outcome"]))
 
@@ -462,15 +463,16 @@ class Pipeline:
         progress.start(self.gh, decision)
         artifacts = Path(self.tmp.name) / str(run_id)
         needs = self.stages(decision, outcome, artifacts)
-        result = report(
-            self.gh,
-            decision,
-            self.cfg,
-            needs,
-            artifacts,
-            workflow_ref=WORKFLOW,
-            default_branch="main",
-        )
+        with contextlib.redirect_stdout(io.StringIO()):
+            result = report(
+                self.gh,
+                decision,
+                self.cfg,
+                needs,
+                artifacts,
+                workflow_ref=WORKFLOW,
+                default_branch="main",
+            )
         self.gh.runs[run_id] = {"status": "completed"}
         self.played.append((command, decision["target"], result["outcome"]))
 
@@ -3091,7 +3093,8 @@ class ScenarioTests(unittest.TestCase):
         def watched(*args, **kwargs):
             reporting.append(True)
             try:
-                return real_report(*args, **kwargs)
+                with contextlib.redirect_stdout(io.StringIO()):
+                    return real_report(*args, **kwargs)
             finally:
                 reporting.pop()
 

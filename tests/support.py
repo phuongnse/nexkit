@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import base64
+import contextlib
+import io
 import json
 import os
 import stat
@@ -66,12 +68,16 @@ def prompt_texts(
     cfg=None,
     workflow="",
     texts=None,
+    printed=None,
 ):
     """The texts of a stage's prompt that come from GitHub, as the engine writes them
     (`prompt.texts`) from what `context.gather` fetched: the shape that `gather` gave before
     the agent step wrote the prompt. A text the prompt shortens goes whole to the folder
-    `texts`, as the agent step writes it."""
-    record = context.gather(gh, decision, stage, fix_result, results, ci, cfg, workflow)
+    `texts`, as the agent step writes it. The lines that `gather` prints go to `printed` when a
+    test passes one to read them, and nowhere else."""
+    out = io.StringIO() if printed is None else printed
+    with contextlib.redirect_stdout(out):
+        record = context.gather(gh, decision, stage, fix_result, results, ci, cfg, workflow)
     shelf = prompt.Shelf(Path(texts).resolve() if texts else None)
     item = record["inputs"]["item"]
     words = agent.prompt_words(item["id"], item.get("change"))

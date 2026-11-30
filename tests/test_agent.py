@@ -803,15 +803,18 @@ class StageCase(unittest.TestCase):
         self.repos.cleanup()
 
     def run_stage(self, stage, cfg=None, context=CONTEXT, **kw):
-        return agent.run_stage(
-            stage,
-            context,
-            cfg or make_config(),
-            self.repo,
-            self.out,
-            program=str(self.claude.path),
-            **kw,
-        )
+        """Run the stage. The lines it prints are kept in `self.printed`, out of the test log."""
+        self.printed = io.StringIO()
+        with contextlib.redirect_stdout(self.printed):
+            return agent.run_stage(
+                stage,
+                context,
+                cfg or make_config(),
+                self.repo,
+                self.out,
+                program=str(self.claude.path),
+                **kw,
+            )
 
     def reviewed(self, reviewed, head, findings, merged=None):
         """The record of a review of the pull request, after the review of `reviewed` that
@@ -824,10 +827,8 @@ class StageCase(unittest.TestCase):
         return context_with(inputs, state=state, **found)
 
     def run_quietly(self, stage, cfg=None, **kw):
-        stdout = io.StringIO()
-        with contextlib.redirect_stdout(stdout):
-            result = self.run_stage(stage, cfg, **kw)
-        return result, stdout.getvalue()
+        result = self.run_stage(stage, cfg, **kw)
+        return result, self.printed.getvalue()
 
 
 class PromptCallTests(StageCase):
@@ -1509,16 +1510,17 @@ class RunStageTests(StageCase):
         finding = {"severity": "blocking", "file": "calc.py", "line": 2, "body": "Use $floats"}
         context = self.reviewed(reviewed, head, [finding])
         self.claude.configure(result=VERDICT)
-        agent.run_stage(
-            "review",
-            context,
-            make_config(),
-            self.repo,
-            self.out,
-            program=str(self.claude.path),
-            checks=[],
-            base="main",
-        )
+        with contextlib.redirect_stdout(io.StringIO()):
+            agent.run_stage(
+                "review",
+                context,
+                make_config(),
+                self.repo,
+                self.out,
+                program=str(self.claude.path),
+                checks=[],
+                base="main",
+            )
         prompt = self.claude.call()["prompt"]
         previous = prompt.split("## Previous round", 1)[1].split("## How to review", 1)[0]
         self.assertIn(f"commit {reviewed[:7]}", previous)
@@ -1828,16 +1830,17 @@ class ConflictTests(StageCase):
         merged = {"head": head, "base": base, "conflicts": ["calc.py"]}
         context = self.reviewed(head, git(self.repo, "rev-parse", "HEAD"), [finding], merged)
         self.claude.configure(result=VERDICT)
-        agent.run_stage(
-            "review",
-            context,
-            make_config(),
-            self.repo,
-            self.out,
-            program=str(self.claude.path),
-            checks=[],
-            base="main",
-        )
+        with contextlib.redirect_stdout(io.StringIO()):
+            agent.run_stage(
+                "review",
+                context,
+                make_config(),
+                self.repo,
+                self.out,
+                program=str(self.claude.path),
+                checks=[],
+                base="main",
+            )
         return self.claude.call()["prompt"], base
 
     def test_review_checks_both_sides_of_a_merge(self):

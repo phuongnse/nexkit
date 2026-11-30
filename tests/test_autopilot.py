@@ -262,15 +262,16 @@ class AutopilotCase(unittest.TestCase):
         env = {"GITHUB_REPOSITORY": "acme/app", "GITHUB_RUN_ID": str(100 + self.runs)}
         self.runs += 1
         with mock.patch.dict(os.environ, env):
-            return report(
-                self.gh,
-                decision,
-                cfg,
-                needs,
-                artifacts,
-                workflow_ref=WORKFLOW,
-                default_branch="main",
-            )
+            with contextlib.redirect_stdout(io.StringIO()):
+                return report(
+                    self.gh,
+                    decision,
+                    cfg,
+                    needs,
+                    artifacts,
+                    workflow_ref=WORKFLOW,
+                    default_branch="main",
+                )
 
     def sweep(self, cfg=None, closed=None):
         return play_sweep(self.gh, cfg or self.cfg, "nexkit.yml", "main", closed)

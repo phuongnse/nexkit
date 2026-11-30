@@ -52,9 +52,10 @@ class InitDoctorTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_init_writes_config_and_workflow(self):
-        code = cli.main(
-            ["init", "--repo", str(self.root), "--check", "test=npm test", "--setup", "npm ci"]
-        )
+        with contextlib.redirect_stdout(io.StringIO()):
+            code = cli.main(
+                ["init", "--repo", str(self.root), "--check", "test=npm test", "--setup", "npm ci"]
+            )
         self.assertEqual(code, 0)
         cfg = json.loads((self.root / ".nexkit/config.json").read_text())
         self.assertEqual(cfg["checks"], [{"name": "test", "run": "npm test"}])
@@ -65,17 +66,20 @@ class InitDoctorTests(unittest.TestCase):
         self.assertIn(f"nexkit_ref: {tag}", workflow)
         self.assertNotIn("__KIT", workflow)
         self.assertEqual(cli.main(["init", "--repo", str(self.root)]), 2)  # refuses overwrite
-        self.assertEqual(cli.main(["init", "--repo", str(self.root), "--force"]), 0)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(cli.main(["init", "--repo", str(self.root), "--force"]), 0)
 
     def test_init_names_the_people_to_notify(self):
         args = ["init", "--repo", str(self.root), "--notify", "@olivia", "--notify", "alice"]
-        self.assertEqual(cli.main([*args, "--notify", "olivia"]), 0)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(cli.main([*args, "--notify", "olivia"]), 0)
         cfg = json.loads((self.root / ".nexkit/config.json").read_text())
         self.assertEqual(cfg["notify"], ["olivia", "alice"])
 
     def test_init_names_the_artifacts_of_ci_runs(self):
         args = ["init", "--repo", str(self.root), "--evidence-artifact", "test-results-e2e"]
-        self.assertEqual(cli.main(args), 0)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(cli.main(args), 0)
         cfg = json.loads((self.root / ".nexkit/config.json").read_text())
         self.assertEqual(cfg["evidence"], {"artifacts": ["test-results-e2e"]})
 
@@ -84,7 +88,8 @@ class InitDoctorTests(unittest.TestCase):
         args = ["init", "--repo", str(self.root), "--check", "test=true"]
         for name in names:
             args += ["--evidence-artifact", name]
-        self.assertEqual(cli.main(args), 0)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(cli.main(args), 0)
         cfg = json.loads((self.root / ".nexkit/config.json").read_text())
         self.assertEqual(cfg["evidence"], {"artifacts": names})
         self.assertIn((True, ".nexkit/config.json is valid"), scaffold.doctor(self.root))
@@ -96,31 +101,32 @@ class InitDoctorTests(unittest.TestCase):
         self.assertFalse((self.root / ".nexkit").exists())
 
     def test_init_sets_each_field_of_a_check(self):
-        code = cli.main(
-            [
-                "init",
-                "--repo",
-                str(self.root),
-                "--check",
-                "test=npm test",
-                "--check",
-                "e2e=scripts/e2e.sh",
-                "--check-timeout",
-                "e2e=40",
-                "--check-slow",
-                "e2e",
-                "--check-results",
-                "e2e=test-results",
-                "--check-results",
-                "e2e=artifacts/logs",
-                "--check-unaffected",
-                "e2e=docs/**",
-                "--check-unaffected",
-                "e2e=web/**",
-                "--check-unaffected",
-                "e2e=!web/package.json",
-            ]
-        )
+        with contextlib.redirect_stdout(io.StringIO()):
+            code = cli.main(
+                [
+                    "init",
+                    "--repo",
+                    str(self.root),
+                    "--check",
+                    "test=npm test",
+                    "--check",
+                    "e2e=scripts/e2e.sh",
+                    "--check-timeout",
+                    "e2e=40",
+                    "--check-slow",
+                    "e2e",
+                    "--check-results",
+                    "e2e=test-results",
+                    "--check-results",
+                    "e2e=artifacts/logs",
+                    "--check-unaffected",
+                    "e2e=docs/**",
+                    "--check-unaffected",
+                    "e2e=web/**",
+                    "--check-unaffected",
+                    "e2e=!web/package.json",
+                ]
+            )
         self.assertEqual(code, 0)
         cfg = json.loads((self.root / ".nexkit/config.json").read_text())
         self.assertEqual(
@@ -139,24 +145,25 @@ class InitDoctorTests(unittest.TestCase):
         )
 
     def test_init_runs_checks_in_parallel_jobs_and_groups(self):
-        code = cli.main(
-            [
-                "init",
-                "--repo",
-                str(self.root),
-                "--check",
-                "build=make",
-                "--check",
-                "lint=make lint",
-                "--check",
-                "e2e=scripts/e2e.sh",
-                "--parallel-checks",
-                "--check-group",
-                "build=fast",
-                "--check-group",
-                "lint=fast",
-            ]
-        )
+        with contextlib.redirect_stdout(io.StringIO()):
+            code = cli.main(
+                [
+                    "init",
+                    "--repo",
+                    str(self.root),
+                    "--check",
+                    "build=make",
+                    "--check",
+                    "lint=make lint",
+                    "--check",
+                    "e2e=scripts/e2e.sh",
+                    "--parallel-checks",
+                    "--check-group",
+                    "build=fast",
+                    "--check-group",
+                    "lint=fast",
+                ]
+            )
         self.assertEqual(code, 0)
         cfg = json.loads((self.root / ".nexkit/config.json").read_text())
         self.assertTrue(cfg["parallel_checks"])
@@ -182,16 +189,19 @@ class InitDoctorTests(unittest.TestCase):
                 self.assertFalse((self.root / ".nexkit").exists())
 
     def test_doctor_without_github(self):
-        cli.main(["init", "--repo", str(self.root), "--check", "test=true"])
+        with contextlib.redirect_stdout(io.StringIO()):
+            cli.main(["init", "--repo", str(self.root), "--check", "test=true"])
         git(self.root, "init", "-q")
         findings = scaffold.doctor(self.root)
         self.assertIn((True, ".nexkit/config.json is valid"), findings)
         self.assertTrue(any(f"pipeline at v{nexkit.__version__}" in m for ok, m in findings if ok))
         self.assertIn((False, "The 'origin' remote is not a GitHub repository"), findings)
-        self.assertEqual(cli.main(["doctor", "--repo", str(self.root)]), 1)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(cli.main(["doctor", "--repo", str(self.root)]), 1)
 
     def test_doctor_rejects_a_path_pattern_that_is_not_a_glob(self):
-        cli.main(["init", "--repo", str(self.root), "--check", "test=true"])
+        with contextlib.redirect_stdout(io.StringIO()):
+            cli.main(["init", "--repo", str(self.root), "--check", "test=true"])
         path = self.root / ".nexkit/config.json"
         raw = json.loads(path.read_text())
         raw["checks"][0]["unaffected_by"] = ["docs/**", "web/[a"]
@@ -202,7 +212,8 @@ class InitDoctorTests(unittest.TestCase):
         )
 
     def test_doctor_checks_the_workflows_to_start_after_a_merge(self):
-        cli.main(["init", "--repo", str(self.root), "--check", "test=true"])
+        with contextlib.redirect_stdout(io.StringIO()):
+            cli.main(["init", "--repo", str(self.root), "--check", "test=true"])
         path = self.root / ".nexkit/config.json"
         cfg = json.loads(path.read_text())
         cfg["merge"]["after_workflows"] = [
@@ -238,7 +249,8 @@ class InitDoctorTests(unittest.TestCase):
         )
 
     def test_doctor_marks_an_after_merge_workflow_with_a_required_input_without_a_default(self):
-        cli.main(["init", "--repo", str(self.root), "--check", "test=true", "--force"])
+        with contextlib.redirect_stdout(io.StringIO()):
+            cli.main(["init", "--repo", str(self.root), "--check", "test=true", "--force"])
         path = self.root / ".nexkit/config.json"
         cfg = json.loads(path.read_text())
         cfg["merge"]["after_workflows"] = ["ci.yml"]
@@ -295,7 +307,8 @@ class InitDoctorTests(unittest.TestCase):
     def after_merge_findings(self, text, branch="main"):
         """What doctor says about ci.yml with `text`, in merge.after_workflows, about a
         merge also starting it."""
-        cli.main(["init", "--repo", str(self.root), "--check", "test=true", "--force"])
+        with contextlib.redirect_stdout(io.StringIO()):
+            cli.main(["init", "--repo", str(self.root), "--check", "test=true", "--force"])
         path = self.root / ".nexkit/config.json"
         cfg = json.loads(path.read_text())
         cfg["merge"]["after_workflows"] = ["ci.yml"]
@@ -388,7 +401,8 @@ class InitDoctorTests(unittest.TestCase):
             return scaffold.doctor(self.root)
 
     def label_findings(self, autopilot, answers):
-        cli.main(["init", "--repo", str(self.root), "--check", "test=true", "--force"])
+        with contextlib.redirect_stdout(io.StringIO()):
+            cli.main(["init", "--repo", str(self.root), "--check", "test=true", "--force"])
         path = self.root / ".nexkit/config.json"
         raw = json.loads(path.read_text())
         raw["autopilot"] = autopilot
@@ -427,7 +441,8 @@ class InitDoctorTests(unittest.TestCase):
         self.assertEqual(found, [(True, "autopilot.labels: acme/app has the label `last`")])
 
     def test_doctor_asks_about_no_label_without_the_setting(self):
-        cli.main(["init", "--repo", str(self.root), "--check", "test=true"])
+        with contextlib.redirect_stdout(io.StringIO()):
+            cli.main(["init", "--repo", str(self.root), "--check", "test=true"])
         findings = self.doctor_online({})
         self.assertFalse(any("label" in m for _, m in findings))
 
@@ -480,12 +495,14 @@ class InitDoctorTests(unittest.TestCase):
         self.assertIn("gh label create last --repo acme/app", output)
 
     def test_init_says_how_to_create_the_label_without_a_github_remote(self):
-        cli.main(["init", "--repo", str(self.root), "--check", "t=true", "--force"])
+        with contextlib.redirect_stdout(io.StringIO()):
+            cli.main(["init", "--repo", str(self.root), "--check", "t=true", "--force"])
         line = scaffold.ensure_label(self.root, "last")
         self.assertIn("gh label create last", line)
 
     def test_concurrency_group_is_on_the_job(self):
-        cli.main(["init", "--repo", str(self.root), "--check", "test=true"])
+        with contextlib.redirect_stdout(io.StringIO()):
+            cli.main(["init", "--repo", str(self.root), "--check", "test=true"])
         path = self.root / ".github/workflows/nexkit.yml"
         text = path.read_text()
         group = (
@@ -505,7 +522,8 @@ class InitDoctorTests(unittest.TestCase):
         self.assertNotIn(ok, scaffold.doctor(self.root))
 
     def test_doctor_reports_a_workflow_without_the_item_job(self):
-        cli.main(["init", "--repo", str(self.root), "--check", "test=true"])
+        with contextlib.redirect_stdout(io.StringIO()):
+            cli.main(["init", "--repo", str(self.root), "--check", "test=true"])
         path = self.root / ".github/workflows/nexkit.yml"
         text = path.read_text()
         self.assertIn("\n  item:\n", text)
@@ -526,7 +544,10 @@ class InitDoctorTests(unittest.TestCase):
         self.assertIn((False, old), scaffold.doctor(self.root))
 
     def test_doctor_reports_an_item_job_at_another_release(self):
-        cli.main(["init", "--repo", str(self.root), "--check", "test=true", "--kit-ref", "v3.0.0"])
+        with contextlib.redirect_stdout(io.StringIO()):
+            cli.main(
+                ["init", "--repo", str(self.root), "--check", "test=true", "--kit-ref", "v3.0.0"]
+            )
         path = self.root / ".github/workflows/nexkit.yml"
         self.assertFalse(any("'item' job" in m for _, m in scaffold.doctor(self.root)))
         text = path.read_text()
@@ -551,7 +572,8 @@ class InitDoctorTests(unittest.TestCase):
         )
 
     def test_doctor_checks_the_permissions_the_pipeline_needs(self):
-        cli.main(["init", "--repo", str(self.root), "--check", "test=true"])
+        with contextlib.redirect_stdout(io.StringIO()):
+            cli.main(["init", "--repo", str(self.root), "--check", "test=true"])
         path = self.root / ".github/workflows/nexkit.yml"
         text = path.read_text()
         ok = (True, "The workflow gives the pipeline the permissions its jobs need")
@@ -587,7 +609,8 @@ class InitDoctorTests(unittest.TestCase):
         self.assertEqual(scaffold.granted(called), {"contents": "write"})
 
     def test_doctor_checks_the_trigger_for_parent_issues(self):
-        cli.main(["init", "--repo", str(self.root), "--check", "test=true"])
+        with contextlib.redirect_stdout(io.StringIO()):
+            cli.main(["init", "--repo", str(self.root), "--check", "test=true"])
         path = self.root / ".nexkit/config.json"
         cfg = json.loads(path.read_text())
         cfg["close_parent_issues"] = True
@@ -605,7 +628,8 @@ class InitDoctorTests(unittest.TestCase):
         self.assertFalse(any("issues: closed" in m for _, m in scaffold.doctor(self.root)))
 
     def test_doctor_checks_that_an_approval_reaches_nexkit_with_merge_auto(self):
-        cli.main(["init", "--repo", str(self.root), "--check", "test=true"])
+        with contextlib.redirect_stdout(io.StringIO()):
+            cli.main(["init", "--repo", str(self.root), "--check", "test=true"])
         path = self.root / ".nexkit/config.json"
         cfg = json.loads(path.read_text())
         cfg["merge"] = {"auto": True}
@@ -633,7 +657,8 @@ class InitDoctorTests(unittest.TestCase):
         self.assertFalse(any("approval" in m for _, m in scaffold.doctor(self.root)))
 
     def test_doctor_checks_the_schedule_that_resumes_paused_runs(self):
-        cli.main(["init", "--repo", str(self.root), "--check", "test=true"])
+        with contextlib.redirect_stdout(io.StringIO()):
+            cli.main(["init", "--repo", str(self.root), "--check", "test=true"])
         ok = (
             True,
             "A schedule starts runs paused at the agent's usage limit and runs again after a "
@@ -658,7 +683,8 @@ class InitDoctorTests(unittest.TestCase):
         self.assertFalse(any("schedule" in m for _, m in scaffold.doctor(self.root)))
 
     def test_doctor_checks_the_triggers_and_group_of_autopilot(self):
-        cli.main(["init", "--repo", str(self.root), "--check", "test=true"])
+        with contextlib.redirect_stdout(io.StringIO()):
+            cli.main(["init", "--repo", str(self.root), "--check", "test=true"])
         path = self.root / ".nexkit/config.json"
         cfg = json.loads(path.read_text())
         cfg["autopilot"] = {"enabled": True}
@@ -709,7 +735,8 @@ class InitDoctorTests(unittest.TestCase):
         self.assertFalse(any("autopilot" in m for _, m in scaffold.doctor(self.root)))
 
     def test_doctor_checks_that_runs_of_the_workflows_after_a_merge_start_sweeps(self):
-        cli.main(["init", "--repo", str(self.root), "--check", "test=true"])
+        with contextlib.redirect_stdout(io.StringIO()):
+            cli.main(["init", "--repo", str(self.root), "--check", "test=true"])
         path = self.root / ".nexkit/config.json"
         cfg = json.loads(path.read_text())
         cfg["merge"]["after_workflows"] = ["ci.yml", "e2e.yml"]
@@ -828,13 +855,15 @@ class InitDoctorTests(unittest.TestCase):
 
     def test_init_listens_to_pushes_to_the_default_branch(self):
         git(self.root, "init", "-q", "-b", "trunk")
-        cli.main(["init", "--repo", str(self.root), "--check", "test=true"])
+        with contextlib.redirect_stdout(io.StringIO()):
+            cli.main(["init", "--repo", str(self.root), "--check", "test=true"])
         workflow = (self.root / ".github/workflows/nexkit.yml").read_text()
         self.assertIn("branches: [trunk]", scaffold.trigger(workflow, "push"))
         self.assertEqual(scaffold.default_branch_of(self.root / ".nexkit"), "trunk")
 
     def test_doctor_checks_the_push_trigger_for_conflicts(self):
-        cli.main(["init", "--repo", str(self.root), "--check", "test=true"])
+        with contextlib.redirect_stdout(io.StringIO()):
+            cli.main(["init", "--repo", str(self.root), "--check", "test=true"])
         path = self.root / ".nexkit/config.json"
         cfg = json.loads(path.read_text())
         cfg["conflicts"] = {"auto_resolve": True}
@@ -847,7 +876,10 @@ class InitDoctorTests(unittest.TestCase):
         self.assertTrue(any("has no 'push' trigger" in m for ok, m in findings if not ok))
 
     def test_doctor_checks_that_the_refs_match(self):
-        cli.main(["init", "--repo", str(self.root), "--check", "test=true", "--kit-ref", "v3.0.0"])
+        with contextlib.redirect_stdout(io.StringIO()):
+            cli.main(
+                ["init", "--repo", str(self.root), "--check", "test=true", "--kit-ref", "v3.0.0"]
+            )
         path = self.root / ".github/workflows/nexkit.yml"
         self.assertFalse(any("nexkit_ref" in m for _, m in scaffold.doctor(self.root)))
         # Only `uses:` was upgraded: the jobs would still check out 3.0.0's code.
@@ -875,7 +907,8 @@ class InitDoctorTests(unittest.TestCase):
             return None
 
         def doctor(ref):
-            cli.main(["init", "--repo", str(self.root), "--force", "--kit-ref", ref])
+            with contextlib.redirect_stdout(io.StringIO()):
+                cli.main(["init", "--repo", str(self.root), "--force", "--kit-ref", ref])
             with (
                 mock.patch.object(scaffold, "repository_of", return_value="acme/app"),
                 mock.patch.object(scaffold, "_gh", side_effect=fake_gh),
@@ -895,7 +928,8 @@ class InitDoctorTests(unittest.TestCase):
         self.assertEqual(doctor("v3.0.0"), [])
 
     def test_doctor_with_github(self):
-        cli.main(["init", "--repo", str(self.root), "--check", "test=true"])
+        with contextlib.redirect_stdout(io.StringIO()):
+            cli.main(["init", "--repo", str(self.root), "--check", "test=true"])
         path = self.root / ".nexkit/config.json"
         cfg = json.loads(path.read_text())
         cfg["notify"] = ["owner", "reader"]
@@ -939,7 +973,8 @@ class InitDoctorTests(unittest.TestCase):
             scaffold.doctor(self.root)  # no notify: the rest of the checks still run
 
     def test_doctor_checks_that_the_workflow_passes_each_agent_secret(self):
-        cli.main(["init", "--repo", str(self.root), "--check", "test=true"])
+        with contextlib.redirect_stdout(io.StringIO()):
+            cli.main(["init", "--repo", str(self.root), "--check", "test=true"])
         self.assertFalse(
             any("does not pass it" in m for _, m in scaffold.doctor(self.root)), "init passes all"
         )
@@ -977,7 +1012,8 @@ class InitDoctorTests(unittest.TestCase):
         self.assertFalse(any("does not pass it" in m for _, m in scaffold.doctor(self.root)))
 
     def test_doctor_checks_the_workflows_autopilot_trusts(self):
-        cli.main(["init", "--repo", str(self.root), "--check", "test=true"])
+        with contextlib.redirect_stdout(io.StringIO()):
+            cli.main(["init", "--repo", str(self.root), "--check", "test=true"])
         path = self.root / ".nexkit/config.json"
         raw = json.loads(path.read_text())
         raw["autopilot"] = {"trusted_workflows": ["audit.yml"]}
@@ -992,7 +1028,8 @@ class InitDoctorTests(unittest.TestCase):
         self.assertIn(ok, scaffold.doctor(self.root))
 
     def test_doctor_says_whether_a_workflow_saves_the_caches(self):
-        cli.main(["init", "--repo", str(self.root), "--check", "test=true"])
+        with contextlib.redirect_stdout(io.StringIO()):
+            cli.main(["init", "--repo", str(self.root), "--check", "test=true"])
         path = self.root / ".nexkit/config.json"
         raw = json.loads(path.read_text())
 
@@ -1019,12 +1056,14 @@ class InitDoctorTests(unittest.TestCase):
 
     def test_doctor_refuses_a_configuration_without_the_app(self):
         self.github_app.return_value = (None, [])
-        cli.main(["init", "--repo", str(self.root), "--check", "test=true"])
+        with contextlib.redirect_stdout(io.StringIO()):
+            cli.main(["init", "--repo", str(self.root), "--check", "test=true"])
         [message] = [m for ok, m in scaffold.doctor(self.root) if "github_app" in m and not ok]
         self.assertIn("github_app is not set: NexKit acts on GitHub as a GitHub App", message)
 
     def test_doctor_refuses_a_push_token_with_the_way_to_the_app(self):
-        cli.main(["init", "--repo", str(self.root), "--check", "test=true"])
+        with contextlib.redirect_stdout(io.StringIO()):
+            cli.main(["init", "--repo", str(self.root), "--check", "test=true"])
         path = self.root / ".nexkit/config.json"
         raw = json.loads(path.read_text())
         path.write_text(json.dumps({**raw, "publish": {"push_token_secret": "X"}}))
@@ -1172,7 +1211,8 @@ class InitDoctorTests(unittest.TestCase):
         self.assertIn("go together", err.getvalue())
 
     def test_init_refuses_before_it_creates_an_app(self):
-        cli.main(["init", "--repo", str(self.root), "--check", "test=true"])
+        with contextlib.redirect_stdout(io.StringIO()):
+            cli.main(["init", "--repo", str(self.root), "--check", "test=true"])
         self.github_app.reset_mock()
         self.assertEqual(cli.main(["init", "--repo", str(self.root)]), 2)
         self.github_app.assert_not_called()
@@ -1248,7 +1288,8 @@ class PipelineCommandTests(unittest.TestCase):
         self.gh = FakeGitHub()
         self.gh.add_issue(5)
         repo = str(self.root / "repo")
-        cli.main(["init", "--repo", repo, "--check", "test=true", "--app-slug", APP["slug"]])
+        with contextlib.redirect_stdout(io.StringIO()):
+            cli.main(["init", "--repo", repo, "--check", "test=true", "--app-slug", APP["slug"]])
         patcher = mock.patch.object(cli, "_gh", return_value=self.gh)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -1297,7 +1338,9 @@ class PipelineCommandTests(unittest.TestCase):
             "GITHUB_EVENT_PATH": str(path),
             "GITHUB_OUTPUT": str(self.output),
         }
-        with mock.patch.dict(os.environ, env):
+        # The lines `route` prints are kept in `self.printed`, out of the test log.
+        self.printed = io.StringIO()
+        with mock.patch.dict(os.environ, env), contextlib.redirect_stdout(self.printed):
             self.assertEqual(cli.main(["route", "--repo", str(self.root / "repo")]), 0)
         return self.outputs()
 
@@ -1410,13 +1453,12 @@ class PipelineCommandTests(unittest.TestCase):
         inputs = {"command": "review", "number": "6", "note": "", "auto": "true,carry"}
         event = {"inputs": inputs, "sender": {"login": "nexkit-acme[bot]"}}
         summary = self.root / "summary.md"
-        stdout = io.StringIO()
         env = {
             "GITHUB_REPOSITORY": "acme/app",
             "GITHUB_STEP_SUMMARY": str(summary),
             "GITHUB_RUN_ID": "99",
         }
-        with mock.patch.dict(os.environ, env), contextlib.redirect_stdout(stdout):
+        with mock.patch.dict(os.environ, env):
             out = self.run_route("workflow_dispatch", event)
         line = "`e2e` skipped: no path it reads changed since `aaaaaaa`."
         self.assertEqual(json.loads(out["check_matrix"])["include"][0]["group"], "unit")
@@ -1425,7 +1467,7 @@ class PipelineCommandTests(unittest.TestCase):
         self.assertEqual(
             json.loads(out["decision"])["skipped_checks"], [{"name": "e2e", "since": passed}]
         )
-        self.assertIn(f"::notice title=NexKit skipped a check::{line}", stdout.getvalue())
+        self.assertIn(f"::notice title=NexKit skipped a check::{line}", self.printed.getvalue())
         self.assertIn(f"### NexKit checks: skipped\n\n- {line}", summary.read_text())
         # Every check unchanged: no verify job runs.
         self.gh.compares[(passed, head)] = {"status": "identical", "files": []}
@@ -1646,12 +1688,10 @@ class PipelineCommandTests(unittest.TestCase):
 
     def test_route_stops_when_the_key_belongs_to_another_app(self):
         with mock.patch.dict(os.environ, {"NEXKIT_APP_SLUG": "someone-else"}):
-            out = io.StringIO()
-            with contextlib.redirect_stdout(out):
-                with self.assertRaises(AssertionError):
-                    self.run_route("schedule", {})
-        self.assertIn("::error::github_app.slug is nexkit-acme", out.getvalue())
-        self.assertIn("belongs to someone-else", out.getvalue())
+            with self.assertRaises(AssertionError):
+                self.run_route("schedule", {})
+        self.assertIn("::error::github_app.slug is nexkit-acme", self.printed.getvalue())
+        self.assertIn("belongs to someone-else", self.printed.getvalue())
 
     def test_route_counts_only_the_comments_of_the_app_as_nexkits(self):
         self.addCleanup(BOT_LOGINS.update, set(BOT_LOGINS))
@@ -3617,7 +3657,8 @@ class RepeatedChecksTests(unittest.TestCase):
 
     def test_doctor_reports_it(self):
         with mock.patch.object(scaffold, "github_app", return_value=(APP, [])):
-            cli.main(["init", "--repo", str(self.root), "--check", "test=make test", "--force"])
+            with contextlib.redirect_stdout(io.StringIO()):
+                cli.main(["init", "--repo", str(self.root), "--check", "test=make test", "--force"])
         (self.root / ".github/workflows/ci.yml").write_text(
             "on: [push]\njobs:\n  t:\n    steps:\n      - run: make test\n"
         )

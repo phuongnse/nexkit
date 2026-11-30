@@ -1,3 +1,4 @@
+import contextlib
 import io
 import json
 import os
@@ -951,9 +952,10 @@ class MergePublishTests(unittest.TestCase):
             "plan": "",
         }
         context = {**CONTEXT, "inputs": inputs, "state": None, "person": False, **context}
-        result = agent.run_stage(
-            "fix", context, self.cfg, work, self.out, program=str(self.claude.path), base="main"
-        )
+        with contextlib.redirect_stdout(io.StringIO()):
+            result = agent.run_stage(
+                "fix", context, self.cfg, work, self.out, program=str(self.claude.path), base="main"
+            )
         self.assertEqual(result["status"], status, result.get("error"))
         return result
 

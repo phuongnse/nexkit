@@ -7,7 +7,7 @@ PYTHON = (3, 12)
 # The base of the engine's image (Dockerfile): that Python, by the digest of its index.
 # .github/workflows/update-image.yml proposes the tag's current digest every week.
 PYTHON_IMAGE = (
-    "python:3.12-slim@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b"
+    "python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016"
 )
 # The pipeline installs exactly these. Each is tested; .github/workflows/update-agents.yml
 # proposes the newest stable version of each runtime every week, and CI tests it before it is

@@ -49,7 +49,9 @@ While GitHub has not worked out mergeability after the base branch moved (`merge
 
 When GitHub refuses an automatic merge because the pull request conflicts, the round that tried it starts a conflict round at once. Its own comment still says running, so it does not count as a running round.
 
-The start is recorded on the pull request's latest round, so a sweep that looks before that round posts its comment does not start it twice. A pull request is left alone while its latest round is paused at the usage limit, or while a round runs or is on its way. That includes an automatic fix round that a round started. It merges the base branch itself, and a new run would replace a command waiting behind it. A round that started the next one, which has not run within six hours, holds nothing up. While the implement round that opened the pull request runs, the conflict round waits for it (see [One run at a time](how-it-works.md#one-run-at-a-time)). A sweep skips a pull request that autopilot started a command on in the same sweep. The end of the round that held it back starts the round, if still needed.
+The start is recorded on the pull request's latest round, so a sweep that looks before that round posts its comment does not start it twice. A pull request is left alone while its latest round is paused at the usage limit, or while a round runs or is on its way. That includes an automatic fix round that a round started. It merges the base branch itself, and a new run would replace a command waiting behind it.
+
+A round that started the next one, which has not run within six hours, holds nothing up. While the implement round that opened the pull request runs, the conflict round waits for it (see [One run at a time](how-it-works.md#one-run-at-a-time)). A sweep skips a pull request that autopilot started a command on in the same sweep. The end of the round that held it back starts the round, if still needed.
 
 When the round starts and the branch does not conflict, it ends at once without running an agent.
 
@@ -94,13 +96,17 @@ No sweep waits for new work: with nothing to start, a sweep ends.
 
 ### Step runs
 
-A `workflow_dispatch` with the command `step` and an issue's number carries out that issue's step, which a sweep sends it. The run waits in the issue's group, behind its commands and its pull request's rounds. It changes nothing when the issue is closed, out of scope or has no step to take. It applies no `autopilot.max_parallel`, which only a sweep that sees every issue can keep. The engine still decides each start, and an engine that refuses one leaves the issue for a person. After a split, the run starts a sweep, which sends the parts their steps one sweep later.
+A `workflow_dispatch` with the command `step` and an issue's number carries out that issue's step, which a sweep sends it. The run waits in the issue's group, behind its commands and its pull request's rounds. It changes nothing when the issue is closed, out of scope or has no step to take. It applies no `autopilot.max_parallel`, which only a sweep that sees every issue can keep.
+
+The engine still decides each start, and an engine that refuses one leaves the issue for a person. After a split, the run starts a sweep, which sends the parts their steps one sweep later.
 
 ### A command starts once
 
 The issue's record holds the command, the issue or pull request it runs on, and the newest NexKit run comment on both when it started. A run that starts posts a new run comment, and the `step` run that starts a command records it. The sweep waits for its `step` runs to end, so the next sweep sends no second `step`, which would replace a command waiting in the issue's queue. Until then the issue counts as in progress, and nothing else starts on it.
 
-A command that posted no run comment starts again when its workflow run ended without running it. That happens when `route` refused it, a newer run in its group replaced it, or GitHub created no job for it. It starts again with the same note: at once, then 30, 60 and 120 minutes after its last start. So an outage of GitHub Actions costs no person's time and no agent time. When the fifth start does not run either, the issue waits for a person, with a reason that names the outage. A sweep notices a refused or replaced command at once (see [What starts a sweep](#what-starts-a-sweep)).
+A command that posted no run comment starts again when its workflow run ended without running it. That happens when `route` refused it, a newer run in its group replaced it, or GitHub created no job for it.
+
+It starts again with the same note: at once, then 30, 60 and 120 minutes after its last start. So an outage of GitHub Actions costs no person's time and no agent time. When the fifth start does not run either, the issue waits for a person, with a reason that names the outage. A sweep notices a refused or replaced command at once (see [What starts a sweep](#what-starts-a-sweep)).
 
 ### Runs that never end
 
@@ -121,7 +127,11 @@ A person's command, a plan's questions, a blocked or failed run and a `needs_hum
 
 Each question in a plan or a blocked round has options, and the number of the one the agent recommends, or 0 for none. A number cannot be copied loosely, as an option's text can, so NexKit records the option's text.
 
-With `autopilot.answer: "recommended"` and a recommendation for every question, autopilot posts the answers in a comment with its own marker. It then plans again, or starts the blocked command again with the answers as its note. The prompts read that comment as the owner's discussion, and a comment by any other bot never counts. Autopilot answers once in a row. If the plan or round its answers started asks again, with no comment by a person since, it waits for a person. So the same question cannot start another run. Text in `no_change` alone never closes an issue. Autopilot answers no round or plan that recommends closing otherwise, which a person decides. [Let autopilot answer questions](autopilot.md#let-autopilot-answer-questions) has the other answer rules, and [A question without a recommended option, or asked again](needs-a-person.md#a-question-without-a-recommended-option-or-asked-again) says what a person does.
+With `autopilot.answer: "recommended"` and a recommendation for every question, autopilot posts the answers in a comment with its own marker. It then plans again, or starts the blocked command again with the answers as its note. The prompts read that comment as the owner's discussion, and a comment by any other bot never counts.
+
+Autopilot answers once in a row. If the plan or round its answers started asks again, with no comment by a person since, it waits for a person. So the same question cannot start another run.
+
+Text in `no_change` alone never closes an issue. Autopilot answers no round or plan that recommends closing otherwise, which a person decides. [Let autopilot answer questions](autopilot.md#let-autopilot-answer-questions) has the other answer rules, and [A question without a recommended option, or asked again](needs-a-person.md#a-question-without-a-recommended-option-or-asked-again) says what a person does.
 
 A plan that is too large becomes sub-issues, in order: every part it lists, or none. Each part names the earlier parts it needs (`depends_on`). NexKit keeps only earlier parts, so the parts cannot wait for each other in a cycle, and it records each as a *blocked by* relationship. Parts that need no other part start together, in the sweep that the splitting `step` run starts.
 
@@ -129,7 +139,9 @@ Each part is reviewed only against its own acceptance criteria. So the plan prom
 
 The plan of a part that needs earlier parts gets the text, state and latest plan of at most six of those parts, the oldest first, found among its twelve oldest blockers. It must name what it assumes those parts do, and check it in the code. Each assumption goes in `decisions`, with the code that shows it. One the code does not bear out, or a part still open, goes in `risks` or `questions`.
 
-An implement or fix agent that ran out of time leads to one re-plan, with a note to split the work. A second time waits for a person (see [An implement or fix round ran out of time again](needs-a-person.md#an-implement-or-fix-round-ran-out-of-time-again)). The note asks the plan to say why the round did not finish. A failure whose cause was not found makes the first part a diagnosis, with evidence, before the change. With profiles, triage picks that part's profile like any other part's, and does not force it onto `hard`. Apart from the runs again after a transient error (see [Failure handling](failure-handling.md#failure-handling)), this is the only case where an agent error leads to more agent work, and it changes the plan rather than repeating the run.
+An implement or fix agent that ran out of time leads to one re-plan, with a note to split the work. A second time waits for a person (see [An implement or fix round ran out of time again](needs-a-person.md#an-implement-or-fix-round-ran-out-of-time-again)). The note asks the plan to say why the round did not finish. A failure whose cause was not found makes the first part a diagnosis, with evidence, before the change. With profiles, triage picks that part's profile like any other part's, and does not force it onto `hard`.
+
+Apart from the runs again after a transient error (see [Failure handling](failure-handling.md#failure-handling)), this is the only case where an agent error leads to more agent work, and it changes the plan rather than repeating the run.
 
 A blocked `/nexkit go` that recommends an option changing the issue's scope, named in `replans`, gets `/nexkit plan` with the answers. Another `/nexkit go` cannot carry that option out. The plan splits the issue as any plan that is too large does, and the `/nexkit go` after it counts as the round the answers started. A blocked fix round with such an option waits for a person, since a new plan would leave its pull request behind.
 
@@ -165,13 +177,17 @@ When an agent hits its usage limit, NexKit moves the stage to a fallback agent, 
 
 ### Fallback agents
 
-When an agent stops because its account hit a usage limit that resets, in any stage (triage, plan, implement, fix or review), the stage starts again from the beginning on the agent's next [fallback agent](configuration.md#fallback-agents). Implement and fix start from the checkout the first agent found. A fallback without its secret is skipped, and so is one with less than a minute of the stage's time left. The run summary says which. Without one left, the run is paused, not failed, until the earliest reset of the agents that stopped. The next run starts on the stage's own agent again, so a fallback runs only while the agent is at its limit.
+When an agent stops because its account hit a usage limit that resets, in any stage (triage, plan, implement, fix or review), the stage starts again from the beginning on the agent's next [fallback agent](configuration.md#fallback-agents). Implement and fix start from the checkout the first agent found. A fallback without its secret is skipped, and so is one with less than a minute of the stage's time left. The run summary says which.
+
+Without one left, the run is paused, not failed, until the earliest reset of the agents that stopped. The next run starts on the stage's own agent again, so a fallback runs only while the agent is at its limit.
 
 Each runtime says whether it reports usage limits, and recognises them from its CLI's own message. `claude-code` does. Claude subscriptions have session and weekly limits. A fallback uses the same runtime as its agent, so a runtime that does not report limits cannot have them.
 
 ### Resuming after the reset
 
-After the reset, NexKit starts the same command again, once, with the same note. When the reset is at most `usage_limit.wait_minutes` away, the paused run starts a `resume` run that waits for it, in the `nexkit-resume` group, so it never holds up a command. That run writes nothing on the issue. It sends a `step` into each due command's own group, which starts the command. Its job may run for the longer of `usage_limit.wait_minutes` and the longest `retry.wait_minutes`, plus 15 minutes, which is why `wait_minutes` is at most 330: a GitHub-hosted job ends after six hours. It runs no agent and no repository code. It looks for due commands every ten minutes, and resumes runs that pause meanwhile. It also sends the steps for commands that wait after a transient error (see [Failure handling](failure-handling.md#failure-handling)). Resets further away wait for the hourly `schedule`. The settings are in [Usage limits](merges-and-waits.md#usage-limits).
+After the reset, NexKit starts the same command again, once, with the same note. When the reset is at most `usage_limit.wait_minutes` away, the paused run starts a `resume` run that waits for it, in the `nexkit-resume` group, so it never holds up a command. That run writes nothing on the issue. It sends a `step` into each due command's own group, which starts the command.
+
+Its job may run for the longer of `usage_limit.wait_minutes` and the longest `retry.wait_minutes`, plus 15 minutes, which is why `wait_minutes` is at most 330: a GitHub-hosted job ends after six hours. It runs no agent and no repository code. It looks for due commands every ten minutes, and resumes runs that pause meanwhile. It also sends the steps for commands that wait after a transient error (see [Failure handling](failure-handling.md#failure-handling)). Resets further away wait for the hourly `schedule`. The settings are in [Usage limits](merges-and-waits.md#usage-limits).
 
 When NexKit cannot read the reset time from the message, it tries again after `usage_limit.retry_minutes`, and says so. If that run stops at the limit again, it waits for a person. So a limit that does not reset cannot start a run again and again.
 

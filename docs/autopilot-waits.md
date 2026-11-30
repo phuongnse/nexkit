@@ -48,7 +48,9 @@ With `close_parent_issues` off, the default, NexKit never closes a parent. The r
 
 ### A parent has fewer sub-issues than its plan lists parts
 
-Autopilot split the parent, but its latest plan lists more parts than the parent has sub-issues. A split can stop partway, such as when GitHub refused to create a part. A split that an older release filed was cut to the most parts a plan may suggest. A person may also have unlinked a part. `nexkit status` gives both counts as soon as autopilot filed the parts, even while parts are open. Once the last sub-issue closes, and `close_parent_issues` is on, NexKit leaves the parent open and comments both counts, so it never closes with work left out. Compare the plan's *Suggested split* with the sub-issues. Open each missing part as a sub-issue of the parent with the [`request` skill](../skills/request/SKILL.md), or close the parent once its work is done.
+Autopilot split the parent, but its latest plan lists more parts than the parent has sub-issues. A split can stop partway, such as when GitHub refused to create a part. A split that an older release filed was cut to the most parts a plan may suggest. A person may also have unlinked a part.
+
+`nexkit status` gives both counts as soon as autopilot filed the parts, even while parts are open. Once the last sub-issue closes, and `close_parent_issues` is on, NexKit leaves the parent open and comments both counts, so it never closes with work left out. Compare the plan's *Suggested split* with the sub-issues. Open each missing part as a sub-issue of the parent with the [`request` skill](../skills/request/SKILL.md), or close the parent once its work is done.
 
 ## CI issues
 
@@ -76,7 +78,9 @@ Autopilot starts a command or a run again when it never ran, and waits for a per
 
 ### A command or round did not start
 
-Autopilot starts again a command that never ran, and a run that a round started, as [A command starts once](work-without-a-command.md#a-command-starts-once) and [Runs that never end](work-without-a-command.md#runs-that-never-end) say. These starts cost no agent time when GitHub creates no job. When the last start does not run either, the issue waits for a person. The reason names what did not run. After several starts it adds that GitHub created no job or ended its runs without a report, as in an outage of GitHub Actions. A run that autopilot started only once more, such as a round that started the next round itself, says "after autopilot started it once more". A person's command says "the run ended without a report", as [A run kept ending without a report](#a-run-kept-ending-without-a-report) says. See also [Autopilot does not start an issue](troubleshooting.md#autopilot-does-not-start-an-issue).
+Autopilot starts again a command that never ran, and a run that a round started, as [A command starts once](work-without-a-command.md#a-command-starts-once) and [Runs that never end](work-without-a-command.md#runs-that-never-end) say. These starts cost no agent time when GitHub creates no job. When the last start does not run either, the issue waits for a person.
+
+The reason names what did not run. After several starts it adds that GitHub created no job or ended its runs without a report, as in an outage of GitHub Actions. A run that autopilot started only once more, such as a round that started the next round itself, says "after autopilot started it once more". A person's command says "the run ended without a report", as [A run kept ending without a report](#a-run-kept-ending-without-a-report) says. See also [Autopilot does not start an issue](troubleshooting.md#autopilot-does-not-start-an-issue).
 
 Read the dispatched run in the Actions tab, or the reply on the issue or pull request, for why it did not run. Causes include a refusal by `route`, a run cancelled in the queue, or [an outage](https://www.githubstatus.com). Once the cause is gone, post the command yourself, once.
 

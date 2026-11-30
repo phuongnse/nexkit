@@ -2340,6 +2340,7 @@ VALUES = (
         "the blocking findings (keeping their start, down to "
         f"{progress.FIT_STEPS[4][1]} characters)",
     ),
+    ("how-it-works.md", f"fewer parts when it has over {NUMBERS[textutil.MAX_PARTS]}"),
     ("ci-on-the-default-branch.md", f"last {github.DOWNLOAD_LIMIT // 1_000_000} MB"),
     ("work-without-a-command.md", f"at most {NUMBERS[context.MAX_EARLIER]} of those parts"),
     ("work-without-a-command.md", f"{NUMBERS[context.MAX_EARLIER * 2]} oldest blockers"),

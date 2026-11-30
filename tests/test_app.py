@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import subprocess
 import tempfile
@@ -81,13 +83,15 @@ class ManifestTests(unittest.TestCase):
             threads.append(threading.Thread(target=visit))
             threads[0].start()
 
-        self.assertEqual(app.receive_code("acme", False, opener=browser, seconds=10), "c0de")
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(app.receive_code("acme", False, opener=browser, seconds=10), "c0de")
         threads[0].join()
         self.assertIn(b"Go back to the terminal", answers[0])
 
     def test_a_flow_that_nobody_finishes_ends(self):
         with self.assertRaisesRegex(app.AppError, "did not answer in time"):
-            app.receive_code("acme", False, opener=lambda url: None, seconds=0)
+            with contextlib.redirect_stdout(io.StringIO()):
+                app.receive_code("acme", False, opener=lambda url: None, seconds=0)
 
 
 class CreateTests(unittest.TestCase):

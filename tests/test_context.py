@@ -1118,10 +1118,9 @@ class EvidenceTests(unittest.TestCase):
 
     def prompt_texts(self, folder=None, decision=None):
         stdout = io.StringIO()
-        with contextlib.redirect_stdout(stdout):
-            context = prompt_texts(
-                self.gh, decision or self.decision, results=folder or self.folder
-            )
+        context = prompt_texts(
+            self.gh, decision or self.decision, results=folder or self.folder, printed=stdout
+        )
         return context, stdout.getvalue()
 
     def test_the_fix_prompt_names_the_folder_and_the_failing_check(self):

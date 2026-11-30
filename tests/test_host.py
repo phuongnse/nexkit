@@ -4705,9 +4705,16 @@ class ConflictingTest(RoundCase):
         conflicting_round(self.gh, cfg, used)
         d = decision("fix", pr=6, target=6, head="b" * 40)
         with mock.patch.object(host.program, "call", wraps=ANSWER) as answer:
-            found = report(
-                self.gh, d, cfg, needs, self.artifacts, workflow_ref=WORKFLOW, default_branch="main"
-            )
+            with contextlib.redirect_stdout(io.StringIO()):
+                found = report(
+                    self.gh,
+                    d,
+                    cfg,
+                    needs,
+                    self.artifacts,
+                    workflow_ref=WORKFLOW,
+                    default_branch="main",
+                )
         return found, [call.args[1] for call in answer.call_args_list]
 
     def test_the_engine_starts_the_conflict_round_or_leaves_it_to_a_person(self):

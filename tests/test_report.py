@@ -236,15 +236,16 @@ class ReportCase(unittest.TestCase):
             # (`cli._take`): a merge answers the `accept` that it holds. A stage that stops
             # starts first instead (`start`), so that its stored state holds its run.
             self.store_round(d, cfg, head, published)
-        return report(
-            self.gh,
-            d or decision(),
-            cfg or make_config(),
-            needs,
-            self.artifacts,
-            workflow_ref=WORKFLOW,
-            default_branch="main",
-        )
+        with contextlib.redirect_stdout(io.StringIO()):
+            return report(
+                self.gh,
+                d or decision(),
+                cfg or make_config(),
+                needs,
+                self.artifacts,
+                workflow_ref=WORKFLOW,
+                default_branch="main",
+            )
 
     def forget_state(self):
         """Remove the state comment of item 5, so that the next round on it is stored again from
@@ -1828,15 +1829,16 @@ class ReportTests(ReportCase):
             head=published.get("head") or HEAD,
             published=bool(published.get("published")),
         )
-        return report(
-            self.gh,
-            d,
-            cfg,
-            needs,
-            self.artifacts,
-            workflow_ref=WORKFLOW,
-            default_branch="main",
-        )
+        with contextlib.redirect_stdout(io.StringIO()):
+            return report(
+                self.gh,
+                d,
+                cfg,
+                needs,
+                self.artifacts,
+                workflow_ref=WORKFLOW,
+                default_branch="main",
+            )
 
     def test_a_head_that_conflicts_skips_its_checks_and_starts_the_conflict_round(self):
         conflicting = {"published": True, "pr": 6, "head": HEAD, "conflicts": ["calc.py"]}

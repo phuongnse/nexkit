@@ -3,6 +3,7 @@ review: its tokens, seconds, money and session, and nothing else of it
 (docs/github-host.md#githubs-runner)."""
 
 import contextlib
+import io
 import json
 import os
 import tempfile
@@ -131,15 +132,16 @@ class AfterPlanTest(HostCase):
         env = {"GITHUB_REPOSITORY": "acme/app", "GITHUB_RUN_ID": str(100 + self.runs)}
         self.runs += 1
         with mock.patch.dict(os.environ, env):
-            return report(
-                self.gh,
-                decision,
-                cfg,
-                needs,
-                artifacts,
-                workflow_ref=WORKFLOW,
-                default_branch="main",
-            )
+            with contextlib.redirect_stdout(io.StringIO()):
+                return report(
+                    self.gh,
+                    decision,
+                    cfg,
+                    needs,
+                    artifacts,
+                    workflow_ref=WORKFLOW,
+                    default_branch="main",
+                )
 
     def planned(self, ran=None):
         """The plan's event and `report`'s result for a plan that autopilot carries on, in a

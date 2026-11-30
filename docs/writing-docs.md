@@ -167,3 +167,4 @@ Docs drift when a rule sits beside its old text, progress enters the text, one f
    - How the text reads, outside front matter, code blocks and tables of each file the docs audit reads:
      - `test_each_page_opens_with_a_short_paragraph`: the block after the `# ` title is a paragraph of at most 60 words, since its first sentences say who the page is for and what they can do after it (*One reader, one job*).
      - `test_no_heading_is_only_a_vague_word`: no heading is only "Notes", "Details", "Overview", "Other", "Misc" or "General", since a heading names the task or thing it covers (*Built to be found*).
+     - `test_no_passage_is_in_two_files`: no paragraph or list item shares a run of at least 15 words, compared in lower case, with one in another file, since a rule is said once, in its home, and other pages link it (*Every sentence serves the reader's job*).

@@ -142,7 +142,7 @@ This section covers an agent that cannot start or cannot finish: its secret, its
 
 ### "No secret for the `<name>` agent"
 
-Add the secret that the agent's configuration names as a repository secret. For `oauth_token_secret`, use the token from `claude setup-token`. For `api_key_secret`, use an Anthropic API key. `.github/workflows/nexkit.yml` must pass it to the pipeline with `secrets: inherit`, as `nexkit init` writes it. An older workflow that lists secrets one by one can pass only `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`, `NEXKIT_APP_ID` and `NEXKIT_APP_PRIVATE_KEY`. `nexkit doctor` checks this. A [fallback agent](configuration.md#fallback-agents) without its secret does not fail the stage: it is skipped, and the run summary says so. Secrets are not available to runs triggered from forks.
+Add the secret that the agent's configuration names as a repository secret. For `oauth_token_secret`, use the token from `claude setup-token`. For `api_key_secret`, use an Anthropic API key. `.github/workflows/nexkit.yml` must pass it to the pipeline with `secrets: inherit`, as `nexkit init` writes it. A workflow from an older `nexkit init` that lists secrets one by one can pass only `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`, `NEXKIT_APP_ID` and `NEXKIT_APP_PRIVATE_KEY`. `nexkit doctor` checks this. A [fallback agent](configuration.md#fallback-agents) without its secret does not fail the stage: it is skipped, and the run summary says so. Secrets are not available to runs triggered from forks.
 
 ### Claude stopped with "401" or "authentication_error"
 

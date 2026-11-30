@@ -59,9 +59,9 @@ A job that runs an agent, a `setup` command or a check runs code that an attacke
 in a pull request or through an issue the agent followed. That code can do anything its runner and
 its token allow, so what the job holds decides the damage.
 
-- **A job that runs an agent or repository code has a read-only token and no App key,** so the
-  worst it can do is read. The session that runs an agent never holds a token that can write to the
-  repository.
+- **A job that runs an agent or repository code is read-only:** it holds no write token and no App
+  key, as [D3](decisions/d3-agent-jobs-hold-no-write-token.md) says, so the worst it can do is
+  read. The session that runs an agent never holds a token that can write to the repository.
 - **A job with a write token never runs repository code or the agent's code, and never gets an
   agent's credential.** Each writing job mints its own App token in a step of its own.
   [Tokens and secrets](architecture.md#tokens-and-secrets) lists each job's tokens.

@@ -36,9 +36,7 @@ part lives, so a host author knows what to write and what to take from this repo
 A host never imports the engine's code. It runs the engine as a program, `nexkit-engine <call>`,
 that reads one JSON request on standard input and writes one JSON answer, or runs
 `nexkit-engine serve` beside it, which answers the same requests over HTTP. A host in any
-language can therefore run it, and the engine could be written again in another language
-without a change to any host, as long as the conformance suite passes.
-[D12](decisions/d12-a-host-runs-the-engine-as-a-program-or-over-http.md) gives the reasons.
+language can therefore run it, and [D12](decisions/d12-a-host-runs-the-engine-as-a-program-or-over-http.md) gives the reasons.
 
 - **Over HTTP**, `POST /<call>` takes the request as its body and answers with the same JSON
   text as standard input: status `200`, or `400` when the engine refuses the request. `serve`
@@ -233,7 +231,7 @@ adapter's tests and the answers as what its adapter carries out.
   and a host check any other document against the current schema, so a document of a version that
   no step leads from, a later one included, is refused and an engine rolled back never guesses. A
   host that stores a document the schema refuses stops the item for a person and never builds its
-  state again. `tests/golden/state/v<N>/` keeps a document of each state for each schema version,
+  state again. `tests/golden/state/v<N>/` holds a stored document for every state of each schema version,
   and a test steps each one with a `tick`: the engine must read it and answer at the current
   version. Until the copy that the next bullets describe exists, the golden documents' test holds
   the rule, and a change that keeps the version but breaks no golden is the review's to catch.

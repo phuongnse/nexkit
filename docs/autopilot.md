@@ -131,7 +131,7 @@ The marker comment, the other bots' comments and the counting of replans are in 
 
 Autopilot starts one command for each state of an issue, and keeps one comment on the issue that names the last command, with its note and run.
 
-A command that did not run, such as one `route` refused, starts again at once, then 30, 60 and 120 minutes after its last start. When the fifth start does not run either, the issue waits for a person. A command that autopilot started, or an automatic round, starts again as the same kind of round. A person's own command waits for a person. [A command starts once](work-without-a-command.md#a-command-starts-once) and [Runs that never end](work-without-a-command.md#runs-that-never-end) give the details. [Replaced sweeps and lost steps](work-without-a-command.md#replaced-sweeps-and-lost-steps) covers a dispatch that names no run.
+A command that did not run, such as one `route` refused, starts again at once, then 30, 60 and 120 minutes after its last start. When the fifth start does not run either, the issue waits for a person. A person's own command waits for a person. [A command starts once](work-without-a-command.md#a-command-starts-once) and [Runs that never end](work-without-a-command.md#runs-that-never-end) give the details. [Replaced sweeps and lost steps](work-without-a-command.md#replaced-sweeps-and-lost-steps) covers a dispatch that names no run.
 
 `autopilot.lost_after_minutes` is how long a sweep waits when it cannot read the command's workflow run, and how long a run that a round started next may go unstarted. It takes 5 to 1440 minutes.
 
@@ -158,7 +158,7 @@ When the latest run of a watched workflow fails, its failed jobs run once more, 
 
 A check fails the same way when the first line of its `run` is the command of a failed step, such as `scripts/test.sh` in both. When both name failing tests, every test failing in the check must have failed there too. The check names its tests from the JUnit XML files in `results`, and annotations name the rest. So a test reporter that writes JUnit files and annotates failures gets the fix round at once, with `checks: read` as `nexkit init` writes it. See [Failing checks the default branch has](base-branch.md#failing-checks-the-default-branch-has).
 
-**Flaky runs.** A run whose latest attempt passed after a failed one is flaky, and so is an older run that failed when a newer run had started. Each failure in them gets one `bug` issue, labelled `nexkit:flaky`, which mentions `notify` and is planned after the `nexkit:ci` and Dependabot issues. A run whose failures would open more than five issues records them on one issue for the run instead. The rest is in [Flaky runs](ci-on-the-default-branch.md#flaky-runs).
+**Flaky runs.** Each failure in a [flaky run](ci-on-the-default-branch.md#flaky-runs) gets one `bug` issue, labelled `nexkit:flaky`, which mentions `notify` and is planned after the `nexkit:ci` and Dependabot issues. A run whose failures would open more than five issues records them on one issue for the run instead.
 
 ### When a finished run is noticed
 

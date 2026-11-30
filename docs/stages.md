@@ -13,7 +13,7 @@ What each stage can see and change is set out in [Agents](agents-and-profiles.md
 
 ## What every agent writes
 
-Every agent gets the same writing guide, because people read what agents write. It asks for plain English, short sentences and one idea per bullet. It asks for what changes in behaviour, and why, before any class, file or method name.
+Every agent gets the same writing guide, because people read what agents write. It asks for plain English, short sentences and one idea per bullet. It asks them to write for a person who knows the project but not this change. It asks for what changes in behaviour, and why, before any class, file or method name.
 
 Agents return fields, and NexKit adds the headings, so every plan, review and pull request description has the same layout.
 
@@ -86,7 +86,7 @@ The agent must return `done` or `blocked`. A `blocked` result needs a non-empty 
 
 If the change must modify a protected path, the agent leaves that path unchanged and stops as `blocked`, with the paths in `protected`. Autopilot answers none of those questions, and a person decides. [The plan's change is in protected paths](needs-a-person.md#the-plans-change-is-in-protected-paths) says what the person does.
 
-When the failing checks of the last round kept [result files](checks.md#result-files-of-failing-checks), `route` puts the id of the run that recorded them in the decision. The fix round's `agent` job downloads that run's `nexkit-checks` artifact to a folder under `$RUNNER_TEMP`, outside the working tree. The prompt names that folder, and for each failing check its folder and the files it kept. It asks the agent to read them before it runs anything. A download that fails, for example because the artifact expired, never fails the round. The prompt then has no such section, and the *Collect issue context* log says why.
+When the failing checks of the last round kept [result files](checks.md#result-files-of-failing-checks), `route` puts the id of the run that recorded them in the decision. The fix round's `agent` job downloads that run's `nexkit-checks` artifact to a folder under `$RUNNER_TEMP`, outside the working tree. The prompt names that folder, and for each failing check its folder and the files and folders it kept. It asks the agent to read them before it runs anything. A download that fails, for example because the artifact expired, never fails the round. The prompt then has no such section, and the *Collect issue context* log says why.
 
 Every fix round's prompt also lists the pull request's earlier fix rounds, from the state comment. For each round, it gives whether it was automatic or a person asked for it, its note, the fix agent's summary and cause, and the checks that still failed after it, each with its failure signature (see [Diagnosis rounds](failure-handling.md#diagnosis-rounds)). The agent is told not to repeat a change that did not help.
 

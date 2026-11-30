@@ -499,6 +499,27 @@ class ProtocolTest(unittest.TestCase):
         names = sorted({name for cell in rows for name in re.findall(r"`(\w+)`", cell)})
         self.assertEqual(names, sorted(host.parent_policies(make_config())))
 
+    def test_the_github_host_lists_each_word_and_workspace_text(self):
+        # The Words and Workspace text rows under "Policies and settings" list each fixed value of
+        # `agent.prompt_words` and `agent.WORKSPACE_TEXT`: its camelCase name in backticks, then its
+        # value in quotes, with the whitespace of the value normalised. A list of what the code
+        # defines has a test, as writing-docs.md says, so a value changed in one place fails here.
+        lines = section("Policies and settings").splitlines()
+        for start, values in (
+            ("Words (`words`)", agent.prompt_words(5, 6)),
+            ("Workspace text (`workspace.text`)", agent.WORKSPACE_TEXT),
+        ):
+            with self.subTest(row=start):
+                rows = [line for line in lines if line.startswith(f"| {start} |")]
+                self.assertEqual(len(rows), 1)
+                pairs = re.findall(r'`(\w+)` "([^"]*)"', rows[0].split("|")[2])
+                names = [name for name, _ in pairs]
+                self.assertEqual(len(names), len(set(names)), "a name is listed twice")
+                expected = {
+                    name: " ".join(value.split()) for name, value in agent.camel(values).items()
+                }
+                self.assertEqual(dict(pairs), expected)
+
     def test_the_page_lists_the_kinds_of_an_event_id(self):
         # The GitHub cell of the Event ids row, under "The engine's words on GitHub", names each
         # kind of event id that `host.event_id` builds from `item_state.SOURCES`. A list, not a

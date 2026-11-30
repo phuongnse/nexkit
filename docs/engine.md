@@ -1,31 +1,12 @@
 # The engine
 
-This page is for whoever writes a host for NexKit's engine, or runs the engine beside one. After
-reading it, you know what the engine decides, what a host must do, and how to check either against
-the conformance suite.
+This page is for people who build a host for NexKit's engine or change the engine. After reading it, you know what the engine decides, how a host runs it and stores its state, and how to check either against the conformance suite.
 
-NexKit 7 splits NexKit into an **engine** that decides what happens to a piece of work, and
-**hosts** that store the work, carry out what the engine decides and show it to people.
+The engine decides what happens to a piece of work. Hosts store the work, carry out what the engine decides and show it to people.
 [Hosts](engine-hosts.md#hosts) maps each host onto the engine's words. An application can be a
 host too: one where a person asks an agent to change something the application holds, such as
-its own configuration, and the work lives in the application's database. Other forges, and other
+its own configuration, and the work lives in the application's database. Other hosts, and other
 agents, can follow without a change to the engine.
-
-## Why
-
-The same loop runs wherever an agent changes something for a person: a plan the person can
-read, the change, the checks, an independent review, fix rounds and an accept that a person or
-a policy decides. A forge runs that loop on its work items and their changes. An application runs
-it on a request and a draft of what the application holds, with no repository and no CI service.
-Writing the loop twice gives two loops that drift apart, so each fix and each lesson has to be
-made twice.
-
-The engine holds the loop once. A host decides only where the work lives and how each step is
-carried out.
-
-The reasons for this split are in [D10](decisions/d10-an-engine-decides-hosts-carry-out.md). Why
-the engine and its protocol assume no host and no kind of change, so that a change may be files
-or records, is in [D16](decisions/d16-the-engine-assumes-no-host-and-no-kind-of-change.md).
 
 ## Words
 
@@ -60,20 +41,10 @@ without a change to any host, as long as the conformance suite passes.
 [D12](decisions/d12-a-host-runs-the-engine-as-a-program-or-over-http.md) gives the reasons.
 
 - **Over HTTP**, `POST /<call>` takes the request as its body and answers with the same JSON
-  text as standard input: status `200`, or `400` when the engine refuses the request. Both read
-  the request as UTF-8 and refuse one that nests deeper than 64 arrays and objects. An error
-  answer names at most 20 ways in which a request breaks the protocol. `serve` answers each
-  request on its own and keeps nothing between them. On `SIGTERM` it exits at once: a request
-  in flight gets no answer, and its host sends it again, which the engine allows since it keeps
-  no state and answers a request the same each time. It refuses a body over the limit of its
-  call, `MAX_BODY` or for `prompt` the larger `MAX_BODIES`, without one `Content-Length` (zeros
-  before its number do not count) or that stops coming, a method other than `POST`, a call it
-  does not know and a request that HTTP does not allow. A host whose `prompt` request is over its
-  limit sends the same request to `nexkit-engine prompt` on standard input, which has no limit
-  and answers it the same. Such a request holds only the input kinds `runAgent` names, with
-  diffs and outputs cut, so only whole texts and many comments make it large. Each refusal is an
-  error answer (`calls/error.schema.json`) with its own status. It listens on `127.0.0.1:8080`
-  unless `--host` and `--port` say otherwise.
+  text as standard input: status `200`, or `400` when the engine refuses the request. `serve`
+  answers each request on its own and keeps nothing between them. It listens on `127.0.0.1:8080`
+  unless `--host` and `--port` say otherwise. [When `serve` refuses a
+  request](#when-serve-refuses-a-request) gives what else it reads and refuses.
 - **Only for its host.** `serve` asks no one who they are, and does not limit how many clients
   connect or how slowly they send. Put it where only its host reaches it, such as the host's
   own machine or a private network beside it.
@@ -111,129 +82,9 @@ The states of a work item, and the events and actions that move it between them,
 events and actions](engine-states.md). The runners, the policies a host decides and the hosts are in
 [runners, policies and hosts](engine-hosts.md).
 
-### The prompt
-
-`runAgent` names the inputs its stage reads, by kind, and the host fetches each before it calls
-`prompt`:
-
-| Input | What the host fetched |
-| --- | --- |
-| `item` | The work item's title and text, its change, whether it is a person's change reviewed as its own item, and what the change did outside the plan |
-| `discussion` | The comments on the item and on its change, oldest first, each a person's comment, a note on a command or the answers a policy gave, and what people said on the change's version: their reviews and their comments on a line. The host leaves out what nobody it trusts wrote |
-| `notes` | The note of the request that started the stage |
-| `plan`, `previousPlan` | The approved plan; for a new plan, the latest one, where it falls in the discussion and the profile it used |
-| `checks` | The checks' results, with the end of each output, the required checks that refused an accept, each with the host's words for why it refused and what the check is, and the checks a diagnosis round looks into, each with the failure it repeated |
-| `linked` | The texts the item links to, the items it was split from with their discussions, and each link not read, with why in the host's words. The host bounds how many it lists |
-| `evidence` | What the host kept of the runs the item names, with the host's own description: its `name` for the heading ("the CI runs") and a paragraph on where the files are and what they hold, each run's files, what is missing from it and its `since` text, which says whether a newer run passed, and the most bytes the host keeps; and the result files of failing checks, with the host's note on how much its checks keep of them. The engine writes no word about the kind of evidence |
-| `parts` | The earlier parts of the same split that a part relies on |
-| `diff` | The change against its base, its `since` the last review (null when the host cannot show it), the merge of the base that the newest fix record made, and the files a merge conflicted in. A fix round's `merging` holds the base's `version` that it merges in and the files |
-| `workspace` | The checks the agent can run, what only a person changes (`protected`), and the host's texts on how the agent sees and edits the change |
-
-- **The host's words.** The call's `words` object names, as the host's people see them, what the
-  prompts say in place of one host's own: `item`, the work item in a sentence ("request R-42");
-  `itemHeading`, the item as a heading ("Request R-42"); `itemKind` and `itemKinds`, the noun in
-  the rules and its plural ("request", "requests"); `change`, the change with its id ("draft 3"),
-  "" when the item has none; `changeKind` ("draft"); `source`, where people wrote the texts, and
-  `readers`, where they read the agent's text ("in the app"); `approve` and `fixRound`, the words
-  that approve a plan and ask for a fix round; `commands`, the commands people write on the
-  item, with their noun; `systemName`, the name the agents know the system that runs their work
-  by ("Ledger"), used at the start of a sentence and before 's; and `idMark`, what the host
-  writes before another item's id ("" for a bare id such as `r4`); and `projectKind`, the noun
-  for the project the change belongs to, after "the" or "this" ("application"). Each is a string of at most 200 characters, and every field is
-  required. The engine refuses a stage's prompt without `words` and names the missing field, as
-  in `request.words is missing`; a call with `unfit` needs none. The words sit outside the
-  `<untrusted>` tags, as the host's own text, so a host builds them only from its own fixed text
-  and ids, never from what people wrote. The engine breaks `item` and `changeKind` at their last
-  space where a template breaks a line inside them, so a host's prompts keep the line breaks
-  they had. [A host's own page](github-host.md#policies-and-settings) gives its words.
-- **What only a person changes.** The `workspace` input's `protected` is a list of the host's own
-  text, one string for each thing an agent may not change, such as a path or a record. The
-  plan, implement and fix prompts list them, and the engine keeps them without reading them. A
-  plan, implement or fix result names what the change needs of them `protected`, a list of the
-  same kind. When a plan holds one, is not too large and finds that a change is needed, or when
-  a blocked implement or fix round holds one, the item waits for a person to make the change by
-  hand. The state document keeps a plan's list in `plan.protected`. The engine refuses a `workspace` without `protected` and names the missing
-  field.
-- **The host's workspace text.** The `workspace` input's `text` object holds the host's own
-  sentences on how the agent sees and edits the change. Each replaces one span of a line in the
-  plan, implement, fix and review prompts, a review of a person's change included, and in the
-  sections about a merge of the base and the round before. `location`, where the agent works
-  ("working through the application's tools on request R-12"); `reviewLocation`, what the review
-  sees ("The review sees draft 3 as it is now."); `candidate`, the version the checks ran on
-  ("the candidate draft"); `instructions`, where the project's instructions are ("(the
-  application's style notes)"); `saving`, the rule on how the agent's edits are kept, a whole
-  sentence; `leftovers`, the rule on what the agent leaves behind, a whole sentence;
-  `summaryUse`, what the agent's summary becomes ("the draft's note"); `checksOn`, where the
-  checks ran ("run on this exact draft"); `diffHeading`, the heading of the diff ("Changes
-  against"); `pipeline`, what runs the checks ("the application's validation rules");
-  `pipelineFiles` and `pipelineFile`, what a person's change to it touches, in the plural and
-  with an article ("validation rules", "a validation rule"); `protectedExample`, an example of
-  what `protected` lists; `protectedKind` and `protectedKinds`, the noun for one thing only a
-  person changes and its plural ("setting", "settings"), where the engine puts "a" or "an"
-  before the noun itself; and `personChange`, where a person's change is ("in this draft"). The fix
-  stage reads the same `instructions`, `saving`, `leftovers` and `summaryUse`, and these:
-  `fixLocation`, where the fix agent works, which ends before the change's name ("working
-  through the application's tools on"); `earlierWork`, a sentence that the change already holds
-  earlier work ("The draft already holds earlier edits."); `mergeRule`, the rule against merging
-  by hand, a whole sentence; `versionKind` ("version") and `baseKind` ("published request"), the
-  nouns for one version of the change and for what it is merged with, which the fix prompt, the
-  merge sections, the review's previous round and the plan and implement prompts' description of
-  `no_change` use ("version 3a4b5c6", "merged the published
-  request"); `mergeInto` ("into the draft, without saving it"), `lastMerged` ("this draft last
-  took it in") and `mergeUndo` ("do not discard or publish it."), how the base was merged, when
-  it last reached the change and how the agent leaves a merge in place; `sideHistory`, how the
-  agent sees what each side changed in a conflicted file, a whole sentence; `sideNote`, a
-  sentence that a side's note is not an answer; `conflictRule`, the rule on what a resolved
-  conflict leaves, a whole sentence ("Leave each conflicted field with one value."); `otherVersions`, a sentence for a review after no
-  fix round ("Any later versions were saved without a fix round."); `workspaceName`, where
-  the agent reads the change, which the engine's notes name when a version or a diff is not
-  there ("this draft's history"); and `locationForm`, how the agent writes where a review finding
-  or an open conflict of a fix round points, after "`location` is" in the review and fix prompts ("the record and its field, such as `form
-  Customer › field Phone`, or an empty string when it is about no record"). Each is a string of at most 500 characters, and every field is
-  required in every call with a `workspace`. A text holds no line break, except `mergeRule`, `conflictRule`
-  and `sideHistory`: each is one sentence that a template wraps over two lines, and a host whose
-  text spans lines indents each further line by two spaces, as the bullet it sits in does. The
-  engine refuses a call whose `workspace` has no `text`, or lacks one of its texts, and names the
-  missing field, as in `request.inputs.workspace.text.location is missing`. The texts sit outside
-  the `<untrusted>` tags, as the host's own text, so a host builds them only from its own fixed
-  text, never from what people wrote. [A host's own page](github-host.md#policies-and-settings) gives its texts.
-  The engine does not read a version: the prompts show it whole, or its first `versionLength`
-  characters when the `workspace` gives that optional number (7 for a commit), and a host whose
-  versions are not commits gets the diff since the last review and the merge sections as it
-  sends them.
-- **What a stage needs.** Every stage needs `item`, and every stage but triage `workspace`.
-  Implement, fix and review need `plan`, which is null when the item has none, and fix and review
-  need `diff`. The engine refuses a call without them.
-- **Earlier rounds come from the state.** The fix and review prompts read the fix records and the
-  last review from the request's `state`, and a request without one shows none. The newest fix
-  record is the round a review follows, and `diff.merged` holds the merge of the base that it made.
-  The fix prompt shows the last review's blocking findings only when that review read the change's
-  current version, `change.version`. A host that does not keep the state builds one for each call from what it stores.
-- **Limits.** The engine applies them: how much of each text and block a prompt keeps, how many
-  comments, and in what order. A text that a prompt keeps only the start of, or leaves out, goes
-  whole to a file in the folder that `texts` names, an absolute path outside the working tree,
-  POSIX or Windows, where the agent reads it. The engine names the file of an item or a linked
-  change from the host's noun for it (`itemKind`, or `changeKind` for a change) and its id, such
-  as `request-12.md`. A comment keeps its own name, such as `comment-4.md`. It adds a short hash when
-  the name holds a character a file name cannot, such as the space in a noun like "pull
-  request", so two names never share a file. So the texts come whole, but a diff and a check's output come cut to what
-  a prompt shows of them, and the schema refuses more.
-- **The answer** holds the prompt, the texts it shortened or left out, the links it lists as not
-  read, and the files with their texts, which the host writes before the agent runs. A host
-  that writes them first checks that each path is inside its `texts` folder, and writes none
-  when one is not.
-- **Policies.** Beside the host's policies, the call reads its own, as its schema names
-  them: `checklist`, the items the plan and the review answer; `noChange`, the findings that
-  show a plan or implement stage that no change is needed, one to five texts, each with its own
-  line breaks, under a bullet that the engine writes and, for the implement stage, after a count
-  that it writes ("Two findings count"); and `profiles`, the profiles triage chooses from, each
-  with its `when` as a string. A plan needs `budgets.implement.seconds` as an integer, from the
-  protocol's `budgets` policy, and the engine refuses one without it. It also refuses a plan or
-  implement call without `noChange`, as in `request.policies.noChange is missing`.
-- **A result that did not fit.** With `unfit`, why a session's result did not fit its schema, the
-  call writes the prompt that asks the same session for its result alone.
-
 Every decision of the loop is the engine's: plans, questions and answers, splits, approval, fix and diagnosis rounds and how they are counted, the review's rules, budgets, retries after a transient stop, usage limits, holds, waits, and when a person is needed. A host only observes and carries out.
+
+How a host fetches a stage's inputs, and what `prompt` reads and answers, are in [the prompt call](engine-prompt.md#the-prompt). How a host sends events and carries out actions that arrive more than once is in [a host's duties](engine-duties.md#events-and-actions-arrive-more-than-once).
 
 ### The state document
 
@@ -242,7 +93,7 @@ Every decision of the loop is the engine's: plans, questions and answers, splits
   restarts, scales and fails over without the engine.
 - **It has a revision.** Each answer that changes the state raises the revision by one, and the
   host stores it only if the revision it read is still the stored one, as a compare-and-set, and a
-  host whose write loses tries again as [a host's duties](#events-and-actions-arrive-more-than-once)
+  host whose write loses tries again as [a host's duties](engine-duties.md#events-and-actions-arrive-more-than-once)
   say. An answer that changes nothing, such as to a duplicate result, says so and gives the state
   back as it came, with no actions, so the host writes nothing.
 - **It holds decisions and the history that the prompts show, not other prose.** The state keeps
@@ -288,108 +139,6 @@ Every decision of the loop is the engine's: plans, questions and answers, splits
   `maxItems` when a host never reports its actions: it refuses that event instead.
 - **It is the truth.** A host may keep columns or markers that copy parts of it, for its own
   lists and pages, written in the same transaction, but the engine reads only the document.
-
-### Events and actions arrive more than once
-
-The protocol is built for delivery at least once, in any order a host's queues give it.
-
-- **Every event has an id**, the same each time the host sends that event again and different
-  for every other event. One delivery from the host's source may give several events for one item, so an id
-  names the event, such as `<delivery>:<kind>`. The state keeps the ids of the 20 latest events
-  that changed it, and the engine takes an event whose id it holds as a duplicate that changes
-  nothing.
-  A host that takes events from its sources keeps a cursor beside the state, with the time and the event id of the newest source it took. It answers only the sources after the cursor, since `recentEvents` keeps the ids of events that changed the state, and run results would push a source's id out of it. The cursor moves past a source even when its answer changed
-  nothing, in a write of its own on the same revision, so that an old remark is never answered later
-  on a state that moved on. Another writer's write keeps it.
-- **A person's decision names what it decides on.** `planApproved`, and a `go`, name the plan by
-  its text's ref; `answered` names the questions by the ref that asked them, as the state's
-  attention has it: a plan's text ref, or a round's agent action; `changeApproved` names the change
-  and its version. A decision on a plan, questions or a version that is no longer the item's changes
-  nothing. The host names what the person acted on: the plan or questions they replied to, or the
-  latest ones shown to them before they acted, and the version they saw; never what the state
-  holds when the host handles the event, which would make a late decision look current.
-- **The host observes the change, and the engine reconciles.** A host does not report what
-  happened to a change but what the change is: `changeObserved` gives its version, whether it
-  conflicts with what it was made on, and whether it was merged or became empty, as the host
-  reads them while it handles the event. Only when they are true, it also gives whether the
-  change is behind the base it was made on (`behind`) and whether the host's accept of it would
-  be accepted now (`acceptable`). The state keeps both, and they decide when the engine updates a
-  behind branch and when it tries an accept again, as [States](engine-states.md#states) says. A
-  host sends one whenever something may have changed,
-  such as a push, a move of the base, a merge or a sweep, and may send one at any time. The state
-  keeps the latest observation, and after each event the engine reconciles the item with it,
-  even after an event that changes nothing else, so the next observation, or a repeated one,
-  mends one that was lost. A failed item waits for a person, and a split parent waits for its
-  parts, whatever is observed, but for a merge or an emptied change.
-- **A host's duties make the latest observation the truth.**
-  - It handles one item's events one at a time, in the order it handles them, and stores each
-    answer with the revision's compare-and-set. When its write loses, it reads the state again and
-    handles the event again, reading the change again for an observation rather than sending the
-    old one. When every try loses, the run fails and the event stays at its source, past the
-    cursor, for the next run to take once.
-  - It reads an observation while it handles the event, never from a payload that waited in a
-    queue, and from a read that sees every write the host made itself, such as the change itself rather than a cached copy. A stale read would take the change back to a version it
-    left.
-  - It sends an observation only when it knows each field. While a forge still computes whether
-    the change conflicts, the host waits and reads again, for a bounded time such as a few
-    minutes, since the item's other events wait meanwhile; then it sends no observation, or a
-    result with `observed` null, and observes again later. A merged change needs no reading of
-    conflicts: the host sends `conflicts` false.
-  - It observes every open change from time to time, such as on each sweep, since only a next
-    observation mends one that was lost. After a reopen it observes the change, since a final
-    item takes no observation.
-  - Its own actions change the change outside that order. A publish or a replace is the one the
-    engine waits for, so the host reads the change when it handles that action's result and
-    carries the observation in the result. A result with a change and `observed` null leaves the
-    item with no observation, so nothing reconciles until the next one; a change that the host
-    finds closed unmerged is sent so, and the host tells a person, as
-    [the host's own page](github-host.md#the-engines-words-on-github) says for a change closed unmerged; the engine's work
-    on the change goes on until that person decides. The
-    engine refuses a result whose observation names another change; the host then reports the
-    action lost, which fails the item for a person. An accept may be observed as merged before
-    its result: the engine then cancels it, and a host treats the cancel of an action that
-    already finished as done.
-- **Every action has an id**, and the result event of an action carries that id and the action's
-  own change version: the one it acts on, or null for an action that has none, such as `publish`
-  or an agent started with no change. The version an agent produced is in its result. The state
-  records the actions it waits for, and the engine ignores a result whose action it no longer
-  waits for, such as one it cancelled when the change moved on. A step that runs twice, a late
-  result after a cancel, and a run started again after it was lost are then each harmless.
-  An id is never one that a pending action has, since a host that stores several events as one
-  revision hands the next event a state that is still at the revision before them.
-  A result for an action that is still pending names the version that action acts on; one that
-  names another is an error the engine refuses.
-- **Leaving a state cancels its work.** An item that moves on cancels the actions of the state it
-  left that still run, such as its checks when a person pushes to the change, so their late
-  results find nothing pending. One it asked for earlier in the same step is withdrawn from the
-  answer instead, since the host never got it. A lost action that only tells, shows, waits,
-  ends the item or withdraws its change is carried out again under a new id while it still stands: a lost notice is not sent again
-  once attention has another reason or is about something else. A lost agent run or lost checks
-  that the engine started by itself, in the state that runs them, start again as the same round,
-  which counts nothing again, after each wait of `lostWaits` in turn: a wait of 0 in the same
-  step, another at its tick. After the last wait the item goes to `failed` for a person
-  (`outage`), and its text says how often the work was lost. A lost run whose event reports
-  tokens spent had its agent run, so it starts only once more. The count goes in `again` and
-  starts afresh when a request is taken or work other than a `wait` finishes. Work that a person
-  started, and the rest of that round, which carries `by: "person"` on its actions, waits for a
-  person at once when lost, and so does a run of a person's that waits after a usage limit or a
-  transient stop. A lost publish, replace, update, accept or parts creation moves the item to
-  `failed` and asks a person (`outage`), since the engine never repeats such a write on its own.
-  So does every lost agent run or checks run under the default `lostWaits`, which is empty.
-- **The state is an outbox.** Each action the engine answered stays in the state, whole, as
-  pending until its result arrives, the engine cancels it, or the host reports it lost. A host
-  that crashed between storing the state and carrying out its actions carries out the pending
-  ones when it starts again, from the state alone. A late result of a cancelled action changes
-  nothing, so the result of the `cancel` says what the cancelled action spent. A notice to a
-  person stays pending only while the item's attention says it: when attention changes, the
-  engine cancels a notice it answered earlier, or withdraws one of the same answer, so every
-  pending action is still one to carry out.
-- **Every action can be repeated.** A host carries out an action with the same id once: parts
-  already filed are not filed again, and a person already told is not told again.
-- **A host reports when a run begins.** It sends `actionStarted` with the action's id when the run
-  of a pending `runAgent` or `runChecks` begins. The engine marks the action `started`. A repeat,
-  an unknown id or another kind of action changes nothing. A comment never cancels a run that
-  began.
 
 ## The sweep
 
@@ -522,3 +271,35 @@ adapter's tests and the answers as what its adapter carries out.
   engine answered it, so it follows the action's schema, and a new optional field of an action
   is the protocol's change, not the state's.
 - **A host's first state document is the host's to build.** A host that had a loop of its own builds each open item's document from its records, within the protocol's schema and size (see [the state document](#the-state-document)). The engine then moves the item on from it as from any other.
+
+## When `serve` refuses a request
+
+This section gives what `serve` and the program read and refuse of a request, and how each refusal answers.
+
+Both read the request as UTF-8 and refuse one that nests deeper than 64 arrays and objects. An error
+answer names at most 20 ways in which a request breaks the protocol. On `SIGTERM` it exits at once: a request
+in flight gets no answer, and its host sends it again, which the engine allows since it keeps
+no state and answers a request the same each time. It refuses a body over the limit of its
+call, `MAX_BODY` or for `prompt` the larger `MAX_BODIES`, without one `Content-Length` (zeros
+before its number do not count) or that stops coming, a method other than `POST`, a call it
+does not know and a request that HTTP does not allow. A host whose `prompt` request is over its
+limit sends the same request to `nexkit-engine prompt` on standard input, which has no limit
+and answers it the same. Such a request holds only the input kinds `runAgent` names, with
+diffs and outputs cut, so only whole texts and many comments make it large. Each refusal is an
+error answer (`calls/error.schema.json`) with its own status.
+
+## Why
+
+The same loop runs wherever an agent changes something for a person: a plan the person can
+read, the change, the checks, an independent review, fix rounds and an accept that a person or
+a policy decides. A forge runs that loop on its work items and their changes. An application runs
+it on a request and a draft of what the application holds, with no repository and no CI service.
+Writing the loop twice gives two loops that drift apart, so each fix and each lesson has to be
+made twice.
+
+The engine holds the loop once. A host decides only where the work lives and how each step is
+carried out.
+
+The reasons for this split are in [D10](decisions/d10-an-engine-decides-hosts-carry-out.md). Why
+the engine and its protocol assume no host and no kind of change, so that a change may be files
+or records, is in [D16](decisions/d16-the-engine-assumes-no-host-and-no-kind-of-change.md).

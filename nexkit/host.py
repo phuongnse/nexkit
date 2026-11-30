@@ -692,7 +692,7 @@ def event_id(kind, source):
     """The id `<kind>-<id>` of an event that GitHub's object `source` (or its id) gives, so a
     source gives the same id each time and two sources never share one. Only GitHub's positive
     numeric id counts, never a text that a person wrote. Raises `ValueError`.
-    See docs/engine.md#events-and-actions-arrive-more-than-once."""
+    See docs/engine-duties.md#events-and-actions-arrive-more-than-once."""
     if kind not in SOURCES:
         raise ValueError(f"No event is named by a {kind!r}.")
     found = source.get("id") if isinstance(source, dict) else source

@@ -1001,18 +1001,18 @@ class PromptInputTests(unittest.TestCase):
             ("checks", "diagnose"),
         ):
             self.assertIn(field, set(self.defs[name]["properties"]))
-        # The input table of docs/engine.md names the schema's inputs, and no others.
-        text = (ROOT / "docs" / "engine.md").read_text(encoding="utf-8")
-        table = text.split("### The prompt", 1)[1].split("\n\n")[2]
+        # The input table of docs/engine-prompt.md names the schema's inputs, and no others.
+        text = (ROOT / "docs" / "engine-prompt.md").read_text(encoding="utf-8")
+        table = text.split("\n## The prompt\n", 1)[1].split("\n\n")[1]
         rows = [row for row in table.splitlines()[2:] if row.startswith("|")]
         named = {name for row in rows for name in re.findall(r"`(\w+)`", row.split("|")[1])}
         self.assertEqual(named, set(self.defs["inputs"]["properties"]))
 
     def test_the_policies_bullet_names_each_policy_the_prompt_call_reads(self):
-        # The Policies bullet of docs/engine.md names the call's own policies, so a policy
+        # The Policies bullet of docs/engine-prompt.md names the call's own policies, so a policy
         # added to the schema must be named there too.
-        text = (ROOT / "docs" / "engine.md").read_text(encoding="utf-8")
-        section = text.split("### The prompt", 1)[1].split("\n### ", 1)[0]
+        text = (ROOT / "docs" / "engine-prompt.md").read_text(encoding="utf-8")
+        section = text.split("\n## The prompt\n", 1)[1].split("\n## ", 1)[0]
         bullet = section.split("- **Policies.**", 1)[1].split("\n- **", 1)[0]
         policies = self.schema["properties"]["policies"]["properties"]
         self.assertTrue(policies)
@@ -1466,7 +1466,7 @@ class PromptInputTests(unittest.TestCase):
                 self.assertEqual(field["type"], "string")
                 self.assertIn("maxLength", field)
         # The page's list of the words and its limit match the schema, both ways.
-        page = (ROOT / "docs" / "engine.md").read_text(encoding="utf-8")
+        page = (ROOT / "docs" / "engine-prompt.md").read_text(encoding="utf-8")
         self.assertIn("- **The host's words.**", page)
         bullet = page.split("- **The host's words.**", 1)[1].split("\n- **", 1)[0]
         self.assertIn("in place of one host's own:", bullet)
@@ -1474,11 +1474,11 @@ class PromptInputTests(unittest.TestCase):
         listing = bullet.split("in place of one host's own:", 1)[1]
         listing = listing.split("Each is a string of at most", 1)[0]
         listed = set(re.findall(r"`([a-z][A-Za-z]*)`", listing))
-        self.assertTrue(listed, "the words bullet of docs/engine.md lists no names")
+        self.assertTrue(listed, "the words bullet of docs/engine-prompt.md lists no names")
         schema = set(words["properties"])
         for name in sorted(schema | listed):
             with self.subTest(word=name):
-                self.assertIn(name, listed, f"docs/engine.md does not list `{name}`")
+                self.assertIn(name, listed, f"docs/engine-prompt.md does not list `{name}`")
                 self.assertIn(name, schema, f"the words schema has no `{name}`")
         limits = {field["maxLength"] for field in words["properties"].values()}
         self.assertEqual(len(limits), 1, "the words do not share one maxLength")
@@ -1826,8 +1826,8 @@ class PromptInputTests(unittest.TestCase):
         workspace = self.defs["workspace"]
         self.assertEqual(workspace["properties"]["text"], {"$ref": "#/$defs/workspaceText"})
         self.assertIn("text", workspace["required"])
-        page = (ROOT / "docs" / "engine.md").read_text(encoding="utf-8")
-        section = page.split("### The prompt", 1)[1].split("\n### ", 1)[0]
+        page = (ROOT / "docs" / "engine-prompt.md").read_text(encoding="utf-8")
+        section = page.split("\n## The prompt\n", 1)[1].split("\n## ", 1)[0]
         for name, field in texts["properties"].items():
             with self.subTest(name):
                 self.assertEqual(field["type"], "string")

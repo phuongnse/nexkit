@@ -876,7 +876,7 @@ def _last_review(item):
 def keep_texts(files, folder):
     """Write the whole texts that a prompt names, each `{path, text}`, before the agent
     reads them. Each path must be inside `folder`, the prompt's folder for texts, or none is
-    written (docs/engine.md#the-prompt)."""
+    written (docs/engine-prompt.md#the-prompt)."""
     files = list(files)
     root = Path(folder).resolve()
     for item in files:

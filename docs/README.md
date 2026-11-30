@@ -48,7 +48,9 @@ For people, and agents, who change NexKit itself.
 | Doc | What it holds | Read it when |
 | --- | --- | --- |
 | [Architecture](architecture.md) | How NexKit is built: the package and its modules, the workflows and their jobs, tokens and secrets, state, the engine and its hosts, and the plugin | You change a module, a job, or what a job holds |
-| [The engine](engine.md) | The engine, its protocol and calls, the state document, the sweep, conformance and versions | You change a decision of the loop, the protocol or a host |
+| [The engine](engine.md) | The engine's words, its parts and how a host runs it, its calls, the state document, the sweep, conformance, versions and `serve`'s refusals | You build a host, or change a decision of the loop or the protocol |
+| [The prompt call](engine-prompt.md) | What a host fetches for each stage, the host's words and workspace texts, a prompt's limits, policies and answer | You build how a host runs agents, or change a prompt's inputs, words or texts |
+| [A host's duties](engine-duties.md) | How a host sends events and carries out actions that arrive more than once: event ids, cursors, observations, lost work, the outbox and `actionStarted` | You build how a host takes events and carries out actions, or change how the engine takes repeats |
 | [States, events and actions](engine-states.md) | The states of a work item and what moves it between them, attention, holds and waits, and the protocol's events and actions | You change what happens next to a work item, or add an event or action |
 | [Runners, policies and hosts](engine-hosts.md) | The runners and their contract, the policies a host decides, and what a host gives the engine, with an application as example | You change a runner, a policy or what a host does |
 | [The GitHub host](github-host.md) | How GitHub carries out the engine's work: its words, policies and settings, its runner, what it observes, and how an item's runs take and store events | You change `nexkit/host.py` or a job of the GitHub host |

@@ -40,8 +40,10 @@ CHECK_VERIFIED_SHA = "NEXKIT_CHECK_VERIFIED_SHA"
 COUNT_SECONDS = 300
 # The end of a failed `count`'s output that its check shows.
 COUNT_TAIL = 4000
-# What `count` may not inherit: the files through which a step sets its outputs and the
-# environment of later steps, which hold the counts that every later job trusts.
+# What repository commands may not inherit: the files through which a step sets its outputs,
+# its summary and the environment of later steps. They hold the counts and results that every
+# later job trusts. This stops accidental writes only: the runner's temp folder still holds
+# the files, and a command that looks for them can write to them.
 STEP_FILES = ("GITHUB_OUTPUT", "GITHUB_ENV", "GITHUB_PATH", "GITHUB_STATE", "GITHUB_STEP_SUMMARY")
 # The commit that a `verify` job checked, next to its `checks.json`, so a round that NexKit
 # stops in its checks records only checks that passed on the pull request's head.
@@ -82,10 +84,10 @@ FAILED_TESTS_LIMIT = 200
 
 
 def environment(commits=None):
-    """The environment for repository commands: without any agent credential, and with
-    NEXKIT_BASE_SHA and NEXKIT_VERIFIED_SHA only when they are known. `commits` maps
-    those names to commits, or to None."""
-    drop = {BASE_SHA, VERIFIED_SHA, CHECK_VERIFIED_SHA, NAMES_VAR, *secret_names()}
+    """The environment for repository commands: without any agent credential or step file
+    (see STEP_FILES), and with NEXKIT_BASE_SHA and NEXKIT_VERIFIED_SHA only when they are
+    known. `commits` maps those names to commits, or to None."""
+    drop = {BASE_SHA, VERIFIED_SHA, CHECK_VERIFIED_SHA, NAMES_VAR, *STEP_FILES, *secret_names()}
     env = {k: v for k, v in os.environ.items() if k not in drop}
     env.update({name: sha for name, sha in (commits or {}).items() if sha})
     return env
@@ -731,7 +733,7 @@ def count_shards(cfg, cwd, commits=None):
     number or one outside 1 to `max` fails its check; nothing guesses a number, so no test
     is left out silently."""
     counts = {}
-    env = {k: v for k, v in environment(commits).items() if k not in STEP_FILES}
+    env = environment(commits)
     for check in sharded(cfg):
         command = check["shards"]["count"]
         print(f"::group::count the shards of {check['name']}: {command}", flush=True)

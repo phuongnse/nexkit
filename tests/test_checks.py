@@ -1169,6 +1169,51 @@ SHARDED = {
 }
 
 
+class StepFileTests(unittest.TestCase):
+    """Repository commands run without the files of the step that runs them."""
+
+    CMD = (
+        "for v in GITHUB_OUTPUT GITHUB_ENV GITHUB_PATH GITHUB_STATE GITHUB_STEP_SUMMARY; do "
+        'if [ -n "${!v}" ]; then echo leaked >> "${!v}"; fi; done; touch ran.txt'
+    )
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.files = {}
+        for name in checks.STEP_FILES:
+            path = self.root / f"step-{name}"
+            path.write_text("")
+            self.files[name] = path
+        patcher = mock.patch.dict(os.environ, {n: str(p) for n, p in self.files.items()})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.work = self.root / "work"
+        self.work.mkdir()
+
+    def assert_untouched(self):
+        self.assertTrue((self.work / "ran.txt").exists())
+        for name, path in self.files.items():
+            self.assertEqual(path.read_text(), "", name)
+
+    def test_the_environment_holds_no_step_file(self):
+        self.assertFalse(set(checks.STEP_FILES) & set(checks.environment()))
+
+    def test_a_check_cannot_write_to_the_step_files(self):
+        cfg = make_config(checks=[{"name": "t", "run": self.CMD}])
+        with contextlib.redirect_stdout(io.StringIO()):
+            [result] = checks.run_checks(cfg, self.work)
+        self.assertTrue(result["passed"])
+        self.assert_untouched()
+
+    def test_setup_cannot_write_to_the_step_files(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            failed = checks.setup(make_config(setup=[self.CMD]), self.work)
+        self.assertIsNone(failed)
+        self.assert_untouched()
+
+
 class ShardTests(unittest.TestCase):
     """A check that runs in as many shards as its `count` prints."""
 

@@ -41,6 +41,8 @@ class PagesTests(unittest.TestCase):
     def test_every_audited_page_is_read_once_in_four_runs(self):
         files = audit.tracked()
         audited = [f for f in files if audit.AUDITED.match(f)]
+        self.assertEqual(audit.audited(files), sorted(audited))
+        self.assertEqual(audit.audited(reversed(files)), sorted(audited))
         for page in (
             "AGENTS.md",
             "README.md",

@@ -1,6 +1,8 @@
 # The states of a work item
 
-This page is for people who change what happens next to a work item, or who add an event or an action. After reading it, they can find the state a step leads to and the rule that decides it. The calls, the state document and the sweep are in [the engine](engine.md). [Runners, policies and hosts](engine-hosts.md) say what a host brings. The events a host sends and the actions the engine asks for are in [events and actions](engine-events.md).
+This page is for people who change what happens next to a work item, or who add an event or an action. After reading it, they can find the state a step leads to and the rule that decides it.
+
+The calls, the state document and the sweep are in [the engine](engine.md). [Runners, policies and hosts](engine-hosts.md) say what a host brings. The events a host sends and the actions the engine asks for are in [events and actions](engine-events.md).
 
 
 ## States

@@ -1,8 +1,9 @@
 # Roadmap
 
 This page is for anyone who needs a feature's milestone or the work under way. After it, you can
-tell what is done, what is in progress and where to follow it. Each feature has one milestone on
-GitHub, open while the feature is planned or under way and closed when it is done. Which issues a
+tell what is done, what is in progress and where to follow it.
+
+Each feature has one milestone on GitHub, open while the feature is planned or under way and closed when it is done. Which issues a
 milestone holds, and the labels of the rest, are in
 [Delivery](delivery.md#labels-and-milestones). What each release changed is in the
 [changelog](../CHANGELOG.md).

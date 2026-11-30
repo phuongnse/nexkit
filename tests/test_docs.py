@@ -260,6 +260,98 @@ def words(text):
     return len(WORD.findall(text))
 
 
+ITEM = re.compile(r"^\s*(?:[-*+]|\d+\.)\s")
+OPENS_FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
+
+
+def blocks(text):
+    """The blocks of a Markdown file as (line, kind, text), the lines numbered from 1.
+
+    The kind is heading, paragraph, item, table or code. Front matter is skipped. A list
+    item or a paragraph runs on until a blank line, a new item, a heading, a fence or a
+    table line. A fence may be indented and closes on a line that starts with its marker."""
+    lines = text.splitlines()
+    index = 0
+    if lines and lines[0].strip() == "---":
+        index = next((n + 1 for n in range(1, len(lines)) if lines[n].strip() == "---"), 0)
+
+    def starts_other(line):
+        return bool(
+            ITEM.match(line)
+            or OPENS_FENCE.match(line)
+            or line.lstrip().startswith("|")
+            or re.match(r"^#{1,6}\s", line)
+        )
+
+    while index < len(lines):
+        line, stripped = lines[index], lines[index].strip()
+        start = index
+        fence = OPENS_FENCE.match(line)
+        if not stripped:
+            index += 1
+            continue
+        if fence:
+            marker = fence.group(1)
+            index += 1
+            while index < len(lines) and not lines[index].strip().startswith(marker):
+                index += 1
+            index += 1
+            kind = "code"
+        elif stripped.startswith("|"):
+            while index < len(lines) and lines[index].strip().startswith("|"):
+                index += 1
+            kind = "table"
+        elif re.match(r"^#{1,6}\s", line):
+            index += 1
+            kind = "heading"
+        else:
+            kind = "item" if ITEM.match(line) else "paragraph"
+            index += 1
+            while index < len(lines) and lines[index].strip() and not starts_other(lines[index]):
+                index += 1
+        yield start + 1, kind, "\n".join(row.strip() for row in lines[start:index])
+
+
+def vague_headings(text, vague):
+    """Each heading of `text` that is only one of the `vague` words, as (line, heading).
+
+    Case, backticks and a trailing colon do not matter."""
+    found = []
+    for line, kind, heading in blocks(text):
+        name = heading.lstrip("#").strip().replace("`", "").rstrip(":").strip().lower()
+        if kind == "heading" and name in {v.lower() for v in vague}:
+            found.append((line, heading))
+    return found
+
+
+def opening_findings(text, limit):
+    """What is wrong with how `text` opens, as [(line, what)]: it has no `# ` title, or the
+    block after its title is not a paragraph of at most `limit` words."""
+    found = list(blocks(text))
+    title = next(
+        (n for n, (_, kind, text) in enumerate(found) if kind == "heading" and text[:2] == "# "),
+        None,
+    )
+    if title is None:
+        return [(1, "no `# ` title")]
+    if title + 1 >= len(found):
+        return [(found[title][0], "nothing after the title")]
+    line, kind, opening = found[title + 1]
+    if kind != "paragraph":
+        return [(line, f"the block after the title is a {kind}, not a paragraph")]
+    if words(opening) > limit:
+        return [(line, f"the opening holds {words(opening)} words, more than {limit}")]
+    return []
+
+
+def rule_9_line(test):
+    """The line of rule 9 that lists the test `test`."""
+    match = RULE_9.search(WRITING_DOCS.read_text())
+    lines = [row for row in match.group(1).splitlines() if f"`{test}`" in row]
+    assert len(lines) == 1, f"rule 9 has no single line for {test}"
+    return lines[0]
+
+
 def rules(path):
     """Each top-level bullet under `## Rules` of `path`, with its continuation lines."""
     section = RULES.search(path.read_text())
@@ -1031,6 +1123,66 @@ class OutcomesTests(unittest.TestCase):
 spec = importlib.util.spec_from_file_location("docs_audit", ROOT / "scripts" / "docs_audit.py")
 docs_audit = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(docs_audit)
+
+
+SAMPLE = """---
+title: Front matter
+# Notes
+---
+# Title
+
+Words.
+
+   ```text
+   # Notes
+   ```
+
+| Notes | Other |
+| --- | --- |
+| # Notes | x |
+
+## Notes
+"""
+
+
+class TextReadsTests(unittest.TestCase):
+    def test_no_heading_is_only_a_vague_word(self):
+        vague = re.findall(r'"([^"]+)"', rule_9_line("test_no_heading_is_only_a_vague_word"))
+        self.assertTrue(vague, "rule 9 names no vague word for the headings")
+        self.assertEqual(vague_headings(SAMPLE, vague), [(17, "## Notes")])
+        sample = "# `General`:\n\n## General settings\n"
+        self.assertEqual(vague_headings(sample, vague), [(1, "# `General`:")])
+        found = []
+        for path in docs_audit.audited(docs_audit.tracked()):
+            text = (ROOT / path).read_text(encoding="utf-8")
+            found += [
+                f"{path}:{line}: rule 9, no heading is only a vague word: {heading}"
+                for line, heading in vague_headings(text, vague)
+            ]
+        self.assertEqual(found, [], "\n".join(found))
+
+    def test_each_page_opens_with_a_short_paragraph(self):
+        match = re.search(
+            r"at most (\d+) words", rule_9_line("test_each_page_opens_with_a_short_paragraph")
+        )
+        self.assertIsNotNone(match, "rule 9 states no word limit for an opening")
+        limit = int(match.group(1))
+        untitled = [(1, "no `# ` title")]
+        self.assertEqual(opening_findings(SAMPLE, limit), [])
+        self.assertEqual(opening_findings(SAMPLE.replace("Words.", "- Words."), limit)[0][0], 7)
+        long = SAMPLE.replace("Words.", "w " * (limit + 1))
+        self.assertEqual(len(opening_findings(long, limit)), 1)
+        self.assertEqual(opening_findings(SAMPLE.replace("Words.", "w " * limit), limit), [])
+        self.assertEqual(opening_findings(SAMPLE.replace("# Title", "## Title"), limit), untitled)
+        self.assertEqual(opening_findings("---\n# Title\n---\nWords.\n", limit), untitled)
+        found = []
+        for path in docs_audit.audited(docs_audit.tracked()):
+            text = (ROOT / path).read_text(encoding="utf-8")
+            found += [
+                f"{path}:{line}: rule 9, each page opens with a short paragraph: {what}"
+                for line, what in opening_findings(text, limit)
+            ]
+        self.assertEqual(found, [], "\n".join(found))
 
 
 class DeliveryLabelsTests(unittest.TestCase):

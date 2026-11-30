@@ -86,9 +86,10 @@ refusal, since no tick would come for it.
 It decides, in the sweep, whether a merge that GitHub refused is tried again: `refusal_cleared`
 sends the head as an observation, `acceptable` when GitHub's `mergeable_state` says it would
 accept it, and the host merges only when the engine asks for the accept. A head that GitHub
-refused while it called the pull request `clean` is tried once: `report._refused` sends it as an
-`acceptable` observation before the refusal (`acceptable_observed`), so that the engine keeps
-`refusedAcceptable`, which `refusal_cleared` reads from the stored state.
+refused while it called the pull request mergeable (`clean`, `unstable` or `has_hooks`) is tried
+once: `report._refused` sends it as an `acceptable` observation before the refusal
+(`acceptable_observed`), so that the engine keeps `refusedAcceptable`, which `refusal_cleared`
+reads from the stored state.
 
 It decides what follows the other refusals of a merge (`report._refused`, `report._head_moved`,
 `report._guarded`): a head that moved, which the host sends as an observation of the new head
@@ -3537,7 +3538,7 @@ def refusal_cleared(gh, cfg, issue, pr, head, acceptable, write=False):
     (`mergeable_state` `clean`, `unstable` or `has_hooks`), or `waits` when it asks for nothing,
     such as when GitHub would not, or when that head was refused while it was acceptable, so that
     each head is tried once: the stored `refusedAcceptable` says so, which `report._refused` sends
-    as an `acceptable` observation before a refusal of a `clean` pull request. The accept policy
+    as an `acceptable` observation before a refusal of a mergeable pull request. The accept policy
     decides nothing here. The id of the event carries the stored revision
     (`_revision`). It decides on the stored state alone. `write` stores the answer
     (`decide_all`). Raises `Refused`."""

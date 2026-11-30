@@ -596,8 +596,9 @@ class CleanMergeSweepTests(RoundCase):
 
 
 class CleanRefusalStoreTests(RoundCase):
-    """A merge that GitHub refuses while it calls the pull request `clean` is stored as refused
-    while acceptable, so that the engine does not try that head again."""
+    """A merge that GitHub refuses while it calls the pull request mergeable (`clean`, `unstable`
+    or `has_hooks`) is stored as refused while acceptable, so that the engine does not try that
+    head again."""
 
     def refused_while(self, mergeable_state):
         self.cfg = make_config(merge={"auto": True})
@@ -612,6 +613,16 @@ class CleanRefusalStoreTests(RoundCase):
         stored = self.refused_while("clean")
         self.assertEqual(stored["refusedAcceptable"], HEAD)
         # The sweep's look at the same head does not accept it again.
+        self.assertEqual(host.refusal_cleared(self.gh, self.cfg, 5, 6, HEAD, True), "waits")
+
+    def test_a_merge_refused_while_unstable_keeps_that_head_as_refused(self):
+        stored = self.refused_while("unstable")
+        self.assertEqual(stored["refusedAcceptable"], HEAD)
+        self.assertEqual(host.refusal_cleared(self.gh, self.cfg, 5, 6, HEAD, True), "waits")
+
+    def test_a_merge_refused_while_has_hooks_keeps_that_head_as_refused(self):
+        stored = self.refused_while("has_hooks")
+        self.assertEqual(stored["refusedAcceptable"], HEAD)
         self.assertEqual(host.refusal_cleared(self.gh, self.cfg, 5, 6, HEAD, True), "waits")
 
     def test_a_merge_refused_while_blocked_is_tried_again_once_it_is_clean(self):
@@ -686,6 +697,20 @@ class ReviewFixTests(RoundCase):
         before = len(self.gh.comments(6))
         play_sweep(self.gh, cfg)
         self.assertEqual(len(self.gh.comments(6)), before)
+
+    def test_a_refusal_while_unstable_is_not_swept_again(self):
+        self.gh.add_milestone(1)
+        self.gh.issues[5]["milestone"] = {"number": 1}
+        cfg = make_config(merge={"auto": True}, autopilot={"enabled": True})
+        self.candidate()
+        self.gh.pulls[6]["mergeable_state"] = "unstable"
+        self.gh.merge_error = GitHubError(405, "At least 1 approving review is required.")
+        self.assertEqual(self.run_report(cfg=cfg)["outcome"], "merge_refused")
+        self.assertEqual(self.gh.run_comments(6)[-1]["run"]["refused_clean"], HEAD)
+        before = len(self.gh.comments(6))
+        play_sweep(self.gh, cfg)
+        self.assertEqual(len(self.gh.comments(6)), before)
+        self.assertEqual(self.gh.merged, [])
 
     def test_a_pull_request_github_would_merge_with_a_check_it_does_not_require_is_swept(self):
         self.gh.add_milestone(1)

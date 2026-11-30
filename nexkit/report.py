@@ -1725,10 +1725,11 @@ def _refused(gh, cfg, target, row, message, exc, workflow, default_branch, after
     the data cannot say. What
     follows a head that moved, a refusal after the base branch kept moving (`after_move`) and
     any other refusal only a person clears is the engine's (`host.accept_answer`). A refusal
-    while GitHub calls the pull request `clean`, or while the sweep's retry found the head
-    mergeable (`target["clean"]`), is sent after the observation that GitHub would accept the
-    head (`host.acceptable_observed`), so that the engine does not try that head again, and
-    `refused_clean` stays for the people and the readers of the round's comment."""
+    while GitHub calls the pull request mergeable (`clean`, `unstable` or `has_hooks`), or while
+    the sweep's retry found the head mergeable (`target["clean"]`), is sent after the
+    observation that GitHub would accept the head (`host.acceptable_observed`), so that the
+    engine does not try that head again, and `refused_clean` stays for the people and the
+    readers of the round's comment."""
     pr, base, head = target["pr"], target["base"], target["head"]
     try:
         pull = gh.pull(pr)
@@ -1784,7 +1785,7 @@ def _refused(gh, cfg, target, row, message, exc, workflow, default_branch, after
     from .host import acceptable_observed
 
     at = iso(datetime.now(UTC))
-    mergeable = state == "clean" or target.get("clean")
+    mergeable = state in autopilot.MERGEABLE_STATES or target.get("clean")
     before = [acceptable_observed(target["issue"], pr, head, at)] if mergeable else []
     if auto_resolve and state == "behind":
         # Checks that passed on a head behind its base count as "expected" when branch
@@ -1833,7 +1834,7 @@ def _refused(gh, cfg, target, row, message, exc, workflow, default_branch, after
             "they pass."
         )
         return "merge_waiting", f"{message}\n\n{line}"
-    if state == "clean":
+    if state in autopilot.MERGEABLE_STATES:
         # GitHub calls it mergeable and still refuses it: sweeps do not try this head again.
         row["refused_clean"] = head
     if state == "dirty":

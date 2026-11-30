@@ -2418,7 +2418,7 @@ VALUES = (
     ("engine.md", f"deeper than {MAX_DEPTH} arrays and objects"),
     ("engine.md", f"names at most {LIMIT} ways"),
     ("engine.md", f"listens on `{serve.HOST}:{serve.PORT}`"),
-    ("engine.md", f"the ids of the {machine.RECENT} latest events"),
+    ("engine-duties.md", f"the ids of the {machine.RECENT} latest events"),
 )
 # The redaction list of the logs page: its heading, and the regex that finds the words of its first
 # bullet. Its other bullets name the token shapes and the passwords, each in a code span.

@@ -1523,7 +1523,7 @@ class Step:
     def same_version(self, action, event):
         """A result echoes the version its action acts on, or null for one with none: one that
         names another cannot be this action's
-        (docs/engine.md#events-and-actions-arrive-more-than-once)."""
+        (docs/engine-duties.md#events-and-actions-arrive-more-than-once)."""
         if event["changeVersion"] != action.get("changeVersion"):
             raise EngineError(
                 f"The result of {action['id']} is for the change version "

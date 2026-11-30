@@ -19,7 +19,7 @@ A prompt is written in two internal steps, which `write` runs one after the othe
 from what the host read about the work item, and `finish`, from what its round adds: the
 change's diff, the checks' results and the workspace. A host sends one `prompt` call for each
 prompt, with the texts it fetched, so the engine needs no access to the host
-(docs/engine.md#the-prompt).
+(docs/engine-prompt.md#the-prompt).
 
 A text that a prompt keeps only the start of goes whole to a file in the host's folder for
 texts, which the agent reads: the engine names the file in the prompt and answers its path
@@ -140,7 +140,7 @@ WINDOWS = re.compile(r"[A-Za-z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+")
 
 
 def absolute(folder):
-    """Whether `folder` is an absolute path, POSIX or Windows (docs/engine.md#the-prompt)."""
+    """Whether `folder` is an absolute path, POSIX or Windows (docs/engine-prompt.md#the-prompt)."""
     return folder.startswith("/") or bool(WINDOWS.match(folder))
 
 
@@ -165,7 +165,7 @@ def _broken(words, key, indent):
 def template_words(words):
     """The host's `words`, as the templates read them: each field, and `item_broken` and
     `change_kind_broken`, the item and the change's kind broken at their last space, as the
-    two template lines that hold them break (docs/engine.md#the-prompt)."""
+    two template lines that hold them break (docs/engine-prompt.md#the-prompt)."""
     words = words or {}
     return {
         **{key: str(words[key]) for key in WORDS if key in words},

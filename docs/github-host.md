@@ -93,7 +93,7 @@ This section covers how a run in an item's group takes its events and stores the
 
 ### Take an item's events
 
-An issue's commands and its NexKit pull request's rounds share one concurrency group keyed by the issue. The workflow's `item` job derives the key with `nexkit item` (a person's pull request is its own item). A newer run may replace a run that waits, so a run in the group takes every event of the item still at its source (`host.take`): comments, reviews and hold-label changes after the state comment's cursor, oldest first, where the *Hold* row of [the table](#the-engines-words-on-github) says which hold-label changes count. Each has its stable id, so that it counts once ([Events and actions arrive more than once](engine.md#events-and-actions-arrive-more-than-once)).
+An issue's commands and its NexKit pull request's rounds share one concurrency group keyed by the issue. The workflow's `item` job derives the key with `nexkit item` (a person's pull request is its own item). A newer run may replace a run that waits, so a run in the group takes every event of the item still at its source (`host.take`): comments, reviews and hold-label changes after the state comment's cursor, oldest first, where the *Hold* row of [the table](#the-engines-words-on-github) says which hold-label changes count. Each has its stable id, so that it counts once ([Events and actions arrive more than once](engine-duties.md#events-and-actions-arrive-more-than-once)).
 
 `nexkit route`, the first job of every run in the group, takes the events before the run's own work. It fails the run when every write loses, and the event stays for the next run.
 

@@ -35,8 +35,8 @@ For the call's signature and its purity, see [The engine](engine.md#the-engine).
   - `commands`, the commands people write on the item, with their noun;
   - `systemName`, the name the agents know the system that runs their work by ("Ledger"), used at
     the start of a sentence and before 's;
-  - and `idMark`, what the host writes before another item's id ("" for a bare id such as `r4`);
-  - and `projectKind`, the noun for the project the change belongs to, after "the" or "this"
+  - `idMark`, what the host writes before another item's id ("" for a bare id such as `r4`);
+  - `projectKind`, the noun for the project the change belongs to, after "the" or "this"
     ("application").
 
   Each is a string of at most 200 characters, and every field is required. The engine refuses a
@@ -76,7 +76,7 @@ For the call's signature and its purity, see [The engine](engine.md#the-engine).
   - `protectedExample`, an example of what `protected` lists;
   - `protectedKind` and `protectedKinds`, the noun for one thing only a person changes and its
     plural ("setting", "settings"), where the engine puts "a" or "an" before the noun itself;
-  - and `personChange`, where a person's change is ("in this draft").
+  - `personChange`, where a person's change is ("in this draft").
 
   The fix stage reads the same `instructions`, `saving`, `leftovers` and `summaryUse`, and these:
   - `fixLocation`, where the fix agent works, which ends before the change's name ("working through
@@ -99,7 +99,7 @@ For the call's signature and its purity, see [The engine](engine.md#the-engine).
     without a fix round.");
   - `workspaceName`, where the agent reads the change, which the engine's notes name when a version
     or a diff is not there ("this draft's history");
-  - and `locationForm`, how the agent writes where a review finding or an open conflict of a fix
+  - `locationForm`, how the agent writes where a review finding or an open conflict of a fix
     round points, after "`location` is" in the review and fix prompts ("the record and its field,
     such as `form Customer › field Phone`, or an empty string when it is about no record").
 
@@ -135,9 +135,9 @@ For the call's signature and its purity, see [The engine](engine.md#the-engine).
   or `changeKind` for a change) and its id, such as `request-12.md`. A comment keeps its own name,
   such as `comment-4.md`.
 
-  It adds a short hash when the name holds a character a file name cannot, such as the space in a
-  noun like "pull request", so two names never share a file. So the texts come whole, but a diff and
-  a check's output come cut to what a prompt shows of them, and the schema refuses more.
+  The engine adds a short hash when the name holds a character a file name cannot, such as the
+  space in a noun like "pull request", so two names never share a file. So the texts come whole, but
+  a diff and a check's output come cut to what a prompt shows of them, and the schema refuses more.
 - **The answer** holds the prompt, the texts it shortened or left out, the links it lists as not
   read, and the files with their texts, which the host writes before the agent runs. A host
   that writes them first checks that each path is inside its `texts` folder, and writes none

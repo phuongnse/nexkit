@@ -293,6 +293,4 @@ Each sweep then opens one issue for each advisory of an open alert at or above t
 
 This takes the App's *Dependabot alerts: read* permission, which NexKit asks for only in a sweep with this setting and in a token of its own. `nexkit init` does not grant it: add it on the App's settings page and accept it on the installation (see [The GitHub App](configuration.md#the-github-app)).
 
-Without the permission, or with alerts turned off for the repository, the sweep opens nothing and the rest of its work goes on.
-
-It leaves a `nexkit/dependabot` commit status on the default branch's tip. The status turns green once a sweep can read the alerts. `nexkit status` shows the status under *Needs a person*, and `nexkit doctor` reports it. The status belongs to one commit, so on a new tip nothing shows until the next sweep looks. `nexkit doctor` also asks GitHub whether alerts are on, and with `--app-id ID --app-private-key FILE` it checks the permission itself.
+Without the permission, or with alerts turned off for the repository, the sweep opens nothing and the rest of its work goes on. It leaves a `nexkit/dependabot` commit status on the default branch's tip. The status turns green once a sweep can read the alerts. `nexkit status` shows the status under *Needs a person*, and `nexkit doctor` reports it. The status belongs to one commit, so on a new tip nothing shows until the next sweep looks. `nexkit doctor` also asks GitHub whether alerts are on, and with `--app-id ID --app-private-key FILE` it checks the permission itself.

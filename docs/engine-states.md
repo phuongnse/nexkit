@@ -207,7 +207,7 @@ Three things sit beside the state, never in place of it:
   - an implement round with no change failed on an error (`roundFailed`);
   - an untrusted edit stopped a round (`untrusted`);
   - a final item opened again (`reopened`);
-  - or an action the host lost (`outage`).
+  - an action the host lost (`outage`).
 - **Hold:** nothing new starts by itself. The sweep's start waits, while a person's own request
   still runs. A step that runs finishes and records what it held back. A request that would lead to
   conflict-policy work is taken, but that work waits, so the item waits in `checking` until the hold

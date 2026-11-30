@@ -312,9 +312,9 @@ answer names at most 20 ways in which a request breaks the protocol. On `SIGTERM
 a request in flight gets no answer, and its host sends it again, which the engine allows since it
 keeps no state and answers a request the same each time.
 
-It refuses a body over the limit of its call, `MAX_BODY` or for `prompt` the larger `MAX_BODIES`,
-without one `Content-Length` (zeros before its number do not count) or that stops coming, a method
-other than `POST`, a call it does not know and a request that HTTP does not allow.
+`serve` refuses a body over the limit of its call, `MAX_BODY` or for `prompt` the larger
+`MAX_BODIES`, without one `Content-Length` (zeros before its number do not count) or that stops
+coming, a method other than `POST`, a call it does not know and a request that HTTP does not allow.
 
 A host whose `prompt` request is over its limit sends the same request to `nexkit-engine prompt` on
 standard input, which has no limit and answers it the same. Such a request holds only the input

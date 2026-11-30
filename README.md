@@ -2,7 +2,7 @@
 
 **Turn GitHub issues into reviewed, tested pull requests with coding agents. NexKit's engine decides each step of plan, change, checks and review; its GitHub host carries them out.**
 
-NexKit runs as a GitHub Actions pipeline on your repository, and a person decides each merge.
+NexKit runs as a GitHub Actions pipeline on your repository. A person merges each approved pull request, or NexKit merges it once its checks and review pass, with [`merge.auto`](docs/merges-and-waits.md#automatic-merge) on.
 
 ```mermaid
 flowchart LR
@@ -11,10 +11,11 @@ flowchart LR
     implement --> pr["Pull request"]
     pr --> checks["Project checks"]
     checks --> review["Agent reviews"]
-    review -->|"checks pass, approved"| human["Ready for a human to merge"]
+    review -->|"checks pass, approved"| ready["Ready to merge"]
+    ready -->|"a person, or merge.auto"| merged["Merged"]
     review -->|"problems found"| fix["Automatic fix round (bounded)"]
     fix --> checks
-    human -.->|"/nexkit fix ..."| fix
+    ready -.->|"/nexkit fix ..."| fix
 ```
 
 ## Quick start
@@ -33,7 +34,7 @@ plugin, see [Set up by hand](docs/setup.md#set-up-by-hand).
 
 - `/nexkit plan` on an issue: the agent posts a plan for you to approve.
 - `/nexkit go` on an issue: the agent implements the latest plan, and NexKit opens a pull request.
-- `/nexkit fix` on a pull request: another round that uses the failing checks and your instructions.
+- `/nexkit fix` on NexKit's pull request: another round that uses the failing checks and your instructions.
 - `/nexkit review` on a pull request: run the checks and the review again.
 
 [Commands](docs/commands.md) lists every command, in a comment and on your machine.

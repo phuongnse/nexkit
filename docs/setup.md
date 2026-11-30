@@ -17,16 +17,10 @@ This page is for a person who sets NexKit up on a repository. After it, NexKit r
 
 ## Set up with Claude Code
 
-Install the plugin once:
-
-```text
-/plugin marketplace add phuongnse/nexkit
-/plugin install nexkit@nexkit
-```
-
-Then open Claude Code in your repository and run `/nexkit:setup`. It finds your test
-commands, creates the GitHub App that NexKit acts as, writes the two NexKit files, helps you
-add the secret and runs `nexkit doctor`.
+Install the plugin as the [quick start](../README.md#quick-start) shows. Then open Claude Code in
+your repository and run `/nexkit:setup`. It finds your test commands, creates the GitHub App
+that NexKit acts as, writes the two NexKit files, helps you add the secret and runs
+`nexkit doctor`.
 
 ## Set up by hand
 

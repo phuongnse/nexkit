@@ -22,7 +22,7 @@ A run whose latest attempt passed after a failed one is a flaky run, and so is a
 
 The issue is titled by the failure in plain words (see [Titles of CI issues](autopilot.md#titles-of-ci-issues)). Its marker names the workflow and a key for the failure. It is labelled `nexkit:flaky`, and ordered by its place in `autopilot.priority`. By default that order is `nexkit:ci`, then `nexkit:dependabot`, then `nexkit:flaky`.
 
-The error annotations of a failed job name its failures. A failure that an annotation names, such as a test, gets one issue in each workflow it fails in. A step that fails the same way in several jobs or workflows is one failure with one issue, as [Titles of CI issues](autopilot.md#titles-of-ci-issues) describes.
+The error annotations of a failed job name its failures. A failure that an annotation names, such as a test, gets one issue in each workflow it fails in. A step that fails the same way in several jobs or workflows gets one issue, as [Titles of CI issues](autopilot.md#titles-of-ci-issues) describes.
 
 Each record names the commit, the run, and the job, file and line, and message where the failure showed in each failed attempt. A later record of the same failure is a comment on its issue while that is open. Once it closes, a new issue opens that links it.
 

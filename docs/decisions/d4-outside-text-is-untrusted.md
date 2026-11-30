@@ -27,7 +27,7 @@ The detail is in [Agent output](../security.md#agent-output),
 - Text in a comment or an agent's output cannot change NexKit's behaviour by imitating its record.
 - Redaction is best effort. It cannot know every secret, so real secrets must stay out of the
   agent's environment.
-- On a public repository, anyone signed in to GitHub can read the logs and download the artifacts.
+- On a public repository, the logs and artifacts are open to anyone signed in to GitHub, as [What is redacted](../logs-and-artifacts.md#what-is-redacted) explains.
 
 ## Alternatives
 

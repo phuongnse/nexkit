@@ -88,7 +88,9 @@ flowchart LR
 
 Each arrow means that the job after it waits for the job before it. `report` also waits for every
 job before it, and `finish` runs only when `report` did not finish. `maintain` is not part of a
-round: it waits for `route` only and runs for the events and commands that `route` sends to it. With
+round: it waits for `route` only and runs for the events and commands that `route` sends to it.
+
+With
 `parallel_checks`, one `verify` job runs for each check job, all at once. Jobs that do not apply to
 a command are skipped. `route` also takes the item's waiting events from their sources
 (`host.take`) at the start of each run in the item's group, so every job waits for that.
@@ -103,7 +105,9 @@ that runs an agent or repository code holds no write token and no App key, are i
 code and CI](security.md#repository-code-and-ci) and [Secrets](security.md#secrets), and
 [D3](decisions/d3-agent-jobs-hold-no-write-token.md) gives the reason. The *Job token* column is the
 job's `permissions:`, which its `GITHUB_TOKEN` gets. The *App token* column is the permissions the
-job asks the App for when it mints a token. NexKit's own repository also runs jobs that maintain
+job asks the App for when it mints a token.
+
+NexKit's own repository also runs jobs that maintain
 it, such as releases, pin updates and the docs audit. Those that write use `github.token` and never
 read the App's key, as [D13](decisions/d13-the-pipeline-writes-as-the-app-and-maintenance-jobs-with-the-actions-token.md)
 says. Each such job's `permissions:` is its token, and [Releases](delivery.md#releases) says what
@@ -201,12 +205,16 @@ event with the answers it must give, and checks the engine against them.
 The GitHub host runs only the program, for `step`, `sweep` and `prompt`, and does not call
 `describe`. Like any host, it imports none of the engine's code, as [the
 parts](engine.md#the-parts) says, and a test in `tests/test_engine.py` reads every module outside
-`nexkit/engine/`, and `bin/nexkit`, and fails on an import of the engine. `host.step`, the sweep and
+`nexkit/engine/`, and `bin/nexkit`, and fails on an import of the engine.
+
+`host.step`, the sweep and
 the agent step's `prompt` each send one JSON request through `nexkit/program.py`, which runs
 `python -P -m nexkit.engine <call>` with the host's own Python and the same installed package.
 The program's environment holds only `PATH`, `PYTHONPATH` and `LANG`, so no token or secret of the
 job reaches it, and `-P` keeps the working folder, which may hold a repository's code, off its
-import path. A program that is missing, crashes or runs past its timeout counts as an engine
+import path.
+
+A program that is missing, crashes or runs past its timeout counts as an engine
 refusal: the item waits for a person, as when the engine itself refuses. When the program gives no
 prompt, the round ends with an error result and runs no agent, and triage falls back to its
 previous or default profile. The host sends `step` every decision that moves an item and gives it

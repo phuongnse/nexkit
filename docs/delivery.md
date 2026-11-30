@@ -27,7 +27,9 @@ An issue holds one change, and its pull request carries it out.
 - Every plan and review answers the checklist, `review.checklist` in `.nexkit/config.json`. Each
   item names one doc, the one section of it, or the Agreed decisions, that holds rules a review
   checks in the diff, and no rule is named by two items. Each says in a sentence what it covers
-  and asks the review to check the diff against each of its rules. A new item is due only for such
+  and asks the review to check the diff against each of its rules.
+
+  A new item is due only for such
   a doc that no item names and no test or script checks: a new rule in a doc that an item names adds
   no item, and a rule that a test or a script can check is checked there. An item that only the
   owner decides, such as one that accepts a risk, is marked `person`, and its rules have a section
@@ -97,7 +99,9 @@ over the version or the changelog.
 - Publishing it runs `release.yml`, which builds `Dockerfile`, publishes the engine's image
   `ghcr.io/phuongnse/nexkit-engine:X.Y.Z` and attaches the [conformance suite](engine.md#conformance)
   that the image passed. It refuses a tag that is not `v` and the version in
-  `nexkit/__init__.py`, and a commit that is not on `main`. Every pull request builds and checks
+  `nexkit/__init__.py`, and a commit that is not on `main`.
+
+  Every pull request builds and checks
   the image the same way, without publishing it. Its `publish` job pushes the image with
   `github.token` and `packages: write`, since a GitHub App gets no access to packages, and its
   `attach` job then uploads the suite with `github.token` and `contents: write`. Like NexKit's

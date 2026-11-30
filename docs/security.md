@@ -89,7 +89,9 @@ hold:
   proves nothing, and neither does [the Actions bot](#the-actions-bot).
 - **No one else ever changed it.** Anyone with write access, and any token, can edit a comment of
   the App, which stays the App's by author. So NexKit counts a marker only in a comment that, by
-  its edit history, no one else ever changed, even if the App edited it again afterwards. A changed
+  its edit history, no one else ever changed, even if the App edited it again afterwards.
+
+  A changed
   comment's markers count for nothing, and autopilot leaves the issue and its pull request to a
   person (see [A comment of NexKit was changed by someone
   else](needs-a-person.md#a-comment-of-nexkit-was-changed-by-someone-else)). NexKit reads the edit
@@ -97,7 +99,9 @@ hold:
 - **It stands where NexKit writes it.** A record, such as the state of a pull request, a run's or
   autopilot's record, a plan's record and the markers that end a CI report, counts only where it
   ends the comment or issue. A marker that names what an issue or comment is, and the people a
-  mention names, counts only at the start of its text. A plan's profile record and an advisory
+  mention names, counts only at the start of its text.
+
+  A plan's profile record and an advisory
   part's marker count only on the line after the first marker. The cursor of a work item's state
   comment, which names the newest source that NexKit took from GitHub, counts only on the line
   before the state marker.

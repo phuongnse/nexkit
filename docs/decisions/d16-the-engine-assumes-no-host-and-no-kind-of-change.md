@@ -7,7 +7,9 @@ Status: **Agreed**
 [D10](d10-an-engine-decides-hosts-carry-out.md) splits the loop into an engine that decides and
 hosts that carry its decisions out. Splitting the decisions is not enough while the engine still
 speaks one host's language. A contract whose fields, prompts and explanations assume issues, pull
-requests, git and CI holds every other host to that shape. Take a host whose work item is a request
+requests, git and CI holds every other host to that shape.
+
+Take a host whose work item is a request
 in an application, and whose change is records in the application's database that an agent edits
 through the application's own tools. It then fits the protocol only by faking what the protocol
 asks for. Once the protocol is 1.0, a field that assumes one kind of change can change only in a

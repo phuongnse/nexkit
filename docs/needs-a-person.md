@@ -50,7 +50,7 @@ Every mention, and every reason under *Needs a person*, says what to do, why Nex
 
 Questions, checklist items and criteria to decide or confirm are listed whole, as the comment lists them, so a person decides from the mention alone. Only a list longer than `LISTED_LIMIT` (`nexkit/report.py`) characters ends early, at the end of a word. The mention then says so and names the comment that has the list whole. `nexkit status` gives the same reason, one item to a line.
 
-Text that an agent, GitHub or a person wrote is quoted in a code span on one line, and so is a login, such as an issue's author. So a mention reaches only `notify`. Autopilot's reasons follow the same form.
+Text that an agent, GitHub or a person wrote is quoted in a code span on one line, and so is a login, such as an issue's author. So a mention reaches only `notify`. Autopilot's own reasons follow the same form, such as `read the issue, and comment /nexkit trust on it if you trust it. Autopilot leaves it alone: opened by @someone, who cannot write to the repository`.
 
 ### Publishing failed after `/nexkit go`
 
@@ -60,10 +60,10 @@ Read the error the mention quotes, and the `publish` job's log. A server error, 
 
 Answer every question in one comment, one short line each:
 
-- A plan's questions, or a blocked `/nexkit go`'s: with autopilot, comment the answers on the issue, and the next sweep plans again with them (see [Autopilot waits after a `/nexkit go` that was blocked or failed](troubleshooting.md#autopilot-waits-after-a-nexkit-go-that-was-blocked-or-failed)). Without autopilot, comment `/nexkit plan <answers>`, or `/nexkit go <answers>` when the answers leave the plan as it is. An option marked *(needs a new plan)*, such as splitting the issue, always takes `/nexkit plan`.
+- A plan's questions, or a blocked `/nexkit go`'s: with autopilot, comment the answers on the issue, and the next sweep plans again with them (see [Autopilot waits after a `/nexkit go` that was blocked or failed](troubleshooting.md#autopilot-waits-after-a-nexkit-go-that-was-blocked-or-failed)). Without autopilot, comment `/nexkit plan <answers>`, or for a blocked `/nexkit go` whose answers leave the plan as it is, `/nexkit go <answers>`. An option marked *(needs a new plan)*, such as splitting the issue, always takes `/nexkit plan`.
 - A blocked round on a pull request: `/nexkit fix <answers>`, or `/nexkit plan <answers>` on the issue for an option marked *(needs a new plan)*.
 
-To close the issue through an answer, pick the option marked *(NexKit closes the issue as not planned)*, and comment `/nexkit go <that option>` or `/nexkit plan <that option>`. With autopilot, the option alone also works, from someone with write access. Write it as its text, give or take case, quotes and a final full stop, or as its number when NexKit asked one question, such as `/nexkit go 2`. NexKit then closes the issue as not planned, with a comment that quotes the answer and links the run or plan that asked, and runs no agent. An answer that says more goes to the next round as a note. While a NexKit pull request for the issue is open, close both yourself. A round on a pull request never offers closing.
+To close the issue through an answer, pick the option marked *(NexKit closes the issue as not planned)*, and comment `/nexkit go <that option>` or `/nexkit plan <that option>`. With autopilot, the option alone also works, from someone with write access. Write it as its text, give or take case, quotes and a final full stop, or as its number when NexKit asked one question, such as `/nexkit go 2`. NexKit then closes the issue as not planned, with a comment that quotes the answer and links the run or plan that asked, and runs no agent. An answer that says more goes to the next round as a note. While a NexKit pull request for the issue is open, close both yourself. Agents offer closing only as such an option; a round on a pull request never offers it.
 
 When a question comes back, the recommended option did not settle it. Read what is new in it and why, and answer from the plan, the issue and the docs, not with the same option again. To wait for another issue, mark the issue *blocked by* it, with its reason line (see the [`request` skill](../skills/request/SKILL.md)). With autopilot, it is planned again once that issue closes. A question that asks you to download or attach a CI run's files is answered as [Evidence from a CI run is missing](#evidence-from-a-ci-run-is-missing) says.
 
@@ -113,7 +113,7 @@ The merge that the round needs, for a conflict in a protected path, is one NexKi
 
 ### An implement or fix round ran out of time again
 
-NexKit already asked for one split plan, and a part inherits the time-outs of the issues above it (see [Parts of a split](autopilot.md#parts-of-a-split)). Do not split it again blindly. Read the plan, the run log and the result files in the round's `nexkit-checks` artifact. When they show why the round did not finish, comment `/nexkit plan <the cause, with the evidence, and the smallest change that removes it>`. When they show no cause, find it first, for example by running the slow check locally. Then split the issue by hand with the `request` skill. NexKit splits no issue again at the deepest level of parts that [Parts of a split](autopilot.md#parts-of-a-split) allows.
+NexKit already asked for one split plan, and a part inherits the time-outs of the issues above it (see [Parts of a split](autopilot.md#parts-of-a-split)). Do not split it again blindly. Read the plan, the run log and the result files in the round's `nexkit-checks` artifact. When they show why the round did not finish, comment `/nexkit plan <the cause, with the evidence, and the smallest change that removes it>`. When they show no cause, find it first, for example by running the slow check locally; then split the issue by hand with the `request` skill, or comment a smaller plan. NexKit splits no issue again at the deepest level of parts that [Parts of a split](autopilot.md#parts-of-a-split) allows.
 
 ### A plan is too large again
 

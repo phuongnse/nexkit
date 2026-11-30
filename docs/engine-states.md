@@ -65,14 +65,37 @@ A failing check or review sends the item to `fixing` first.
 - **Refusals.** A split is refused for an item at `splitDepth` levels of parts, which waits for a person. It is also refused for a plan with more than `splitParts` parts, no parts, or a part titled as the item's own title or starting with it, ignoring case, spaces and end punctuation. Each of the last three is planned once more, and a second such plan waits for a person.
 - **A plan too large that is not split.** When `splits` is off, or the item has a change and the plan is not the one a time-out asked for, the plan waits for a person (`approval`).
 - **A split's end.** Under `parentEnd` `whenPartAccepted`, a split ends as `accepted` once every part ended and one was accepted. Under `parentEnd` `person`, or when no part was accepted, a person decides (`splitIncomplete`).
-- **An agent that runs out of time** in an implement or fix stage asks once for a split when `splits` is on, and the state records that it asked. Otherwise, the second time, or at `splitDepth` levels of parts, the item goes to `failed` for a person. A host says the item above a part already asked, with `splitAsked` in `created`. An item with a change asks too, after a fix round, and marks that plan `supersede`. If the plan is too large, the split rules apply and `withdrawChange` ends the change. Any other plan goes on as one change. The mark is dropped once a fix or implement run starts, or the item is split.
+- **An agent that runs out of time** in an implement or fix stage asks once for a split when
+  `splits` is on, and the state records that it asked. Otherwise, the second time, or at
+  `splitDepth` levels of parts, the item goes to `failed` for a person.
+
+  A host says the item above a part already asked, with `splitAsked` in `created`. An item with a
+  change asks too, after a fix round, and marks that plan `supersede`. If the plan is too large, the
+  split rules apply and `withdrawChange` ends the change. Any other plan goes on as one change. The
+  mark is dropped once a fix or implement run starts, or the item is split.
 
 ### Rounds and their count
 
 - **What follows checks and review.** The review runs after failing checks too, under `reviewAfterFailingChecks`. A review that requests changes, an `unmet` criterion or a failing check leads to a fix round. A blocking finding of an approving review does not. A fix round follows while `fixRounds` has one left. Then a person decides (`roundsUsedUp`): the item goes to `ready`, or to `failed` under `whenRoundsRunOut` `failed`.
-- **A fix round that waits** waits while every failing check fails as the base branch does, until that failure ends (see *Wait*), and while a hold is on (see *Hold*). The checks' result names that failure with its item. A round that waited (`rounds.due`) runs only while `fixRounds`, as the host gives it then, has one left, and otherwise a person decides (`roundsUsedUp`). While it waits, a person's push and review request are checked, and a person's fix request runs that fix. The round that waited stops waiting, and none of these counts, since the checks and review that follow decide the next round.
+- **A fix round that waits** waits while every failing check fails as the base branch does, until
+  that failure ends (see *Wait*), and while a hold is on (see *Hold*). The checks' result names that
+  failure with its item.
+
+  A round that waited (`rounds.due`) runs only while `fixRounds`, as the host gives it then, has one
+  left, and otherwise a person decides (`roundsUsedUp`). While it waits, a person's push and review
+  request are checked, and a person's fix request runs that fix. The round that waited stops
+  waiting, and none of these counts, since the checks and review that follow decide the next round.
 - **A fix round that found the cause outside** left the change as it was, and is followed by no other. What still fails on that version is a person's (`roundsUsedUp`), until a person's request starts work on it again.
-- **Which rounds count.** Only an automatic fix round counts toward `fixRounds`: one the engine issues, or a `fix` request with `automatic` true that the host sends with `by` null for NexKit's own dispatch. Such a request counts and diagnoses like the engine's own round. A `fix` request without `automatic` is a person's and counts nothing. A round counts when its run is issued, since a round that never runs spends nothing. A fix round stopped before its review ends gives its count back, since its work was not judged. The engine stops it when a conflict round takes over or a person pushes while its agent runs, and the host may stop it (`stopped`). Once the round has published, a person's push keeps its count, since the push's checks judge the change. A round whose agent stopped by itself keeps its count.
+- **Which rounds count.** Only an automatic fix round counts toward `fixRounds`: one the engine
+  issues, or a `fix` request with `automatic` true that the host sends with `by` null for NexKit's
+  own dispatch. Such a request counts and diagnoses like the engine's own round. A `fix` request
+  without `automatic` is a person's and counts nothing.
+
+  A round counts when its run is issued, since a round that never runs spends nothing. A fix round
+  stopped before its review ends gives its count back, since its work was not judged. The engine
+  stops it when a conflict round takes over or a person pushes while its agent runs, and the host
+  may stop it (`stopped`). Once the round has published, a person's push keeps its count, since the
+  push's checks judge the change. A round whose agent stopped by itself keeps its count.
 - **Diagnosis rounds.** The checks keep a digest of each failing check's name and failure signature, at most 300 of them. When a check after a fix round fails with the signature it had before, the fix round did not find its cause, so the next automatic fix round looks into that cause first: its `runAgent` names those checks in `diagnose`, the first ten of them.
   - Checks after an implement round, a person's push or review request are no fix round's, so nothing repeats in them. A conflict round that resolves a conflict is a fix round, and its checks compare too. One that makes the change again starts a new change with no earlier checks to compare.
   - Only an automatic fix round diagnoses, and so does the same round run again after a wait. A person's fix round, a conflict round and a round the engine's answers run again name no check.
@@ -82,35 +105,136 @@ A failing check or review sends the item to `fixing` first.
 ### Changes and conflicts
 
 - **Reconciling with the latest observation.** From every state that has a change, the engine reconciles the item with the latest observation after each event, once no publish, replace or update is on its way. A merged change goes to `accepted`. One that became empty, because the same change landed another way, goes to `noChange`. A version other than the engine's, such as a person's push, withdraws or cancels what acts on the old version and goes to `checking`, or follows the conflict policy when that version conflicts. A split parent keeps waiting for its parts, which carry its work.
-- **Conflicts.** A conflict follows the conflict policy at once where nothing runs that it must wait for: in `ready` and `accepting`, and in `checking` when a conflict round can start (`resolve` or `redo` with rounds left), since those checks cannot lead to an accept. Otherwise the policy applies when the item would next go to its checks or be ready, and only if the latest observation still says the version conflicts. Meanwhile a question or a failure keeps its attention. A person is told of a conflict on a version once, and the item stays in `ready` for them even if the conflict clears without a push.
+- **Conflicts.** A conflict follows the conflict policy at once where nothing runs that it must wait
+  for: in `ready` and `accepting`, and in `checking` when a conflict round can start (`resolve` or
+  `redo` with rounds left), since those checks cannot lead to an accept.
+
+  Otherwise the policy applies when the item would next go to its checks or be ready, and only if
+  the latest observation still says the version conflicts. Meanwhile a question or a failure keeps
+  its attention. A person is told of a conflict on a version once, and the item stays in `ready` for
+  them even if the conflict clears without a push.
 - **Conflict rounds count.** A round that resolves a conflict is no automatic fix round, though one whose change conflicts at its publish keeps its count. A conflict round counts toward `conflictRounds` alone. When no round is left, a conflict goes to a person in `ready`, so conflicts that keep coming never run agents without end.
 - **Other observations.** An observation of another change changes nothing. A publish, replace or update that ends sets the change with the observation its result carries, so an observation of a replaced change never touches the new one, even when the new one keeps its id and version. An item in `failed`, and one in `new` other than a review-only item that waits to start, take only a merge or an emptied change, so their attention stands. A new version waits in the observation until a person's request takes the item on, such as a review, a retry or a fix.
-- **Checks on a branch behind its base** stop, and the branch is updated at once, when the latest observation says the current version is `behind` with no conflict. This applies while an update is left: under any conflict policy but `person`, with no hold, on a change that is not a person's own, and while `rounds.updates` is below `conflictRounds`. The engine cancels the checks, which gives back an automatic fix round's count, and answers `updateChange`. The item stays in `checking`, since the update's result goes to its checks again. Checks asked for in the same step are withdrawn instead. Otherwise the checks run to their end, and the merge's own `behind` refusal decides. A conflict wins over `behind`. A version a person pushed, once observed behind, is updated when it would be checked.
+- **Checks on a branch behind its base** stop, and the branch is updated at once, when the latest
+  observation says the current version is `behind` with no conflict. This applies while an update is
+  left: under any conflict policy but `person`, with no hold, on a change that is not a person's
+  own, and while `rounds.updates` is below `conflictRounds`.
+
+  The engine cancels the checks, which gives back an automatic fix round's count, and answers
+  `updateChange`. The item stays in `checking`, since the update's result goes to its checks again.
+  Checks asked for in the same step are withdrawn instead. Otherwise the checks run to their end,
+  and the merge's own `behind` refusal decides. A conflict wins over `behind`. A version a person
+  pushed, once observed behind, is updated when it would be checked.
 - **Review-only items.** The engine never plans, fixes, replaces or accepts a review-only item, a person's own change, and only checks and reviews it. Each review request takes it to `checking`. A drop, a merge or an emptied change ends the engine's work without closing it, since the change stays the person's. A review-only item that waits to start is checked at once when a push is observed. One a person reopened waits for their review request, which checks the pushed version.
 
 ### Accepts
 
 - **A change that passes** is `ready`. A person confirms the criteria the review could not verify (`unverifiableCriterion`) and decides the checklist items only a person decides (`personChecklistItem`). Otherwise the `accept` policy decides, and a hold keeps the accept back until it ends.
 - **A required check that fails at the accept** (`checkFailed`) leads to a fix round, which waits while the check fails as the base branch does, as the accept's result says.
-- **Required checks not yet passed** (`waitingForChecks`) keep the item in `accepting`, with a wait for them (`requiredChecks`). A `wait` action ticks one hour later (`CHECKS_RETRY`), so no host ticks in a tight loop, and each tick retries the accept. The first refusal on a version is kept in `checksSince`, with its version and time, until the item leaves `accepting`. A start recorded for another version counts as missing. A tick more than six hours (`CHECKS_END`) after that start goes to `ready` with `acceptRefused`, so a person looks into checks that never end. The time is the tick's own, and a refusal never ends the wait. A branch behind its base is tried past those six hours while the conflict policy is not `person`, since an update brings checks that can pass.
+- **Required checks not yet passed** (`waitingForChecks`) keep the item in `accepting`, with a wait
+  for them (`requiredChecks`). A `wait` action ticks one hour later (`CHECKS_RETRY`), so no host
+  ticks in a tight loop, and each tick retries the accept.
+
+  The first refusal on a version is kept in `checksSince`, with its version and time, until the item
+  leaves `accepting`. A start recorded for another version counts as missing. A tick more than six
+  hours (`CHECKS_END`) after that start goes to `ready` with `acceptRefused`, so a person looks into
+  checks that never end. The time is the tick's own, and a refusal never ends the wait. A branch
+  behind its base is tried past those six hours while the conflict policy is not `person`, since an
+  update brings checks that can pass.
 - **Behind the base** (`behind`) is updated without an agent, while the conflict policy is not `person` and an update is left: `rounds.updates` is below `conflictRounds`. The engine answers `updateChange`, and the item stays in `accepting`. The update is the same change at a new version, so a successful result counts one update and goes to `checking`, as a publish does. Updates count apart from conflict rounds, and `conflictRounds` limits each. Under `person`, with no update left, or when the update fails, the item goes to `ready` with `acceptRefused`.
 - **Refusals that wait for a person.** An accept refused as `headMoved`, `transient` or `needsPerson` goes to `ready` with `acceptRefused`, and one refused as `notAccepted` goes to `failed`. A host that read a newer version sends it as an observation before the refusal, which the engine checks as any push: the item goes to `checking`, the pending accept is cancelled, and the refusal changes nothing. A `headMoved` with no newer observation waits for a person.
-- **Tried again when acceptable.** A refused accept that waits for a person is tried again once an observation of the current version says it is acceptable and does not conflict (`acceptable`). This applies in `ready` with `acceptRefused`, for an item that is not review-only and has no hold. The item goes to `accepting`, and the engine asks for the accept whatever the `accept` policy says, since the refusal held it back. A version refused while an observation said it was acceptable (`refusedAcceptable`) is not tried again, so each version is tried once. The engine drops `refusedAcceptable` with the version, so a new version may be tried.
+- **Tried again when acceptable.** A refused accept that waits for a person is tried again once an
+  observation of the current version says it is acceptable and does not conflict (`acceptable`).
+  This applies in `ready` with `acceptRefused`, for an item that is not review-only and has no hold.
+  The item goes to `accepting`, and the engine asks for the accept whatever the `accept` policy
+  says, since the refusal held it back.
+
+  A version refused while an observation said it was acceptable (`refusedAcceptable`) is not tried
+  again, so each version is tried once. The engine drops `refusedAcceptable` with the version, so a
+  new version may be tried.
 - **A person's approval.** A person's approval of a change that waits for its accept (`changeApproved` in `ready` with attention `accept`, `acceptRefused` or `reopened`) accepts it under the `autoWhenPassed` accept policy. Under `person`, it changes nothing, since that person accepts it themselves. After `acceptRefused` or `reopened`, it is of any version. For `accept`, it is of the change's version. It also changes nothing while the latest observation says the change conflicts, or for an item that is only reviewed. Otherwise it goes to `accepting`, which a hold keeps back.
 
 ### Stops and limits
 
-- **An untrusted edit stops a round or a merge.** Only the host sees who edited the item, so it reports the stop: a `runAgent` result with `untrusted` true, meaning the host stopped the run before its agent, or an accept refused as `untrusted`, which is not a refusal the host gave. The engine marks the item with attention `untrusted`: in `failed` for a round, in `ready` for a merge. An automatic fix round that stopped this way gives its count back, and a comment does not plan it again. A `trust` from a writer, sent after the stop, ends it. An item with no change plans again. An item with a change starts an automatic fix round, counted, and a stopped merge runs its checks and review again. Where no automatic fix round is left, a person decides (`roundsUsedUp`). A `trust` from anyone else, or on any other stop, changes nothing.
+- **An untrusted edit stops a round or a merge.** Only the host sees who edited the item, so it
+  reports the stop: a `runAgent` result with `untrusted` true, meaning the host stopped the run
+  before its agent, or an accept refused as `untrusted`, which is not a refusal the host gave. The
+  engine marks the item with attention `untrusted`: in `failed` for a round, in `ready` for a merge.
+
+  An automatic fix round that stopped this way gives its count back, and a comment does not plan it
+  again. A `trust` from a writer, sent after the stop, ends it. An item with no change plans again.
+
+  An item with a change starts an automatic fix round, counted, and a stopped merge runs its checks
+  and review again. Where no automatic fix round is left, a person decides (`roundsUsedUp`). A
+  `trust` from anyone else, or on any other stop, changes nothing.
 - **Drop and stop.** From every state that is not final, `dropRequested` goes to `dropped`, and the engine cancels the step that runs. A host's `stopped` event goes to `failed`.
 - **A usage limit** waits for the reset its result gives. The same stage then runs again as the same round, counting nothing and diagnosing again if it did. A limit with no reset waits for a person in `failed`.
 - **The item's budget** (`budgets.item`) that runs out goes to `failed` and keeps its change. It is checked where an implement, fix or review run would start, and where such a run stops without a usable result. Its attention says whether tokens or time ran out. A fix round the stop prevents counts nothing.
-- **A transient error**, without a usage limit, runs the same stage again after each wait of `retryWaits` in turn, as the same round, which counts nothing and diagnoses again if it did. A wait of 0 runs it in the same step. After the last wait, the next transient stop goes to `failed` for a person, or to `roundFailed` for an implement round on an item with no change. The run count carries through one round's stages and starts afresh when a request is taken or a plan, implement or fix run starts. A person's `plan`, or `go` for an implement run, replaces such a wait, and the tick of the replaced wait changes nothing; so does a usage limit's wait.
+- **A transient error**, without a usage limit, runs the same stage again after each wait of
+  `retryWaits` in turn, as the same round, which counts nothing and diagnoses again if it did. A
+  wait of 0 runs it in the same step. After the last wait, the next transient stop goes to `failed`
+  for a person, or to `roundFailed` for an implement round on an item with no change.
+
+  The run count carries through one round's stages and starts afresh when a request is taken or a
+  plan, implement or fix run starts. A person's `plan`, or `go` for an implement run, replaces such
+  a wait, and the tick of the replaced wait changes nothing; so does a usage limit's wait.
 - **A final item reopened** waits for a person, with attention, since its outcome was decided. One whose change went in or became empty starts again without it, with its rounds counted afresh.
 
 ### What sits beside the state
 
 Three things sit beside the state, never in place of it:
 
-- **Attention:** a person is needed, for the reason: a plan waits for its approval (`approval`); a question has no recommended answer (`question`); a plan asks again right after the engine answered it (`askedAgain`); a recommended answer only closes the item (`closeRecommended`); a recommended answer to a round changes the scope of an item with a change (`replanRecommended`); a plan is too large at the deepest level of parts (`splitDepth`); a second plan still has too many parts (`tooManyParts`), no parts (`noParts`) or parts titled by the item's title (`partTitles`); a change needs paths only a person changes (`handMadeChange`); a criterion the review could not verify (`unverifiableCriterion`); a checklist item only a person decides (`personChecklistItem`); a change waits for a person's accept (`accept`); a refused accept or a conflict (`acceptRefused`, about the change version for a conflict, and for required checks that did not pass in time); fix rounds used up (`roundsUsedUp`); a split not complete (`splitIncomplete`); a round blocked (`blocked`); a step failed, or an item ran out of tokens or time (`failed`); an implement round with no change failed on an error (`roundFailed`); an untrusted edit stopped a round (`untrusted`); a final item opened again (`reopened`); or an action the host lost (`outage`).
-- **Hold:** nothing new starts by itself. The sweep's start waits, while a person's own request still runs. A step that runs finishes and records what it held back. A request that would lead to conflict-policy work is taken, but that work waits, so the item waits in `checking` until the hold ends. A hold does not stop a step that runs: a run paused at a usage limit, or after a transient stop, runs again at its tick. A due fix round, an accept, a conflict round and the start of lost work wait for the hold to end, and then start again. The round the conflict policy would start waits too, whatever rounds are left, with nothing running: the policy applies, with its count, once the hold ends. In `ready` and `accepting` it applies when the hold ends.
-- **Wait:** the next step waits for something named: a request to start (`start`), a time, such as after a transient stop (`time`), a usage limit's reset (`usageLimit`), a blocking item (`blocker`), the parts of a split (`parts`), a base branch's failure (`baseFailure`), which waits on the item about that failure as the checks' or accept's result names it, or required checks before a merge (`requiredChecks`), whose first start is kept, as the accept rule above says. Each wait has a new id, which the event that ends it names. Only a wait for a time ends on a tick: `time`, `usageLimit` or `requiredChecks`. When a blocker, or the item about a base failure, closes, its waits end, and an item does not start while a blocker is open. Each open item that blocks a new item gives it a wait, as the [Events table](engine-events.md#events) says. A host reports the base branch passing again, which ends the failure's wait, naming its item, though that item stays open. An end that comes before the engine recorded the wait changes nothing, so a host sends it again each time it finds the item closed, or the base passing, while the wait stands. When the last wait or hold on a state whose work does not run ends, that work starts again as the same round, which counts nothing, except that a fix round waiting to be issued is counted then. Checks or an accept starting again follow the latest observation first. A request to start does the same for a state that waits to start.
+- **Attention:** a person is needed, for the reason:
+  - a plan waits for its approval (`approval`);
+  - a question has no recommended answer (`question`);
+  - a plan asks again right after the engine answered it (`askedAgain`);
+  - a recommended answer only closes the item (`closeRecommended`);
+  - a recommended answer to a round changes the scope of an item with a change
+    (`replanRecommended`);
+  - a plan is too large at the deepest level of parts (`splitDepth`);
+  - a second plan still has too many parts (`tooManyParts`), no parts (`noParts`) or parts titled by
+    the item's title (`partTitles`);
+  - a change needs paths only a person changes (`handMadeChange`);
+  - a criterion the review could not verify (`unverifiableCriterion`);
+  - a checklist item only a person decides (`personChecklistItem`);
+  - a change waits for a person's accept (`accept`);
+  - a refused accept or a conflict (`acceptRefused`, about the change version for a conflict, and
+    for required checks that did not pass in time);
+  - fix rounds used up (`roundsUsedUp`);
+  - a split not complete (`splitIncomplete`);
+  - a round blocked (`blocked`);
+  - a step failed, or an item ran out of tokens or time (`failed`);
+  - an implement round with no change failed on an error (`roundFailed`);
+  - an untrusted edit stopped a round (`untrusted`);
+  - a final item opened again (`reopened`);
+  - or an action the host lost (`outage`).
+- **Hold:** nothing new starts by itself. The sweep's start waits, while a person's own request
+  still runs. A step that runs finishes and records what it held back. A request that would lead to
+  conflict-policy work is taken, but that work waits, so the item waits in `checking` until the hold
+  ends.
+
+  A hold does not stop a step that runs: a run paused at a usage limit, or after a transient stop,
+  runs again at its tick. A due fix round, an accept, a conflict round and the start of lost work
+  wait for the hold to end, and then start again. The round the conflict policy would start waits
+  too, whatever rounds are left, with nothing running: the policy applies, with its count, once the
+  hold ends. In `ready` and `accepting` it applies when the hold ends.
+- **Wait:** the next step waits for something named: a request to start (`start`), a time, such as
+  after a transient stop (`time`), a usage limit's reset (`usageLimit`), a blocking item
+  (`blocker`), the parts of a split (`parts`), a base branch's failure (`baseFailure`), which waits
+  on the item about that failure as the checks' or accept's result names it, or required checks
+  before a merge (`requiredChecks`), whose first start is kept, as the accept rule above says.
+
+  Each wait has a new id, which the event that ends it names. Only a wait for a time ends on a tick:
+  `time`, `usageLimit` or `requiredChecks`. When a blocker, or the item about a base failure,
+  closes, its waits end, and an item does not start while a blocker is open. Each open item that
+  blocks a new item gives it a wait, as the [Events table](engine-events.md#events) says.
+
+  A host reports the base branch passing again, which ends the failure's wait, naming its item,
+  though that item stays open. An end that comes before the engine recorded the wait changes
+  nothing, so a host sends it again each time it finds the item closed, or the base passing, while
+  the wait stands.
+
+  When the last wait or hold on a state whose work does not run ends, that work starts again as the
+  same round, which counts nothing, except that a fix round waiting to be issued is counted then.
+  Checks or an accept starting again follow the latest observation first. A request to start does
+  the same for a state that waits to start.

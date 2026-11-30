@@ -37,8 +37,7 @@ $linked$shortened$ci_evidence## Rules
 $round_checks
 - Run every command in the foreground and wait for it to finish. Nothing wakes you once
   you stop, so a command left running in the background ends the run without a result.
-- Do not modify these protected $protected_kinds: $protected. $system_name rejects such changes.
-- $saving
+$protected_rule- $saving
 - $leftovers
 - Never skip, delete or weaken tests or checks to make them pass.
 - If you cannot finish (missing information, a contradictory requirement, a broken
@@ -51,10 +50,7 @@ $no_change_findings
   return `status: done`, and $system_name closes the $item_kind with the finding. Otherwise return
   `status: blocked` with a single question, whose recommended option is to close the
   $item_kind with that finding, and set its `closes` to that option's number.
-- When the change must modify a protected $protected_kind, do not change it. Return
-  `status: blocked`, give the reason in `blocker` and list the $protected_kinds in `protected`: a
-  person makes that change by hand.
-
+$protected_blocked
 $writing
 ## What to return
 

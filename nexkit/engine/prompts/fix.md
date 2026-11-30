@@ -47,16 +47,12 @@ $linked$shortened## Rules
 $round_checks
 - Run every command in the foreground and wait for it to finish. Nothing wakes you once
   you stop, so a command left running in the background ends the run without a result.
-- Do not modify these protected $protected_kinds: $protected. $system_name rejects such changes.
-- $saving
+$protected_rule- $saving
 - $merge_rule
 - $leftovers
 - Never skip, delete or weaken tests or checks to make them pass.
 - If you cannot make progress, stop and return `status: blocked` with the reason in `blocker`.
-- When the change must modify a protected $protected_kind, do not change it. Return
-  `status: blocked`, give the reason in `blocker` and list the $protected_kinds in `protected`: a
-  person makes that change by hand.
-- When a check failed for a cause outside the ${project_kind}'s code, such as a package
+$protected_blocked- When a check failed for a cause outside the ${project_kind}'s code, such as a package
   registry, a service or the network that failed while it ran, and no change to the code
   would prevent it, change nothing. Return `status: done` with the cause and its evidence
   in `cause`, and `cause_outside: true`. After failing checks, $system_name then runs the checks

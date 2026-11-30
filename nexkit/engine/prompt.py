@@ -1149,6 +1149,12 @@ def triage_extras(context, profiles, previous):
     }
 
 
+def _protected_rule(name, context, protected, text):
+    """The implement and fix prompts' rule `name` about protected things, left out when the
+    host protects nothing."""
+    return fill(template(name), context, protected=protected, **text) if protected else ""
+
+
 def build(stage, context, settings, extra=None):
     """The prompt of `stage` from its texts. `settings` holds the workspace's `checks`,
     `protected`, `text` and `implement_minutes`, and the host's `checklist`."""
@@ -1167,6 +1173,8 @@ def build(stage, context, settings, extra=None):
         "round_checks": _round_checks_text(checks, system, context.get("project_kind", "")),
         "writing": fill(template("writing"), context),
         "protected": protected,
+        "protected_rule": _protected_rule("protected_rule", context, protected, text),
+        "protected_blocked": _protected_rule("protected_blocked", context, protected, text),
         "limits": fill(limits, context, protected=protected, **text).rstrip(),
         "person": fill(template("review_person"), context, **text) if person else "",
         "implement_minutes": settings.get("implement_minutes"),

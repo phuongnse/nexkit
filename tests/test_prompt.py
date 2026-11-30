@@ -1506,6 +1506,34 @@ class PromptInputTests(unittest.TestCase):
             for kind in (prompt.camel(need) for need in prompt.NEEDS[stage])
         }
 
+    def test_a_host_that_protects_nothing_gets_no_rule_about_protected_things(self):
+        """The implement and fix prompts state their two rules about protected things only when
+        `workspace.protected` holds anything, and are otherwise the same."""
+        text = prompt.snake(APP_TEXT)
+        rules = (
+            f"- Do not modify these protected {text['protected_kinds']}: `settings/limits`. "
+            "Ledger rejects such changes.\n",
+            f"- When the change must modify a protected {text['protected_kind']}, do not change "
+            "it. Return\n  `status: blocked`, give the reason in `blocker` and list the "
+            f"{text['protected_kinds']} in `protected`: a\n  person makes that change by hand.\n",
+        )
+        for stage in ("implement", "fix"):
+            with self.subTest(stage):
+                texts = {}
+                for protected in ([], ["settings/limits"]):
+                    inputs = self.needs(stage)
+                    inputs["workspace"] = {"checks": [], "protected": protected, "text": APP_TEXT}
+                    request = self.request(stage, inputs)
+                    texts[bool(protected)] = engine.answer(request)["text"]
+                section = texts[False].split("\n## Rules\n", 1)[1].split("\n## ", 1)[0]
+                for line in section.splitlines():
+                    self.assertNotIn("protected", line.lower())
+                expected = texts[True]
+                for rule in rules:
+                    self.assertEqual(expected.count(rule), 1, rule)
+                    expected = expected.replace(rule, "")
+                self.assertEqual(texts[False], expected)
+
     def test_a_host_names_itself_and_writes_its_own_ids_in_every_prompt(self):
         """The prompts of a host that sends its own name and no mark before an id hold the
         host's name, never GitHub's, and show the ids bare, in each text the engine writes."""

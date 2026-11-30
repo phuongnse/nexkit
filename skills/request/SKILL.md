@@ -27,7 +27,9 @@ session.
    every open issue (`null`), by milestone in due-date order, then those without one. It takes
    only the issues it trusts ([Vouching for an issue](../../docs/autopilot.md#vouching-for-an-issue));
    an issue opened by someone with write access is trusted. Give each issue its milestone, and ask
-   the user which one when unclear ([GitHub commands](github.md)). With `null`, an issue starts as
+   the user which one when unclear ([GitHub commands](github.md)).
+
+   With `null`, an issue starts as
    soon as it is open and nothing blocks it, so open only issues that may start. Autopilot starts
    nothing for an issue with a label that `"hold": true` gives
    ([Autopilot](../../docs/autopilot.md#autopilot)). A pull request takes its issue's milestone and
@@ -82,7 +84,9 @@ session.
    removes the label that holds each. A writer who has read one comments `/nexkit trust`
    ([Vouching for an issue](../../docs/autopilot.md#vouching-for-an-issue)). `nexkit status`
    lists untrusted issues under *Needs a person* and shows held ones as `held`
-   ([Autopilot](../../docs/autopilot.md#autopilot)). Without autopilot,
+   ([Autopilot](../../docs/autopilot.md#autopilot)).
+
+   Without autopilot,
    and only if the user wants to, comment `/nexkit plan` on each issue that nothing blocks
    ([GitHub commands](github.md)). A person with write access then reviews the plan and comments
    `/nexkit go` to implement it.

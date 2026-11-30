@@ -344,6 +344,15 @@ def opening_findings(text, limit):
     return []
 
 
+def long_blocks(text, limit):
+    """Each paragraph or list item of `text` with more than `limit` words, as (line, count)."""
+    return [
+        (line, words(block))
+        for line, kind, block in blocks(text)
+        if kind in ("paragraph", "item") and words(block) > limit
+    ]
+
+
 def shared_passages(files, limit):
     """Each run of at least `limit` words that a paragraph or list item shares with one of an
     earlier file, as (path, line, first path, first line, passage). Words are split on
@@ -1219,6 +1228,43 @@ class TextReadsTests(unittest.TestCase):
             found += [
                 f"{path}:{line}: rule 9, each page opens with a short paragraph: {what}"
                 for line, what in opening_findings(text, limit)
+            ]
+        self.assertEqual(found, [], "\n".join(found))
+
+    def test_no_paragraph_is_too_long(self):
+        match = re.search(r"at most (\d+) words", rule_9_line("test_no_paragraph_is_too_long"))
+        self.assertIsNotNone(match, "rule 9 states no word limit for a paragraph")
+        limit = int(match.group(1))
+
+        def w(n):
+            return "w " * n
+
+        self.assertEqual(long_blocks(SAMPLE, limit), [])
+        self.assertEqual(
+            long_blocks(SAMPLE.replace("Words.", "- " + w(limit + 1)), limit), [(7, limit + 1)]
+        )
+        self.assertEqual(long_blocks(SAMPLE.replace("Words.", "- " + w(limit)), limit), [])
+        self.assertEqual(
+            long_blocks(SAMPLE.replace("Words.", w(limit + 1)), limit), [(7, limit + 1)]
+        )
+        wrapped = "- " + w(50) + "\n  " + w(limit - 49)
+        self.assertEqual(long_blocks(SAMPLE.replace("Words.", wrapped), limit), [(7, limit + 1)])
+        split = "- " + w(limit) + "\n\n  " + w(limit)
+        self.assertEqual(long_blocks(SAMPLE.replace("Words.", split), limit), [])
+        skipped = {
+            "front matter": SAMPLE.replace("title: Front matter", "title: " + w(limit + 1)),
+            "fenced code": SAMPLE.replace("   # Notes", "   " + w(limit + 1)),
+            "table": SAMPLE.replace("| # Notes | x |", "| " + w(limit + 1) + "| x |"),
+        }
+        for part, text in skipped.items():
+            with self.subTest(part=part):
+                self.assertEqual(long_blocks(text, limit), [])
+        found = []
+        for path in docs_audit.audited(docs_audit.tracked()):
+            text = (ROOT / path).read_text(encoding="utf-8")
+            found += [
+                f"{path}:{line}: rule 9, no paragraph is too long: {count} words, more than {limit}"
+                for line, count in long_blocks(text, limit)
             ]
         self.assertEqual(found, [], "\n".join(found))
 

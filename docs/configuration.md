@@ -2,7 +2,7 @@
 
 This page is for someone changing `.nexkit/config.json`. After it, you can find each setting, its default and its range, and set it.
 
-NexKit reads the file from the repository's default branch on every run, so a pull request branch never changes its own run. Unknown keys are rejected. The runner, runtime versions and Python come from the NexKit release ([supported versions](setup.md#supported-versions)).
+NexKit reads the file from the repository's default branch on every run, so a pull request branch never changes its own run. Unknown keys are rejected. The runner, runtime versions and Python come from the NexKit release ([supported versions](setup.md#supported-versions)). The workflow file that starts NexKit, and its triggers, are in [The workflow file](workflow-file.md).
 
 A complete configuration with every key at its default, except `agents`, `setup`, `checks` and `github_app`, which `nexkit init` writes:
 
@@ -361,10 +361,6 @@ on:
 ```
 
 When the default branch's rules require that workflow's jobs, require `nexkit/checks` and `nexkit/review` instead. A workflow that runs other commands than `checks`, such as a deployment, needs no change, nor does a CodeQL scan (`github/codeql-action`).
-
-## Workflow file
-
-The workflow file that `nexkit init` writes, its triggers and how to upgrade it are on [the workflow file page](workflow-file.md).
 
 ## Upgrading from earlier releases
 

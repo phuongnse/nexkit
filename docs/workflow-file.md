@@ -1,6 +1,9 @@
-# Workflow file
+# The workflow file
 
-This page is for someone who changes `.github/workflows/nexkit.yml` or upgrades NexKit. After it, you know which events start NexKit and what to change to upgrade the file.
+This page is for someone who changes `.github/workflows/nexkit.yml`. After it, you know which events
+start NexKit, and how to upgrade the file's refs.
+
+## Workflow file
 
 `nexkit init` writes `.github/workflows/nexkit.yml`, which calls `phuongnse/nexkit/.github/workflows/pipeline.yml` at a fixed release tag. Its triggers start NexKit for these events:
 
@@ -22,4 +25,3 @@ The first job, `item`, names each run's work item: `nexkit item`, at the release
 To upgrade, change the three refs that [the upgrade steps](configuration.md#upgrading-from-earlier-releases) name, or rerun `nexkit init --force --kit-ref vX.Y.Z` and restore your config. `nexkit doctor` reports a problem when the refs differ, and mentions a newer release without failing.
 
 NexKit's pull requests come from `nexkit/issue-<number>` branches. The job's `if:` checks the branch for those reviews and approvals. A `/nexkit` comment gets through on any pull request, and `route` says what it does there.
-

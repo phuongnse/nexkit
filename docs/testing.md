@@ -24,8 +24,8 @@ requests and on `main`, and NexKit's rounds on this repository run the commands 
 | Protocol compatibility | `tests/golden/protocol/`, written by `scripts/protocol_freeze.py`, and `tests/golden/state/`, both read by `tests/test_protocol.py` | The schemas of the last released minor version, which the tree may change only as [versions](engine.md#versions) allows, and a state document of each state at each schema version, which the engine must read and answer at the current one. Whenever `tests/golden/protocol/` holds a copy of the schemas, the test compares the tree with it, and it proves its rules on copies it makes |
 | Application host | `tests/apphost.py`, played by `tests/test_apphost.py` | A host other than GitHub that carries requests from plan to end, or to a wait for a person, over HTTP to `nexkit-engine serve` alone. After every step each action it carried out was pending, and each request that is not final has work, a wait, a hold or attention. It imports only the standard library, which a test checks with `ast`. A test fails on an action kind of the protocol that no scenario carried out |
 | Lint | `scripts/lint.sh` | ruff on the Python code, and actionlint on the workflows |
-| Caches | the jobs `cache-save` and `cache-restore` of `ci.yml` | The composite action `.github/actions/restore-caches`, which the agent and verify jobs run. `cache-save` saves a cache as [caches](configuration.md#caches) says, and `cache-restore` checks that the action finds it and skips a missing one |
-| Plugin | `claude plugin validate --strict .` | The plugin's manifest and skills |
+| Caches | the jobs `cache-save` and `cache-restore` of `live.yml` | The composite action `.github/actions/restore-caches`, which the agent and verify jobs run. `cache-save` saves a cache as [caches](configuration.md#caches) says, and `cache-restore` checks that the action finds it and skips a missing one |
+| Plugin | `claude plugin validate --strict .`, the `plugin` job of `live.yml` | The plugin's manifest and skills |
 | Docs | `tests/test_docs.py` | Each check that rule 9 of [how the docs stay correct](writing-docs.md#how-the-docs-stay-correct) lists, one test each. A test compares that list with the file |
 | The engine's image | `release.yml` | The image builds from the pinned base and gives every answer of the [conformance suite](engine.md#conformance) over HTTP. `update-image.yml` proposes a new base, and its pull request needs this check |
 | Code scanning | `codeql.yml` | CodeQL on the Python code and the workflows |
@@ -78,13 +78,23 @@ what it covers.
 Run it when changing `scripts/smoke.py`, `nexkit/engine/prompts/`, `nexkit/engine/prompt.py`,
 `nexkit/textutil.py`, `nexkit/protocol/stages.py`, `nexkit/agent.py`, `nexkit/schema.py`,
 `nexkit/runtimes/` or a runtime's pin in `nexkit/__init__.py`.
-CI runs it on such a pull request from a branch of this repository, never from a fork, because a
-fork's pull request gets no secrets, and on the pull request of `update-agents.yml` for the runtime
-it updates.
+`live.yml` runs it on such a pull request from a branch of this repository, never from a fork,
+because a fork's pull request gets no secrets, and on the pull request of `update-agents.yml` for
+the runtime it updates.
 
 The other pins, of the image's base, the runner and Python, start no smoke test, and
 neither does the pull request of `update-image.yml`: the image's base has its own check,
 `release.yml`. A ruleset on `main` requires its job, `smoke-claude-code`, which GitHub counts as
-passed when CI skips it, so a pull request from a branch of this repository that breaks real Claude
-Code does not merge. The reasons for keeping every pin in one source and testing only the pinned
+passed when `live.yml` skips it, so a pull request from a branch of this repository that breaks
+real Claude Code does not merge. The reasons for keeping every pin in one source and testing only the pinned
 versions are in [D14](decisions/d14-every-pin-has-one-source.md).
+
+## Where the checks run on a pull request
+
+NexKit's checks, `test`, `lint` and `walks` in `.nexkit/config.json`, run on each pull request once,
+as `nexkit/checks`: on NexKit's own pull requests, and on any other after a writer comments
+`/nexkit review`, such as a hand-made change or the pull request of `update-agents.yml` or
+`update-image.yml`. `ci.yml` runs them again only on `main`, when dispatched, and on a pull request
+that changes `ci.yml`. `live.yml` runs on every pull request what no check job can: the smoke test,
+the caches' jobs and the plugin's validation. The ruleset on `main` requires `nexkit/checks` and
+`smoke-claude-code`.

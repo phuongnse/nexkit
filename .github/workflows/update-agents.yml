@@ -104,7 +104,8 @@ jobs:
                 commit -qam "Support $runtime $version"
             git push --force origin "$branch"
             gh pr create --head "$branch" --label dependencies --title "Support $runtime $version" --body \
-              "$runtime $version is the newest stable version. CI on this branch runs the unit tests and the live smoke test with it. Merge when CI is green, then release."
-            # Pull requests opened with the Actions token do not start CI; dispatch it.
-            gh workflow run ci.yml --ref "$branch" -f runtime="$runtime"
+              "$runtime $version is the newest stable version. live.yml runs the live smoke test with it on this branch. Comment \`/nexkit review\` to run NexKit's checks, which \`main\` requires, and merge when both are green, then release."
+            # Pull requests opened with the Actions token start no workflow: dispatch the
+            # smoke test. NexKit's checks run when a writer comments `/nexkit review`.
+            gh workflow run live.yml --ref "$branch" -f runtime="$runtime"
           done

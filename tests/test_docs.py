@@ -212,7 +212,7 @@ WALK_INVARIANTS = re.compile(
     r"`INVARIANTS` in that file says what each one guards, and names them: "
     r"((?:`[\w-]+`(?:, | and )?)+)\."
 )
-CI_WORKFLOW = ROOT / ".github/workflows/ci.yml"
+SMOKE_WORKFLOW = ROOT / ".github/workflows/live.yml"
 # The paths that start the smoke test, in docs/testing.md#the-smoke-test, with spaces made one each.
 SMOKE_PATHS = re.compile(
     r"Run it when changing ((?:`[^`]+`(?:, | or )?)+?)"
@@ -483,10 +483,12 @@ class WalkInvariantsTests(unittest.TestCase):
 class SmokeTestPathsTests(unittest.TestCase):
     def test_the_page_lists_each_path_that_starts_the_smoke_test_and_no_other(self):
         page = f"docs/{TESTING_PAGE.name}"
-        job_name = "the decide-smoke-test job of ci.yml"
-        job = re.search(r"^  decide-smoke-test:\n((?:    .*\n|\n)*)", CI_WORKFLOW.read_text(), re.M)
+        job_name = "the decide-smoke-test job of live.yml"
+        job = re.search(
+            r"^  decide-smoke-test:\n((?:    .*\n|\n)*)", SMOKE_WORKFLOW.read_text(), re.M
+        )
         if job is None:
-            self.fail("ci.yml has no decide-smoke-test job")
+            self.fail("live.yml has no decide-smoke-test job")
         script = "\n".join(run_scripts(job.group(1)))
         shared = re.search(r"^\s*shared='([^']+)'", script, re.M)
         if shared is None:

@@ -2125,7 +2125,7 @@ class SupportedVersionTests(unittest.TestCase):
 def jobs_of(text):
     """Each job of a workflow's text, by name, with its lines."""
     body = text.split("\njobs:\n", 1)[1]
-    return dict(re.findall(r"^  (\w+):\n((?:    .*\n|\n)*)", body, re.M))
+    return dict(re.findall(r"^  ([\w-]+):\n((?:    .*\n|\n)*)", body, re.M))
 
 
 def permissions_of(job):
@@ -3211,16 +3211,54 @@ class UpdateImageWorkflowTests(unittest.TestCase):
 
     def test_starts_the_images_build_and_check_on_its_branch(self):
         job = self.jobs["update"]
+        # Only the image's check: NexKit's checks run on `/nexkit review`, and no runtime moved.
+        self.assertEqual(re.findall(r"gh workflow run \S+", job), ["gh workflow run release.yml"])
         self.assertIn('gh workflow run release.yml --ref "$BRANCH"', job)
-        self.assertIn('gh workflow run ci.yml --ref "$BRANCH" -f runtime=none', job)
+        self.assertIn("/nexkit review", job)
         release = (ROOT / ".github/workflows/release.yml").read_text()
         self.assertIn("\n  workflow_dispatch:\n", release.split("\njobs:\n", 1)[0])
         # A dispatched run builds and checks the image; only a release publishes it.
         publish = jobs_of(release)["publish"]
         self.assertIn("    if: github.event_name == 'release'\n", publish)
+
+    def test_the_runtime_update_starts_only_the_smoke_test_of_its_runtime(self):
+        """update-agents.yml dispatches live.yml, whose smoke test the dispatch's `runtime`
+        selects; NexKit's checks run on `/nexkit review`, not in a dispatched CI."""
+        update = jobs_of((ROOT / ".github/workflows/update-agents.yml").read_text())["update"]
+        self.assertEqual(re.findall(r"gh workflow run \S+", update), ["gh workflow run live.yml"])
+        self.assertIn('gh workflow run live.yml --ref "$branch" -f runtime="$runtime"', update)
+        self.assertIn("/nexkit review", update)
+        live = (ROOT / ".github/workflows/live.yml").read_text()
+        self.assertIn("options: [all, claude-code, none]", live)
+        self.assertIn("""contains(fromJSON('["all","claude-code"]'), inputs.runtime)""", live)
+
+
+class PullRequestWorkflowTests(unittest.TestCase):
+    """NexKit's checks run once on a pull request, as `nexkit/checks`: ci.yml runs them on a
+    pull request only when it changes ci.yml, and live.yml runs there only what no check job
+    can, with no command of a check."""
+
+    def test_ci_runs_on_a_pull_request_only_when_it_changes(self):
         ci = (ROOT / ".github/workflows/ci.yml").read_text()
-        self.assertIn("options: [all, claude-code, none]", ci)
-        self.assertIn("""contains(fromJSON('["all","claude-code"]'), inputs.runtime)""", ci)
+        triggers = ci.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
+        self.assertIn("  pull_request:\n    paths: [.github/workflows/ci.yml]\n", triggers)
+        self.assertIn("  push:\n    branches: [main]\n", triggers)
+
+    def test_live_runs_no_command_of_a_check(self):
+        cfg = nexkit.config.load(ROOT)
+        live = (ROOT / ".github/workflows/live.yml").read_text()
+        self.assertIn("\n  pull_request:\n", live)
+        commands = {check["run"] for check in cfg["checks"]}
+        scripts = [line for job in jobs_of(live).values() for line in run_scripts(job)]
+        self.assertTrue(scripts)
+        for script in scripts:
+            for command in commands:
+                self.assertNotIn(command, script)
+        self.assertEqual(
+            set(jobs_of(live)),
+            {"plugin", "cache-save", "cache-restore", "decide-smoke-test", "smoke-claude-code"},
+        )
+        self.assertIn("live.yml", cfg["autopilot"]["watch_workflows"])
 
 
 def run_scripts(job):

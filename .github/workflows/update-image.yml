@@ -103,8 +103,8 @@ jobs:
           if [ -z "$open" ]; then
             gh pr create --head "$BRANCH" --label dependencies \
               --title "Build the engine's image on the current digest of ${IMAGE%@*}" --body \
-              "${IMAGE%@*} now names $IMAGE. This changes only \`PYTHON_IMAGE\`. CI and the image's build and check (release.yml) run on this branch. Merge when they are green."
+              "${IMAGE%@*} now names $IMAGE. This changes only \`PYTHON_IMAGE\`. The image's build and check (release.yml) run on this branch. Comment \`/nexkit review\` to run NexKit's checks, which \`main\` requires, and merge when both are green."
           fi
-          # Pull requests opened or pushed with the Actions token start no workflows.
-          gh workflow run ci.yml --ref "$BRANCH" -f runtime=none
+          # Pull requests opened or pushed with the Actions token start no workflows: dispatch
+          # the image's check. NexKit's checks run when a writer comments `/nexkit review`.
           gh workflow run release.yml --ref "$BRANCH"

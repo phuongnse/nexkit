@@ -2,7 +2,7 @@
 
 This page is for someone changing `.nexkit/config.json`. After it, you can find each setting, its default and its range, and set it.
 
-NexKit reads the file from the repository's default branch on every run, so a pull request branch never changes its own run. Unknown keys are rejected. The runner, runtime versions and Python come from the NexKit release ([supported versions](setup.md#supported-versions)).
+NexKit reads the file from the repository's default branch on every run, so a pull request branch never changes its own run. Unknown keys are rejected. The runner, runtime versions and Python come from the NexKit release ([supported versions](setup.md#supported-versions)). The workflow file that starts NexKit, and its triggers, are in [The workflow file](workflow-file.md).
 
 A complete configuration with every key at its default, except `agents`, `setup`, `checks` and `github_app`, which `nexkit init` writes:
 
@@ -361,29 +361,6 @@ on:
 ```
 
 When the default branch's rules require that workflow's jobs, require `nexkit/checks` and `nexkit/review` instead. A workflow that runs other commands than `checks`, such as a deployment, needs no change, nor does a CodeQL scan (`github/codeql-action`).
-
-## Workflow file
-
-`nexkit init` writes `.github/workflows/nexkit.yml`, which calls `phuongnse/nexkit/.github/workflows/pipeline.yml` at a fixed release tag. Its triggers start NexKit for these events:
-
-| Trigger | Starts NexKit for |
-|---|---|
-| `issue_comment` | A comment that starts with `/nexkit`, on an issue or a pull request. |
-| `pull_request_review` | A writer's *Request changes* review, or an approval that merges a pull request GitHub refused to merge, on a `nexkit/` branch. See [Merge after a person's part](merges-and-waits.md#merge-after-a-persons-part). |
-| `issues` | A closed issue (for `close_parent_issues` and `autopilot`), and an opened, reopened, milestoned, labelled or unlabelled issue (for `autopilot`). |
-| `milestone` | A closed milestone (for `autopilot`, when the next one comes into scope). |
-| `push` | A push to the default branch (for `conflicts.auto_resolve`). |
-| `schedule` | An hourly run, for `usage_limit.resume`, `retry.wait_minutes`, `conflicts.auto_resolve` and `autopilot`. |
-| `workflow_run` | A finished default-branch run of a workflow in `merge.after_workflows` or `autopilot.watch_workflows`, for `autopilot`. See [When a finished run is noticed](autopilot.md#when-a-finished-run-is-noticed). |
-| `workflow_dispatch` | A run that a person starts by hand, or that NexKit starts with its `auto` input set, for automatic, conflict, resumed, retried and autopilot runs. |
-
-With those settings off, these events start short runs that end at once, so remove the triggers you do not use. Issue and milestone events start a sweep, even with the `null` scope; only `autopilot.priority` and `autopilot.labels` need label events. Runs for one work item queue up: see [One run at a time](how-it-works.md#one-run-at-a-time).
-
-The first job, `item`, names each run's work item: `nexkit item`, at the release tag, with a read-only token and no App key. `nexkit doctor` reports a workflow without it, as its runs may overlap.
-
-To upgrade, change the three refs that [the upgrade steps](#upgrading-from-earlier-releases) name, or rerun `nexkit init --force --kit-ref vX.Y.Z` and restore your config. `nexkit doctor` reports a problem when the refs differ, and mentions a newer release without failing.
-
-NexKit's pull requests come from `nexkit/issue-<number>` branches. The job's `if:` checks the branch for those reviews and approvals. A `/nexkit` comment gets through on any pull request, and `route` says what it does there.
 
 ## Upgrading from earlier releases
 

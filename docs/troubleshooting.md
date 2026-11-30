@@ -104,7 +104,7 @@ While the configuration on the default branch is invalid, NexKit refuses every c
 
 ### "NexKit would refuse .nexkit/config.json"
 
-This is the message of a failed `nexkit/checks` status on a pull request that changes `.nexkit/config.json`. NexKit would refuse the file at its head with that error. Merged, the file would stop every command, as above. `/nexkit review` loads the file through the API, as `nexkit doctor` does, and the round's comment gives the whole message. Correct the file, run `nexkit doctor` on the branch, push, and comment `/nexkit review` again.
+This is the message of a failed `nexkit/checks` status, which is set only on a person's pull request that changes `.nexkit/config.json`, whatever the checks and the review found. NexKit would refuse the file at its head with that error. Merged, the file would stop every command, as above. `/nexkit review` loads the file through the API, as `nexkit doctor` does, and the round's comment gives the whole message. Correct the file, run `nexkit doctor` on the branch, push, and comment `/nexkit review` again.
 
 "NexKit could not read .nexkit/config.json" means GitHub did not answer. Comment `/nexkit review` again.
 
@@ -175,7 +175,7 @@ The account behind the agent's secret, such as a Claude subscription, used up it
 - When the reset is at most `usage_limit.wait_minutes` away, a dispatched NexKit run with the command `resume` waits for it in the Actions tab. Otherwise the hourly `schedule` trigger in `.github/workflows/nexkit.yml` picks it up, which GitHub can delay by hours.
 - If nothing happens after the reset, look for that run and its log. Check that the trigger is there (`nexkit doctor` warns when it is not), and that scheduled workflows are not disabled for the repository.
 - To continue earlier, or with another note, comment the command yourself. It replaces the paused one, whose comment then shows ⏭️.
-- When the comment says "The reset time is unknown" and asks you to comment the command after the reset, NexKit will not resume it by itself. A resumed run would stop at the limit again, without a reset time.
+- When the comment says "The reset time is unknown" and asks you to comment the command after the reset, NexKit will not resume it by itself: a resumed run stopped at the limit again without a reset time.
 
 ### "The AI review did not complete"
 
@@ -187,7 +187,7 @@ A 403 that never reached the API, such as Cloudflare's challenge page for the ru
 
 The implement or fix agent found nothing to change. The comment says what it found.
 
-When an automatic fix round names a cause outside the code, such as a package registry or a service that failed while a check ran (`cause_outside`), NexKit runs the checks and the review once more on the same commit. It does so within the same automatic round, and merges or reports as usual when they pass. When they fail again, the round ends as `recheck_failed` and waits for a person. The mention gives the agent's finding. Check the service, then comment `/nexkit review`. Or comment `/nexkit fix <instructions>` if the failure does come from the code. See [failing checks the base branch fixed](base-branch.md#failing-checks-the-base-branch-fixed).
+When an automatic fix round after failing checks names a cause outside the code, such as a package registry or a service that failed while a check ran (`cause_outside`), NexKit runs the checks and the review once more on the same commit. It does so within the same automatic round, and merges or reports as usual when they pass. When they fail again, the round ends as `recheck_failed` and waits for a person. The mention gives the agent's finding. Check the service, then comment `/nexkit review`. Or comment `/nexkit fix <instructions>` if the failure does come from the code. See [failing checks the base branch fixed](base-branch.md#failing-checks-the-base-branch-fixed).
 
 ### "Note from the implement agent" in a round's comment
 
@@ -205,7 +205,7 @@ This section covers the checks, pull requests and merges that NexKit opens, upda
 
 ### My repository's CI runs too often on NexKit's work
 
-NexKit's pushes, pull requests and merges start your workflows, as a person's do. To save runners, take a costly workflow's `push` trigger off and list it in `merge.after_workflows` with `every`. Or give it a `schedule` and list it in `autopilot.watch_workflows`. See [running a workflow every few merges](merges-and-waits.md#run-a-workflow-every-few-merges) and [autopilot](autopilot.md#autopilot).
+NexKit's pushes, pull requests and merges start your workflows, as a person's do. To save runners on the default branch, take a costly workflow's `push` trigger off for it and list it in `merge.after_workflows` with `every`. Or give it a `schedule` and list it in `autopilot.watch_workflows`. See [running a workflow every few merges](merges-and-waits.md#run-a-workflow-every-few-merges) and [autopilot](autopilot.md#autopilot).
 
 ### "`name` skipped: no path it reads changed since `abc1234`"
 
@@ -230,8 +230,8 @@ The agent edited `.github/` or `.nexkit/`, or a path you added to `protected_pat
 GitHub refused the merge, and the comment gives its reason. NexKit handles the refusals that pass, as [automatic merge](merges-and-waits.md#automatic-merge) describes:
 
 - A base branch that moved is tried again.
-- Required checks that have not passed yet are waited for (`merge_waiting`).
-- A branch that must be up to date is updated with `conflicts.auto_resolve`. This also holds when GitHub says the required checks are "expected" while the pull request is behind its base branch. The pull request is reviewed again only when its own change differs.
+- Required checks that have not passed yet are waited for by autopilot's sweeps (`merge_waiting`). Without those sweeps, the outcome is `merge_refused`.
+- A branch that must be up to date is updated and checked again with `conflicts.auto_resolve`. This also holds when GitHub says the required checks are "expected" while the pull request is behind its base branch. The pull request is reviewed again only when its own change differs.
 - A branch that someone pushed to after the round checked it ("Head branch was modified") gets `/nexkit review` on its new head.
 - A required check that failed gets an automatic fix round within `fix.max_auto_rounds`. While the merge waits, a new commit on the branch gets `/nexkit review`.
 

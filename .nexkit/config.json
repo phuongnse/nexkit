@@ -112,6 +112,7 @@
     "max_parallel": 3,
     "watch_workflows": [
       "ci.yml",
+      "live.yml",
       "update-agents.yml",
       "update-image.yml"
     ],

@@ -2,8 +2,10 @@
 # nexkit/__init__.py, which moves when its tag gets security fixes; it also runs on demand. One
 # pull request, from the branch update/python-image, changes only that pin, and none opens while
 # the pin is the tag's digest. Pull requests opened with the Actions token start no workflows, so
-# this one starts CI and release.yml on the branch: the image's build from the new digest and its
-# check against standard input run as the pull request's checks. Merge it when they are green.
+# this one starts release.yml and live.yml on the branch: the image's build from the new digest
+# and its check, and live.yml with no smoke test, which reports the required smoke-claude-code as
+# skipped. A writer's `/nexkit review` runs NexKit's checks, which `main` requires. Merge it when
+# they are green.
 # Autopilot watches this workflow's runs on main (autopilot.watch_workflows): a failure that
 # repeats opens a bug issue. The job that runs scripts/ only reads; the job that pushes runs no
 # repository code and applies the change only when it moves the pin to the image proposed.
@@ -103,8 +105,11 @@ jobs:
           if [ -z "$open" ]; then
             gh pr create --head "$BRANCH" --label dependencies \
               --title "Build the engine's image on the current digest of ${IMAGE%@*}" --body \
-              "${IMAGE%@*} now names $IMAGE. This changes only \`PYTHON_IMAGE\`. CI and the image's build and check (release.yml) run on this branch. Merge when they are green."
+              "${IMAGE%@*} now names $IMAGE. This changes only \`PYTHON_IMAGE\`. The image's build and check (release.yml) run on this branch. Comment \`/nexkit review\` to run NexKit's checks, which \`main\` requires, and merge when both are green."
           fi
-          # Pull requests opened or pushed with the Actions token start no workflows.
-          gh workflow run ci.yml --ref "$BRANCH" -f runtime=none
+          # Pull requests opened or pushed with the Actions token start no workflows: dispatch
+          # the image's check, and live.yml with no runtime, which reports the smoke test that
+          # `main` requires as skipped. NexKit's checks run when a writer comments
+          # `/nexkit review`.
           gh workflow run release.yml --ref "$BRANCH"
+          gh workflow run live.yml --ref "$BRANCH" -f runtime=none

@@ -67,10 +67,6 @@ OWNER_KINDS = ("standard",)
 FILED_KINDS = tuple(kind for kind in KINDS if kind not in OWNER_KINDS)
 # The kinds that a change to the page settles, in one issue per page.
 DOCS_KINDS = ("wrong", "built", "missing", "route")
-# A doc past this many words is split by an issue of its own, into pages of at most
-# SPLIT_TARGET words, as docs/writing-docs.md#structure says.
-SPLIT_WORDS = 10_000
-SPLIT_TARGET = 8_000
 PLANNED = re.compile(r"_\(planned, #(\d+)\)_")
 MILESTONE_ROW = re.compile(
     r"^\| \[[^\]]+\]\(https://github\.com/[^/]+/[^/]+/milestone/(\d+)\S*\) \|"
@@ -288,13 +284,13 @@ def _body(repository, run_id, text, criteria, marker):
     )
 
 
-def plan(findings, open_issues, run_id, repository, *, milestones=(), words=()):
+def plan(findings, open_issues, run_id, repository, *, milestones=()):
     """The issues to open, in this order: one for each milestone whose close on GitHub and
     roadmap row disagree, one for each `unbuilt` finding, one for each `untested-list` finding,
-    one per page for the rest, and one for each doc past SPLIT_WORDS. Each that an open issue
-    covers is left out, and at most MAX_ISSUES are kept. `open_issues` holds the title and
-    body of each open issue, `milestones` what `milestone_findings` returns, and `words` the
-    word count of each doc. Return the issues and the findings that the cap left out."""
+    one per page for the rest. Each that an open issue covers is left out, and at most
+    MAX_ISSUES are kept. `open_issues` holds the title and body of each open issue and
+    `milestones` what `milestone_findings` returns. Return the issues and the findings that the
+    cap left out."""
     planned, seen = [], set()
     bodies = [issue.get("body") or "" for issue in open_issues]
 
@@ -366,31 +362,6 @@ def plan(findings, open_issues, run_id, repository, *, milestones=(), words=()):
             f"and found statements to fix, as [how the docs stay correct]({standard}) says.",
             [_criterion(repository, finding) for finding in found],
         )
-    structure = f"{repository}/blob/main/docs/writing-docs.md#structure"
-    for page, count in words:
-        if count <= SPLIT_WORDS:
-            continue
-        # A split that a person asked for before the audit did carries no marker of it.
-        asked = any(
-            page in (issue.get("title") or "") and "split" in (issue.get("title") or "").lower()
-            for issue in open_issues
-        )
-        add(
-            "split",
-            page,
-            [{"page": page, "line": 1, "kind": "split", "statement": f"{count} words"}],
-            f"{page} is split by topic into pages of at most {SPLIT_TARGET:,} words",
-            ["documentation"],
-            f"{_link(repository, page)} holds {count:,} words, past the {SPLIT_WORDS:,} at "
-            f"which a change splits a doc, as [structure]({structure}) says.",
-            [
-                f"`{page}` and each new page hold at most {SPLIT_TARGET:,} words, and each moved "
-                "`##` section reads the same in its new file.",
-                "Each new page has its row in `docs/README.md`, and every link to a moved "
-                "section points at its new file.",
-            ],
-            covered=asked,
-        )
     return (
         [issue for _, issue in planned[:MAX_ISSUES]],
         [finding for found, _ in planned[MAX_ISSUES:] for finding in found],
@@ -451,15 +422,6 @@ def marker_findings(markers, closed):
         }
         for page, line, number in markers
         if number in closed
-    ]
-
-
-def doc_words(files, root=ROOT):
-    """The word count of each doc under docs/, as `wc -w` counts."""
-    return [
-        (page, len((root / page).read_text(encoding="utf-8").split()))
-        for page in sorted(files)
-        if page.startswith("docs/") and page.endswith(".md")
     ]
 
 
@@ -666,7 +628,6 @@ def main(argv):
             args[2],
             repository_url(),
             milestones=milestone_findings(rows, github_milestones()),
-            words=doc_words(files),
         )
         print(json.dumps({"issues": planned, "relinks": relinks(homes, issues)}, indent=2))
         for finding in left_out:

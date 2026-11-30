@@ -135,31 +135,19 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(len(issues), audit.MAX_ISSUES)
         self.assertEqual([f["page"] for f in left], ["docs/p10.md", "docs/p11.md", "docs/p12.md"])
 
-    def test_milestones_come_first_and_long_docs_last(self):
+    def test_milestones_come_before_the_page_issues(self):
         milestone = {"number": 18, "title": "Foundation", "state": "closed", "row": "x"}
         milestone.update(page="docs/roadmap.md", line=1)
-        words = [("docs/short.md", 900), ("docs/long.md", audit.SPLIT_WORDS + 1)]
-        issues, _ = audit.plan([finding()], [], "5", REPO, milestones=[milestone], words=words)
+        issues, _ = audit.plan([finding()], [], "5", REPO, milestones=[milestone])
         self.assertEqual(
             [i["title"] for i in issues],
             [
                 "The roadmap matches the milestone Foundation on GitHub",
                 "The docs of docs/a.md match the code",
-                "docs/long.md is split by topic into pages of at most 8,000 words",
             ],
         )
         self.assertEqual(issues[0]["body"].splitlines()[-1], "<!-- docs-audit milestone 18 -->")
         self.assertIn(f"]({REPO}/milestone/18) is closed on GitHub, but x.", issues[0]["body"])
-        self.assertEqual(
-            issues[2]["body"].splitlines()[-1], "<!-- docs-audit split docs/long.md -->"
-        )
-        self.assertIn("holds 10,001 words", issues[2]["body"])
-
-    def test_a_split_that_a_person_asked_for_counts(self):
-        words = [("docs/long.md", 20_000), ("docs/other.md", 20_000)]
-        asked = [{"title": "docs/long.md is split by topic into pages of at most 8,000 words"}]
-        issues, _ = audit.plan([], asked, "5", REPO, words=words)
-        self.assertEqual([i["title"][:13] for i in issues], ["docs/other.md"])
 
     def test_the_agents_text_mentions_nobody_and_forges_no_marker(self):
         hostile = finding(
@@ -416,7 +404,6 @@ class MainTests(unittest.TestCase):
             with (
                 mock.patch.dict("os.environ", env),
                 mock.patch.object(audit, "planned_markers", return_value=markers),
-                mock.patch.object(audit, "doc_words", return_value=[("docs/long.md", 10_001)]),
                 contextlib.redirect_stdout(out),
             ):
                 self.assertEqual(audit.main(["x", "plan", str(findings), str(homes), "77"]), 0)
@@ -427,8 +414,6 @@ class MainTests(unittest.TestCase):
         marker = next(i for i in planned["issues"] if "writing-docs" in i["title"])
         self.assertIn("#360, which is closed", marker["body"])
         self.assertNotIn("#359, which", marker["body"])
-        # A doc past the limit gets its split issue, whichever docs the repository holds.
-        self.assertTrue(any("is split by topic" in title for title in titles))
         self.assertEqual(
             planned["relinks"],
             [
@@ -459,7 +444,6 @@ class MainTests(unittest.TestCase):
             with (
                 mock.patch.dict("os.environ", env),
                 mock.patch.object(audit, "planned_markers", return_value=[]),
-                mock.patch.object(audit, "doc_words", return_value=[]),
                 contextlib.redirect_stdout(out),
                 contextlib.redirect_stderr(err),
             ):
@@ -493,7 +477,6 @@ class MainTests(unittest.TestCase):
             with (
                 mock.patch.dict("os.environ", env),
                 mock.patch.object(audit, "planned_markers", return_value=[]),
-                mock.patch.object(audit, "doc_words", return_value=[]),
                 contextlib.redirect_stdout(out),
             ):
                 self.assertEqual(audit.main(["x", "plan", str(found), str(homes), "77"]), 0)

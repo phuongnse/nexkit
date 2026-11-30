@@ -11,9 +11,6 @@ do. It opens them in this order:
   labelled `documentation`, with each finding as an acceptance criterion. The workflow files no
   `standard` finding: [reading a page](SKILL.md#reading-a-page) says who reports it. A `route` criterion names
   the row, the page it links and what is missing, and asks to fix the row or the page.
-- One issue per doc past 10,000 words, labelled `documentation`, which asks to split it by topic
-  into pages of at most 8,000 words. An open issue whose title names the page and a split counts
-  as one, also when the audit did not open it.
 - Each also carries `docs-audit` and no milestone, as
   [labels and milestones](../../../docs/delivery.md#labels-and-milestones) says, and NexKit's
   marker of the run that opened it on its first line, so autopilot takes it, since

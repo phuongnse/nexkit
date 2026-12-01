@@ -1,5 +1,21 @@
 # Changelog
 
+## 7.0.1
+
+Fixes found while NexKit ran 7.0.0 on its own repository.
+
+- A repository's setup and check commands run without the step's runner files
+  (`GITHUB_OUTPUT`, `GITHUB_ENV`, `GITHUB_PATH`, `GITHUB_STATE` and `GITHUB_STEP_SUMMARY`), as a
+  sharded check's `count` already did (#1244). Before, a check could set the environment of the
+  `verify` job's later steps, and anything a check wrote to the step summary filled the run's
+  page.
+- A command on a pull request whose head moved since NexKit last saw it, such as `/nexkit review`
+  after a person's push, now acts on the new head (#1246). Before, the engine started the checks
+  on the old head, refused the run's results for the new one and asked a person to act, though
+  the checks and the review had passed.
+- The README and every description of NexKit lead with the engine, which any host and any agent
+  runtime can use (#1240).
+
 ## 7.0.0
 
 Every decision of the loop is the engine's, `nexkit-engine`, and the GitHub host only reads

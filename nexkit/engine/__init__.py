@@ -3,8 +3,9 @@ docs/engine.md describes. A host sends a JSON request and carries out the answer
 
 The engine reads no network and no clock. The only files it reads are its own package data,
 which ship inside the `nexkit` package: the protocol's schemas (`nexkit/protocol/v1/`) and the
-prompt templates (`nexkit/engine/prompts/`). `machine.py`, which decides, reads none at all.
-`cli.py` reads only standard input, and `serve.py` only the requests that come to it over HTTP.
+prompt templates (`nexkit/engine/prompts/`). `machine.py` and the modules of its rules, which
+decide, read none at all. `cli.py` reads only standard input, and `serve.py` only the requests
+that come to it over HTTP.
 """
 
 from __future__ import annotations

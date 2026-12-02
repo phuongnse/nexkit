@@ -1,0 +1,324 @@
+"""Accepts and conflicts with the base branch."""
+
+from __future__ import annotations
+
+from .common import CHECKS_RETRY, CONFLICT_AT_ONCE, UNTRUSTED, WORK, EngineError, observation
+
+
+class Accepts:
+    def ready(self):
+        # The round's checks or review judged it, so its count stands.
+        self.s["rounds"].pop("automatic", None)
+        if self.conflicted():
+            return
+        self.move("ready")
+        if "unverifiable" in self.s["rounds"]["criteria"]:
+            self.need(
+                "unverifiableCriterion",
+                "A person confirms the criteria the review could not verify.",
+            )
+        elif "not_met" in self.s["rounds"]["checklist"]:
+            self.need("personChecklistItem", "A person decides a checklist item.")
+        else:
+            self.accept_or_ask()
+
+    def accept_or_ask(self):
+        """Accept the change by the accept policy, or ask a person. A hold keeps the engine's
+        accept back until it ends."""
+        if self.p["accept"] == "autoWhenPassed":
+            self.move("accepting")
+            if not self.s["hold"]:
+                self.do("accept", changeVersion=self.version, by="engine")
+        else:
+            self.need("accept", "The change passed, and a person decides its accept.")
+
+    def conflicted(self):
+        """Apply the conflict policy when the item would go on to its checks or be ready and the
+        latest observation says this version of the change conflicts (docs/engine-states.md#states).
+        Whether it did."""
+        observed = self.observed()
+        if self.review_only or not observed or not observed["conflicts"]:
+            return False
+        self.on_conflict_found()
+        return True
+
+    def observed(self):
+        """The latest observation, always of the change the item has: `on_changeObserved` keeps
+        only those, `took_change` refuses a result that observes another change, and a reopen
+        that drops the change drops it too."""
+        return self.s["observed"]
+
+    def coming(self):
+        """Whether a publish, a replace or an update is on its way, which sets the change."""
+        return any(
+            a["kind"] in ("publish", "replaceChange", "updateChange") for a in self.s["pending"]
+        )
+
+    def reconcile(self, whole=True):
+        """Bring the item in line with the latest observation of its change; doing so again
+        changes nothing (docs/engine-states.md#states). Not `whole`, only an accepted or an emptied
+        change acts. Whether it did anything."""
+        observed = self.observed()
+        if self.final() or self.coming() or not observed:
+            return False
+        # A failed item waits for a person whatever is observed, and so does one in `new`, but a
+        # review-only item that waits to start: a newer version waits for the request that takes
+        # it on. A split parent waits for its parts whatever its change shows, since its parts
+        # decide it before its change does (docs/engine-states.md#states).
+        starting = self.review_only and self.waiting("start")
+        whole = whole and self.state not in ("failed", "split")
+        whole = whole and (self.state != "new" or starting)
+        if observed["merged"]:
+            self.move("accepted")
+            self.close("completed")
+        elif observed["empty"]:
+            self.move("noChange")
+            self.close("completed")
+        elif not whole:
+            return False
+        elif observed["version"] != self.version:
+            # A person's new version: what acts on the old one stops, and the new one is checked.
+            self.s["change"] = {**self.s["change"], "version": observed["version"]}
+            # A person's new version is checked as the engine's own work.
+            self.by = None
+            # A new version starts the wait for required checks afresh.
+            self.s.pop("checksSince", None)
+            self.s.pop("refusedAcceptable", None)
+            if self.state != "fixing":
+                # The round published: its change stays under the new version, and its checks
+                # judge it, so its count stands. In `fixing`, `move` still cancels the agent and
+                # `give_back` returns the count.
+                self.s["rounds"].pop("automatic", None)
+            self.check()
+            if self.behind_in_checks():
+                self.update_behind()
+        elif observed["conflicts"] and not self.review_only and self.at_once():
+            if not self.on_conflict_found():
+                return False
+        elif self.refusal_cleared():
+            # What refused the accept is gone, as far as the host can tell: try it again once.
+            self.move("accepting")
+            self.do("accept", changeVersion=self.version, by="engine")
+        elif self.behind_in_checks():
+            self.update_behind()
+        else:
+            return False
+        return True
+
+    def refusal_cleared(self):
+        """Whether an accept that was refused and waits for a person is tried again: the latest
+        observation says that this version would be accepted now and does not conflict, and
+        this version was not refused while an observation said so already, so that it is tried
+        once. It reads no `accept` policy: a writer's approval of a refused accept lets the engine
+        try it again whatever `accept` says."""
+        observed = self.s["observed"]
+        attention = self.s["attention"] or {}
+        return bool(
+            self.state == "ready"
+            and attention.get("reason") == "acceptRefused"
+            and not self.review_only
+            and not self.s["hold"]
+            and observed.get("acceptable")
+            and not observed["conflicts"]
+            and observed["version"] == self.version
+            and self.s.get("refusedAcceptable") != self.version
+        )
+
+    def update_behind(self):
+        """Stop the checks that run on a branch behind its base, and update it. The checks of
+        a round that the engine asked for in this step never started, and the count of an
+        automatic fix round whose checks stop is given back."""
+        issued = {action["id"] for action in self.actions}
+        for action in [a for a in self.s["pending"] if a["kind"] == "runChecks"]:
+            if action["id"] in issued:
+                self.withdraw(action)
+            else:
+                self.cancel(action)
+        self.do("updateChange", changeVersion=self.version)
+
+    def behind_in_checks(self):
+        """Whether the checks of this version run while it is observed behind its base and an
+        update is left: under any conflict policy but `person`, with no hold, and while
+        `rounds.updates` is below `conflictRounds`. A conflict is the conflict rounds' to answer
+        instead."""
+        observed = self.s["observed"]
+        return bool(
+            self.state == "checking"
+            and observed.get("behind")
+            and not observed["conflicts"]
+            and not self.review_only
+            and not self.s["hold"]
+            and self.p["conflicts"] != "person"
+            and self.update_left()
+            and any(a["kind"] == "runChecks" for a in self.s["pending"])
+        )
+
+    def update_left(self):
+        """Whether `conflictRounds` allows another update of the branch from its base, which
+        counts apart from conflict rounds (docs/engine-states.md#states)."""
+        return self.s["rounds"].get("updates", 0) < self.p["conflictRounds"]
+
+    def took_change(self, result):
+        """A publish, a replace or an update set the change. It changed the change outside the
+        order of the item's events, so the observation its result carries, read when the host
+        handled the result, replaces the latest one; `step` reconciles with it after the
+        handler."""
+        observed = result["observed"]
+        if observed and observed["changeId"] != result["change"]["id"]:
+            raise EngineError(
+                f"The result of a {result['change']['id']!r} change observes "
+                f"{observed['changeId']!r}; the host reports the action lost instead."
+            )
+        self.s["change"] = result["change"]
+        self.s["observed"] = observation(observed) if observed else None
+
+    def at_once(self):
+        """Whether a conflict acts now: where nothing runs that it must wait for, and in checks
+        when a conflict round can start, since those checks can no longer lead to an accept;
+        otherwise they run to their end."""
+        if self.state in CONFLICT_AT_ONCE:
+            return True
+        return (
+            self.state == "checking"
+            and self.p["conflicts"] in ("resolve", "redo")
+            and self.conflict_round_left()
+        )
+
+    def conflict_round_left(self):
+        """Whether `conflictRounds` allows another round that makes the change again or resolves
+        its conflict (docs/engine-states.md#states)."""
+        return self.s["rounds"]["conflicts"] < self.p["conflictRounds"]
+
+    def on_conflict_found(self):
+        # A conflict round is the engine's own work.
+        self.by = None
+        policy, rounds = self.p["conflicts"], self.s["rounds"]
+        if self.s["hold"] and policy != "person":
+            return self.conflict_held()
+        left = self.conflict_round_left()
+        if policy == "redo" and left:
+            rounds["conflicts"] += 1
+            self.move("working")
+            self.do("replaceChange", reason="The change no longer applies to what it was made on.")
+        elif policy == "resolve" and left:
+            if self.stop_for_budget():
+                return True
+            rounds["conflicts"] += 1
+            self.move("fixing")
+            # The round that resolves the conflict is no automatic fix round: the count of
+            # one whose change conflicts stands, since the round published it.
+            rounds.pop("automatic", None)
+            self.run("fix")
+        else:
+            attention = self.s["attention"] or {}
+            if self.state == "ready" and (attention.get("reason"), attention.get("ref")) == (
+                "acceptRefused",
+                self.version,
+            ):
+                # A person was told already: reconciling again changes nothing.
+                return False
+            self.move("ready")
+            self.need(
+                "acceptRefused", "The change conflicts with what it was made on.", self.version
+            )
+        return True
+
+    def conflict_held(self):
+        """A hold keeps the round that the conflict policy would start back, whatever rounds
+        are left, since nothing new starts by itself under a hold: the item waits
+        in `checking`, with nothing running, and the policy applies with its count once the
+        hold ends (`resume`). In `ready` and `accepting`, it applies when the hold ends, as
+        the reconcile after `released` finds the conflict. Whether it did anything."""
+        if self.state in CONFLICT_AT_ONCE:
+            return False
+        running = any(a["kind"] in WORK for a in self.s["pending"])
+        if not running:
+            # Nothing of an automatic fix round stops: its count stands, as when a conflict
+            # round takes over, while a stop of its checks gives it back (`move`).
+            self.s["rounds"].pop("automatic", None)
+        if self.state == "checking" and not running:
+            return False
+        self.move("checking")
+        return True
+
+    def refused_acceptable(self):
+        """Keep that the accept of this version was refused while the latest observation said it
+        would be accepted: the engine does not try that observation's accept again."""
+        observed = self.s["observed"]
+        if observed and observed["version"] == self.version and observed.get("acceptable"):
+            self.s["refusedAcceptable"] = self.version
+
+    def finished_accept(self, result, action):
+        if not result["accepted"] and result["refusal"] != "untrusted":
+            self.refused_acceptable()
+        if result["accepted"]:
+            self.move("accepted")
+            self.close("completed")
+        elif result["refusal"] == "conflict":
+            self.on_conflict_found()
+        elif result["refusal"] == "checkFailed":
+            # A required check failed at the accept: a fix round, as after the round's own
+            # checks, which waits while that failure is the base branch's. Not a recheck: those
+            # checks are not the round's.
+            rounds = self.s["rounds"]
+            rounds["baseFailure"] = result.get("baseFailure") or None
+            rounds.pop("recheck", None)
+            self.next_fix()
+        elif result["refusal"] == "behind":
+            # The branch is behind its base: an update brings it up to date without an agent,
+            # while `conflictRounds` has one left, counted apart from conflict rounds. Under
+            # `person`, or with none left, a person decides.
+            limit = self.p["conflictRounds"]
+            if self.p["conflicts"] == "person":
+                self.move("ready")
+                self.need("acceptRefused", result["text"] or "The accept was refused.")
+            elif self.update_left():
+                self.do("updateChange", changeVersion=self.version)
+            else:
+                self.move("ready")
+                self.need(
+                    "acceptRefused", f"Its {limit} automatic updates of the branch are used up."
+                )
+        elif result["refusal"] == "notAccepted":
+            self.move("failed")
+            self.need("failed", result["text"] or "The accept failed.")
+        elif result["refusal"] == "waitingForChecks":
+            # Required checks have not passed yet: the item stays and the accept is tried again
+            # at the wait's tick. The six hours count from the first refusal on this version.
+            since = self.s.get("checksSince")
+            if not since or since["version"] != self.version:
+                self.s["checksSince"] = {"version": self.version, "at": self.at}
+            until = self.later(CHECKS_RETRY)
+            wait = self.wait("requiredChecks", until=until)
+            self.do("wait", wait=wait["id"], until=until)
+        elif result["refusal"] == "untrusted":
+            # The host did not try the accept: an edit by someone without write access stopped
+            # it, and a writer's vouch ends the attention (`vouched`).
+            self.move("ready")
+            self.need("untrusted", result["text"] or UNTRUSTED)
+        elif result["refusal"] in ("transient", "headMoved", "needsPerson"):
+            # A newer version observed first was already checked by the reconcile, which
+            # cancelled this accept: what is left waits for a person.
+            self.move("ready")
+            self.need("acceptRefused", result["text"] or "The accept was refused.")
+        else:
+            self.move("ready")
+            self.need("acceptRefused", result["text"] or "The accept was refused.")
+
+    def finished_replaceChange(self, result, action):
+        self.took_change(result)
+        self.run("implement")
+
+    def finished_updateChange(self, result, action):
+        if result["change"] is None:
+            self.move("ready")
+            self.need(
+                "acceptRefused", result["refused"] or "The change could not be brought up to date."
+            )
+            return
+        self.took_change(result)
+        rounds = self.s["rounds"]
+        rounds["updates"] = rounds.get("updates", 0) + 1
+        # The observation may name a later version: take it before the checks, as for a publish.
+        if not self.reconcile():
+            self.check()

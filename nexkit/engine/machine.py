@@ -122,6 +122,63 @@ AGAIN_FOR = {
     "titles": ("partTitles", "Parts of the plan repeat the work item's title, again."),
 }
 
+# The short-lived markers of a round or a plan and where each lives, which `Step.move` reads to
+# end the ones that the item's new state does not allow (docs/engine-states.md#states). Each
+# entry is `(stays, leaving)`:
+#   `stays`: the states that a move may enter and keep the marker, `()` for none, so that every
+#   move ends it, or `None` for a marker that no move ends and only an event does.
+#   `leaving`: a state whose leaving, for another state, ends the marker, or `None`.
+# A rule that ends a marker on an event, before the item moves, keeps its own clear.
+MARKERS = {
+    # Set after the move into `fixing`; issuing the round ends it (`Step.issue_fix`).
+    ("rounds", "due"): ((), None),
+    # A fix round's count stands once its checks or review judged it (`Step.ready`).
+    ("rounds", "automatic"): (COUNTING, None),
+    ("rounds", "fixRound"): (("fixing",), None),
+    # The next checks, a base failure or checks that never ran end it (`Step.repeats`).
+    ("rounds", "repeated"): (None, None),
+    # A plan's own result ends each of these, as do the answers of a person (`Step.finished_plan`).
+    ("asked", "split"): (None, None),
+    ("asked", "titles"): (None, None),
+    ("asked", "parts"): (None, None),
+    ("asked", "fewer"): (None, None),
+    # A new implement or fix run, or a split, ends it (`Step.run`, `Step.start_split`).
+    ("asked", "supersede"): (None, None),
+    # The engine's answers count only for the plan they started: a plan that ends without its
+    # result, such as one that fails, forgets them, so the next plan's questions can be answered
+    # again. The plan's own result carries a re-plan's answers on to the round that follows.
+    ("asked", "answers"): (None, "planning"),
+    ("asked", "replan"): (None, "planning"),
+    # The start of the wait for required checks ends once the item leaves `accepting`.
+    ("checksSince",): (("accepting",), None),
+    # A round's questions wait only while the item does, after the round that asked.
+    ("questions",): ((), None),
+    # A new run, or a run that never started, ends each of these counts (`Step.run`).
+    ("again", "transient"): (None, None),
+    ("again", "lost"): (None, None),
+    ("again", "once"): (None, None),
+    # A run that waited for a person's request runs again as theirs, once (`Step.resume`).
+    ("again", "person"): ((), None),
+}
+# The records of `rounds` that the item keeps across states: what a version or a checks result
+# ends, or that stays for the prompts, and so that no state ends.
+RECORDS = (
+    "started",
+    "counted",
+    "conflicts",
+    "signatures",
+    "findings",
+    "criteria",
+    "checklist",
+    "baseFailure",
+    "recheck",
+    "failing",
+    "fixed",
+    "updates",
+    "fixes",
+    "lastReview",
+)
+
 
 class EngineError(ValueError):
     """A call the engine cannot answer, such as a first event that is not `created`."""
@@ -232,28 +289,29 @@ class Step:
         elif self.state not in ROUND or not self.s["policies"]:
             self.s["policies"] = self.kept()
             self.p = self.given
-        self.forget_again("person")
         kept = () if name in FINAL else ("blocker",)
         self.s["waits"] = [wait for wait in self.s["waits"] if wait["for"] in kept]
-        # A fix round that waited to be issued no longer waits once the item moves, and a
-        # counted fix round ends once the item leaves its states.
-        self.s["rounds"].pop("due", None)
-        if name != "accepting":
-            self.s.pop("checksSince", None)
-        if name not in COUNTING:
-            self.s["rounds"].pop("automatic", None)
-        if name != "fixing":
-            self.s["rounds"].pop("fixRound", None)
-        if self.state == "planning" and name != "planning":
-            # The engine's answers count only for the plan they started: a plan that ends
-            # without its result, such as one that fails, forgets them, so the next plan's
-            # questions can be answered again. The plan's own result carries a re-plan's
-            # answers on to the round that follows (`finished_plan`).
-            self.forget_answers()
+        self.end_markers(name)
         self.s["state"] = name
         self.s["attention"] = None
-        # A round's questions wait only while the item does, after the round that asked.
-        self.s.pop("questions", None)
+
+    def end_markers(self, name):
+        """End each marker of `MARKERS` that the item may not keep in the state `name`. Run it
+        before the state changes, since a marker may end on leaving the state it is in."""
+        for key, (stays, leaving) in MARKERS.items():
+            if stays is not None and name in stays:
+                continue
+            if stays is None and not (leaving == self.state != name):
+                continue
+            if key[0] == "rounds":
+                self.s["rounds"].pop(key[1], None)
+            elif key[0] == "asked":
+                if "asked" in self.s:
+                    self.s["asked"] = [value for value in self.s["asked"] if value != key[1]]
+            elif key[0] == "again":
+                self.forget_again(key[1])
+            else:
+                self.s.pop(key[0], None)
 
     def do(self, kind, **fields):
         action = {"id": self.next_action(), "kind": kind, "next": None}
@@ -271,6 +329,7 @@ class Step:
         if action["kind"] == "runAgent" and action["stage"] in ("implement", "fix"):
             self.s["rounds"]["started"] -= 1
         if action["kind"] == "runAgent" and action["stage"] == "fix":
+            # The host never got the round, so it has no record to keep.
             self.s["rounds"].pop("fixRound", None)
         self.give_back(action)
 
@@ -545,6 +604,7 @@ class Step:
         left; otherwise a person decides. `fresh`: the round was kept back, so it starts with
         the policies the host gives now, so a change of `fixRounds` while it waited applies."""
         rounds = self.s["rounds"]
+        # The round is issued now, so it no longer waits.
         rounds.pop("due", None)
         # An automatic fix round is the engine's own work.
         self.by = None
@@ -641,6 +701,7 @@ class Step:
             self.s["change"] = {**self.s["change"], "version": observed["version"]}
             # A person's new version is checked as the engine's own work.
             self.by = None
+            # A new version starts the wait for required checks afresh.
             self.s.pop("checksSince", None)
             self.s.pop("refusedAcceptable", None)
             if self.state != "fixing":
@@ -827,6 +888,7 @@ class Step:
         if self.s.get("again", {}).get("person"):
             # The run that waited was a person's: it runs again as theirs.
             self.by = "person"
+        # The run that waited starts again now, so the person's mark has done its work.
         self.forget_again("person")
         stage = next((stage for stage, name in RUNS.items() if name == self.state), None)
         if stage == "fix" and self.s["rounds"].get("due"):
@@ -1093,6 +1155,7 @@ class Step:
             return False
         plan["approved"] = True
         self.by = "person"
+        # A person approved the plan, so the engine may answer the next plan's questions again.
         self.forget_answers()
         # A split that its rules refuse goes on as one change, as a person's go on such a plan
         # does.
@@ -1118,6 +1181,7 @@ class Step:
             self.close("notPlanned")
             return True
         self.by = "person"
+        # A person started a new plan, so the engine may answer its questions again.
         self.forget_answers()
         self.start_plan()
         return True
@@ -1804,6 +1868,7 @@ class Step:
         after it: its number, who started it, its note and the agent's summary and cause. Its
         checks add what still failed (`finished_runChecks`). The latest five are kept."""
         rounds = self.s["rounds"]
+        # The agent's result ends the round's record, which moves into `fixes`.
         record = rounds.pop("fixRound", None) or {"auto": True, "diagnosis": False, "note": ""}
         fixes = rounds.get("fixes") or []
         fixes.append(
@@ -2021,6 +2086,7 @@ class Step:
         now = {name: failure_key(name, text) for name, text in now.items()}
         after_fix = rounds.pop("fixed", None) == self.version
         repeated = [clip(name, "check") for name, key in now.items() if after_fix and key in before]
+        # These checks judge afresh which failures repeated.
         rounds.pop("repeated", None)
         if now:
             rounds["failing"] = list(now.values())[: MOST["failing"]]

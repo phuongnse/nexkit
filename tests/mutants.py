@@ -206,10 +206,8 @@ MUTANTS = {
     # afresh. Only the walker sees it.
     "required-checks-start-kept-across-a-new-version": {
         "path": MACHINE,
-        "old": """        if name != "accepting":
-            self.s.pop("checksSince", None)""",
-        "new": """        if False:
-            self.s.pop("checksSince", None)""",
+        "old": """    ("checksSince",): (("accepting",), None),""",
+        "new": """    ("checksSince",): (None, None),""",
     },
     # A new run starts the count of runs after a transient stop afresh. Only the walker sees it.
     "transient-count-never-resets": {

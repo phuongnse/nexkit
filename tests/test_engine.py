@@ -18,7 +18,8 @@ import nexkit
 from nexkit import engine, protocol
 from nexkit.engine import cli, machine
 from nexkit.protocol import size
-from tests.test_conformance import AGENT
+from tests.test_conformance import AGENT, event_of, run_program
+from tests.test_serve import send, server
 
 ROOT = Path(__file__).resolve().parent.parent
 EXAMPLES = protocol.ROOT / "examples"
@@ -30,7 +31,9 @@ EXAMPLES = protocol.ROOT / "examples"
 # inside the `nexkit` package,
 # `nexkit.engine.cli` reads only standard input, and `nexkit.engine.serve`, the program around
 # the engine as `cli` is, only the requests that come to its socket. Nothing imports either of
-# those two but `cli`. Any other import fails the test.
+# those two but `cli`. Any other import fails the test. `common` and `plumbing` also read
+# `datetime`, whose `fromisoformat` and `timedelta` are pure: `impurities` fails the calls that
+# read the clock.
 ALLOWED = {
     "nexkit": set(),
     "nexkit.engine.machine": {
@@ -45,10 +48,11 @@ ALLOWED = {
         "nexkit.engine.rounds",
         "nexkit.protocol.size",
     },
-    "nexkit.engine.common": {"__future__", "nexkit.protocol.size"},
+    "nexkit.engine.common": {"__future__", "datetime", "nexkit.protocol.size"},
     "nexkit.engine.plumbing": {
         "__future__",
         "copy",
+        "datetime",
         "nexkit.engine.common",
         "nexkit.protocol.size",
         "nexkit.protocol.stages",
@@ -124,6 +128,27 @@ ALLOWED = {
 }
 # Built-ins that read or run something.
 IMPURE_CALLS = {"open", "input", "exec", "eval", "compile", "__import__", "breakpoint"}
+# The calls that read the clock, by the name they are called with, whatever they are called on.
+CLOCK_CALLS = {
+    "now",
+    "today",
+    "utcnow",
+    "fromtimestamp",
+    "utcfromtimestamp",
+    "time",
+    "time_ns",
+    "monotonic",
+    "monotonic_ns",
+    "perf_counter",
+    "perf_counter_ns",
+    "process_time",
+    "localtime",
+    "gmtime",
+    "ctime",
+    "mktime",
+}
+# The calls that read the machine's time zone when they get no argument.
+ZONE_CALLS = {"astimezone", "timestamp"}
 
 
 def created():
@@ -174,6 +199,15 @@ def impurities(module, source=None):
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
     }
     found += [f"{module} calls {name}" for name in sorted(calls & IMPURE_CALLS)]
+    clock = set()
+    for node in ast.walk(ast.parse(source)):
+        if not isinstance(node, ast.Call):
+            continue
+        name = node.func.id if isinstance(node.func, ast.Name) else getattr(node.func, "attr", "")
+        bare = isinstance(node.func, ast.Attribute) and not node.args and not node.keywords
+        if name in CLOCK_CALLS or (name in ZONE_CALLS and bare):
+            clock.add(name)
+    found += [f"{module} reads the clock with {name}" for name in sorted(clock)]
     return found
 
 
@@ -421,25 +455,67 @@ class OldDocumentTest(unittest.TestCase):
         self.assertIn("request.state.used", answer.get("error", ""), answer)
 
 
-class RetryTimeTest(unittest.TestCase):
+class TimeTest(unittest.TestCase):
     def test_a_wait_is_added_to_the_time_of_the_event(self):
         for at, minutes, found in (
             ("2026-11-23T15:01:11Z", 15, "2026-11-23T15:16:11Z"),
             ("2026-12-31T23:59:59Z", 2, "2027-01-01T00:01:59Z"),
             ("2024-02-28T23:30:00Z", 60, "2024-02-29T00:30:00Z"),
             ("2100-02-28T23:59:00Z", 1, "2100-03-01T00:00:00Z"),
-            ("2026-11-23T15:01:11.5+02:00", 30, "2026-11-23T13:31:11Z"),
-            ("2026-11-23T01:00:00-05:30", 330, "2026-11-23T12:00:00Z"),
-            ("2026-11-23T15:01:11", 0, "2026-11-23T15:01:11Z"),
+            ("2026-11-23T15:01:11.5Z", 30, "2026-11-23T15:31:11Z"),
+            ("2026-11-23T23:59:59.999999999Z", 0, "2026-11-23T23:59:59Z"),
+            ("2026-11-23T23:59:59.999999999Z", 1, "2026-11-24T00:00:59Z"),
+            ("0999-12-31T23:59:59Z", 1, "1000-01-01T00:00:59Z"),
         ):
             with self.subTest(at=at):
-                self.assertEqual(machine._later(at, minutes), found)
+                work = machine.Step.__new__(machine.Step)
+                work.moment = machine.read_time(at, "event.at")
+                self.assertEqual(work.later(minutes * 60), found)
 
-    def test_a_time_that_is_not_iso_8601_is_refused(self):
-        for at in ("soon", "2026-02-30T00:00:00Z", "2026-11-23", "2026-11-23T25:00:00Z", ""):
+    def test_a_time_is_cut_off_at_the_second_never_rounded(self):
+        for at, found in (
+            ("2026-11-23T15:01:11Z", "2026-11-23T15:01:11Z"),
+            ("2026-11-23T15:01:11.250Z", "2026-11-23T15:01:11Z"),
+            ("2026-11-23T15:01:11.999999999Z", "2026-11-23T15:01:11Z"),
+            ("2026-11-23T23:59:59.999Z", "2026-11-23T23:59:59Z"),
+        ):
             with self.subTest(at=at):
-                with self.assertRaisesRegex(machine.EngineError, "not an ISO 8601 time"):
-                    machine._later(at, 15)
+                moment = machine.read_time(at, "event.at")
+                self.assertEqual(machine.write_time(moment), found)
+
+    def test_a_time_in_another_form_is_refused(self):
+        for at in (
+            "2026-11-23T15:01:11+02:00",
+            "2026-11-23T15:01:11.5+02:00",
+            "2026-11-23T01:00:00-05:30",
+            "2026-11-23T15:01:11",
+            "2026-11-23T15:01:11z",
+            "2026-11-23 15:01:11Z",
+            "2026-11-23",
+            "2026-11-23T25:00:00Z",
+            "2026-11-23T15:01:60Z",
+            "2026-02-30T00:00:00Z",
+            "2026-11-23T15:01:11.Z",
+            "2026-11-23T15:01:11.1234567890Z",
+            "2026-11-23T15:01:11,5Z",
+            "２０２６-11-23T15:01:11Z",
+            "2026-11-23T15:01:11Z ",
+            "",
+            "soon",
+            "garbage",
+            None,
+            20261123,
+        ):
+            with self.subTest(at=at):
+                with self.assertRaisesRegex(machine.EngineError, "^event.at .* is not a time of"):
+                    machine.read_time(at, "event.at")
+
+    def test_a_wait_that_ends_after_the_year_9999_is_refused(self):
+        work = machine.Step.__new__(machine.Step)
+        work.at = "9999-12-31T23:59:59Z"
+        work.moment = machine.read_time(work.at, "event.at")
+        with self.assertRaisesRegex(machine.EngineError, "after the year 9999"):
+            work.later(3600)
 
     def test_a_transient_stop_at_an_unreadable_time_is_refused(self):
         state = json.loads((EXAMPLES / "state" / "planning.json").read_text())
@@ -448,7 +524,144 @@ class RetryTimeTest(unittest.TestCase):
         event["changeVersion"] = state["pending"][0].get("changeVersion")
         event["result"] = {**AGENT, "output": None, "transient": True, "error": "Overloaded."}
         answer = engine.answer({**request(state=state, event=event), "call": "step"})
-        self.assertIn("not an ISO 8601 time", answer.get("error", ""), answer)
+        self.assertIn("event.at 'soon' is not a time of the form", answer.get("error", ""), answer)
+
+
+def go(state, short, policies, number):
+    """The engine's answer to the event that `short` names, as the conformance suite writes it."""
+    event = event_of(short, state, number)
+    return engine.answer(
+        {"protocol": 1, "call": "step", "state": state, "event": event, "policies": policies}
+    )
+
+
+class EventTimeTest(unittest.TestCase):
+    def test_an_item_with_a_time_budget_moves_on_events_with_a_fraction_of_a_second(self):
+        policies = {"retryWaits": [0], "budgets": {"item": {"seconds": 3600}}}
+        steps = (
+            ({"kind": "created"}, "2026-11-23T15:00:00.125Z"),
+            ({"kind": "requested", "what": "plan"}, "2026-11-23T15:01:00.5Z"),
+            ({"kind": "actionFinished", "action": "runAgent", "result": "@agent:plan"}, None),
+            ({"kind": "planApproved"}, "2026-11-23T15:01:11.250Z"),
+            (
+                {"kind": "actionFinished", "action": "runAgent", "result": "@transient"},
+                "2026-11-23T15:51:11.999999999Z",
+            ),
+        )
+        state = None
+        for number, (short, at) in enumerate(steps, 1):
+            with self.subTest(number=number):
+                short = {**short, "at": at} if at else short
+                answer = go(state, short, policies, number)
+                self.assertNotIn("error", answer)
+                self.assertTrue(answer["actions"] or number < 3, answer)
+                state = answer["state"]
+        self.assertEqual(state["used"]["since"], "2026-11-23T15:01:11Z")
+        # 3600 seconds from the cut-off start, less the 50 minutes that have passed.
+        self.assertEqual(state["pending"][-1]["budget"]["seconds"], 600)
+
+    def test_a_budget_of_a_huge_number_of_seconds_does_not_overflow(self):
+        policies = {"retryWaits": [0], "budgets": {"item": {"seconds": 10**12}}}
+        steps = (
+            ({"kind": "created"}, "2026-11-23T15:00:00Z"),
+            ({"kind": "requested", "what": "plan"}, "2026-11-23T15:01:00Z"),
+            ({"kind": "actionFinished", "action": "runAgent", "result": "@agent:plan"}, None),
+            ({"kind": "planApproved"}, "2026-11-23T15:01:11Z"),
+            (
+                {"kind": "actionFinished", "action": "runAgent", "result": "@transient"},
+                "2026-11-23T15:51:11Z",
+            ),
+        )
+        state = None
+        for number, (short, at) in enumerate(steps, 1):
+            with self.subTest(number=number):
+                short = {**short, "at": at} if at else short
+                answer = go(state, short, policies, number)
+                self.assertNotIn("error", answer)
+                state = answer["state"]
+        self.assertEqual(state["pending"][-1]["budget"]["seconds"], 10**12 - 3000)
+
+    def test_an_event_time_in_another_form_is_an_error_answer_and_a_400(self):
+        for at in ("2026-11-23T22:01:11+07:00", "2026-11-23", "2026-11-23T15:01:60Z", "garbage"):
+            event = {**event_of({"kind": "created"}, None, 1), "at": at}
+            data = {"protocol": 1, "call": "step", "state": None, "event": event, "policies": {}}
+            with self.subTest(at=at):
+                answer = json.loads(run_program(data))
+                self.assertIn("event.at", answer["error"])
+                self.assertIn(repr(at), answer["error"])
+                with server() as port:
+                    status, body = send(port, "/step", json.dumps(data).encode())
+                self.assertEqual(status, 400)
+                self.assertEqual(json.loads(body), answer)
+
+    def test_an_event_time_is_refused_in_every_state_even_for_an_event_already_taken(self):
+        state = None
+        for number, short in enumerate(
+            ({"kind": "created"}, {"kind": "requested", "what": "plan"}), 1
+        ):
+            state = go(state, short, {}, number)["state"]
+        event = {**event_of({"kind": "requested", "what": "plan"}, state, 2), "at": "soon"}
+        data = {"protocol": 1, "call": "step", "state": state, "event": event, "policies": {}}
+        self.assertIn("event.at", engine.answer(data)["error"])
+
+    def test_a_refusal_for_required_checks_at_a_time_with_a_fraction_waits_an_hour(self):
+        state = json.loads((EXAMPLES / "state" / "accepting.json").read_text())
+        state["pending"] = []
+        policies = {"accept": "autoWhenPassed"}
+        state = go(
+            state, {"kind": "tick", "wait": "w7.1", "at": "2026-11-23T15:01:00Z"}, policies, 1
+        )["state"]
+        refused = {
+            "kind": "actionFinished",
+            "action": "accept",
+            "result": {
+                "accepted": False,
+                "refusal": "waitingForChecks",
+                "text": "Required checks have not passed yet.",
+            },
+            "at": "2026-11-23T15:01:11.250Z",
+        }
+        answer = go(state, refused, policies, 2)
+        state = answer["state"]
+        self.assertEqual([action["kind"] for action in answer["actions"]], ["wait"])
+        self.assertEqual(state["checksSince"]["at"], "2026-11-23T15:01:11Z")
+        wait = state["waits"][-1]
+        self.assertEqual(wait["for"], "requiredChecks")
+        self.assertEqual(wait["until"], "2026-11-23T16:01:11Z")
+        self.assertEqual(answer["actions"][0]["until"], "2026-11-23T16:01:11Z")
+        state = go(state, {"kind": "actionFinished", "action": "wait", "result": {}}, policies, 3)[
+            "state"
+        ]
+        # The six hours count from the cut-off start: one second more than they end the accept.
+        late = go(
+            state, {"kind": "tick", "wait": wait["id"], "at": "2026-11-23T21:01:11.5Z"}, policies, 4
+        )
+        self.assertEqual([action["kind"] for action in late["actions"]], ["accept"])
+        late = go(
+            state, {"kind": "tick", "wait": wait["id"], "at": "2026-11-23T21:01:12.5Z"}, policies, 4
+        )
+        self.assertEqual([action["kind"] for action in late["actions"]], ["needPerson"])
+        self.assertEqual(late["state"]["attention"]["reason"], "acceptRefused")
+
+    def test_a_time_the_state_holds_in_another_form_is_refused_naming_its_field(self):
+        accepting = json.loads((EXAMPLES / "state" / "accepting.json").read_text())
+        accepting["pending"] = []
+        accepting["checksSince"] = {"version": accepting["change"]["version"], "at": "soon"}
+        working = json.loads((EXAMPLES / "state" / "working.json").read_text())
+        working["used"]["since"] = "soon"
+        budget = {"retryWaits": [0], "budgets": {"item": {"seconds": 3600}}}
+        for field, state, short, policies in (
+            ("state.checksSince.at", accepting, {"kind": "tick", "wait": "w7.1"}, {}),
+            (
+                "state.used.since",
+                working,
+                {"kind": "actionFinished", "action": "runAgent", "result": "@transient"},
+                budget,
+            ),
+        ):
+            with self.subTest(field=field):
+                answer = go(state, short, policies, 1)
+                self.assertIn(field, answer.get("error", ""), answer)
 
 
 class PurityTest(unittest.TestCase):
@@ -479,6 +692,29 @@ class PurityTest(unittest.TestCase):
                 self.assertTrue(found, line)
         found = impurities("nexkit.engine.machine", f"{source}\nopen('x')\n")
         self.assertEqual(found, ["nexkit.engine.machine calls open"])
+
+    def test_a_call_that_reads_the_clock_fails_the_test(self):
+        source = source_of("nexkit.engine.machine")
+        for line in (
+            "datetime.now()",
+            "datetime.today()",
+            "datetime.utcnow()",
+            "datetime.fromtimestamp(0)",
+            "x.astimezone()",
+            "x.timestamp()",
+        ):
+            with self.subTest(line=line):
+                found = impurities("nexkit.engine.machine", f"{source}\n{line}\n")
+                self.assertEqual(len(found), 1, found)
+                self.assertIn("reads the clock", found[0])
+        for line in (
+            "datetime.fromisoformat('2026-11-23T15:01:11')",
+            "x + timedelta(hours=1)",
+            "x.astimezone(UTC)",
+            "x.timestamp",
+        ):
+            with self.subTest(line=line):
+                self.assertEqual(impurities("nexkit.engine.machine", f"{source}\n{line}\n"), [])
 
 
 def long_modules(folder, most=800):

@@ -36,6 +36,7 @@ import json
 import multiprocessing
 import os
 import random
+import re
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -45,7 +46,8 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 
 INVARIANTS = {
-    "schema": "every answer fits the protocol's schema, and the engine never fails on one",
+    "schema": "every answer fits the protocol's schema, the engine never fails on one, and every "
+    "time it writes is whole seconds with a Z",
     "transition": "only the transitions that the states table and its rules name",
     "outbox": "each action answered is pending, whole, and leaves only with its result, its "
     "cancel or its loss; a close is pending only on a final item; a notice stands",
@@ -164,26 +166,48 @@ def _later(seconds):
     return (start + timedelta(seconds=seconds)).strftime(TIME)
 
 
+def _whole(at):
+    """`at`, an event's time, without the fraction of a second that the engine cuts off."""
+    return re.sub(r"\.\d+Z$", "Z", at)
+
+
+def _after(at, minutes):
+    """The time `minutes` after `at`, an event's time, as the engine writes it: whole seconds."""
+    moment = datetime.strptime(_whole(at), TIME) + timedelta(minutes=minutes)
+    return moment.strftime(TIME)
+
+
+def _fits(text):
+    """Whether `text` is a time as the engine writes it: whole seconds in UTC, with a `Z`."""
+    try:
+        return isinstance(text, str) and len(text) == 20 and bool(datetime.strptime(text, TIME))
+    except ValueError:
+        return False
+
+
 class Walker:
     """Plays walks of the engine that `sys.path` finds. Use it as a context: it reads each file
     that does not change during a walk once, and puts the reads back when the context ends."""
 
     def __init__(self):
         from nexkit import engine, protocol
-        from nexkit.engine.machine import DEFAULTS, _later
+        from nexkit.engine.machine import DEFAULTS
         from nexkit.protocol.size import failure_key
         from nexkit.protocol.stages import RUNS
         from tests import test_conformance as tc
 
         self.engine, self.protocol, self.tc = engine, protocol, tc
         self.stack = contextlib.ExitStack()
-        self.defaults, self.failure_key, self.later = dict(DEFAULTS), failure_key, _later
+        self.defaults, self.failure_key, self.later = dict(DEFAULTS), failure_key, _after
         self.runs = RUNS
         self.suite = tc.ConformanceTest("test_the_cases")
         self.shorts = collections.defaultdict(list)
         self.results = collections.defaultdict(list)
         for path in tc.cases():
             for step in json.loads(path.read_text())["steps"]:
+                # A case's time in another form is refused: a walk never replays it.
+                if "at" in step["event"] and not _fits(_whole(step["event"]["at"])):
+                    continue
                 self.shorts[step["event"]["kind"]].append(step["event"])
         for event in self.shorts["actionFinished"]:
             self.results[event["action"]].append(event["result"])
@@ -522,7 +546,8 @@ class Walker:
                 if action["kind"] == "accept":
                     # Refusals come at different times, so that the first one's is told apart.
                     late = rng.choice([0, 3600, 2 * 3600, 5 * 3600])
-                    found["at"] = _later(late)
+                    # A host's time may carry a fraction, which the engine cuts off.
+                    found["at"] = _later(late).replace("Z", ".250Z" if late else "Z")
                 return found
         if kind == "requested":
             whats = ["plan", "planFromScratch", "go", "fix", "review", "retry", "start", "trust"]
@@ -699,7 +724,7 @@ class Walker:
             tokens = item["tokens"] - used["tokens"]["input"] - used["tokens"]["output"]
         if item.get("seconds") and used["since"]:
             began = datetime.fromisoformat(used["since"].replace("Z", "+00:00"))
-            now = datetime.fromisoformat(at.replace("Z", "+00:00"))
+            now = datetime.fromisoformat(_whole(at).replace("Z", "+00:00"))
             seconds = item["seconds"] - int((now - began).total_seconds())
         return tokens, seconds
 
@@ -725,6 +750,11 @@ class Walker:
             flag("schema", "an answer breaks the schema", info)
         new = answer["state"]
         actions = answer["actions"]
+        written = [new["used"]["since"], (new.get("checksSince") or {}).get("at")]
+        written += [wait["until"] for wait in new["waits"] if wait["until"] is not None]
+        written += [a["until"] for a in actions if a["kind"] == "wait"]
+        if not all(_fits(text) for text in written if text is not None):
+            flag("schema", "a time the engine wrote is not whole seconds with a Z", info)
         # A round keeps the policies it started with; a held or waiting round that starts now
         # takes those given now.
         eff = pol
@@ -1407,7 +1437,7 @@ class Walker:
             held = [wait for wait in new["waits"] if wait["for"] == "requiredChecks"]
             first = state.get("checksSince") or {}
             kept = first.get("version") == state["change"]["version"]
-            want = {"version": version, "at": first["at"] if kept else event["at"]}
+            want = {"version": version, "at": first["at"] if kept else _whole(event["at"])}
             asked = [a for a in actions if a["kind"] == "wait"]
             if new["state"] != "accepting" or len(held) != 1 or len(asked) != 1:
                 flag("required-checks", "a refusal for required checks leaves no single wait", info)
@@ -1422,7 +1452,7 @@ class Walker:
         first = state.get("checksSince")
         if state["state"] != "accepting" or not first:
             return
-        late = datetime.strptime(event["at"], TIME) - datetime.strptime(first["at"], TIME)
+        late = datetime.strptime(_whole(event["at"]), TIME) - datetime.strptime(first["at"], TIME)
         waited = first["version"] == state["change"]["version"] and late.total_seconds() > SIX_HOURS
         attention = new["attention"] or {}
         # A branch behind its base keeps its merge, unless a person decides what is behind.

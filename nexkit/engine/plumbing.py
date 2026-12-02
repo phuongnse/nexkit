@@ -4,6 +4,7 @@ starting work."""
 from __future__ import annotations
 
 import copy
+from datetime import timedelta
 
 from ..protocol.size import DIAGNOSES, HISTORY, clip
 from ..protocol.stages import ACCESS, INPUTS
@@ -19,8 +20,8 @@ from .common import (
     ROUND,
     WORK,
     EngineError,
-    _seconds,
-    _time,
+    read_time,
+    write_time,
 )
 
 
@@ -41,6 +42,7 @@ class Plumbing:
         self.waits = 0
         # The time of the event being handled: the engine reads no clock.
         self.at = None
+        self.moment = None
         # "person" while the work that the step starts is a person's, or its round's rest.
         self.by = None
 
@@ -152,10 +154,13 @@ class Plumbing:
             rounds["counted"] = max(rounds["counted"] - 1, 0)
 
     def later(self, seconds):
-        """The event's time `seconds` later, as the protocol writes a time; the event's own time
-        when it is not one."""
-        at = _seconds(self.at)
-        return _time(at + seconds) if at is not None else self.at
+        """The event's time `seconds` later, as the protocol writes a time."""
+        try:
+            return write_time(self.moment + timedelta(seconds=seconds))
+        except OverflowError:
+            raise EngineError(
+                f"A wait of {seconds} seconds from {self.at} ends after the year 9999."
+            ) from None
 
     def checks_waited(self):
         """Whether the required checks have not passed for more than `CHECKS_END` since the
@@ -163,8 +168,8 @@ class Plumbing:
         since = self.s.get("checksSince")
         if not since or since["version"] != self.version:
             return False
-        began, now = _seconds(since["at"]), _seconds(self.at)
-        return began is not None and now is not None and now - began > CHECKS_END
+        began = read_time(since["at"], "state.checksSince.at")
+        return (self.moment - began).total_seconds() > CHECKS_END
 
     def behind_exempt(self):
         """Whether the six hours of a wait for required checks do not end the accept: this
@@ -222,8 +227,9 @@ class Plumbing:
         tokens = seconds = None
         if item.get("tokens"):
             tokens = item["tokens"] - (used["tokens"]["input"] + used["tokens"]["output"])
-        if item.get("seconds") and used["since"] and self.at:
-            seconds = _seconds(used["since"]) + item["seconds"] - _seconds(self.at)
+        if item.get("seconds") and used["since"]:
+            since = read_time(used["since"], "state.used.since")
+            seconds = item["seconds"] - int((self.moment - since).total_seconds())
         return tokens, seconds
 
     def out_of_budget(self):

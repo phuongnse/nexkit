@@ -313,7 +313,6 @@ class Events:
             return False
         self.same_version(action, event)
         self.s["pending"].remove(action)
-        self.at = event["at"]
         if action["kind"] in WORK and action["kind"] != "wait":
             # Work that ends starts the count of lost work afresh. A `wait` or a notice that
             # ends would end every loss, and the last would never come.

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from ..protocol.stages import RUNS
-from .common import AGAIN, UNTRUSTED, WORK, EngineError, _later
+from .common import AGAIN, UNTRUSTED, WORK, EngineError
 
 
 class Again:
@@ -83,7 +83,6 @@ class Again:
             return False
         self.same_version(action, event)
         self.s["pending"].remove(action)
-        self.at = event["at"]
         self.spend(event)
         attention = self.s["attention"] or {}
         told = (attention.get("reason"), attention.get("text"), attention.get("ref"))
@@ -143,7 +142,7 @@ class Again:
         if waits[count] == 0:
             self.resume()
             return
-        until = _later(self.at, waits[count])
+        until = self.later(waits[count] * 60)
         wait = self.wait("time", until=until)
         self.do("wait", wait=wait["id"], until=until)
 
@@ -251,7 +250,7 @@ class Again:
         if waits[count] == 0:
             self.run_again(stage)
             return
-        until = _later(self.at, waits[count])
+        until = self.later(waits[count] * 60)
         wait = self.wait("time", until=until)
         self.keep_person()
         self.do("wait", wait=wait["id"], until=until)

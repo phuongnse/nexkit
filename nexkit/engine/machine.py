@@ -41,18 +41,15 @@ from .common import (
     WRITES,
     EngineError,
     _bare,
-    _civil,
     _closes,
-    _days,
-    _later,
     _most,
     _option,
     _question,
-    _seconds,
-    _time,
     blank,
     newest,
     observation,
+    read_time,
+    write_time,
 )
 from .events import Events
 from .plans import Plans
@@ -89,11 +86,8 @@ __all__ = [
     "EngineError",
     "blank",
     "observation",
-    "_seconds",
-    "_time",
-    "_later",
-    "_days",
-    "_civil",
+    "read_time",
+    "write_time",
     "_bare",
     "_question",
     "_option",
@@ -120,6 +114,9 @@ AFTER_END = ("reopened", "actionFinished", "actionLost")
 def step(state, event, policies, check):
     """The new state and actions after `event`, and whether anything changed. `check(value,
     name, where)` tells how `value` breaks the protocol's schema `name`."""
+    # The time is read once, before any rule runs: a time in another form is refused the same
+    # way in every state.
+    moment = read_time(event["at"], "event.at")
     if state is None:
         if event["kind"] != "created":
             raise EngineError("A work item's first event must be created.")
@@ -131,7 +128,8 @@ def step(state, event, policies, check):
         before = state
         state = copy.deepcopy(state)
     work = Step(state, policies, check)
-    work.at = event.get("at")
+    work.moment = moment
+    work.at = write_time(moment)
     handler = getattr(work, f"on_{event['kind']}", None)
     if handler is None:
         raise EngineError(f"No rule for the event {event['kind']}.")

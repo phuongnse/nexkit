@@ -1,5 +1,19 @@
 # Changelog
 
+## 7.0.2
+
+The engine reads event times in one form, and its rules are split into a module for each concern.
+
+- The engine reads `event.at` as UTC with a `Z`, `YYYY-MM-DDTHH:MM:SSZ`, with an optional fraction
+  of a second that it cuts off and never rounds (#1253). Before, a fraction kept an item with
+  `budgets.item.seconds` set from moving, and some other forms failed or ended a wait at once. Any
+  other form, such as an offset like `+07:00` or a bare date, now gets an error answer that names
+  `event.at`, and `serve` answers 400.
+  Every time the engine writes is whole seconds with a `Z`. The GitHub host always sends that form,
+  so NexKit on GitHub sees no difference; see [Times](docs/engine-events.md).
+- The engine's rules live in one module for each concern, and one table says which states each
+  round marker stays in (#1254, #1255). No answer or state document changes.
+
 ## 7.0.1
 
 Fixes found while NexKit ran 7.0.0 on its own repository.

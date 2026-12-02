@@ -1,0 +1,21 @@
+{
+  "policies": {},
+  "steps": [
+    {
+      "event": {
+        "kind": "created"
+      },
+      "state": "new",
+      "changed": true,
+      "actions": []
+    },
+    {
+      "event": {
+        "kind": "requested",
+        "what": "plan",
+        "at": "2026-11-23T22:01:11+07:00"
+      },
+      "error": "event.at"
+    }
+  ]
+}

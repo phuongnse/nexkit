@@ -20,7 +20,7 @@
       "type": "string"
     },
     "time": {
-      "$comment": "A UTC time in ISO 8601, such as 2026-11-23T15:01:11Z. The engine reads time only from these.",
+      "$comment": "A UTC time such as 2026-11-23T15:01:11Z, the form YYYY-MM-DDTHH:MM:SS(.d{1,9})?Z. The engine reads the time of an event and the times its state holds in this form only, cuts off a fraction of a second and never rounds it, and refuses any other form, such as an offset. It writes whole seconds with a Z.",
       "type": "string"
     },
     "change": {

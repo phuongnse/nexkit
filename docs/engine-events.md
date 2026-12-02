@@ -22,6 +22,8 @@ This section lists the events a host sends the engine, and when. A person's role
 | `reopened` | A final item was opened again |
 | `tick` | The time of a wait came, naming the wait |
 
+**Times.** The engine reads `event.at` in one form: `YYYY-MM-DDTHH:MM:SSZ` in UTC, with an optional fraction of one to nine digits before the `Z`. It cuts the fraction off and never rounds it, so `23:59:59.999Z` stays on its day. Any other form, such as an offset like `+07:00`, a bare date or a 60th second, gets an error answer that names `event.at`, and `serve` answers 400. Every time the engine writes is whole seconds with a `Z`. It does not check the times in a `prompt` call's discussion.
+
 **A person's role.** The host gives each person who acts one role. `decides` and `writer` are writers, and their answers and `trust` act as [Plans and questions](engine-states.md#plans-and-questions) and [Stops and limits](engine-states.md#stops-and-limits) say. A `reader`'s answer plans the item again, even when it picks that option. A comment from `outside` changes nothing: it plans nothing again, answers nothing again and keeps the engine's answers. A `reader` comments like any other person.
 
 ## Actions

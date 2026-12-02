@@ -9,6 +9,7 @@ how a value breaks one of them.
 from __future__ import annotations
 
 import copy
+from datetime import UTC, datetime, timedelta
 
 from ..protocol.size import (
     DIAGNOSES,
@@ -179,6 +180,7 @@ class Step:
         self.waits = 0
         # The time of the event being handled: the engine reads no clock.
         self.at = None
+        self.moment = None
         # "person" while the work that the step starts is a person's, or its round's rest.
         self.by = None
 
@@ -290,10 +292,13 @@ class Step:
             rounds["counted"] = max(rounds["counted"] - 1, 0)
 
     def later(self, seconds):
-        """The event's time `seconds` later, as the protocol writes a time; the event's own time
-        when it is not one."""
-        at = _seconds(self.at)
-        return _time(at + seconds) if at is not None else self.at
+        """The event's time `seconds` later, as the protocol writes a time."""
+        try:
+            return write_time(self.moment + timedelta(seconds=seconds))
+        except OverflowError:
+            raise EngineError(
+                f"A wait of {seconds} seconds from {self.at} ends after the year 9999."
+            ) from None
 
     def checks_waited(self):
         """Whether the required checks have not passed for more than `CHECKS_END` since the
@@ -301,8 +306,8 @@ class Step:
         since = self.s.get("checksSince")
         if not since or since["version"] != self.version:
             return False
-        began, now = _seconds(since["at"]), _seconds(self.at)
-        return began is not None and now is not None and now - began > CHECKS_END
+        began = read_time(since["at"], "state.checksSince.at")
+        return (self.moment - began).total_seconds() > CHECKS_END
 
     def behind_exempt(self):
         """Whether the six hours of a wait for required checks do not end the accept: this
@@ -360,8 +365,10 @@ class Step:
         tokens = seconds = None
         if item.get("tokens"):
             tokens = item["tokens"] - (used["tokens"]["input"] + used["tokens"]["output"])
-        if item.get("seconds") and used["since"] and self.at:
-            seconds = _seconds(used["since"]) + item["seconds"] - _seconds(self.at)
+        if item.get("seconds") and used["since"]:
+            since = read_time(used["since"], "state.used.since")
+            end = since + timedelta(seconds=item["seconds"])
+            seconds = int((end - self.moment).total_seconds())
         return tokens, seconds
 
     def out_of_budget(self):
@@ -1456,7 +1463,6 @@ class Step:
             return False
         self.same_version(action, event)
         self.s["pending"].remove(action)
-        self.at = event["at"]
         self.spend(event)
         attention = self.s["attention"] or {}
         told = (attention.get("reason"), attention.get("text"), attention.get("ref"))
@@ -1516,7 +1522,7 @@ class Step:
         if waits[count] == 0:
             self.resume()
             return
-        until = _later(self.at, waits[count])
+        until = self.later(waits[count] * 60)
         wait = self.wait("time", until=until)
         self.do("wait", wait=wait["id"], until=until)
 
@@ -1537,7 +1543,6 @@ class Step:
             return False
         self.same_version(action, event)
         self.s["pending"].remove(action)
-        self.at = event["at"]
         if action["kind"] in WORK and action["kind"] != "wait":
             # Work that ends starts the count of lost work afresh. A `wait` or a notice that
             # ends would end every loss, and the last would never come.
@@ -1671,7 +1676,7 @@ class Step:
         if waits[count] == 0:
             self.run_again(stage)
             return
-        until = _later(self.at, waits[count])
+        until = self.later(waits[count] * 60)
         wait = self.wait("time", until=until)
         self.keep_person()
         self.do("wait", wait=wait["id"], until=until)
@@ -2137,88 +2142,37 @@ def observation(fields):
     return found
 
 
-def _seconds(text):
-    """Seconds since 1970 of `text`, a time as the protocol writes it, such as
-    2026-11-23T15:01:11Z, or None when it is none."""
-    if not isinstance(text, str) or len(text) != 20 or not text.isascii():
-        return None
-    parts = (text[0:4], text[5:7], text[8:10], text[11:13], text[14:16], text[17:19])
-    if not all(part.isdigit() for part in parts) or (text[4], text[7], text[10]) != ("-", "-", "T"):
-        return None
-    if (text[13], text[16], text[19]) != (":", ":", "Z"):
-        return None
-    year, month, day, hour, minute, second = (int(part) for part in parts)
-    if not (1 <= month <= 12 and 1 <= day <= 31 and hour < 24 and minute < 60 and second < 61):
-        return None
-    return _days(year, month, day) * 86400 + hour * 3600 + minute * 60 + second
-
-
-def _time(seconds):
-    """`seconds` since 1970 as the protocol writes a time."""
-    days, rest = divmod(seconds, 86400)
-    year, month, day = _civil(days)
-    hour, rest = divmod(rest, 3600)
-    minute, second = divmod(rest, 60)
-    return f"{year:04d}-{month:02d}-{day:02d}T{hour:02d}:{minute:02d}:{second:02d}Z"
-
-
-def _later(at, minutes):
-    """The time `minutes` after `at`, an ISO 8601 time such as `2026-11-23T15:01:11Z`, written
-    as the protocol writes times. It has an optional fraction of a second, which it drops, and
-    an optional `Z` or `+hh:mm` offset, and a time without one is UTC. The engine reads no
-    clock and imports no time module, so it counts the days itself (`datetime` is not one of
-    its imports)."""
-    fail = EngineError(f"The event's time {at!r} is not an ISO 8601 time.")
-    date, split, rest = at.partition("T")
-    zone = max(rest.rfind("+"), rest.rfind("-"))
-    zone = rest.find("Z") if rest.endswith("Z") else zone
-    clock, offset = (rest[:zone], rest[zone:]) if zone >= 0 else (rest, "")
-    try:
-        year, month, day = (int(part) for part in date.split("-"))
-        hour, minute, second = (int(part) for part in clock.partition(".")[0].split(":"))
-        shift = 0
-        if offset not in ("", "Z"):
-            sign = 1 if offset[0] == "+" else -1
-            hours, colon, minutes_east = offset[1:].partition(":")
-            shift = sign * (int(hours) * 60 + int(minutes_east))
-    except ValueError:
-        raise fail from None
-    shaped = len(date) == 10 and split and len(clock.partition(".")[0]) == 8
-    if not (shaped and 1 <= year <= 9999 and 1 <= month <= 12 and 1 <= day <= 31) or not (
-        hour < 24 and minute < 60 and second < 60 and abs(shift) < 24 * 60
+def read_time(text, field):
+    """`text`, the time of `field`, as an aware UTC `datetime` of whole seconds. The one form is
+    `YYYY-MM-DDTHH:MM:SS(.d{1,9})?Z` in UTC: a fraction of a second is cut off, never rounded.
+    Any other text is refused with an error that names `field`."""
+    fail = EngineError(
+        f"{field} {text!r} is not a time of the form YYYY-MM-DDTHH:MM:SSZ in UTC, "
+        "with an optional fraction of a second that the engine cuts off."
+    )
+    if not isinstance(text, str) or not text.isascii() or len(text) < 20:
+        raise fail
+    digits = (0, 1, 2, 3, 5, 6, 8, 9, 11, 12, 14, 15, 17, 18)
+    marks = {4: "-", 7: "-", 10: "T", 13: ":", 16: ":"}
+    rest = text[19:]
+    fraction = rest[1:-1]
+    if (
+        not all(text[i].isdigit() for i in digits)
+        or any(text[i] != mark for i, mark in marks.items())
+        or not rest.endswith("Z")
+        or (rest != "Z" and not (rest[0] == "." and fraction.isdigit() and len(fraction) <= 9))
     ):
         raise fail
-    days = _days(year, month, day)
-    if _civil(days) != (year, month, day):
-        raise fail
-    total = (days * 24 + hour) * 60 + minute - shift + minutes
-    days, minutes_of_day = divmod(total, 24 * 60)
-    year, month, day = _civil(days)
-    hour, minute = divmod(minutes_of_day, 60)
-    return f"{year:04d}-{month:02d}-{day:02d}T{hour:02d}:{minute:02d}:{second:02d}Z"
+    try:
+        return datetime.fromisoformat(text[:19]).replace(tzinfo=UTC)
+    except ValueError:
+        raise fail from None
 
 
-def _days(year, month, day):
-    """The days from 1970-01-01 to a date of the proleptic Gregorian calendar."""
-    year -= month <= 2
-    era = year // 400
-    of_year = year - era * 400
-    of_march = (153 * (month + (-3 if month > 2 else 9)) + 2) // 5 + day - 1
-    of_era = of_year * 365 + of_year // 4 - of_year // 100 + of_march
-    return era * 146097 + of_era - 719468
-
-
-def _civil(days):
-    """The date `days` after 1970-01-01, as (year, month, day): the inverse of `_days`."""
-    days += 719468
-    era = days // 146097
-    of_era = days - era * 146097
-    of_year = (of_era - of_era // 1460 + of_era // 36524 - of_era // 146096) // 365
-    of_march = of_era - (365 * of_year + of_year // 4 - of_year // 100)
-    month = (5 * of_march + 2) // 153
-    day = of_march - (153 * month + 2) // 5 + 1
-    month += 3 if month < 10 else -9
-    return of_year + era * 400 + (month <= 2), month, day
+def write_time(moment):
+    """`moment`, an aware UTC `datetime`, as the protocol writes a time: whole seconds and `Z`.
+    It does not use `strftime`, which does not pad a year below 1000."""
+    return moment.replace(tzinfo=None).isoformat(timespec="seconds") + "Z"
 
 
 def _bare(title):
@@ -2280,6 +2234,9 @@ AFTER_END = ("reopened", "actionFinished", "actionLost")
 def step(state, event, policies, check):
     """The new state and actions after `event`, and whether anything changed. `check(value,
     name, where)` tells how `value` breaks the protocol's schema `name`."""
+    # The time is read once, before any rule runs: a time in another form is refused the same
+    # way in every state.
+    moment = read_time(event["at"], "event.at")
     if state is None:
         if event["kind"] != "created":
             raise EngineError("A work item's first event must be created.")
@@ -2291,7 +2248,8 @@ def step(state, event, policies, check):
         before = state
         state = copy.deepcopy(state)
     work = Step(state, policies, check)
-    work.at = event.get("at")
+    work.moment = moment
+    work.at = write_time(moment)
     handler = getattr(work, f"on_{event['kind']}", None)
     if handler is None:
         raise EngineError(f"No rule for the event {event['kind']}.")

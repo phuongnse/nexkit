@@ -183,15 +183,15 @@ MUTANTS = {
     # see it.
     "required-checks-never-end": {
         "path": MACHINE,
-        "old": """and now - began > CHECKS_END""",
-        "new": """and False""",
+        "old": """return (self.moment - began).total_seconds() > CHECKS_END""",
+        "new": """return False""",
     },
     # The wait ends only once more than six hours have passed. The conformance suite and the
     # walker see it.
     "required-checks-end-at-six-hours": {
         "path": MACHINE,
-        "old": """now - began > CHECKS_END""",
-        "new": """now - began >= CHECKS_END""",
+        "old": """.total_seconds() > CHECKS_END""",
+        "new": """.total_seconds() >= CHECKS_END""",
     },
     # Only the first refusal on a version starts the six hours. The conformance suite and the
     # walker see it.
@@ -301,11 +301,11 @@ MUTANTS = {
         "old": """        if waits[count] == 0:
             self.resume()
             return
-        until = _later(self.at, waits[count])""",
+        until = self.later(waits[count] * 60)""",
         "new": """        if waits[count] == 0:
             self.resume()
             return
-        until = _later(self.at, waits[-1])""",
+        until = self.later(waits[-1] * 60)""",
     },
     # A transient stop waits for the next wait, not the last. The conformance suite and the
     # walker see it.
@@ -313,10 +313,16 @@ MUTANTS = {
         "path": MACHINE,
         "old": """            self.run_again(stage)
             return
-        until = _later(self.at, waits[count])""",
+        until = self.later(waits[count] * 60)""",
         "new": """            self.run_again(stage)
             return
-        until = _later(self.at, waits[-1])""",
+        until = self.later(waits[-1] * 60)""",
+    },
+    # A fraction of a second of an event's time reaches the state. The conformance suite sees it.
+    "times-keep-their-fraction": {
+        "path": MACHINE,
+        "old": """    work.at = write_time(moment)""",
+        "new": """    work.at = event["at"]""",
     },
     # A split parent ends only as `parentEnd` says. The conformance suite and the walker see it.
     "parent-end-ignores-the-policy": {

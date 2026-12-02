@@ -558,7 +558,7 @@ class EngineWorkTests(unittest.TestCase):
             with self.subTest(action=name):
                 self.fail(f"{page} lists {name!r} more than once")
         sources = (
-            ("nexkit/engine/machine.py's WORK", machine.WORK),
+            ("nexkit/engine/common.py's WORK", machine.WORK),
             ("tests/test_conformance.py's WORK", test_conformance.WORK),
         )
         for source, defined in sources:

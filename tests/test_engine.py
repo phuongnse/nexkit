@@ -8,6 +8,7 @@ import io
 import json
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 from pathlib import Path
@@ -23,25 +24,62 @@ from tests.test_serve import send, server
 ROOT = Path(__file__).resolve().parent.parent
 EXAMPLES = protocol.ROOT / "examples"
 # What each module of the engine may import, and the modules of NexKit those import in turn,
-# with relative imports resolved. Nothing here reads the network or the clock: `machine`,
-# `nexkit.textutil`, `nexkit.protocol.keys` and `nexkit.protocol.stages` read nothing, `prompt`
-# reads only its own templates and `nexkit.protocol` only its own schemas, which ship inside the
-# `nexkit` package,
+# with relative imports resolved. Nothing here reads the network or the clock: `machine` and the
+# modules of its rules (`common`, `plumbing`, `events`, `plans`, `rounds`, `accepts` and
+# `again`), `nexkit.textutil`, `nexkit.protocol.keys` and `nexkit.protocol.stages` read nothing,
+# `prompt` reads only its own templates and `nexkit.protocol` only its own schemas, which ship
+# inside the `nexkit` package,
 # `nexkit.engine.cli` reads only standard input, and `nexkit.engine.serve`, the program around
 # the engine as `cli` is, only the requests that come to its socket. Nothing imports either of
-# those two but `cli`. Any other import fails the test. `machine` also reads `datetime`, whose
-# `fromisoformat` and `timedelta` are pure: `impurities` fails the calls that read the clock.
+# those two but `cli`. Any other import fails the test. `common` and `plumbing` also read
+# `datetime`, whose `fromisoformat` and `timedelta` are pure: `impurities` fails the calls that
+# read the clock.
 ALLOWED = {
     "nexkit": set(),
     "nexkit.engine.machine": {
         "__future__",
         "copy",
+        "nexkit.engine.accepts",
+        "nexkit.engine.again",
+        "nexkit.engine.common",
+        "nexkit.engine.events",
+        "nexkit.engine.plans",
+        "nexkit.engine.plumbing",
+        "nexkit.engine.rounds",
+        "nexkit.protocol.size",
+    },
+    "nexkit.engine.common": {"__future__", "datetime", "nexkit.protocol.size"},
+    "nexkit.engine.plumbing": {
+        "__future__",
+        "copy",
         "datetime",
+        "nexkit.engine.common",
+        "nexkit.protocol.size",
+        "nexkit.protocol.stages",
+        "nexkit.textutil",
+    },
+    "nexkit.engine.events": {
+        "__future__",
+        "nexkit.engine.common",
+        "nexkit.protocol.size",
+        "nexkit.protocol.stages",
+    },
+    "nexkit.engine.plans": {
+        "__future__",
+        "nexkit.engine.common",
+        "nexkit.protocol.size",
+        "nexkit.schema",
+    },
+    "nexkit.engine.rounds": {
+        "__future__",
+        "nexkit.engine.common",
         "nexkit.protocol.size",
         "nexkit.protocol.stages",
         "nexkit.schema",
         "nexkit.textutil",
     },
+    "nexkit.engine.accepts": {"__future__", "nexkit.engine.common"},
+    "nexkit.engine.again": {"__future__", "nexkit.engine.common", "nexkit.protocol.stages"},
     "nexkit.protocol.size": {"__future__", "hashlib", "json"},
     "nexkit.engine": {
         "__future__",
@@ -656,6 +694,39 @@ class PurityTest(unittest.TestCase):
         ):
             with self.subTest(line=line):
                 self.assertEqual(impurities("nexkit.engine.machine", f"{source}\n{line}\n"), [])
+
+
+def long_modules(folder, most=800):
+    """The names of the modules in `folder` over `most` lines, but `prompt.py`, which holds the
+    prompts' texts and not rules."""
+    return [
+        path.name
+        for path in sorted(Path(folder).glob("*.py"))
+        if path.name != "prompt.py" and len(path.read_text().splitlines()) > most
+    ]
+
+
+class ModulesTest(unittest.TestCase):
+    def test_no_module_of_the_engine_holds_more_than_800_lines(self):
+        self.assertEqual(long_modules(ROOT / "nexkit" / "engine"), [])
+
+    def test_a_module_over_the_limit_fails_the_test_but_prompt_does_not(self):
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "x.py").write_text("pass\n" * 801)
+            (Path(folder) / "y.py").write_text("pass\n" * 800)
+            (Path(folder) / "prompt.py").write_text("pass\n" * 900)
+            self.assertEqual(long_modules(folder), ["x.py"])
+
+    def test_no_two_parts_of_step_define_the_same_name(self):
+        parts = machine.Step.__mro__[1:-1]
+        self.assertEqual(len(parts), 6)
+        seen = {}
+        for part in parts:
+            for name in vars(part):
+                if name.startswith("__") and name.endswith("__"):
+                    continue
+                self.assertNotIn(name, seen, f"{part.__name__} and {seen.get(name)} define {name}")
+                seen[name] = part.__name__
 
 
 def engine_imports(module, source):

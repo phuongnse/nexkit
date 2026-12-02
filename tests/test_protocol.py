@@ -473,7 +473,10 @@ class ProtocolTest(unittest.TestCase):
         asked_text, never_text = rows[0].split("|")[2].split("The protocol also allows", 1)
         asked = set(re.findall(r"`(\w+)`", asked_text))
         never = set(re.findall(r"`(\w+)`", never_text))
-        source = (HERE.parent / "nexkit" / "engine" / "machine.py").read_text(encoding="utf-8")
+        source = "\n".join(
+            path.read_text(encoding="utf-8")
+            for path in sorted((HERE.parent / "nexkit" / "engine").glob("*.py"))
+        )
         self.assertEqual(asked, set(re.findall(r'do\(\s*"show",\s*what="(\w+)"', source)))
         what = set(protocol.load("actions/show.schema.json")["properties"]["what"]["enum"])
         self.assertEqual(never, what - asked)

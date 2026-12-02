@@ -227,8 +227,7 @@ class Plumbing:
             tokens = item["tokens"] - (used["tokens"]["input"] + used["tokens"]["output"])
         if item.get("seconds") and used["since"]:
             since = read_time(used["since"], "state.used.since")
-            end = since + timedelta(seconds=item["seconds"])
-            seconds = int((end - self.moment).total_seconds())
+            seconds = item["seconds"] - int((self.moment - since).total_seconds())
         return tokens, seconds
 
     def out_of_budget(self):

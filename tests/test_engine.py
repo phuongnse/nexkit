@@ -560,6 +560,27 @@ class EventTimeTest(unittest.TestCase):
         # 3600 seconds from the cut-off start, less the 50 minutes that have passed.
         self.assertEqual(state["pending"][-1]["budget"]["seconds"], 600)
 
+    def test_a_budget_of_a_huge_number_of_seconds_does_not_overflow(self):
+        policies = {"retryWaits": [0], "budgets": {"item": {"seconds": 10**12}}}
+        steps = (
+            ({"kind": "created"}, "2026-11-23T15:00:00Z"),
+            ({"kind": "requested", "what": "plan"}, "2026-11-23T15:01:00Z"),
+            ({"kind": "actionFinished", "action": "runAgent", "result": "@agent:plan"}, None),
+            ({"kind": "planApproved"}, "2026-11-23T15:01:11Z"),
+            (
+                {"kind": "actionFinished", "action": "runAgent", "result": "@transient"},
+                "2026-11-23T15:51:11Z",
+            ),
+        )
+        state = None
+        for number, (short, at) in enumerate(steps, 1):
+            with self.subTest(number=number):
+                short = {**short, "at": at} if at else short
+                answer = go(state, short, policies, number)
+                self.assertNotIn("error", answer)
+                state = answer["state"]
+        self.assertEqual(state["pending"][-1]["budget"]["seconds"], 10**12 - 3000)
+
     def test_an_event_time_in_another_form_is_an_error_answer_and_a_400(self):
         for at in ("2026-11-23T22:01:11+07:00", "2026-11-23", "2026-11-23T15:01:60Z", "garbage"):
             event = {**event_of({"kind": "created"}, None, 1), "at": at}

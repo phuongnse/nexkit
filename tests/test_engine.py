@@ -567,5 +567,66 @@ class ImportsOutsideTheEngineTest(unittest.TestCase):
                 self.assertFalse(engine_imports(module, f"{source}\n"))
 
 
+class MarkersTest(unittest.TestCase):
+    """`machine.MARKERS` says where each short-lived marker lives, and `Step.move` reads it."""
+
+    def schema_markers(self):
+        state = protocol.load("state.schema.json")["properties"]
+        found = {("checksSince",), ("questions",)}
+        found |= {("rounds", key) for key in state["rounds"]["properties"]}
+        found |= {("asked", value) for value in state["asked"]["items"]["enum"]}
+        found |= {("again", key) for key in state["again"]["properties"]}
+        return found
+
+    def test_every_marker_of_the_schema_is_in_the_table_or_the_records(self):
+        records = {("rounds", name) for name in machine.RECORDS}
+        for marker in sorted(self.schema_markers()):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, set(machine.MARKERS) | records)
+
+    def test_the_table_and_the_records_hold_only_markers_of_the_schema(self):
+        records = {("rounds", name) for name in machine.RECORDS}
+        self.assertEqual(set(machine.MARKERS) - self.schema_markers(), set())
+        self.assertEqual(records - self.schema_markers(), set())
+        self.assertEqual(set(machine.MARKERS) & records, set())
+
+    def set_marker(self, state, marker):
+        if marker[0] == "rounds":
+            state["rounds"][marker[1]] = True
+        elif marker[0] == "asked":
+            state["asked"].append(marker[1])
+        elif marker[0] == "again":
+            state["again"] = {marker[1]: 1}
+        elif marker == ("checksSince",):
+            state["checksSince"] = {"version": "v1", "at": "2026-01-01T00:00:00Z"}
+        else:
+            state["questions"] = {}
+
+    def has_marker(self, state, marker):
+        if marker[0] == "rounds":
+            return marker[1] in state["rounds"]
+        if marker[0] == "asked":
+            return marker[1] in state["asked"]
+        if marker[0] == "again":
+            return marker[1] in state.get("again", {})
+        return marker[0] in state
+
+    def test_a_move_keeps_a_marker_exactly_where_the_table_allows(self):
+        states = protocol.load("common.schema.json")["$defs"]["state"]["enum"]
+        for marker, (stays, leaving) in machine.MARKERS.items():
+            for origin in states:
+                for target in states:
+                    with self.subTest(marker=marker, origin=origin, target=target):
+                        work = machine.Step(machine.blank("42"), {}, protocol.check)
+                        work.s["state"] = origin
+                        self.set_marker(work.s, marker)
+                        work.move(target)
+                        kept = (stays is None or target in stays) and not (
+                            leaving == origin != target
+                        )
+                        self.assertEqual(self.has_marker(work.s, marker), kept)
+                        self.assertEqual(work.s["state"], target)
+
+
 if __name__ == "__main__":
     unittest.main()

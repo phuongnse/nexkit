@@ -27,6 +27,7 @@ EVENTS = "nexkit/engine/events.py"
 PLANS = "nexkit/engine/plans.py"
 ROUNDS = "nexkit/engine/rounds.py"
 ACCEPTS = "nexkit/engine/accepts.py"
+COMMON = "nexkit/engine/common.py"
 AGAIN_RULES = "nexkit/engine/again.py"
 SIZE = "nexkit/protocol/size.py"
 SWEEP = "nexkit/engine/sweep.py"
@@ -210,11 +211,9 @@ MUTANTS = {
     # The start ends when the item leaves `accepting`, so a new version starts the six hours
     # afresh. Only the walker sees it.
     "required-checks-start-kept-across-a-new-version": {
-        "path": PLUMBING,
-        "old": """        if name != "accepting":
-            self.s.pop("checksSince", None)""",
-        "new": """        if False:
-            self.s.pop("checksSince", None)""",
+        "path": COMMON,
+        "old": """    ("checksSince",): (("accepting",), None),""",
+        "new": """    ("checksSince",): (None, None),""",
     },
     # A new run starts the count of runs after a transient stop afresh. Only the walker sees it.
     "transient-count-never-resets": {

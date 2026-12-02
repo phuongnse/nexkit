@@ -46,6 +46,7 @@ class Rounds:
         left; otherwise a person decides. `fresh`: the round was kept back, so it starts with
         the policies the host gives now, so a change of `fixRounds` while it waited applies."""
         rounds = self.s["rounds"]
+        # The round is issued now, so it no longer waits.
         rounds.pop("due", None)
         # An automatic fix round is the engine's own work.
         self.by = None
@@ -102,6 +103,7 @@ class Rounds:
         after it: its number, who started it, its note and the agent's summary and cause. Its
         checks add what still failed (`finished_runChecks`). The latest five are kept."""
         rounds = self.s["rounds"]
+        # The agent's result ends the round's record, which moves into `fixes`.
         record = rounds.pop("fixRound", None) or {"auto": True, "diagnosis": False, "note": ""}
         fixes = rounds.get("fixes") or []
         fixes.append(
@@ -319,6 +321,7 @@ class Rounds:
         now = {name: failure_key(name, text) for name, text in now.items()}
         after_fix = rounds.pop("fixed", None) == self.version
         repeated = [clip(name, "check") for name, key in now.items() if after_fix and key in before]
+        # These checks judge afresh which failures repeated.
         rounds.pop("repeated", None)
         if now:
             rounds["failing"] = list(now.values())[: MOST["failing"]]

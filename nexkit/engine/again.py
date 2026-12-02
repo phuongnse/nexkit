@@ -34,6 +34,7 @@ class Again:
         if self.s.get("again", {}).get("person"):
             # The run that waited was a person's: it runs again as theirs.
             self.by = "person"
+        # The run that waited starts again now, so the person's mark has done its work.
         self.forget_again("person")
         stage = next((stage for stage, name in RUNS.items() if name == self.state), None)
         if stage == "fix" and self.s["rounds"].get("due"):

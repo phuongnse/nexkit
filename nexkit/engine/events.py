@@ -78,6 +78,7 @@ class Events:
             return False
         plan["approved"] = True
         self.by = "person"
+        # A person approved the plan, so the engine may answer the next plan's questions again.
         self.forget_answers()
         # A split that its rules refuse goes on as one change, as a person's go on such a plan
         # does.
@@ -103,6 +104,7 @@ class Events:
             self.close("notPlanned")
             return True
         self.by = "person"
+        # A person started a new plan, so the engine may answer its questions again.
         self.forget_answers()
         self.start_plan()
         return True

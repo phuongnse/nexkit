@@ -11,10 +11,10 @@ from ..textutil import clip as clip_text
 from .common import (
     BUDGET_TEXT,
     CHECKS_END,
-    COUNTING,
     DEFAULTS,
     FINAL,
     KEPT,
+    MARKERS,
     NOW,
     ROUND,
     WORK,
@@ -92,28 +92,29 @@ class Plumbing:
         elif self.state not in ROUND or not self.s["policies"]:
             self.s["policies"] = self.kept()
             self.p = self.given
-        self.forget_again("person")
         kept = () if name in FINAL else ("blocker",)
         self.s["waits"] = [wait for wait in self.s["waits"] if wait["for"] in kept]
-        # A fix round that waited to be issued no longer waits once the item moves, and a
-        # counted fix round ends once the item leaves its states.
-        self.s["rounds"].pop("due", None)
-        if name != "accepting":
-            self.s.pop("checksSince", None)
-        if name not in COUNTING:
-            self.s["rounds"].pop("automatic", None)
-        if name != "fixing":
-            self.s["rounds"].pop("fixRound", None)
-        if self.state == "planning" and name != "planning":
-            # The engine's answers count only for the plan they started: a plan that ends
-            # without its result, such as one that fails, forgets them, so the next plan's
-            # questions can be answered again. The plan's own result carries a re-plan's
-            # answers on to the round that follows (`finished_plan`).
-            self.forget_answers()
+        self.end_markers(name)
         self.s["state"] = name
         self.s["attention"] = None
-        # A round's questions wait only while the item does, after the round that asked.
-        self.s.pop("questions", None)
+
+    def end_markers(self, name):
+        """End each marker of `MARKERS` that the item may not keep in the state `name`. Run it
+        before the state changes, since a marker may end on leaving the state it is in."""
+        for key, (stays, leaving) in MARKERS.items():
+            if stays is not None and name in stays:
+                continue
+            if stays is None and not (leaving == self.state != name):
+                continue
+            if key[0] == "rounds":
+                self.s["rounds"].pop(key[1], None)
+            elif key[0] == "asked":
+                if "asked" in self.s:
+                    self.s["asked"] = [value for value in self.s["asked"] if value != key[1]]
+            elif key[0] == "again":
+                self.forget_again(key[1])
+            else:
+                self.s.pop(key[0], None)
 
     def do(self, kind, **fields):
         action = {"id": self.next_action(), "kind": kind, "next": None}
@@ -131,6 +132,7 @@ class Plumbing:
         if action["kind"] == "runAgent" and action["stage"] in ("implement", "fix"):
             self.s["rounds"]["started"] -= 1
         if action["kind"] == "runAgent" and action["stage"] == "fix":
+            # The host never got the round, so it has no record to keep.
             self.s["rounds"].pop("fixRound", None)
         self.give_back(action)
 

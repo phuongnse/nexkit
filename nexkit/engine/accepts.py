@@ -81,6 +81,7 @@ class Accepts:
             self.s["change"] = {**self.s["change"], "version": observed["version"]}
             # A person's new version is checked as the engine's own work.
             self.by = None
+            # A new version starts the wait for required checks afresh.
             self.s.pop("checksSince", None)
             self.s.pop("refusedAcceptable", None)
             if self.state != "fixing":

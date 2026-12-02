@@ -102,6 +102,65 @@ AGAIN_FOR = {
     "titles": ("partTitles", "Parts of the plan repeat the work item's title, again."),
 }
 
+# The short-lived markers of a round or a plan and where each lives, which `Step.move` reads to
+# end the ones that the item's new state does not allow (docs/engine-states.md#states). Each
+# entry is `(stays, leaving)`:
+#   `stays`: the states that a move may enter and keep the marker, `()` for none, so that every
+#   move ends it, or `None` for a marker that no move ends and only an event does.
+#   `leaving`: a state whose leaving, for another state, ends the marker, or `None`.
+# A rule that ends a marker on an event, before the item moves, keeps its own clear.
+MARKERS = {
+    # Set after the move into `fixing`; issuing the round ends it (`Step.issue_fix`).
+    ("rounds", "due"): ((), None),
+    # A fix round's count stands once its checks or review judged it (`Step.ready`).
+    ("rounds", "automatic"): (COUNTING, None),
+    ("rounds", "fixRound"): (("fixing",), None),
+    # The next checks, a base failure or checks that never ran end it (`Step.repeats`).
+    ("rounds", "repeated"): (None, None),
+    # Nothing removes these four: they stay for the item's whole life, so that a second plan
+    # that is too large goes to a person (`Step.split_or_ask`).
+    ("asked", "split"): (None, None),
+    ("asked", "titles"): (None, None),
+    ("asked", "parts"): (None, None),
+    ("asked", "fewer"): (None, None),
+    # A new implement or fix run, or a split, ends it (`Step.run`, `Step.start_split`).
+    ("asked", "supersede"): (None, None),
+    # The engine's answers count only for the plan they started: a plan that ends without its
+    # result, such as one that fails, forgets them, so the next plan's questions can be answered
+    # again. The plan's own result carries a re-plan's answers on to the round that follows.
+    ("asked", "answers"): (None, "planning"),
+    ("asked", "replan"): (None, "planning"),
+    # The start of the wait for required checks ends once the item leaves `accepting`.
+    ("checksSince",): (("accepting",), None),
+    # A round's questions wait only while the item does, after the round that asked.
+    ("questions",): ((), None),
+    # A new run, through `Step.forget_retries`, ends the count of transient stops (`Step.run`).
+    ("again", "transient"): (None, None),
+    # Finished work, or a person's request, ends each of these (`Step.forget_lost`).
+    ("again", "lost"): (None, None),
+    ("again", "once"): (None, None),
+    # A run that waited for a person's request runs again as theirs, once (`Step.resume`).
+    ("again", "person"): ((), None),
+}
+# The records of `rounds` that the item keeps across states: what a version or a checks result
+# ends, or that stays for the prompts, and so that no state ends.
+RECORDS = (
+    "started",
+    "counted",
+    "conflicts",
+    "signatures",
+    "findings",
+    "criteria",
+    "checklist",
+    "baseFailure",
+    "recheck",
+    "failing",
+    "fixed",
+    "updates",
+    "fixes",
+    "lastReview",
+)
+
 
 class EngineError(ValueError):
     """A call the engine cannot answer, such as a first event that is not `created`."""

@@ -559,6 +559,14 @@ MUTANTS = {
             return True
         busy =""",
     },
+    # A person's fix request is refused on a new item that has a change. The conformance suite
+    # sees it, in the case
+    # `a-person-s-fix-request-on-a-new-item-with-its-change-starts-a-fix-round`.
+    "fix-refused-on-a-new-item-with-a-change": {
+        "path": EVENTS,
+        "old": """if self.review_only or not change or not self.takes_request(("new", """,
+        "new": """if self.review_only or not change or not self.takes_request((""",
+    },
     # A blocker keeps a start waiting whatever the change shows, even a conflict. The
     # conformance suite sees it, in the case
     # `a-start-keeps-a-blocked-item-waiting-whatever-its-change-shows`.

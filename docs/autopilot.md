@@ -168,7 +168,7 @@ A check fails the same way when the first line of its `run` is the command of a 
 
 **Flaky runs.** Each failure in a [flaky run](ci-on-the-default-branch.md#flaky-runs) gets one `bug` issue, labelled `nexkit:flaky`, which mentions `notify` and is planned after the `nexkit:ci` and Dependabot issues. A run whose failures would open more than five issues records them on one issue for the run instead. The hourly run also records the flaky tests that passing runs' evidence artifacts hold: see [the flaky tests of a passing run](ci-on-the-default-branch.md#flaky-runs).
 
-**Flaky tests of passing checks.** With autopilot on, a round of a pull request also records each test that failed and then passed when its passing check ran it again (see [Flaky tests of passing checks](checks.md#flaky-tests-of-passing-checks)). The record goes on the test's `nexkit:flaky` issue, titled with the base branch, and links the pull request and the round's attempt. It is written once for each test, run and attempt. A flaky test fails no check and starts no fix round, and a test in a file the pull request changes is left out.
+**Flaky tests of passing checks.** With autopilot on, a round of a pull request also records each test that failed and then passed when its passing check ran it again (see [Flaky tests of passing checks](checks.md#flaky-tests-of-passing-checks)). The record goes on the test's `nexkit:flaky` issue, titled with the base branch, and links the pull request and the round's attempt. A flaky test fails no check and starts no fix round, and a test in a file the pull request changes is left out.
 
 ### When a finished run is noticed
 

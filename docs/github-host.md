@@ -190,6 +190,10 @@ The automatic fix rounds used, a transient review's runs again and the conflict 
 
 A conflict round that the push run, the schedule or another item's merge dispatches is counted by its own run in the item's group, which sends the conflict through the engine, stores one more conflict round used and the pending fix round, and starts the round only when the engine answers one.
 
+A conflict round whose agent job found that the base branch already merges cleanly sends the pending fix run's result with `upToDate`, named by the pull request, its head and the run, and stores the engine's answer (`host.conflict_up_to_date`). It counts no automatic fix round: the stored `rounds.counted` and the pull request's `auto_fixes` stay as they were.
+
+The round then carries out the answer. It does nothing when the item is ready. It merges when the engine accepts the change, which `merge.auto` leads to. It starts `/nexkit review` on the same head when the last checks and review were of another commit or did not pass. When the engine refuses the result, as when no fix run is pending, the round's comment asks for a person.
+
 The review that follows a branch update is stored the same way: it sends the update's result for the pending update, after the observation that the old head was behind when the push run made the update, so that the update is counted and the checks of the new head follow. When the push run stopped the checks of a counted automatic fix round, the run that it started (the conflict round or that review) gives the round's count back in the stored state.
 
 ### Preview without storing

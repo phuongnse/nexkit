@@ -917,15 +917,93 @@ class ConflictReportTests(RoundCase):
         )
         self.assertEqual(read_state(self.gh.comments(6))[1]["auto_fixes"], 0)
 
-    def test_an_up_to_date_round_succeeds_without_changes(self):
+    def up_to_date(self, cfg, review="same", **rounds):
+        """A conflict round on pull request 6 whose agent job found nothing to do, reported
+        under `cfg` with the item's fix round stored as pending and its last review of the head
+        (`same`), of an earlier version (`earlier`) or `rounds`' own."""
+        version = HEAD if review == "same" else "b" * 40
+        last = {"round": 1, "version": version, "verdict": "approve", "findings": []}
+        round_stored(
+            self.gh,
+            cfg,
+            5,
+            6,
+            HEAD,
+            state="fixing",
+            pending=[engine_run("fix", HEAD)],
+            rounds={"lastReview": last, "criteria": ["met"], "conflicts": 1, **rounds},
+        )
         self.write("nexkit-agent", "result.json", agent.up_to_date("main"))
         d = decision("fix", pr=6, target=6, head=HEAD, auto=True, conflicts=True)
-        outcome = self.run_report(d=d, published=False)
+        return self.run_report(d=d, cfg=cfg, published=False)
+
+    def test_an_up_to_date_round_succeeds_without_changes(self):
+        cfg = make_config(merge={"auto": False})
+        outcome = self.up_to_date(cfg)
         self.assertEqual(outcome["outcome"], "up_to_date")
+        self.assertIsNone(outcome["attention"])
         [row] = self.gh.run_comments(6)
         self.assertEqual(row["run"]["status"], "success")
         self.assertEqual(row["run"]["trigger"], "fix (auto, conflicts)")
+        self.assertNotIn("attention", row["run"])
         self.assertIn("merges cleanly into this pull request now", row["body"])
+        stored = item_state.read(self.gh, 5)[1]
+        self.assertEqual(stored["state"], "ready")
+        self.assertEqual([a for a in stored["pending"] if a["kind"] == "runAgent"], [])
+        self.assertEqual(rounds_started(self.gh), [])
+
+    def test_an_up_to_date_round_with_a_review_of_another_commit_starts_a_review(self):
+        outcome = self.up_to_date(make_config(merge={"auto": True}), review="earlier")
+        self.assertEqual(outcome["outcome"], "up_to_date")
+        self.assertIsNone(outcome["attention"])
+        [dispatch] = rounds_started(self.gh)
+        inputs = {"command": "review", "number": "6", "note": "", "auto": "true"}
+        self.assertEqual(dispatch["inputs"], inputs)
+        [row] = self.gh.run_comments(6)
+        self.assertEqual(row["run"]["next"], inputs)
+        self.assertIn(f"started `/nexkit review` on `{HEAD[:7]}`", row["body"])
+        stored = item_state.read(self.gh, 5)[1]
+        self.assertEqual(stored["state"], "checking")
+        self.assertEqual(self.gh.merged, [])
+
+    def test_an_up_to_date_round_asks_a_person_when_the_review_cannot_start(self):
+        def refuse(*args, **kwargs):
+            raise GitHubError(422, "Workflow does not have 'workflow_dispatch'")
+
+        self.gh.dispatch = refuse
+        outcome = self.up_to_date(make_config(merge={"auto": True}), review="earlier")
+        self.assertIn("comment `/nexkit review` on the pull request", outcome["attention"])
+        [row] = self.gh.run_comments(6)
+        self.assertNotIn("next", row["run"])
+        self.assertIn("could not start a review", row["body"])
+
+    def test_an_up_to_date_round_merges_a_pull_request_that_passed_with_automatic_merging(self):
+        outcome = self.up_to_date(make_config(merge={"auto": True}))
+        self.assertEqual(outcome["outcome"], "merged")
+        self.assertEqual(self.gh.merged, [(6, HEAD, "squash")])
+        [row] = self.gh.run_comments(6)
+        self.assertEqual(row["run"]["outcome"], "merged")
+
+    def test_an_up_to_date_round_with_no_pending_fix_run_asks_a_person(self):
+        cfg = make_config(merge={"auto": True})
+        round_stored(self.gh, cfg, 5, 6, HEAD, state="ready", pending=[])
+        self.write("nexkit-agent", "result.json", agent.up_to_date("main"))
+        d = decision("fix", pr=6, target=6, head=HEAD, auto=True, conflicts=True)
+        outcome = self.run_report(d=d, cfg=cfg, published=False)
+        self.assertEqual(outcome["outcome"], "up_to_date")
+        self.assertIn("refused to decide", outcome["attention"])
+        [row] = self.gh.run_comments(6)
+        self.assertEqual(row["run"]["attention"], outcome["attention"])
+        self.assertEqual(self.gh.merged, [])
+
+    def test_an_up_to_date_round_keeps_the_count_of_automatic_fix_rounds(self):
+        state = {"version": 2, "issue": 5, "auto_fixes": 1, "feedback": None}
+        self.gh.comment(6, render_state(state))
+        cfg = make_config(merge={"auto": False})
+        self.up_to_date(cfg, counted=1)
+        self.assertEqual(read_state(self.gh.comments(6))[1]["auto_fixes"], 1)
+        self.assertEqual(item_state.read(self.gh, 5)[1]["rounds"]["counted"], 1)
+        self.assertEqual(item_state.read(self.gh, 5)[1]["state"], "ready")
 
     def test_a_merge_refused_for_a_conflict_starts_a_conflict_round(self):
         self.candidate()

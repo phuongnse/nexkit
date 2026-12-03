@@ -176,7 +176,7 @@ A person meets these outcomes in run comments and in `nexkit status --json`. [Wh
 | `merged` | NexKit merged the pull request after checks and review passed. |
 | `auto_fix` | Checks or the review found something, and an automatic fix round started, up to `fix.max_auto_rounds`. |
 | `conflict_fix` | The pull request conflicts with its base branch, and a round to resolve it started. |
-| `up_to_date` | The base branch already merges cleanly, so the round had nothing to do. |
+| `up_to_date` | The base branch already merges cleanly, so the round had nothing to do. The pull request goes back to where its checks and review left it: ready, merged when `merge.auto` is on, or reviewed again on the same commit when they were of another commit or did not pass. The round counts no automatic fix round. |
 | `held` | A label holds the issue, so the round waits. A sweep starts it once no label holds the issue. |
 | `ci_waiting` | The checks fail as the default branch does, and its bug issue is open. No fix round starts until the default branch passes. |
 | `retry` | A transient error stopped the run, and the command started again at once. |

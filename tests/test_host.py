@@ -7878,6 +7878,88 @@ class StoredStopsTest(HostCase):
         self.assertTrue(self.read()[1]["hold"])
 
 
+class ConflictUpToDateTest(HostCase):
+    """The end of a conflict round whose agent job found that the base branch merges cleanly:
+    the engine's answer, as a name, from the stored state alone."""
+
+    HEAD = "c" * 40
+    REVIEW = {"round": 1, "version": HEAD, "verdict": "approve", "findings": []}
+
+    def stored(self, cfg, review=None, pending=True, **rounds):
+        """Issue 5 with its fix round on pull request 6 running at `HEAD`, whose last review is
+        `review` (an approval of the head by default), under the configuration `cfg`."""
+        self.cfg = cfg
+        self.gh.add_issue(5)
+        self.gh.add_pull(6, 5, head_sha=self.HEAD)
+        last = review or self.REVIEW
+        rounds = {"lastReview": last, "criteria": ["met"], "conflicts": 1, **rounds}
+        round_stored(
+            self.gh,
+            cfg,
+            5,
+            6,
+            self.HEAD,
+            state="fixing",
+            pending=[engine_run("fix", self.HEAD)] if pending else [],
+            rounds=rounds,
+        )
+
+    def end(self, write=False):
+        decision = {"issue": 5, "pr": 6, "head": self.HEAD}
+        with mock.patch.dict(os.environ, {"GITHUB_RUN_ID": "7"}):
+            return host.conflict_up_to_date(self.gh, self.cfg, decision, write=write)
+
+    def read(self):
+        return item_state.read(self.gh, 5)[1]
+
+    def test_a_review_of_the_head_leaves_the_item_ready_while_a_person_merges(self):
+        self.stored(make_config(merge={"auto": False}))
+        self.assertEqual(self.end(), "ready")
+
+    def test_a_review_of_the_head_merges_with_automatic_merging_on(self):
+        self.stored(make_config(merge={"auto": True}))
+        self.assertEqual(self.end(), "merge")
+
+    def test_a_review_of_an_earlier_version_reviews_the_head_again(self):
+        self.stored(make_config(merge={"auto": True}), review={**self.REVIEW, "version": "b" * 40})
+        self.assertEqual(self.end(), "review")
+
+    def test_a_round_with_no_pending_fix_run_is_refused(self):
+        self.stored(make_config(merge={"auto": True}), pending=False)
+        before = self.read()
+        with self.assertRaises(host.Refused):
+            self.end(write=True)
+        self.assertEqual(self.read(), before)
+
+    def test_a_missing_state_is_refused(self):
+        self.gh.add_issue(5)
+        self.gh.add_pull(6, 5, head_sha=self.HEAD)
+        self.cfg = make_config()
+        with self.assertRaises(host.Refused):
+            self.end(write=True)
+
+    def test_the_end_is_stored_once_and_counts_no_automatic_fix_round(self):
+        self.stored(make_config(merge={"auto": False}), counted=2)
+        before = self.read()
+        self.assertEqual(self.end(), "ready")
+        self.assertEqual(self.read(), before)  # a preview stores nothing
+        self.assertEqual(self.end(write=True), "ready")
+        after = self.read()
+        self.assertEqual(after["revision"], before["revision"] + 1)
+        self.assertEqual(after["state"], "ready")
+        self.assertEqual(after["rounds"]["counted"], 2)
+        self.assertEqual([a for a in after["pending"] if a["kind"] == "runAgent"], [])
+        self.assertIn(f"uptodate-6-{self.HEAD}-run-7", after["recentEvents"])
+
+    def test_a_second_end_of_the_same_run_is_not_stored_again(self):
+        self.stored(make_config(merge={"auto": False}))
+        self.assertEqual(self.end(write=True), "ready")
+        revision = self.read()["revision"]
+        with self.assertRaises(host.Refused):
+            self.end(write=True)
+        self.assertEqual(self.read()["revision"], revision)
+
+
 class ProgramTransportTest(HostCase):
     """`host.step` and the sweep reach the real `nexkit-engine` program (`nexkit/program.py`),
     which the other tests stand in for in process (`tests/engine_here.py`); a program that fails

@@ -26,7 +26,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
-from nexkit import autopilot, cli, host, item_state, progress, state
+from nexkit import agent, autopilot, cli, host, item_state, progress, state
 from nexkit.checks import check_matrix
 from nexkit.github import GitHubError
 from nexkit.maintain import maintain, paused_runs, within_reach
@@ -4960,6 +4960,99 @@ class UpdatesStoredTest(unittest.TestCase):
         self.assertEqual((after["revision"], after["rounds"]["updates"]), (revision + 1, 1))
         checks = next(a for a in after["pending"] if a["kind"] == "runChecks")
         self.assertTrue(checks["started"])
+
+
+class UpToDateConflictRoundTest(unittest.TestCase):
+    """A conflict round whose agent job found that the base branch merges cleanly already
+    reports its end to the engine, which leaves the item where its checks and review left it,
+    with no automatic fix round counted."""
+
+    EVENT = {"ref": "refs/heads/main", "repository": {"default_branch": "main"}}
+
+    def pipeline(self, fix_rounds=0, owner=False):
+        """A pipeline with `merge.auto` off, played until its pull request is ready. With
+        `owner`, `merge.auto` is on and a code owner's approval is missing, so GitHub refuses the
+        merge and the item waits for that approval."""
+        goes = []
+
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                return plan()
+            if "conflicts" in inputs["auto"]:
+                # The base branch merges cleanly by the time the agent job looks.
+                pipe.gh.pulls[int(inputs["number"])]["mergeable"] = True
+                return {"agent": agent.up_to_date("main")}
+            goes.append(inputs["command"])
+            return done(checks=len(goes) > fix_rounds)
+
+        pipe = Pipeline(self, config(merge={"auto": owner}), script)
+        pipe.issue(5)
+        if owner:
+            pipe.gh.review_states[6] = {"decision": "REVIEW_REQUIRED"}
+            pipe.gh.files["CODEOWNERS"] = "* @olivia\n"
+            pipe.gh.pr_files[6] = [{"filename": "app.py", "additions": 3, "deletions": 1}]
+            pipe.gh.merge_error = GitHubError(405, "Waiting on code owner review from olivia.")
+        pipe.play()
+        return pipe
+
+    def push(self, pipe, sha="e" * 40):
+        """A push to the base branch that leaves the pull request conflicting. Gives the
+        conflict rounds it dispatched."""
+        pipe.gh.branches["main"] = sha
+        pipe.gh.pulls[6]["mergeable"] = False
+        before = len(pipe.gh.dispatches)
+        maintain(
+            pipe.gh, route(pipe.gh, "push", self.EVENT), pipe.cfg, workflow="nexkit.yml", ref="main"
+        )
+        pipe.drain()
+        return [d for d in pipe.gh.dispatches[before:] if d["inputs"]["auto"] == "conflicts"]
+
+    def stored(self, pipe):
+        return item_state.read(pipe.gh, 5)[1]
+
+    def test_a_round_that_finds_nothing_to_do_leaves_the_item_ready(self):
+        pipe = self.pipeline()
+        self.assertEqual(self.stored(pipe)["state"], "ready")
+        self.assertEqual(len(self.push(pipe)), 1)
+        after = self.stored(pipe)
+        self.assertEqual(after["state"], "ready")
+        self.assertEqual([a for a in after["pending"] if a["kind"] == "runAgent"], [])
+        self.assertEqual(pipe.gh.issues[5]["state"], "open")
+        pipe.check(quiet=True)
+
+    def test_an_approval_after_that_round_merges_the_pull_request(self):
+        pipe = self.pipeline(owner=True)
+        self.assertEqual(pipe.played[-1][2], "merge_refused")
+        self.assertEqual(len(self.push(pipe)), 1)
+        # The engine's answer is the merge, which GitHub refuses again until the owner approves.
+        self.assertEqual(pipe.played[-1][2], "merge_refused")
+        self.assertEqual(self.stored(pipe)["state"], "ready")
+        self.assertEqual(pipe.gh.merged, [])
+        pipe.gh.merge_error = None
+        pipe.approve()
+        pipe.drain()
+        self.assertEqual(pipe.gh.merged, [(6, pipe.gh.pulls[6]["head"]["sha"], "squash")])
+        self.assertEqual(pipe.gh.issues[5]["state"], "closed")
+        pipe.check(quiet=True)
+
+    def test_a_later_conflict_starts_a_new_conflict_round(self):
+        pipe = self.pipeline()
+        self.assertEqual(len(self.push(pipe, "e" * 40)), 1)
+        self.assertEqual(len(self.push(pipe, "f" * 40)), 1)
+        self.assertEqual(self.stored(pipe)["state"], "ready")
+        pipe.check(quiet=True)
+
+    def test_a_round_after_an_automatic_fix_round_keeps_its_count(self):
+        pipe = self.pipeline(fix_rounds=1)
+        before = self.stored(pipe)
+        self.assertEqual(before["state"], "ready")
+        self.assertEqual(before["rounds"]["counted"], 1)
+        self.assertEqual(len(self.push(pipe)), 1)
+        after = self.stored(pipe)
+        self.assertEqual(after["state"], "ready")
+        self.assertEqual(after["rounds"]["counted"], 1)
+        self.assertEqual(state.read_state(pipe.gh.comments(6))[1]["auto_fixes"], 1)
+        pipe.check(quiet=True)
 
 
 if __name__ == "__main__":

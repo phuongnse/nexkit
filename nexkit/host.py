@@ -3855,6 +3855,40 @@ def stopped_counts(gh, cfg, issue, pr, head, by_host, write=False):
     return state["rounds"]["counted"]
 
 
+def conflict_up_to_date(gh, cfg, decision, write=False):
+    """What follows a conflict round of the NexKit pull request of `decision` whose agent job
+    found, before any agent ran, that the base branch merges cleanly into it already, as the
+    engine decides it from the stored state alone: `merge` when it answers with an `accept`
+    action, which `merge.auto` and a review of this head that approved it lead to, `ready` when
+    it answers that a person accepts the pull request (`accept`, `unverifiableCriterion` or
+    `personChecklistItem`), and `review` when its last checks and review were of another head or
+    did not pass, so it runs the checks again on this head. The stored state decides which, and
+    nothing else: the round counts no automatic fix round, so `rounds.counted` stays. The result
+    is the pending fix run's, with `upToDate`; its id holds the pull request, its head and the
+    run (`_run_event_id`), because the engine drops an event whose id is among its last twenty,
+    so a second conflict round on the same head that also found nothing to do is not taken for a
+    repeat, while a second end of the same job is. `pending_id` raises `Refused` when the stored
+    state holds no pending fix run, as it also does for any answer that is none of the three,
+    since the round's end would not be stored. With `write`, which only a run of the item's group
+    passes, the answer is stored (`decide`)."""
+    number, pr = decision["issue"], decision["pr"]
+    version = str(decision.get("head") or pr)
+    result = {**AGENT, "changeVersion": version, "output": None, "upToDate": True}
+    fields = {"changeVersion": version, "result": result}
+    name = f"uptodate-{pr}-{version}-{_run_event_id()}"
+    event = _event("actionFinished", number, None, name, **fields)
+    _, actions = decide(gh, cfg, number, event, pull=pr, action=("runAgent", "fix"), write=write)
+    kinds = {a["kind"]: a for a in actions}
+    if "accept" in kinds:
+        return "merge"
+    if "runChecks" in kinds:
+        return "review"
+    person = (kinds.get("needPerson") or {}).get("reason")
+    if person in ("accept", "unverifiableCriterion", "personChecklistItem"):
+        return "ready"
+    raise Refused(f"The engine answers {sorted(kinds)} to a conflict round with nothing to do.")
+
+
 # -- a stage that stops at a usage limit or on a transient error, and its resume ------------
 
 # The stage that a resume record's command runs again.

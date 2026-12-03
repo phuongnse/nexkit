@@ -73,7 +73,9 @@ and NexKit runs only a release that has proven itself elsewhere. The reasons are
 
 - NexKit works this repository's issues itself (`.nexkit/config.json`), pinned to a release, never
   `main`. Autopilot takes every open issue but those labelled `on-hold` or `hand-made`, and merges
-  its own pull requests once their checks and review pass.
+  its own pull requests once their checks and review pass. An issue labelled `urgent` starts
+  before the others, after those for a CI failure or a Dependabot advisory, at the next free place
+  within `max_parallel`.
 - A session outside NexKit takes only `hand-made` issues, those that change `.github/` or
   `.nexkit/` among them. It never merges.
 - No agent pushes a tag or releases: the owner does, and moves the pin to a release only once it

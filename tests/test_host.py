@@ -1239,6 +1239,21 @@ class CreatedStateTest(TestCase):
         gh.comment(2, render_run({**run, "outcome": "agent_error", "timed_out": True}, "Ran."))
         return gh, make_config(autopilot={"enabled": True, "scope": None})
 
+    def test_an_open_nexkit_pull_request_of_the_issue_is_the_change_of_its_first_state(self):
+        cfg = make_config(autopilot={"enabled": False})
+        gh = FakeGitHub()
+        gh.add_issue(5)
+        self.assertTrue(host.store_created(gh, cfg, 5))
+        self.assertIsNone(item_state.read(gh, 5)[1]["change"])
+        gh = FakeGitHub()
+        gh.add_issue(5)
+        gh.add_pull(6, 5, head_sha="d" * 40)
+        self.assertTrue(host.store_created(gh, cfg, 5))
+        state = item_state.read(gh, 5)[1]
+        self.assertEqual(state["change"], {"id": "6", "version": "d" * 40})
+        found = (state["itemKind"], state["state"], state["revision"])
+        self.assertEqual(found, ("change", "new", 1))
+
     def test_an_issue_with_earlier_run_comments_is_stored_as_new_and_waits_for_its_blockers(self):
         cfg = make_config(autopilot={"enabled": True, "scope": None, "labels": self.LABELS})
         gh = FakeGitHub()

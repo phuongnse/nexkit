@@ -25,7 +25,7 @@ A failing check or review sends the item to `fixing` first.
 
 | State | What happens | Next |
 | --- | --- | --- |
-| `new` | Waits to be started | `planning`, `working`, `checking`, and `fixing` for an item reopened with its change |
+| `new` | Waits to be started | `planning`, `working`, `checking`, and `fixing` for an item with a change, on a person's go or fix request |
 | `planning` | An agent writes a plan | `awaitingApproval`, `working` or `fixing`, `split`, `noChange`, `failed` |
 | `awaitingApproval` | Waits for approval, or for answers to questions | `planning`, `working` or `fixing`, `split`, `noChange`, `dropped` |
 | `working` | An agent makes the change | `checking`, `awaitingApproval`, `planning`, `noChange`, `failed` |

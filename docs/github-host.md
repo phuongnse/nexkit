@@ -131,6 +131,9 @@ autopilot takes, built from GitHub's facts alone: the title, the open issues tha
 part's depth and a split that autopilot's record on an issue above it says was asked, or a person's
 pull request with its head commit.
 
+For an issue, that includes its open NexKit pull request on `nexkit/issue-<n>`, taken as the item's
+change at its head commit. A person's `/nexkit fix` on that pull request then starts a fix round.
+
 No comment on the item sets any of it. A decision on an item with no state comment decides in memory
 on that first state, and nothing is stored when the engine refuses it.
 

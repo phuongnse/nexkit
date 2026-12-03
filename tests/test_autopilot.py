@@ -5007,7 +5007,8 @@ class ChangedCommentTests(AutopilotCase):
     def test_an_issue_or_pull_request_with_such_a_comment_waits_for_a_person(self):
         self.issue(5)
         self.gh.add_issue(6, title="Fix", user=BOT_LOGIN)
-        self.gh.pulls[6] = {"number": 6, "state": "open", "head": {"sha": "b" * 40}}
+        head = {"ref": "nexkit/issue-5", "sha": "b" * 40}
+        self.gh.pulls[6] = {"number": 6, "state": "open", "head": head}
         comment = self.changed(6, "State.")
         for open_pulls in ({}, {5: 6}):
             step = autopilot.assess(self.gh, self.cfg, self.gh.issues[5], open_pulls)

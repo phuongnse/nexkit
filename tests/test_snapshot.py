@@ -567,6 +567,19 @@ class SnapshotTests(unittest.TestCase):
         alone, _ = status(10, batch=False)
         self.assertGreater(len(alone.log), 5 * len(few.log))
 
+    def test_the_open_pull_requests_of_a_branch_are_read_from_the_batch(self):
+        gh = RecordedGitHub(repository(10))
+        found = snapshot.Snapshot(gh)
+        found.load()
+        before = len(gh.log)
+        # Issues 2 and 8 have an open pull request on their branch.
+        for number in range(1, 11):
+            pulls = found.open_pulls(f"nexkit/issue-{number}")
+            expected = [1000 + number] if number % 6 == 2 else []
+            self.assertEqual([pull["number"] for pull in pulls], expected)
+        self.assertEqual(found.open_pulls("nexkit/issue-2")[0]["head"]["sha"], f"{1002:040x}")
+        self.assertEqual(len(gh.log), before)
+
     def test_each_issue_pull_request_and_comment_list_is_read_once_at_most(self):
         gh, _ = status(30)
         reads = gh.reads(r"/repos/acme/app/(issues|pulls)/\d+(/.*)?")

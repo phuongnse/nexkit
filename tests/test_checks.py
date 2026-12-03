@@ -1108,6 +1108,31 @@ class FlakyChecksTests(CommitCase):
         saved = json.loads((out / "checks.json").read_text())
         self.assertEqual(saved[0]["flaky_tests"], result["flaky_tests"])
 
+    def test_one_job_reads_no_more_than_its_limit_across_its_checks(self):
+        repo = self.repos.clone("limit")
+        (repo / "a").mkdir()
+        (repo / "b").mkdir()
+        xml = self.report(self.flaky("Pays"))
+        (repo / "a/junit.xml").write_text(xml)
+        (repo / "b/junit.xml").write_text(xml.replace("Pays", "Refunds"))
+        cfg = make_config(
+            checks=[
+                {"name": "one", "run": "true", "results": ["a"]},
+                {"name": "two", "run": "true", "results": ["b"]},
+            ]
+        )
+        results = [
+            {"name": "one", "passed": True},
+            {"name": "two", "passed": True},
+        ]
+        with (
+            mock.patch.object(checks, "results_limit", return_value=len(xml) + 10),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            checks.find_flaky(cfg, results, repo, lambda text: text, None)
+        self.assertEqual(len(results[0]["flaky_tests"]), 1)
+        self.assertNotIn("flaky_tests", results[1])
+
     def test_a_failing_check_records_no_flaky_test_and_a_plain_report_none(self):
         repo = self.repos.clone("flaky")
         every = (

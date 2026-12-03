@@ -2442,11 +2442,11 @@ def _record_flaky_tests(gh, cfg, decision, pr, head, checks):
     lines = []
     try:
         since = datetime.now(UTC) - autopilot.CI_LOOK_BACK
-        issues = autopilot.ci_issues(gh, since)
         where = autopilot.locate(gh, cfg)
         run = {"id": int(run_id), "html_url": run_url(), "head_sha": head}
         for name, tests, attempt in records:
-            known = autopilot._ci_records(gh, name, issues)
+            # Fetched again for each check: an earlier check may have opened the issue.
+            known = autopilot._ci_records(gh, name, autopilot.ci_issues(gh, since))
             lines += autopilot.record_flaky_tests(
                 gh, cfg, where, name, decision["base"], known, tests, run, attempt, pull=pr
             )

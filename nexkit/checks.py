@@ -589,11 +589,12 @@ def find_flaky(cfg, results, cwd, redact, changed, jobs=1):
     root = Path(cwd)
     named = {check["name"]: check.get("results") or [] for check in cfg["checks"]}
     limit = results_limit(jobs)
+    used = 0
     for result in results:
         paths = named.get(result["name"]) or []
         if not result["passed"] or result.get("skipped") or not paths:
             continue
-        found, used = {}, 0
+        found = {}
         for path in paths:
             for file in _result_files(root, path) or []:
                 if file.suffix != ".xml":

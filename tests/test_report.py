@@ -2750,6 +2750,25 @@ class FlakyTestsTests(ReportCase):
         self.round()
         self.assertEqual(self.flaky(), [])
 
+    def test_two_checks_that_report_one_test_open_one_issue(self):
+        other = {"name": "e2e-mobile", "run": "make e2e", "exit_code": 0, "passed": True}
+        first = {**other, "name": "e2e", "output": ""}
+        second = {**other, "output": ""}
+        for result in (first, second):
+            result.update(flaky_tests=[self.TEST], flaky_attempt=1)
+        self.write("nexkit-checks", "checks.json", [first, second])
+        cfg = make_config(
+            autopilot={"enabled": True},
+            checks=[
+                {"name": "e2e", "run": "make e2e"},
+                {"name": "e2e-mobile", "run": "make e2e"},
+            ],
+        )
+        self.round(cfg=cfg)
+        [issue] = self.flaky()
+        self.assertIn("`e2e` passed", issue["body"])
+        self.assertEqual(len(self.gh.comments_matching(issue["number"], "77.1")), 0)
+
     def test_a_flaky_record_that_cannot_be_written_does_not_change_the_round(self):
         self.check(flaky_tests=[self.TEST], flaky_attempt=1)
         with mock.patch.object(

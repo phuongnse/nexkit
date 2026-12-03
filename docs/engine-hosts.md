@@ -11,7 +11,7 @@ A runner runs one agent session for one stage. Its contract is part of the proto
 - the agent, model and effort, which are the stage's values in the `agents` policy, each null when the host gives none. The agent's fallbacks stay the runner's: it runs them in turn within the one action;
 - the budget in tokens, time and model calls, a session id to ask the same session again, and for a fix round the checks it looks into first (`diagnose`).
 
-Its result gives the stage's result (`output`), the tokens (`tokens`: input, cached and output), the seconds (`seconds`), a usage limit with its reset (`limit`), whether the stop was transient (`transient`), whether it ran out of time (`timedOut`), whether no result fit the schema (`noResult`), the error that stopped it (`error`), the session's id (`session`), whether the host stopped the run before its agent because someone without write access edited what it reads (`untrusted`), and the version of the change it produced (`changeVersion`).
+Its result gives the stage's result (`output`), the tokens (`tokens`: input, cached and output), the seconds (`seconds`), a usage limit with its reset (`limit`), whether the stop was transient (`transient`), whether it ran out of time (`timedOut`), whether no result fit the schema (`noResult`), the error that stopped it (`error`), the session's id (`session`), whether the host stopped the run before its agent because someone without write access edited what it reads (`untrusted`), whether a fix round had nothing to do, since the change merges cleanly (`upToDate`), and the version of the change it produced (`changeVersion`).
 
 A limit on what work costs belongs where its facts are:
 

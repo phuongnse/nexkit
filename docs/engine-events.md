@@ -32,7 +32,7 @@ This section lists the actions the engine asks a host to carry out, and what eac
 
 | Action | The host | Its result |
 | --- | --- | --- |
-| `runAgent` | Runs a runner for a stage, see [runners](engine-hosts.md#runners); for a fix round, the checks it diagnoses first | The stage's result, tokens, a usage limit with its reset, a transient stop, or an untrusted stop before its agent |
+| `runAgent` | Runs a runner for a stage, see [runners](engine-hosts.md#runners); for a fix round, the checks it diagnoses first | The stage's result, tokens, a usage limit with its reset, a transient stop, or an untrusted stop before its agent, or a fix round that had nothing to do, because the change merges cleanly into its base |
 | `publish` | Makes the agent's work the change, such as a commit on a new branch, or a draft | The change's id and version, or why it could not |
 | `replaceChange` | Drops the change and starts a new one from what is current | The new change |
 | `updateChange` | Brings the change up to date with the branch it was made on, without an agent: the same change at a new version | The change's id and new version, or why it could not |

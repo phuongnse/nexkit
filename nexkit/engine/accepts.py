@@ -189,6 +189,28 @@ class Accepts:
         its conflict (docs/engine-states.md#states)."""
         return self.s["rounds"]["conflicts"] < self.p["conflictRounds"]
 
+    def up_to_date(self):
+        """End a fix round whose host found that the change merges cleanly into its base: it
+        had nothing to do. Clear the conflict observed on this version and the round's record,
+        and count nothing. Go to `ready` when the last review was of this version, did not
+        request changes and left no criterion unmet and no check failing, otherwise to the
+        checks of this version."""
+        rounds, observed = self.s["rounds"], self.s["observed"]
+        if observed and observed["version"] == self.version:
+            observed["conflicts"] = False
+        rounds.pop("fixRound", None)
+        review = rounds.get("lastReview")
+        if (
+            review
+            and review["version"] == self.version
+            and review["verdict"] != "request_changes"
+            and "unmet" not in rounds["criteria"]
+            and not rounds["signatures"]
+        ):
+            self.ready()
+        else:
+            self.check()
+
     def on_conflict_found(self):
         # A conflict round is the engine's own work.
         self.by = None

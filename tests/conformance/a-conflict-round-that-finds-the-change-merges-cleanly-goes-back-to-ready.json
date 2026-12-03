@@ -1,0 +1,88 @@
+{
+  "policies": {
+    "conflicts": "resolve",
+    "conflictRounds": 3
+  },
+  "state": {
+    "example": "ready",
+    "set": {
+      "rounds": {
+        "started": 1,
+        "counted": 0,
+        "conflicts": 0,
+        "signatures": [],
+        "findings": [],
+        "criteria": [
+          "met"
+        ],
+        "checklist": [],
+        "lastReview": {
+          "round": 1,
+          "version": "5a54e2b",
+          "verdict": "approve",
+          "findings": []
+        }
+      },
+      "attention": {
+        "reason": "accept",
+        "text": "The change passed, and a person decides its accept.",
+        "ref": null
+      }
+    }
+  },
+  "steps": [
+    {
+      "event": {
+        "kind": "changeObserved",
+        "conflicts": true
+      },
+      "state": "fixing",
+      "changed": true,
+      "actions": [
+        "runAgent"
+      ],
+      "expect": {
+        "rounds.conflicts": 1,
+        "pending.-1.stage": "fix"
+      },
+      "note": "A conflict on a change that passed starts a conflict round."
+    },
+    {
+      "event": {
+        "kind": "actionFinished",
+        "action": "runAgent",
+        "result": "@uptodate"
+      },
+      "state": "ready",
+      "changed": true,
+      "actions": [
+        "needPerson"
+      ],
+      "expect": {
+        "attention.reason": "accept",
+        "rounds.counted": 0,
+        "observed.conflicts": false,
+        "pending.0.kind": "needPerson",
+        "pending.-1.kind": "needPerson"
+      },
+      "note": "The host found the base merges cleanly. The round counts no fix round, and the item goes back to ready. Only the wait for a person is pending: no fix action is."
+    },
+    {
+      "event": {
+        "kind": "changeObserved",
+        "conflicts": true
+      },
+      "state": "fixing",
+      "changed": true,
+      "actions": [
+        "cancel",
+        "runAgent"
+      ],
+      "expect": {
+        "rounds.conflicts": 2,
+        "pending.-1.stage": "fix"
+      },
+      "note": "The conflict cleared with the round, so a later conflict of the same version starts a new round."
+    }
+  ]
+}

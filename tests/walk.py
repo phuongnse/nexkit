@@ -408,6 +408,8 @@ class Walker:
             ]
             if stage != "review":
                 pool += ["@timeout", "@error", "@untrusted"]
+            if stage == "fix":
+                pool += ["@uptodate"]
             return tc.result_of(rng.choice(pool or ["@error"]))
         if kind == "runChecks":
             if rng.random() < 0.6:

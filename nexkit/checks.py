@@ -81,6 +81,9 @@ TEST_FILE = re.compile(r"[/\\]|\.(?:[cm]?[jt]sx?|py|rb|go|java|kt|cs|fs|vb|php|r
 # The most failing tests a check records from its JUnit files. A check with more records
 # none, and is compared as a check that names no test (see `autopilot.same_failure`).
 FAILED_TESTS_LIMIT = 200
+# The most flaky tests (see `junit_flaky`) that a passing check records from its JUnit
+# files; a pull request's round writes one record for each.
+FLAKY_TESTS_LIMIT = 50
 
 
 def environment(commits=None):
@@ -295,7 +298,7 @@ def failing_signatures(results):
 
 # What a passed check's result holds that the state comment does not keep: no prompt reads
 # a passed check's output, and fourteen checks of 12,000 characters each would not fit.
-PASSED_LEFT_OUT = ("output", "failure_lines")
+PASSED_LEFT_OUT = ("output", "failure_lines", "flaky_tests", "flaky_attempt")
 
 
 def recorded(results):
@@ -550,6 +553,87 @@ def keep_results(cfg, results, cwd, out_dir, redact=None, jobs=1):
     return lines
 
 
+def changed_files(repo, base):
+    """The paths that changed from the merge base `base` (NEXKIT_BASE_SHA) to HEAD in the
+    checkout, or None when there is no `base` or git cannot say."""
+    return changed_since(repo, base, "HEAD") if base else None
+
+
+def _changed_test(file, changed, root):
+    """Whether the test file `file`, as a JUnit report names it, is one that the pull
+    request changed (`changed`, see `changed_files`), or may be, since a reporter writes a
+    path relative to a subfolder, or an absolute one: it matches a changed path when one
+    ends with the other at a `/`. A test that names no file is not. When `changed` is None
+    every test with a file counts as changed, since the base branch cannot be compared."""
+    path = TEST_LINE.sub("", str(file or "").strip().replace("\\", "/"))
+    if not path:
+        return False
+    if changed is None:
+        return True
+    if path.startswith("/"):
+        try:
+            path = Path(path).relative_to(Path(root).resolve()).as_posix()
+        except ValueError:
+            pass
+    path = path.removeprefix("./")
+    return any(c == path or c.endswith("/" + path) or path.endswith("/" + c) for c in changed)
+
+
+def find_flaky(cfg, results, cwd, redact, changed, jobs=1):
+    """Find the flaky tests of each passing check that names `results` (see
+    `junit_flaky`), in the JUnit `.xml` files under them, and set `flaky_tests` on its
+    result with the attempt of this job as `flaky_attempt`. The files are read, redacted,
+    and not kept. A test whose file the pull request changed (see `_changed_test`) is
+    left out, since the base branch may not have it; so are tests past FLAKY_TESTS_LIMIT.
+    Reads at most `results_limit(jobs)` bytes."""
+    root = Path(cwd)
+    named = {check["name"]: check.get("results") or [] for check in cfg["checks"]}
+    limit = results_limit(jobs)
+    for result in results:
+        paths = named.get(result["name"]) or []
+        if not result["passed"] or result.get("skipped") or not paths:
+            continue
+        found, used = {}, 0
+        for path in paths:
+            for file in _result_files(root, path) or []:
+                if file.suffix != ".xml":
+                    continue
+                try:
+                    if used + file.stat().st_size > limit:
+                        break
+                    data = file.read_bytes()
+                except OSError:
+                    continue
+                used += len(data)
+                if not _is_text(data):
+                    continue
+                tests = junit_flaky(redact(data.decode("utf-8")).encode("utf-8"))
+                for test in tests or []:
+                    found.setdefault(test["test"], test)
+        tests = []
+        for test in found.values():
+            if _changed_test(test["file"], changed, root):
+                shown = one_line(test["name"])
+                print(
+                    f"{result['name']}: flaky test `{shown}` is in a file that the pull "
+                    "request changed or that cannot be compared; not recorded.",
+                    flush=True,
+                )
+            else:
+                tests.append(test)
+        if len(tests) > FLAKY_TESTS_LIMIT:
+            print(
+                f"{result['name']}: {len(tests) - FLAKY_TESTS_LIMIT} flaky tests past "
+                f"{FLAKY_TESTS_LIMIT} left out.",
+                flush=True,
+            )
+            tests = tests[:FLAKY_TESTS_LIMIT]
+        if tests:
+            result["flaky_tests"] = tests
+            result["flaky_attempt"] = int(os.environ.get("GITHUB_RUN_ATTEMPT") or 1)
+            print(f"{result['name']}: {len(tests)} flaky tests passed when run again.", flush=True)
+
+
 def check_jobs(cfg):
     """{job: [check, ...]} for checks that run in parallel jobs, in the order of `checks`:
     with `parallel_checks`, the checks of one `group` share a job, and each other check
@@ -657,7 +741,9 @@ def run_checks(cfg, cwd, out_dir=None, commits=None, group="", heads=None, skipp
     commit on which it passed, from `heads` (see `check_commit`). A check that `route`
     skipped (`skipped`, the decision's `skipped_checks`) does not run and passes. With
     `out_dir`, the failing checks' result files are kept there too (see `keep_results`),
-    and the commit checked; each of several jobs keeps up to its `results_limit`."""
+    and the commit checked; each of several jobs keeps up to its `results_limit`. The
+    JUnit files of the passing checks are read, not kept, for their flaky tests (see
+    `find_flaky`)."""
     jobs = len(check_jobs(cfg)) if group else 1
     cfg = _only(cfg, group)
     names = skipped_names(skipped)
@@ -709,6 +795,9 @@ def run_checks(cfg, cwd, out_dir=None, commits=None, group="", heads=None, skipp
         Path(out_dir).mkdir(parents=True, exist_ok=True)
         redact = Redactor()
         lines = keep_results(cfg, results, cwd, out_dir, redact, jobs)
+        find_flaky(
+            cfg, results, cwd, redact, changed_files(cwd, (commits or {}).get(BASE_SHA)), jobs
+        )
         if lines:
             write_summary("\n".join(lines) + "\n", redact)
         (Path(out_dir) / "checks.json").write_text(json.dumps(results, indent=2))

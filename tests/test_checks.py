@@ -236,6 +236,24 @@ class ParallelChecksTests(unittest.TestCase):
         self.assertEqual(combined[1]["results"], ["out-e2e"])
         self.assertEqual((out / "results/e2e/out-e2e/log.txt").read_text(), "log\n")
 
+    def test_combined_results_keep_the_flaky_tests_of_a_passing_check(self):
+        self.cfg["checks"][1].update(
+            run="mkdir -p out-e2e; cp ../flaky.xml out-e2e/junit.xml", results=["out-e2e"]
+        )
+        (self.root / "flaky.xml").write_text(
+            '<testsuite><testcase classname="Shop.Orders" name="Pays">'
+            '<flakyFailure message="first"/></testcase></testsuite>'
+        )
+        for group in ("unit", "e2e", "fast"):
+            self.run_job(group)
+        out = self.root / "out"
+        combined = checks.combine(self.cfg, self.root / "parts", out)
+        self.assertEqual(combined[1]["name"], "e2e")
+        self.assertEqual(combined[1]["flaky_tests"][0]["test"], "orders.pays")
+        self.assertEqual(combined[1]["flaky_attempt"], 1)
+        self.assertEqual(json.loads((out / "checks.json").read_text()), combined)
+        self.assertFalse((out / "results").exists())
+
     def test_a_failed_setup_comes_first_once_and_its_jobs_checks_are_left_out(self):
         # Setup fails only in the job of `fast`, such as on a registry that was down.
         self.cfg["setup"] = ['case "$PWD" in */repo-fast) exit 3;; esac']
@@ -1032,6 +1050,123 @@ class CommitCase(unittest.TestCase):
         stdout = io.StringIO()
         with contextlib.redirect_stdout(stdout):
             return function(*args), stdout.getvalue()
+
+
+class FlakyChecksTests(CommitCase):
+    """A passing check's JUnit files are read for the tests that passed on a retry, and not
+    kept; a pull request's own tests are left out."""
+
+    def report(self, *cases):
+        body = "".join(cases)
+        return f"<testsuites><testsuite>{body}</testsuite></testsuites>"
+
+    def flaky(self, name, file=None, retry="flakyFailure"):
+        where = f' file="{file}"' if file else ""
+        return (
+            f'<testcase classname="Shop.Tests.Orders" name="{name}"{where}>'
+            f'<{retry} message="first try of {name}"/></testcase>'
+        )
+
+    def run_in(self, repo, run, xml, base=None, env=None):
+        (repo / "reports").mkdir(exist_ok=True)
+        (repo / "reports/junit.xml").write_text(xml)
+        out = repo / "out"
+        cfg = make_config(checks=[{"name": "unit", "run": run, "results": ["reports"]}])
+        commits = {checks.BASE_SHA: base} if base else None
+        with (
+            mock.patch.dict(
+                os.environ,
+                {"GITHUB_STEP_SUMMARY": str(repo / "summary.md"), **(env or {})},
+            ),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            [result] = checks.run_checks(cfg, repo, out, commits=commits)
+        return result, out
+
+    def test_a_passing_check_records_its_flaky_tests_and_keeps_no_file(self):
+        repo = self.repos.clone("flaky")
+        xml = self.report(
+            self.flaky("Pays", "tests/pay.cs"), self.flaky("Refunds", None, "flakyError")
+        )
+        result, out = self.run_in(
+            repo, "true", xml, base=self.fork, env={"GITHUB_RUN_ATTEMPT": "2"}
+        )
+        self.assertEqual(
+            [(t["name"], t["file"], t["error"]) for t in result["flaky_tests"]],
+            [
+                ("Shop.Tests.Orders.Pays", "tests/pay.cs", "first try of Pays"),
+                ("Shop.Tests.Orders.Refunds", "", "first try of Refunds"),
+            ],
+        )
+        self.assertEqual(result["flaky_attempt"], 2)
+        self.assertNotIn("failed_tests", result)
+        self.assertTrue((out / "checks.json").exists())
+        self.assertFalse((out / "results").exists())
+        # The state comment leaves them out.
+        self.assertNotIn("flaky_tests", checks.recorded([result])[0])
+        # A report of a job whose results fill checks.json keeps them through `combine`.
+        saved = json.loads((out / "checks.json").read_text())
+        self.assertEqual(saved[0]["flaky_tests"], result["flaky_tests"])
+
+    def test_a_failing_check_records_no_flaky_test_and_a_plain_report_none(self):
+        repo = self.repos.clone("flaky")
+        every = (
+            '<testcase classname="Shop.Tests.Orders" name="Taxes">'
+            '<flakyFailure message="first"/><failure message="every try"/></testcase>'
+        )
+        result, out = self.run_in(repo, "exit 1", self.report(every, self.flaky("Pays")))
+        self.assertNotIn("flaky_tests", result)
+        self.assertEqual(result["failed_tests"], ["orders.taxes"])
+        self.assertTrue((out / "results/unit/reports/junit.xml").exists())
+        plain = self.report('<testcase classname="Shop.Tests.Orders" name="Plain"/>')
+        result, _ = self.run_in(self.repos.clone("plain"), "true", plain)
+        self.assertNotIn("flaky_tests", result)
+        self.assertNotIn("flaky_attempt", result)
+
+    def test_a_test_in_a_file_that_the_pull_request_changed_is_left_out(self):
+        repo = self.repos.clone("changed")
+        git(repo, "checkout", "-q", "nexkit/issue-5")
+        xml = self.report(
+            self.flaky("New", "a.txt"), self.flaky("Old", "b.txt"), self.flaky("Nameless")
+        )
+        result, _ = self.run_in(repo, "true", xml, base=self.fork)
+        self.assertEqual(
+            [t["name"] for t in result["flaky_tests"]],
+            ["Shop.Tests.Orders.Old", "Shop.Tests.Orders.Nameless"],
+        )
+        # Without a merge base nothing can be compared: only a test with no file is kept.
+        result, _ = self.run_in(repo, "true", xml)
+        self.assertEqual([t["name"] for t in result["flaky_tests"]], ["Shop.Tests.Orders.Nameless"])
+
+    def test_which_files_count_as_changed(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        changed = {"web/e2e/pay.spec.ts", "api/Orders.cs"}
+        for file, expected in (
+            ("e2e/pay.spec.ts", True),  # relative to a subfolder
+            ("web/e2e/pay.spec.ts:12:3", True),
+            ("./web/e2e/pay.spec.ts", True),
+            (f"{root.resolve()}/web/e2e/pay.spec.ts", True),
+            ("web\\e2e\\pay.spec.ts", True),
+            ("src/web/e2e/pay.spec.ts", True),  # the report's path holds the changed one
+            ("e2e/refund.spec.ts", False),
+            ("pay.spec.ts", True),  # a bare file name matches any changed file of that name
+            ("refund.spec.ts", False),
+            ("", False),
+        ):
+            with self.subTest(file=file):
+                self.assertIs(checks._changed_test(file, changed, root), expected)
+        self.assertTrue(checks._changed_test("e2e/pay.spec.ts", None, root))
+        self.assertFalse(checks._changed_test("", None, root))
+
+    def test_only_a_limited_number_of_xml_files_and_tests_are_read(self):
+        repo = self.repos.clone("many")
+        xml = self.report(*(self.flaky(f"T{n}") for n in range(5)))
+        with mock.patch.object(checks, "FLAKY_TESTS_LIMIT", 2):
+            result, _ = self.run_in(repo, "true", xml)
+        self.assertEqual(len(result["flaky_tests"]), 2)
+        with mock.patch.object(checks, "RESULTS_LIMIT", 10):
+            result, _ = self.run_in(repo, "true", xml)
+        self.assertNotIn("flaky_tests", result)
 
 
 class BaseCommitTests(CommitCase):

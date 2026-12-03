@@ -215,6 +215,10 @@ CI_RUNS = re.compile(r"<!-- nexkit:ci-runs ([0-9. ]+) -->\s*\Z")
 # hourly, so the day covers missed sweeps; the records say what is new.
 CI_RUNS_LIMIT = 100
 CI_LOOK_BACK = timedelta(days=1)
+# How long before the previous hourly run was created a run may have finished and still be
+# read for flaky tests: it may have finished while that run started, and so not be in its
+# window.
+CI_EVIDENCE_MARGIN = timedelta(minutes=10)
 # The most issues autopilot opened that a sweep reads at once: the open ones, and those
 # updated within `CI_LOOK_BACK`.
 ISSUES_LIMIT = 1000
@@ -3189,10 +3193,21 @@ def record_flaky_tests(gh, cfg, where, source, branch, known, tests, run, attemp
     """Record the tests that failed and then passed when the check or workflow `source` ran
     them again (see `checks.junit_flaky`), in attempt `attempt` of `run`, {"id",
     "html_url", "head_sha"}, on the issue of each test: the open one, in any workflow or
-    check, else a new one. A test, run and attempt are recorded once, and more new tests than
-    `CI_NEW_ISSUES` go on one issue for the run. `known` comes from `_ci_records`. Returns
-    lines for the log."""
+    check, else a new one. A test, run and attempt are recorded once, on an open or a closed
+    issue, and more new tests than `CI_NEW_ISSUES` go on one issue for the run. `known` comes
+    from `_ci_records`. Returns lines for the log."""
+    done = f"{run['id']}.{attempt}"
+
+    def recorded(failure):
+        # Also on a closed issue: a read again of a run whose test was fixed meanwhile.
+        for state in ("open", "closed"):
+            issue = _issue_of(known, failure, state)
+            if issue and done in _issue_runs(gh, known, issue):
+                return True
+        return False
+
     failures = [_flaky_test(branch, test, attempt) for test in tests]
+    failures = [failure for failure in failures if not recorded(failure)]
     new = [failure for failure in failures if not _issue_of(known, failure, "open")]
     if len(new) > CI_NEW_ISSUES:
         failures = [f for f in failures if _issue_of(known, f, "open")]
@@ -3212,11 +3227,9 @@ def record_flaky_tests(gh, cfg, where, source, branch, known, tests, run, attemp
                 ),
             }
         )
-    done = f"{run['id']}.{attempt}"
     lines = []
     for failure in failures:
-        issue = _issue_of(known, failure, "open")
-        if issue and done in _issue_runs(gh, known, issue):
+        if recorded(failure):
             continue
         link = f"[attempt {attempt} of a run]({run.get('html_url')})"
         what = "this test" if failure.get("junit") else "these tests"
@@ -3477,6 +3490,69 @@ def check_ci(gh, cfg, where, branch, now=None):
                 lines += _check_run(gh, cfg, where, workflow, branch, known, run, latest)
         except GitHubError as exc:
             lines.append(f"Could not check `{workflow}` on `{branch}`: {exc}")
+    return lines
+
+
+def _previous_schedule(gh, workflow, branch, run_id):
+    """When the latest scheduled run of `workflow` on `branch` other than `run_id` was
+    created, or None: a run that was cancelled or skipped read nothing, so it does not
+    count."""
+    for run in gh.workflow_runs(workflow, branch, 10, event="schedule"):
+        if str(run.get("id")) == str(run_id) or run.get("conclusion") in ("cancelled", "skipped"):
+            continue
+        return parse_iso(run.get("created_at"))
+    return None
+
+
+def check_flaky_tests(gh, cfg, where, branch, workflow, run_id, now=None):
+    """Record the flaky tests that the artifacts of passing runs hold: for each workflow
+    that sweeps watch (`watched_workflows`), its runs on the default branch that passed and
+    finished since the previous scheduled run of `workflow` was created, less
+    `CI_EVIDENCE_MARGIN` and at most `CI_LOOK_BACK` back. `run_id` is the run that does
+    this, the hourly scheduled run: it reads each run's artifacts once, and a run that it
+    missed is not read again. Only the artifacts that `evidence.artifacts` names are read
+    (see `evidence.junit_flaky_tests`), and the issues only when a test is flaky. Returns
+    lines for the job log."""
+    if not workflow or not cfg["evidence"]["artifacts"]:
+        return []
+    # `evidence` imports this module.
+    from . import evidence
+
+    now = now or datetime.now(UTC)
+    since = now - CI_LOOK_BACK
+    try:
+        previous = _previous_schedule(gh, workflow, branch, run_id)
+    except GitHubError as exc:
+        return [f"Could not read the scheduled runs of `{workflow}`: {exc}"]
+    if previous is not None:
+        since = max(since, previous - CI_EVIDENCE_MARGIN)
+    redact = Redactor()
+    lines = []
+    for watched in watched_workflows(cfg):
+        try:
+            runs = [
+                run
+                for run in gh.workflow_runs(watched, branch, CI_RUNS_LIMIT)
+                if on_default_branch(gh, run)
+                and run.get("status") == "completed"
+                and run.get("conclusion") == "success"
+                and (parse_iso(run.get("updated_at")) or since) >= since
+            ]
+            known = None
+            # Oldest first, so records follow the order of the runs.
+            for run in reversed(runs):
+                tests, notes = evidence.junit_flaky_tests(gh, cfg, run, redact)
+                lines += notes
+                if not tests:
+                    continue
+                if known is None:
+                    known = _ci_records(gh, watched, ci_issues(gh, now - CI_LOOK_BACK))
+                attempt = run.get("run_attempt") or 1
+                lines += record_flaky_tests(
+                    gh, cfg, where, watched, branch, known, tests, run, attempt
+                )
+        except GitHubError as exc:
+            lines.append(f"Could not read the flaky tests of `{watched}` on `{branch}`: {exc}")
     return lines
 
 

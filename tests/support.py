@@ -648,8 +648,10 @@ class FakeGitHub:
             raise GitHubError(404, "Not Found")
         return self.runs[run_id]
 
-    def workflow_runs(self, workflow, branch, limit=5):
+    def workflow_runs(self, workflow, branch, limit=5, event=None):
         found = [r for r in self.workflow_history.get(workflow, []) if r["head_branch"] == branch]
+        if event:
+            found = [r for r in found if r.get("event") == event]
         return found[::-1][:limit]
 
     def _run(self, run_id):
@@ -690,6 +692,7 @@ class FakeGitHub:
         return list(self.run_artifact_list.get(run_id, []))
 
     def artifact_zip(self, artifact_id, limit=64_000_000):
+        self.calls.append(("artifact", artifact_id))
         return self.zips[artifact_id][: limit + 1]
 
     def cancel_run(self, run_id):

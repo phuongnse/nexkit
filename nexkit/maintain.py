@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import re
 import sys
 import time
@@ -1528,6 +1529,15 @@ def maintain(gh, decision, cfg, *, workflow="", ref="", alerts=None):
             settle = not autopilot.takes(cfg)
             max_rounds = cfg["conflicts"]["max_rounds"]
             lines += resolve_conflicts(gh, ref, workflow, ref, max_rounds, settle=settle, cfg=cfg)
+        if autopilot.takes(cfg):
+            # Only this run reads the artifacts of passing runs, once each: see
+            # `autopilot.check_flaky_tests`.
+            try:
+                where = autopilot.locate(gh, cfg)
+                run_id = os.environ.get("GITHUB_RUN_ID", "")
+                lines += autopilot.check_flaky_tests(gh, cfg, where, ref, workflow, run_id)
+            except GitHubError as exc:
+                lines.append(f"Could not record flaky tests: {exc}")
         # Also catches events that started no run, or a run that was lost.
         return lines + autopilot.request_safely(gh, cfg, workflow, ref)
     raise ValueError(f"Unknown maintenance task: {task}")

@@ -26,7 +26,7 @@ import zipfile
 from pathlib import Path, PurePosixPath
 
 from .autopilot import CI_RUNS, FAILED, on_default_branch
-from .checks import _is_text, size_text
+from .checks import _is_text, junit_flaky, size_text
 from .github import LOG_CUT, TRUSTED_ASSOCIATIONS, GitHubError
 from .state import bot_record, by_bot
 
@@ -49,6 +49,10 @@ LOG_TAIL = 2_000_000
 UNSAFE = re.compile(r"[^A-Za-z0-9._-]+")
 # The runs of a named run's workflow on the default branch that show whether it passed since.
 SINCE_RUNS = 20
+# What the search for flaky tests reads of a passing run's artifacts: each `.xml` file, and all
+# of them in one run. The zips themselves count against `EVIDENCE_LIMIT`, since they are read whole.
+FLAKY_XML_LIMIT = 5_000_000
+FLAKY_XML_TOTAL = 50_000_000
 
 
 def named_runs(gh, issue, comments):
@@ -369,6 +373,71 @@ def _artifact(gh, artifact, folder, budget, redact, item):
     item["files"].append(
         {"path": target.relative_to(folder.parent).as_posix() + "/", "count": files}
     )
+
+
+def junit_flaky_tests(gh, cfg, run, redact):
+    """The tests that failed and then passed on a retry, in the `.xml` files of the artifacts
+    that `evidence.artifacts` names for `run`, a run that passed (see `checks.junit_flaky`),
+    each test once. Nothing is kept: the files are read in memory. Only regular `.xml` files
+    of at most `FLAKY_XML_LIMIT`, `FLAKY_XML_TOTAL` in all, are read, and a file with a
+    `<!DOCTYPE` is left alone, since a report needs no DTD. Text is redacted before it is
+    parsed. Returns (the tests, lines for the log)."""
+    names = cfg["evidence"]["artifacts"]
+    if not names:
+        return [], []
+    run_id = run["id"]
+    try:
+        available = gh.run_artifacts(run_id)
+    except GitHubError as exc:
+        return [], [f"Could not list the artifacts of run {run_id}: {exc}"]
+    chosen = {}
+    for artifact in available:
+        if any(matches(name, artifact.get("name") or "") for name in names):
+            chosen.setdefault(artifact.get("id"), artifact)
+    budget = Budget()
+    total = 0
+    found, lines = {}, []
+    for artifact in sorted(chosen.values(), key=lambda a: a.get("name") or ""):
+        shown = f"artifact `{artifact.get('name')}` of run {run_id}"
+        if artifact.get("expired"):
+            lines.append(f"The {shown} expired.")
+            continue
+        size = artifact.get("size_in_bytes") or 0
+        if size > budget.left:
+            lines.append(f"Left out the {shown} ({size_text(size)}).")
+            continue
+        try:
+            data = gh.artifact_zip(artifact["id"], budget.left)
+            if not budget.take(len(data), shown):
+                lines.append(f"Left out the {shown} ({size_text(len(data))}).")
+                continue
+            with zipfile.ZipFile(io.BytesIO(data)) as archive:
+                for info in archive.infolist():
+                    if info.is_dir() or stat.S_ISLNK(info.external_attr >> 16):
+                        continue
+                    name = info.filename
+                    if _safe_name(name) is None or not name.lower().endswith(".xml"):
+                        continue
+                    if info.file_size > FLAKY_XML_LIMIT or total + info.file_size > FLAKY_XML_TOTAL:
+                        lines.append(f"Left out {json.dumps(name)} of the {shown}.")
+                        continue
+                    with archive.open(info) as member:
+                        content = member.read(FLAKY_XML_LIMIT + 1)
+                    if len(content) > FLAKY_XML_LIMIT:
+                        lines.append(f"Left out {json.dumps(name)} of the {shown}.")
+                        continue
+                    total += len(content)
+                    try:
+                        text = content.decode("utf-8")
+                    except UnicodeDecodeError:
+                        continue
+                    if "<!DOCTYPE" in text:
+                        continue
+                    for test in junit_flaky(redact(text)) or ():
+                        found.setdefault(test["test"], test)
+        except (GitHubError, zipfile.BadZipFile, OSError) as exc:
+            lines.append(f"Could not read the {shown}: {exc}")
+    return list(found.values()), lines
 
 
 def since_text(run):

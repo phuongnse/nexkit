@@ -184,10 +184,13 @@ LOG_FAILED = re.compile(
 )
 # An issue that autopilot opened for one failure in the runs of a workflow on the default
 # branch that passed only when run again, or that failed and a newer run overtook. Its
-# marker names the workflow and a key for the failure. One from NexKit 4.3.0 names only the
-# workflow and holds every failure of its runs; it gets no new records.
+# marker names the workflow and a key for the failure, and for a test, a key for the test
+# after it, which a test's JUnit name and its annotation share. One from NexKit 4.3.0 names
+# only the workflow and holds every failure of its runs; it gets no new records.
 CI_FLAKY_PREFIX = "<!-- nexkit:ci-flaky "
-CI_FLAKY = re.compile(r"\A<!-- nexkit:ci-flaky ([A-Za-z0-9_.-]+)(?: ([0-9a-f]{16}))? -->")
+CI_FLAKY = re.compile(
+    r"\A<!-- nexkit:ci-flaky ([A-Za-z0-9_.-]+)(?: ([0-9a-f]{16})(?: ([0-9a-f]{16}))?)? -->"
+)
 # Error annotations of a failed job name its failures: test reporters title them with the
 # test's name and point them at its file and line. The runner's own annotation, such as
 # this one, points at the workflow and names nothing.
@@ -2432,6 +2435,13 @@ def flaky_failure(issue):
     return match.group(2) if match and is_bot(author(issue)) else None
 
 
+def flaky_test_key(issue):
+    """The key of the test an issue that autopilot opened for flaky runs is about, built from
+    the test's name and file; None for one whose marker holds no test key, and for others."""
+    match = CI_FLAKY.match(issue.get("body") or "")
+    return match.group(3) if match and is_bot(author(issue)) else None
+
+
 def dependabot_advisory(issue):
     """The id of the Dependabot advisory an issue that autopilot opened is about, or None."""
     match = DEPENDABOT.match(issue.get("body") or "")
@@ -2491,11 +2501,16 @@ def _ci_records(gh, workflow, issues):
     found = {"bug": None, "open": {}, "closed": {}, "shas": set(), "seen": {}, "reporter": {}}
     # A failed step's issue, whichever workflow opened it (see `_issue_of`).
     found.update(any_open={}, any_closed={})
+    # A test's issue, whichever workflow or check opened it, and the "run.attempt" of the runs
+    # recorded on each issue whose texts are read, by its number.
+    found.update(any_test_open={}, any_test_closed={}, runs_of={})
     # Newest first, so the first issue found for a failure is its latest.
     for issue in issues:
         state = "open" if issue.get("state") == "open" else "closed"
         if flaky_failure(issue):
             found["any_" + state].setdefault(flaky_failure(issue), issue)
+        if flaky_test_key(issue):
+            found["any_test_" + state].setdefault(flaky_test_key(issue), issue)
         bug = ci_workflow(issue) == workflow
         if not bug and flaky_workflow(issue) != workflow:
             continue
@@ -2505,6 +2520,7 @@ def _ci_records(gh, workflow, issues):
             found[state].setdefault(flaky_failure(issue), issue)
         texts = [issue.get("body") or ""]
         texts += [c.get("body") or "" for c in gh.comments(issue["number"]) if bot_record(c)]
+        runs = found["runs_of"].setdefault(issue["number"], set())
         for text in texts:
             if bug:
                 found["shas"].update(CI_SHA.findall(text))
@@ -2514,6 +2530,7 @@ def _ci_records(gh, workflow, issues):
                 if not (run_id.isdigit() and attempt.isdigit()):
                     continue
                 found["seen"].setdefault(int(run_id), set()).add(int(attempt))
+                runs.add(f"{int(run_id)}.{int(attempt)}")
                 if bug:
                     found["reporter"].setdefault(int(run_id), issue["number"])
     return found
@@ -2883,12 +2900,15 @@ def _annotated(link, note):
         return None
     names = ", ".join(f"`{text}`" for text in dict.fromkeys((name, place)) if text)
     title = " ".join(str(note.get("title") or "").split()).replace("`", "'")
-    return {
+    failure = {
         "key": _key("annotation", name),
         **_test_subject(title, path, place),
         "about": f"`{name}` failed",
         "line": f"- {link}: {names}" + (f": `{message}`" if message else ""),
     }
+    if test := _annotated_test(note):
+        failure["test_key"] = _key("test", test)
+    return failure
 
 
 def _annotated_test(note):
@@ -3056,6 +3076,12 @@ def _issue_of(known, failure, state):
     issue = known[state].get(key)
     if issue is None and failure.get("shared"):
         issue = known["any_" + state].get(key)
+    if issue is None and failure.get("test_key"):
+        found = known["any_test_" + state].get(failure["test_key"])
+        # A JUnit record takes the issue of its test from any workflow or check; an
+        # annotation record only one that a JUnit record opened.
+        if found and (failure.get("junit") or flaky_failure(found) == failure["test_key"]):
+            issue = found
     return issue
 
 
@@ -3063,9 +3089,12 @@ def _record_flaky(gh, cfg, where, workflow, branch, known, failure, text):
     """Add a record to the open issue of its failure, or open one that links the latest
     closed one."""
     key, title = failure["key"], ci_title(failure, branch)
+    test_key = failure.get("test_key")
     issue = _issue_of(known, failure, "open")
     if issue:
         known["open"][key] = issue
+        if test_key:
+            known["any_test_open"].setdefault(test_key, issue)
         gh.comment(issue["number"], text)
         return f"{title}: recorded on #{issue['number']}."
     people = "".join(f"@{login} " for login in cfg["notify"])
@@ -3073,15 +3102,18 @@ def _record_flaky(gh, cfg, where, workflow, branch, known, failure, text):
     earlier = f" #{closed['number']}, now closed, was about the same failure." if closed else ""
     where_ = f"on `{branch}`" if failure.get("shared") else f"of `{workflow}` on `{branch}`"
     anywhere = ", in any job and workflow" if failure.get("shared") else ""
-    intro = (
+    intro = failure.get("intro") or (
         f"Runs {where_} in which {failure['about']}{anywhere}: runs that passed only when "
         "run again, or that failed and a newer run overtook. Each record names the "
         "commit, the run, and where this failure showed in each failed attempt; later "
         f"records follow as comments.{earlier}"
     )
-    body = f"{CI_FLAKY_PREFIX}{workflow} {key} -->\n{people}{intro}\n\n{text}"
+    marker = f"{CI_FLAKY_PREFIX}{workflow} {key}{f' {test_key}' if test_key else ''} -->"
+    body = f"{marker}\n{people}{intro}\n\n{text}"
     labels = ["bug", FLAKY_LABEL]
     issue = known["open"][key] = gh.create_issue(title, body, where.get("milestone"), labels)
+    if test_key:
+        known["any_test_open"][test_key] = issue
     return f"{title}: opened #{issue['number']}."
 
 
@@ -3094,10 +3126,112 @@ def _record_flaky_run(gh, cfg, where, workflow, branch, known, run, unseen):
     if len(new) > CI_NEW_ISSUES:
         failures = [f for f in failures if _issue_of(known, f, "open")]
         failures.append(_run_failure(workflow, run, new))
+    covered = {f"{run['id']}.{attempt}" for attempt in unseen}
     lines = []
     for failure in failures:
+        issue = _issue_of(known, failure, "open")
+        # An issue of another workflow or check, such as a JUnit record opened for the
+        # test, holds the attempts it covers where this workflow's records do not show.
+        if issue and covered <= _issue_runs(gh, known, issue):
+            continue
         text = _flaky_text(workflow, run, branch, failure, unseen)
         lines.append(_record_flaky(gh, cfg, where, workflow, branch, known, failure, text))
+        _covers(known, failure, covered)
+    return lines
+
+
+def _issue_runs(gh, known, issue):
+    """The runs, as "run.attempt", that records on `issue` cover. `_ci_records` read the texts
+    of the issues of its own workflow; those of another one are read here, once."""
+    runs = known["runs_of"].get(issue["number"])
+    if runs is None:
+        runs = known["runs_of"][issue["number"]] = set()
+        texts = [issue.get("body") or ""]
+        texts += [c.get("body") or "" for c in gh.comments(issue["number"]) if bot_record(c)]
+        for text in texts:
+            match = CI_RUNS.search(text)
+            for item in match.group(1).split() if match else ():
+                run_id, _, attempt = item.partition(".")
+                if run_id.isdigit() and attempt.isdigit():
+                    runs.add(f"{int(run_id)}.{int(attempt)}")
+    return runs
+
+
+def _covers(known, failure, runs):
+    """Note that the records on the open issue of `failure` now cover `runs`."""
+    number = _issue_of(known, failure, "open")["number"]
+    known["runs_of"].setdefault(number, set()).update(runs)
+
+
+def _flaky_test(branch, test, attempt):
+    """The failure of a test that failed and then passed when its check ran it again."""
+    name, file = test["name"], test["file"]
+    line = f"- `{_plain(name)}`"
+    line += f" in `{_plain(file)}`" if file else ""
+    line += f": `{_plain(test['error'])}`" if test["error"] else ""
+    key = _key("test", test["test"])
+    return {
+        "key": key,
+        "test_key": key,
+        "junit": True,
+        **_test_subject(name, file, ""),
+        "about": f"test `{_plain(name)}` failed and then passed when run again",
+        "attempts": {attempt: [line]},
+        "intro": (
+            f"A test that failed and then passed when its check ran it again, in any workflow "
+            f"or check on `{branch}`. Each record names the commit, the run, the check or "
+            f"workflow, and the first error of the failed try; later records follow as comments."
+        ),
+    }
+
+
+def record_flaky_tests(gh, cfg, where, source, branch, known, tests, run, attempt):
+    """Record the tests that failed and then passed when the check or workflow `source` ran
+    them again (see `checks.junit_flaky`), in attempt `attempt` of `run`, {"id",
+    "html_url", "head_sha"}, on the issue of each test: the open one, in any workflow or
+    check, else a new one. A test, run and attempt are recorded once, and more new tests than
+    `CI_NEW_ISSUES` go on one issue for the run. `known` comes from `_ci_records`. Returns
+    lines for the log."""
+    failures = [_flaky_test(branch, test, attempt) for test in tests]
+    new = [failure for failure in failures if not _issue_of(known, failure, "open")]
+    if len(new) > CI_NEW_ISSUES:
+        failures = [f for f in failures if _issue_of(known, f, "open")]
+        every = _run_failure(source, run, new)
+        count = len(new)
+        failures.append(
+            {
+                **every,
+                "subject": f"Run {run['id']} of {source} ran {count} flaky tests again at once",
+                "about": f"{count} tests failed and then passed when run again",
+                "intro": (
+                    f"Tests of `{source}` on `{branch}` that failed and then passed when it ran "
+                    f"them again: {count} new ones showed in one run, more than NexKit opens "
+                    "issues for, so they likely have one cause, such as the runner or a "
+                    "service. Each record names the commit, the run and each test with its "
+                    "first error; later records follow as comments."
+                ),
+            }
+        )
+    done = f"{run['id']}.{attempt}"
+    lines = []
+    for failure in failures:
+        issue = _issue_of(known, failure, "open")
+        if issue and done in _issue_runs(gh, known, issue):
+            continue
+        link = f"[attempt {attempt} of a run]({run.get('html_url')})"
+        what = "this test" if failure.get("junit") else "these tests"
+        text = "\n".join(
+            [
+                f"`{source}` passed in {link} on `{branch}` at {run.get('head_sha')} after it "
+                f"ran {what} again:",
+                "",
+                *failure["attempts"][attempt],
+                "",
+                _runs_marker(run, [attempt]),
+            ]
+        )
+        lines.append(_record_flaky(gh, cfg, where, source, branch, known, failure, text))
+        _covers(known, failure, {done})
     return lines
 
 

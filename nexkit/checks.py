@@ -346,29 +346,81 @@ def same_test(one, other):
     return name == other_name and not (file and other_file)
 
 
+def _case_test(case):
+    """The name and file of a JUnit `testcase` for `test_name`. A case's `classname` is its
+    class, joined to its name, unless it names a file, as JavaScript reporters do; a `file`
+    attribute names the file."""
+    name, owner = case.get("name") or "", case.get("classname") or ""
+    file = case.get("file") or ""
+    if TEST_FILE.search(owner):
+        file = file or owner
+    elif owner and " " not in TEST_ARGUMENTS.sub("", name) and not name.startswith(f"{owner}."):
+        name = f"{owner}.{name}"
+    return name, file
+
+
+def _junit_root(data):
+    """The root of a JUnit XML report, or None when `data` is not one."""
+    try:
+        root = ET.fromstring(data)
+    except ET.ParseError:
+        return None
+    return root if root.tag in ("testsuites", "testsuite") else None
+
+
 def junit_failures(data):
     """The names (see `test_name`) of the test cases that failed or erred in a JUnit XML
     report, or None when `data` is not one. A case's `classname` is its class, joined to
     its name, unless it names a file, as JavaScript reporters do; a `file` attribute names
     the file."""
-    try:
-        root = ET.fromstring(data)
-    except ET.ParseError:
-        return None
-    if root.tag not in ("testsuites", "testsuite"):
+    root = _junit_root(data)
+    if root is None:
         return None
     found = []
     for case in root.iter("testcase"):
         if case.find("failure") is None and case.find("error") is None:
             continue
-        name, owner = case.get("name") or "", case.get("classname") or ""
-        file = case.get("file") or ""
-        if TEST_FILE.search(owner):
-            file = file or owner
-        elif owner and " " not in TEST_ARGUMENTS.sub("", name) and not name.startswith(f"{owner}."):
-            name = f"{owner}.{name}"
-        found.append(test_name(name, file))
+        found.append(test_name(*_case_test(case)))
     return [name for name in dict.fromkeys(found) if name]
+
+
+def junit_flaky(data):
+    """The test cases of a JUnit XML report that failed and then passed when the check ran
+    them again: those with a `flakyFailure` or `flakyError` and no `failure` or `error`, as
+    a list of {"test": the name from `test_name`, "name", "file", "error": the first
+    error's message, else the first line of its text}. None when `data` is not a report."""
+    root = _junit_root(data)
+    if root is None:
+        return None
+    found = {}
+    for case in root.iter("testcase"):
+        if case.find("failure") is not None or case.find("error") is not None:
+            continue
+        first = case.find("flakyFailure")
+        if first is None:
+            first = case.find("flakyError")
+        if first is None:
+            continue
+        name, file = _case_test(case)
+        test = test_name(name, file)
+        if not test or test in found:
+            continue
+        found[test] = {"test": test, "name": name, "file": file, "error": _flaky_error(first)}
+    return list(found.values())
+
+
+def _flaky_error(element):
+    """The `message` of a JUnit `flakyFailure` or `flakyError`, else the first line of its
+    text or of its `stackTrace`, or ""."""
+    message = " ".join((element.get("message") or "").split())
+    if message:
+        return message
+    trace = element.find("stackTrace")
+    for text in (element.text, trace.text if trace is not None else None):
+        for line in (text or "").splitlines():
+            if line.strip():
+                return " ".join(line.split())
+    return ""
 
 
 def size_text(size):

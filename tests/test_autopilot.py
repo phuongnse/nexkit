@@ -12,7 +12,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
-from nexkit import autopilot, host, item_state, progress, state
+from nexkit import autopilot, checks, host, item_state, progress, state
 from nexkit import maintain as maintain_module
 from nexkit.github import GitHubError
 from nexkit.maintain import maintain
@@ -3403,6 +3403,149 @@ class CITests(AutopilotCase):
         self.sweep()
         self.assertEqual(len(self.flaky()), 2)
         self.assertEqual(self.gh.comments_matching(first["number"], "nexkit:ci-runs"), [])
+
+    def junit_test(self, name="Totals_round_half_up", owner="Shop.Tests.OrderTests", error="boom"):
+        """A test that `checks.junit_flaky` names, from a report of a .NET check."""
+        xml = (
+            f'<testsuite><testcase classname="{owner}" name="{name}">'
+            f'<flakyFailure message="{error}"/></testcase></testsuite>'
+        )
+        [test] = checks.junit_flaky(xml.encode())
+        return test
+
+    def record_tests(self, tests, run_id=60, attempt=1, source="e2e", branch="main"):
+        """Record `tests` as a check or workflow `source` did in a run, as a caller does."""
+        run = {
+            "id": run_id,
+            "html_url": f"https://github.com/acme/app/actions/runs/{run_id}",
+            "head_sha": self.SHA,
+        }
+        since = datetime.now(UTC) - timedelta(days=1)
+        known = autopilot._ci_records(self.gh, source, autopilot.ci_issues(self.gh, since))
+        where = {"milestone": 1}
+        return autopilot.record_flaky_tests(
+            self.gh, self.cfg, where, source, branch, known, tests, run, attempt
+        )
+
+    def test_a_test_that_passed_when_run_again_opens_an_issue_and_is_recorded_once(self):
+        test = self.junit_test()
+        [line] = self.record_tests([test])
+        [issue] = self.flaky()
+        title = 'Test "Shop.Tests.OrderTests.Totals_round_half_up" fails at times on main'
+        self.assertEqual(issue["title"], title)
+        self.assertEqual(line, f"{title}: opened #{issue['number']}.")
+        self.assertEqual([x["name"] for x in issue["labels"]], ["bug", "nexkit:flaky"])
+        self.assertEqual(issue["milestone"], {"number": 1})
+        body = issue["body"]
+        key = autopilot._key("test", "ordertests.totals_round_half_up")
+        self.assertTrue(
+            body.startswith(f"<!-- nexkit:ci-flaky e2e {key} {key} -->\n@olivia "), body
+        )
+        self.assertEqual(
+            (autopilot.flaky_workflow(issue), self.key(issue), autopilot.flaky_test_key(issue)),
+            ("e2e", key, key),
+        )
+        self.assertIn(
+            f"`e2e` passed in [attempt 1 of a run](https://github.com/acme/app/actions/runs/60) "
+            f"on `main` at {self.SHA} after it ran this test again:\n\n"
+            "- `Shop.Tests.OrderTests.Totals_round_half_up`: `boom`\n",
+            body,
+        )
+        self.assertTrue(body.endswith("<!-- nexkit:ci-runs 60.1 -->"))
+        # The same run and attempt, from a later sweep or round, writes nothing.
+        self.assertEqual(self.record_tests([test]), [])
+        self.assertEqual(self.gh.comments_matching(issue["number"], "nexkit:ci-runs"), [])
+        # Another run is a comment on the open issue, and so is another attempt of a run.
+        [line] = self.record_tests([test], run_id=61)
+        self.assertEqual(line, f"{title}: recorded on #{issue['number']}.")
+        [comment] = self.gh.comments_matching(issue["number"], "nexkit:ci-runs")
+        self.assertTrue(comment["body"].endswith("<!-- nexkit:ci-runs 61.1 -->"))
+        self.record_tests([test], run_id=61, attempt=2)
+        self.assertEqual(self.record_tests([test], run_id=61, attempt=2), [])
+        self.assertEqual(len(self.gh.comments_matching(issue["number"], "nexkit:ci-runs")), 2)
+        self.assertEqual(len(self.flaky()), 1)
+
+    def test_a_test_with_a_file_names_it_in_the_title_and_the_record(self):
+        [test] = checks.junit_flaky(
+            b'<testsuite><testcase classname="e2e/checkout.spec.ts" name="pays">'
+            b'<flakyError message="a `tick`"/></testcase></testsuite>'
+        )
+        self.record_tests([test])
+        [issue] = self.flaky()
+        self.assertEqual(issue["title"], 'Test "pays" in checkout.spec.ts fails at times on main')
+        self.assertIn("- `pays` in `e2e/checkout.spec.ts`: `a 'tick'`\n", issue["body"])
+
+    def test_more_new_flaky_tests_than_the_limit_go_on_one_issue_for_the_run(self):
+        names = [f"Test{n}" for n in range(6)]
+        tests = [self.junit_test(name) for name in names]
+        [line] = self.record_tests(tests)
+        [issue] = self.flaky()
+        self.assertEqual(issue["title"], "Run 60 of e2e ran 6 flaky tests again at once on main")
+        for name in names:
+            self.assertIn(f"- `Shop.Tests.OrderTests.{name}`: `boom`", issue["body"])
+        # Nothing new is written for the same run, and a test with an issue keeps its own.
+        self.assertEqual(self.record_tests(tests), [])
+        self.assertEqual(len(self.flaky()), 1)
+        self.assertEqual(len(self.record_tests(tests[:1], run_id=61)), 1)
+        self.assertEqual(len(self.flaky()), 2)
+
+    def test_a_junit_record_takes_the_open_issue_that_an_annotation_of_the_test_opened(self):
+        name = "OrderTests.Totals_round_half_up"
+        run = self.ci_run()
+        self.annotate(50, name)
+        self.passed_again(run)
+        self.sweep()
+        [issue] = self.flaky()
+        test_key = autopilot._key("test", "ordertests.totals_round_half_up")
+        self.assertEqual(autopilot.flaky_test_key(issue), test_key)
+        marker = r"\A<!-- nexkit:ci-flaky ci\.yml [0-9a-f]{16} [0-9a-f]{16} -->"
+        self.assertRegex(issue["body"], marker)
+        # A check of another name, with the test as a .NET report names it.
+        [line] = self.record_tests([self.junit_test()])
+        title = 'Test "Shop.Tests.OrderTests.Totals_round_half_up" fails at times on main'
+        self.assertEqual(line, f"{title}: recorded on #{issue['number']}.")
+        self.assertEqual(len(self.flaky()), 1)
+        [comment] = self.gh.comments_matching(issue["number"], "runs/60")
+        self.assertTrue(comment["body"].endswith("<!-- nexkit:ci-runs 60.1 -->"))
+        # Once recorded, neither a sweep nor a repeat writes it again.
+        self.assertEqual(self.record_tests([self.junit_test()]), [])
+        self.sweep()
+        self.assertEqual(len(self.gh.comments_matching(issue["number"], "nexkit:ci-runs")), 1)
+
+    def test_an_annotation_record_takes_the_open_issue_that_a_junit_record_opened(self):
+        self.record_tests([self.junit_test()])
+        [issue] = self.flaky()
+        run = self.ci_run()
+        self.annotate(50, "OrderTests.Totals_round_half_up")
+        self.passed_again(run)
+        self.sweep()
+        self.assertEqual(self.flaky(), [issue])
+        [comment] = self.gh.comments_matching(issue["number"], "runs/50")
+        self.assertIn("passed in attempt 2 after failing", comment["body"])
+        # The next sweep records nothing again.
+        self.sweep()
+        self.assertEqual(len(self.gh.comments_matching(issue["number"], "nexkit:ci-runs")), 1)
+
+    def test_a_marker_without_a_test_key_still_reads(self):
+        user = {"login": BOT_LOGIN, "type": "Bot"}
+        key = "0123456789abcdef"
+        cases = {
+            "<!-- nexkit:ci-flaky ci.yml -->": ("ci.yml", None, None),
+            f"<!-- nexkit:ci-flaky ci.yml {key} -->": ("ci.yml", key, None),
+            f"<!-- nexkit:ci-flaky ci.yml {key} {key[::-1]} -->": ("ci.yml", key, key[::-1]),
+            f"<!-- nexkit:ci-flaky ci.yml {key[:8]} {key} -->": (None, None, None),
+        }
+        for marker, found in cases.items():
+            issue = {"body": f"{marker}\nText", "user": user}
+            self.assertEqual(
+                (
+                    autopilot.flaky_workflow(issue),
+                    autopilot.flaky_failure(issue),
+                    autopilot.flaky_test_key(issue),
+                ),
+                found,
+                marker,
+            )
 
     def test_a_failure_seen_again_is_recorded_on_its_issue_or_on_a_new_one_once_closed(self):
         name = "OrderTests.Totals_round_half_up"

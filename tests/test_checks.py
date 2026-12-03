@@ -784,6 +784,67 @@ class FailedTestsTests(unittest.TestCase):
         self.assertIsNone(checks.junit_failures(b"<html/>"))
         self.assertIsNone(checks.junit_failures(b"not xml"))
 
+    FLAKY = """<?xml version="1.0"?>
+<testsuites>
+  <testsuite name="e2e">
+    <testcase classname="checkout.spec.ts" name="[chromium] checkout pays"
+              file="e2e/checkout.spec.ts">
+      <flakyFailure message="  Timeout 5000ms
+ exceeded">trace line</flakyFailure>
+    </testcase>
+    <testcase classname="Shop.Tests.OrderTests" name="Totals">
+      <flakyError type="Boom">
+        <stackTrace>
+          Boom: totals differ
+          at Shop.Tests.OrderTests.Totals
+        </stackTrace>
+      </flakyError>
+    </testcase>
+    <testcase classname="Shop.Tests.OrderTests" name="Refunds">
+      <flakyFailure message="first try"/>
+      <failure message="every try"/>
+    </testcase>
+    <testcase classname="Shop.Tests.OrderTests" name="Taxes"><flakyFailure/></testcase>
+    <testcase classname="Shop.Tests.OrderTests" name="Taxes">
+      <flakyFailure message="again"/>
+    </testcase>
+    <testcase classname="Shop.Tests.OrderTests" name="Plain"/>
+  </testsuite>
+</testsuites>
+"""
+
+    def test_flaky_tests_are_the_cases_that_failed_and_then_passed(self):
+        self.assertEqual(
+            checks.junit_flaky(self.FLAKY.encode()),
+            [
+                {
+                    "test": "checkout.spec.ts::[chromium] checkout pays".casefold(),
+                    "name": "[chromium] checkout pays",
+                    "file": "e2e/checkout.spec.ts",
+                    "error": "Timeout 5000ms exceeded",
+                },
+                {
+                    "test": "ordertests.totals",
+                    "name": "Shop.Tests.OrderTests.Totals",
+                    "file": "",
+                    "error": "Boom: totals differ",
+                },
+                {
+                    "test": "ordertests.taxes",
+                    "name": "Shop.Tests.OrderTests.Taxes",
+                    "file": "",
+                    "error": "",
+                },
+            ],
+        )
+        # The case that also failed is a failure, as before.
+        self.assertEqual(checks.junit_failures(self.FLAKY.encode()), ["ordertests.refunds"])
+
+    def test_a_report_without_flaky_cases_has_none_and_other_text_is_not_a_report(self):
+        self.assertEqual(checks.junit_flaky(self.JUNIT.encode()), [])
+        self.assertIsNone(checks.junit_flaky(b"<html/>"))
+        self.assertIsNone(checks.junit_flaky(b"not xml"))
+
     def test_a_failing_check_records_its_failed_tests(self):
         repo = Path(self.enterContext(tempfile.TemporaryDirectory()))
         out = repo / "out"

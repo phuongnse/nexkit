@@ -2,8 +2,22 @@
 
 ## 7.0.2
 
-The engine reads event times in one form, and its rules are split into a module for each concern.
+Autopilot records the flaky tests that a check's own retry hides, the engine reads event times in
+one form, and its rules are split into a module for each concern.
 
+- With autopilot on, NexKit records a test that failed and then passed when its check ran it
+  again, which a JUnit report marks with `<flakyFailure>` or `<flakyError>` (#1261). A flaky test
+  fails no check and starts no fix round. Each test gets one `nexkit:flaky` issue, which a later
+  record comments on while it is open, and its marker now carries a key for the test.
+  - A pull request's round reads the JUnit files under a passing check's `results`, keeps none,
+    and records each flaky test outside the files the pull request changed, at most 50 for each
+    check (#1262). See [Flaky tests of passing checks](docs/checks.md#flaky-tests-of-passing-checks).
+  - The hourly scheduled run reads the `.xml` files in the [`evidence.artifacts`](docs/checks.md#evidence-from-ci-runs)
+    of the runs that passed on the default branch since the previous hourly run (#1263).
+    Without `evidence.artifacts`, it downloads nothing. See
+    [Flaky runs](docs/ci-on-the-default-branch.md#flaky-runs).
+  - Playwright writes `<flakyFailure>` only with `includeRetries` set, and Maven Surefire with
+    `rerunFailingTestsCount`.
 - The engine reads `event.at` as UTC with a `Z`, `YYYY-MM-DDTHH:MM:SSZ`, with an optional fraction
   of a second that it cuts off and never rounds (#1253). Before, a fraction kept an item with
   `budgets.item.seconds` set from moving, and some other forms failed or ended a wait at once. Any

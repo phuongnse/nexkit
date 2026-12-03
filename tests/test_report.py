@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
-from nexkit import cli, host, item_state, progress
+from nexkit import autopilot, cli, host, item_state, progress
 from nexkit.github import GitHubError
 from nexkit.maintain import WAIT_INPUTS
 from nexkit.progress import trigger
@@ -2676,6 +2676,107 @@ SHORTENED_LINE = (
     "had only their start and the agent read each whole from a file: the comment of "
     "`@alice` of 2026-11-01T00:00:00Z (1,000 of 39,016 characters)."
 )
+
+
+class FlakyTestsTests(ReportCase):
+    """A round records the tests that failed and then passed when a passing check ran them
+    again, when autopilot is on."""
+
+    CFG = make_config(autopilot={"enabled": True})
+    TEST = {
+        "test": "checkout.spec.ts::pays",
+        "name": "pays",
+        "file": "e2e/checkout.spec.ts",
+        "error": "Timeout 5000ms exceeded",
+    }
+
+    def setUp(self):
+        super().setUp()
+        self.candidate()
+
+    def check(self, passed=True, **fields):
+        result = {"name": "e2e", "run": "make e2e", "exit_code": 0, "passed": passed, "output": ""}
+        self.write("nexkit-checks", "checks.json", [{**result, **fields}])
+
+    def flaky(self):
+        return [i for i in self.gh.issues.values() if autopilot.flaky_workflow(i)]
+
+    def round(self, cfg=None, run="77"):
+        self.started_run = run
+        return self.run_report(cfg=cfg or self.CFG)
+
+    def test_a_passing_check_with_a_flaky_test_opens_an_issue_that_links_the_pull_request(self):
+        self.check(flaky_tests=[self.TEST], flaky_attempt=2)
+        outcome = self.round()
+        [issue] = self.flaky()
+        self.assertEqual(issue["title"], 'Test "pays" in checkout.spec.ts fails at times on main')
+        self.assertEqual([x["name"] for x in issue["labels"]], ["bug", "nexkit:flaky"])
+        self.assertIn(
+            "`e2e` passed in [attempt 2 of a round]"
+            "(https://github.com/acme/app/actions/runs/77/attempts/2) of #6, a pull request "
+            f"into `main`, at {HEAD}, after it ran this test again:",
+            issue["body"],
+        )
+        self.assertIn(
+            "- `pays` in `e2e/checkout.spec.ts`: `Timeout 5000ms exceeded`", issue["body"]
+        )
+        self.assertTrue(issue["body"].endswith("<!-- nexkit:ci-runs 77.2 -->"))
+        # A flaky test changes nothing about the round.
+        self.assertNotEqual(outcome["outcome"], "checks_failed")
+        # The state comment holds no flaky tests.
+        for comment in self.gh.issue_comments[5] + self.gh.issue_comments[6]:
+            self.assertNotIn("flaky_tests", comment["body"])
+        # The same report again, with the same run and attempt, writes nothing.
+        before = len(self.gh.issue_comments[issue["number"]])
+        self.round()
+        self.assertEqual(len(self.flaky()), 1)
+        self.assertEqual(len(self.gh.issue_comments[issue["number"]]), before)
+        # Another run is a comment on the same issue.
+        self.round(run="78")
+        self.assertEqual(len(self.flaky()), 1)
+        self.assertEqual(len(self.gh.comments_matching(issue["number"], "77.2")), 0)
+        self.assertEqual(len(self.gh.comments_matching(issue["number"], "78.2")), 1)
+
+    def test_nothing_is_recorded_without_autopilot_or_for_a_check_that_failed_or_a_bad_record(self):
+        self.check(flaky_tests=[self.TEST], flaky_attempt=1)
+        self.round(cfg=make_config())
+        self.check(passed=False, flaky_tests=[self.TEST], flaky_attempt=1)
+        self.round()
+        self.check(flaky_tests=[{**self.TEST, "error": 5}, "pays", {"name": "pays"}])
+        self.round()
+        self.check(flaky_tests="pays")
+        self.round()
+        self.check()
+        self.round()
+        self.assertEqual(self.flaky(), [])
+
+    def test_two_checks_that_report_one_test_open_one_issue(self):
+        other = {"name": "e2e-mobile", "run": "make e2e", "exit_code": 0, "passed": True}
+        first = {**other, "name": "e2e", "output": ""}
+        second = {**other, "output": ""}
+        for result in (first, second):
+            result.update(flaky_tests=[self.TEST], flaky_attempt=1)
+        self.write("nexkit-checks", "checks.json", [first, second])
+        cfg = make_config(
+            autopilot={"enabled": True},
+            checks=[
+                {"name": "e2e", "run": "make e2e"},
+                {"name": "e2e-mobile", "run": "make e2e"},
+            ],
+        )
+        self.round(cfg=cfg)
+        [issue] = self.flaky()
+        self.assertIn("`e2e` passed", issue["body"])
+        self.assertEqual(len(self.gh.comments_matching(issue["number"], "77.1")), 0)
+
+    def test_a_flaky_record_that_cannot_be_written_does_not_change_the_round(self):
+        self.check(flaky_tests=[self.TEST], flaky_attempt=1)
+        with mock.patch.object(
+            self.gh, "create_issue", side_effect=GitHubError(500, "unavailable")
+        ):
+            outcome = self.round()
+        self.assertEqual(self.flaky(), [])
+        self.assertIn("outcome", outcome)
 
 
 class ShortenedTextsTests(ReportCase):

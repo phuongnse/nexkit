@@ -3415,7 +3415,7 @@ class CITests(AutopilotCase):
         [test] = checks.junit_flaky(xml.encode())
         return test
 
-    def record_tests(self, tests, run_id=60, attempt=1, source="e2e", branch="main"):
+    def record_tests(self, tests, run_id=60, attempt=1, source="e2e", branch="main", pull=None):
         """Record `tests` as a check or workflow `source` did in a run, as a caller does."""
         run = {
             "id": run_id,
@@ -3426,7 +3426,7 @@ class CITests(AutopilotCase):
         known = autopilot._ci_records(self.gh, source, autopilot.ci_issues(self.gh, since))
         where = {"milestone": 1}
         return autopilot.record_flaky_tests(
-            self.gh, self.cfg, where, source, branch, known, tests, run, attempt
+            self.gh, self.cfg, where, source, branch, known, tests, run, attempt, pull=pull
         )
 
     def test_a_test_that_passed_when_run_again_opens_an_issue_and_is_recorded_once(self):
@@ -3465,6 +3465,27 @@ class CITests(AutopilotCase):
         self.record_tests([test], run_id=61, attempt=2)
         self.assertEqual(self.record_tests([test], run_id=61, attempt=2), [])
         self.assertEqual(len(self.gh.comments_matching(issue["number"], "nexkit:ci-runs")), 2)
+        self.assertEqual(len(self.flaky()), 1)
+
+    def test_a_record_of_a_pull_request_links_it_and_the_round_s_attempt(self):
+        test = self.junit_test()
+        [line] = self.record_tests([test], attempt=2, pull=9)
+        [issue] = self.flaky()
+        self.assertEqual(line, f"{issue['title']}: opened #{issue['number']}.")
+        self.assertIn(
+            "`e2e` passed in [attempt 2 of a round]"
+            "(https://github.com/acme/app/actions/runs/60/attempts/2) of #9, a pull request "
+            f"into `main`, at {self.SHA}, after it ran this test again:\n\n"
+            "- `Shop.Tests.OrderTests.Totals_round_half_up`: `boom`\n",
+            issue["body"],
+        )
+        self.assertIn("on `main` or a pull request into it", issue["body"])
+        self.assertTrue(issue["body"].endswith("<!-- nexkit:ci-runs 60.2 -->"))
+        self.assertEqual(self.record_tests([test], attempt=2, pull=9), [])
+        # A later round of another pull request comments on the same issue.
+        self.record_tests([test], run_id=61, attempt=1, pull=10)
+        [comment] = self.gh.comments_matching(issue["number"], "nexkit:ci-runs 61.1")
+        self.assertIn("of #10, a pull request into `main`", comment["body"])
         self.assertEqual(len(self.flaky()), 1)
 
     def test_a_test_with_a_file_names_it_in_the_title_and_the_record(self):

@@ -3167,8 +3167,11 @@ def _covers(known, failure, runs):
     known["runs_of"].setdefault(number, set()).update(runs)
 
 
-def _flaky_test(branch, test, attempt):
-    """The failure of a test that failed and then passed when its check ran it again."""
+def _flaky_test(branch, test, attempt, pull=None):
+    """The failure of a test that failed and then passed when its check ran it again. With
+    `pull`, the number of a pull request whose round ran the check, the intro says the test
+    may be on a pull request into `branch`."""
+    anywhere = f"on `{branch}` or a pull request into it" if pull else f"on `{branch}`"
     name, file = test["name"], test["file"]
     line = f"- `{_plain(name)}`"
     line += f" in `{_plain(file)}`" if file else ""
@@ -3183,19 +3186,21 @@ def _flaky_test(branch, test, attempt):
         "attempts": {attempt: [line]},
         "intro": (
             f"A test that failed and then passed when its check ran it again, in any workflow "
-            f"or check on `{branch}`. Each record names the commit, the run, the check or "
+            f"or check {anywhere}. Each record names the commit, the run, the check or "
             f"workflow, and the first error of the failed try; later records follow as comments."
         ),
     }
 
 
-def record_flaky_tests(gh, cfg, where, source, branch, known, tests, run, attempt):
+def record_flaky_tests(gh, cfg, where, source, branch, known, tests, run, attempt, pull=None):
     """Record the tests that failed and then passed when the check or workflow `source` ran
     them again (see `checks.junit_flaky`), in attempt `attempt` of `run`, {"id",
     "html_url", "head_sha"}, on the issue of each test: the open one, in any workflow or
     check, else a new one. A test, run and attempt are recorded once, on an open or a closed
     issue, and more new tests than `CI_NEW_ISSUES` go on one issue for the run. `known` comes
-    from `_ci_records`. Returns lines for the log."""
+    from `_ci_records`. With `pull`, the number of a pull request into `branch` whose round
+    ran the check, each record links the pull request and the round's run attempt instead of
+    naming `branch` at the commit. Returns lines for the log."""
     done = f"{run['id']}.{attempt}"
 
     def recorded(failure):
@@ -3206,7 +3211,7 @@ def record_flaky_tests(gh, cfg, where, source, branch, known, tests, run, attemp
                 return True
         return False
 
-    failures = [_flaky_test(branch, test, attempt) for test in tests]
+    failures = [_flaky_test(branch, test, attempt, pull) for test in tests]
     failures = [failure for failure in failures if not recorded(failure)]
     new = [failure for failure in failures if not _issue_of(known, failure, "open")]
     if len(new) > CI_NEW_ISSUES:
@@ -3231,12 +3236,22 @@ def record_flaky_tests(gh, cfg, where, source, branch, known, tests, run, attemp
     for failure in failures:
         if recorded(failure):
             continue
-        link = f"[attempt {attempt} of a run]({run.get('html_url')})"
         what = "this test" if failure.get("junit") else "these tests"
+        if pull:
+            link = f"[attempt {attempt} of a round]({run.get('html_url')}/attempts/{attempt})"
+            first = (
+                f"`{source}` passed in {link} of #{pull}, a pull request into `{branch}`, at "
+                f"{run.get('head_sha')}, after it ran {what} again:"
+            )
+        else:
+            link = f"[attempt {attempt} of a run]({run.get('html_url')})"
+            first = (
+                f"`{source}` passed in {link} on `{branch}` at {run.get('head_sha')} after it "
+                f"ran {what} again:"
+            )
         text = "\n".join(
             [
-                f"`{source}` passed in {link} on `{branch}` at {run.get('head_sha')} after it "
-                f"ran {what} again:",
+                first,
                 "",
                 *failure["attempts"][attempt],
                 "",

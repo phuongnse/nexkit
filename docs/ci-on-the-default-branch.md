@@ -26,6 +26,8 @@ The error annotations of a failed job name its failures. A failure that an annot
 
 Each record names the commit, the run, and the job, file and line, and message where the failure showed in each failed attempt. A later record of the same failure is a comment on its issue while that is open. Once it closes, a new issue opens that links it.
 
+A test that failed and then passed when its check ran it again in a pull request's round is recorded on the same issues, titled with the base branch (see [Flaky tests of passing checks](checks.md#flaky-tests-of-passing-checks)).
+
 A run whose failures would open more than five issues, likely one cause such as a broken runner, records them on one issue for the run instead. Failures that have an issue still get their records there. Every report ends with a marker that lists the run attempts it covers, so a sweep reads no attempt that a marker covers.
 
 Sweeps run at least hourly, so the day they look back covers a missed sweep. A sweep reads the open issues NexKit opened, and those updated within that day, at most 1,000 of each, to know which runs are recorded. A record is written after its run started, so its issue was updated since. [When a finished run is noticed](autopilot.md#when-a-finished-run-is-noticed) says which finished runs start a sweep.

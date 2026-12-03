@@ -3965,6 +3965,51 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(len(pipe.gh.issues), before)
         self.assertEqual(len(pipe.gh.comments(flaky["number"])), records)
 
+    def test_a_round_records_the_flaky_tests_of_its_passing_checks_on_one_issue(self):
+        flaky = {
+            "test": "checkout.spec.ts::pays",
+            "name": "pays",
+            "file": "checkout.spec.ts",
+            "error": "Timeout 5000ms exceeded",
+        }
+        question = {"question": "Which?", "options": ["a", "b"]}
+
+        def script(pipe, inputs):
+            number = int(inputs["number"])
+            if inputs["command"] == "plan":
+                # The flaky issue waits for a person, so that it stays open for the second round.
+                return plan() if number in (5, 6) else plan(questions=[question])
+            found = done()
+            # The checks passed on retry; the pull requests' files are not the test's.
+            found["checks"] = [
+                {**found["checks"][0], "name": "e2e", "flaky_tests": [flaky], "flaky_attempt": 1}
+            ]
+            return found
+
+        pipe = Pipeline(self, config(), script)
+        pipe.issue(5)
+        pipe.issue(6)
+        played = pipe.play()
+        self.assertNotIn("fix", [kind for kind, *_ in played])
+        [issue] = [i for i in pipe.gh.issues.values() if autopilot.flaky_workflow(i)]
+        self.assertEqual(issue["title"], 'Test "pays" in checkout.spec.ts fails at times on main')
+        self.assertEqual([x["name"] for x in issue["labels"]], ["bug", "nexkit:flaky"])
+        pulls = sorted(pipe.gh.pulls)
+        self.assertEqual(len(pulls), 2)
+        records = [issue["body"], *(c["body"] for c in pipe.gh.comments(issue["number"]))]
+        records = [text for text in records if "nexkit:ci-runs" in text]
+        self.assertEqual(len(records), 2)
+        # Each record names the pull request of its round, and the two rounds are two runs.
+        for text, pull in zip(records, pulls, strict=True):
+            self.assertIn(f"of #{pull}, a pull request into `main`", text)
+        self.assertEqual(len({re.search(r"ci-runs (\d+)", t).group(1) for t in records}), 2)
+        # The flaky test failed no check and started no fix round.
+        self.assertEqual({p["state"] for p in pipe.gh.pulls.values()}, {"closed"})
+        # A sweep records nothing more.
+        before = len(pipe.gh.comments(issue["number"]))
+        pipe.sweep()
+        self.assertEqual(len(pipe.gh.comments(issue["number"])), before)
+
     def test_the_hourly_run_records_a_flaky_test_from_a_passing_runs_artifact_once(self):
         def script(pipe, inputs):
             return plan() if inputs["command"] == "plan" else done()

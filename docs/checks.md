@@ -99,7 +99,7 @@ The comparison reads at most the first 300 failing results of the checks before 
 
 How much of a failing check's output each agent reads is set out in [Agents](agents-and-profiles.md#agents). A failing end-to-end suite often leaves its real evidence in files instead. Name those files in `results`, and the next fix round's agent reads them before it runs anything. It does not run the slow suite again just to see the failure.
 
-- When a check fails, the `verify` job copies the paths in its `results` that exist into the round's `nexkit-checks` artifact, under `results/<check>/<path>`. Paths that do not exist are skipped. A passing check keeps nothing, and neither does a check without `results`.
+- When a check fails, the `verify` job copies the paths in its `results` that exist into the round's `nexkit-checks` artifact, under `results/<check>/<path>`. Paths that do not exist are skipped. A passing check keeps nothing, apart from the [flaky tests](#flaky-tests-of-passing-checks) it reads from its JUnit files, and neither does a check without `results`.
 - Text files are redacted as the agent's output is (see [What is redacted](logs-and-artifacts.md#what-is-redacted)). Binary files, such as zip files and images, are kept as they are, because the `verify` job holds no secrets that could end up in them. Links are not followed, and a path that leads out of the repository is skipped.
 - A round whose checks run in one job keeps at most 50 MB of result files, in the order of `checks`, then of each check's `results`, then of the file paths. With [parallel checks](#parallel-checks), each job keeps up to the larger of its even share of 50 MB and 25 MB, in the same order: 25 MB per job with two jobs or more. Files past the limit are left out.
 
@@ -108,6 +108,16 @@ How much of a failing check's output each agent reads is set out in [Agents](age
 - When a kept file is a JUnit XML report (a `.xml` file whose root is `testsuites` or `testsuite`), the check also records the test cases that failed or erred in it. Autopilot compares them with the default branch's failing tests (see [Failing checks the default branch has](base-branch.md#failing-checks-the-default-branch-has)).
 
 Anyone who can read the run can download the artifact, like NexKit's other logs and artifacts (see [What is redacted](logs-and-artifacts.md#what-is-redacted)).
+
+### Flaky tests of passing checks
+
+A check may run a failed test again itself, as Playwright's `retries` and Maven Surefire's reruns do, and pass when the second try passes. NexKit would see only a passing check, so the `verify` job reads such tests from the check's JUnit files.
+
+- A passing check's `.xml` files under its `results` are read for the test cases that failed and then passed when run again, the ones with a `<flakyFailure>` or `<flakyError>`. The job redacts them as it does the files of a failing check and keeps none. Each job reads no more `.xml` bytes than it keeps of result files, and a check records at most `FLAKY_TESTS_LIMIT` tests.
+- A flaky test fails no check and starts no fix round. A test case that failed on every try still fails the check and is no flaky test. With [autopilot](autopilot.md#watch-ci-on-the-default-branch) on, the round records each flaky test on a `nexkit:flaky` issue, once for each test, run and attempt.
+- A flaky test in a file that the pull request changed since its merge base is not recorded, because the base branch may not have the test. A test is in a changed file when the report's path and a changed path end with each other at a `/`, so a reporter's paths relative to a subfolder still match. A reporter that writes only a file's base name matches every changed file of that name, so some flaky tests are skipped.
+- When the merge base is unknown, only a test whose report names no file is recorded.
+- Playwright writes `<flakyFailure>` to its JUnit report only with `includeRetries` set, so without it no flaky test is recorded. Surefire writes it with `rerunFailingTestsCount`.
 
 ### Evidence from CI runs
 

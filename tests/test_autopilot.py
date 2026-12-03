@@ -8,11 +8,13 @@ import os
 import re
 import tempfile
 import unittest
+import zipfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
 from nexkit import autopilot, checks, host, item_state, progress, state
+from nexkit import evidence as evidence_module
 from nexkit import maintain as maintain_module
 from nexkit.github import GitHubError
 from nexkit.maintain import maintain
@@ -4081,6 +4083,220 @@ class CITests(AutopilotCase):
         self.assertIsNone(autopilot.flaky_workflow(self.gh.issues[5]))
         _, steps = autopilot.preview(self.gh, self.cfg)
         self.assertEqual([s["number"] for s in steps], [3, 4, 5])
+
+
+class CIArtifactFlakyTests(AutopilotCase):
+    """The hourly run reads the evidence artifacts of passing runs for flaky tests."""
+
+    SHA = "e" * 40
+    REPORT = (
+        '<testsuite><testcase classname="e2e/checkout.spec.ts" name="pays">'
+        '<flakyError message="{message}"/></testcase></testsuite>'
+    )
+
+    def setUp(self):
+        super().setUp()
+        self.cfg = make_config(
+            autopilot={"enabled": True},
+            merge={"after_workflows": ["ci.yml"]},
+            evidence={"artifacts": ["test-results*"]},
+        )
+        self.issue(3)
+        self.now = datetime(2026, 12, 3, 12, 0, tzinfo=UTC)
+
+    def at(self, minutes):
+        return autopilot.iso(self.now - timedelta(minutes=minutes))
+
+    def ci_run(self, run_id=50, minutes=5, **fields):
+        run = {
+            "id": run_id,
+            "head_branch": "main",
+            "head_repository": {"full_name": "acme/app"},
+            "event": "push",
+            "head_sha": self.SHA,
+            "status": "completed",
+            "conclusion": "success",
+            "run_attempt": 1,
+            "html_url": f"https://github.com/acme/app/actions/runs/{run_id}",
+            "created_at": self.at(minutes + 10),
+            "updated_at": self.at(minutes),
+            **fields,
+        }
+        self.gh.workflow_history.setdefault("ci.yml", []).append(run)
+        return run
+
+    def scheduled(self, run_id, minutes, **fields):
+        run = {
+            "id": run_id,
+            "head_branch": "main",
+            "event": "schedule",
+            "created_at": self.at(minutes),
+            "conclusion": "success",
+            **fields,
+        }
+        self.gh.workflow_history.setdefault("nexkit.yml", []).append(run)
+
+    def upload(self, run_id, files, name="test-results-e2e"):
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w") as archive:
+            for member, content in files.items():
+                archive.writestr(member, content)
+        artifact = {"id": run_id * 10, "name": name, "size_in_bytes": len(data.getvalue())}
+        self.gh.run_artifact_list.setdefault(run_id, []).append(artifact)
+        self.gh.zips[artifact["id"]] = data.getvalue()
+
+    def check(self, run_id=70):
+        return autopilot.check_flaky_tests(
+            self.gh, self.cfg, {"milestone": 1}, "main", "nexkit.yml", run_id, now=self.now
+        )
+
+    def flaky(self):
+        return [i for i in self.gh.issues.values() if autopilot.flaky_workflow(i)]
+
+    def downloads(self):
+        return [c for c in self.gh.calls if c[0] == "artifact"]
+
+    def test_a_passing_first_attempt_with_a_flaky_error_is_recorded_once(self):
+        self.ci_run()
+        self.upload(50, {"junit/report.xml": self.REPORT.format(message="timeout")})
+        [line] = self.check()
+        [issue] = self.flaky()
+        self.assertEqual(issue["title"], 'Test "pays" in checkout.spec.ts fails at times on main')
+        self.assertEqual([x["name"] for x in issue["labels"]], ["bug", "nexkit:flaky"])
+        self.assertEqual(autopilot.flaky_workflow(issue), "ci.yml")
+        self.assertIn("`ci.yml` passed in [attempt 1 of a run]", issue["body"])
+        self.assertTrue(issue["body"].endswith("<!-- nexkit:ci-runs 50.1 -->"))
+        self.assertIn("opened", line)
+        # Read again, as a run inside the margin is, it writes nothing more.
+        self.assertEqual(self.check(71), [])
+        self.assertEqual(len(self.flaky()), 1)
+        self.assertEqual(self.gh.comments_matching(issue["number"], "nexkit:ci-runs"), [])
+        # Nor does it once the issue is closed, as when the test was fixed meanwhile.
+        self.gh.close_issue(issue["number"])
+        self.assertEqual(self.check(72), [])
+        self.assertEqual(len(self.flaky()), 1)
+
+    def test_a_report_without_flaky_tests_and_an_artifact_without_xml_write_and_read_nothing(self):
+        self.ci_run(50)
+        self.ci_run(51)
+        self.upload(50, {"junit/report.xml": "<testsuite><testcase name='a'/></testsuite>"})
+        self.upload(51, {"trace.zip": b"PK\0\0", "data.json": "{}", "notes.txt": "<x/>"})
+        with (
+            mock.patch.object(self.gh, "issues_by", wraps=self.gh.issues_by) as issues,
+            mock.patch.object(self.gh, "comments", wraps=self.gh.comments) as comments,
+        ):
+            self.assertEqual(self.check(), [])
+        self.assertEqual(len(self.downloads()), 2)
+        self.assertEqual((issues.call_count, comments.call_count), (0, 0))
+        self.assertEqual(self.gh.issues[3]["state"], "open")
+        self.assertEqual(self.flaky(), [])
+
+    def test_runs_that_finished_before_the_previous_hourly_run_are_not_read_again(self):
+        self.ci_run(50, minutes=100)
+        self.ci_run(51, minutes=55)
+        self.upload(50, {"r.xml": self.REPORT.format(message="old")})
+        self.upload(51, {"r.xml": self.REPORT.format(message="new")})
+        # Created 60 minutes ago, less a margin of ten: run 51 is in, run 50 is out. A newer
+        # scheduled run that was cancelled read nothing, and does not count.
+        self.scheduled(60, 60)
+        self.scheduled(61, 5, conclusion="cancelled")
+        self.scheduled(62, 1, conclusion="skipped")
+        self.check(70)
+        self.assertEqual([c[1] for c in self.downloads()], [510])
+        self.assertIn("new", self.flaky()[0]["body"])
+
+    def test_a_run_inside_the_margin_is_read_and_the_look_back_is_a_day(self):
+        self.ci_run(50, minutes=64)
+        self.ci_run(51, minutes=24 * 60 + 5)
+        self.ci_run(52, minutes=75)
+        for run_id in (50, 51, 52):
+            self.upload(run_id, {"r.xml": "<testsuite/>"})
+        self.scheduled(60, 60)
+        self.check(70)
+        self.assertEqual([c[1] for c in self.downloads()], [500])
+        self.gh.calls.clear()
+        # No earlier scheduled run: a day back at most. The current run is not the previous.
+        self.gh.workflow_history["nexkit.yml"] = []
+        self.scheduled(70, 0)
+        self.check(70)
+        self.assertEqual([c[1] for c in self.downloads()], [500, 520])
+
+    def test_only_passing_default_branch_runs_are_read(self):
+        self.ci_run(50, conclusion="failure")
+        self.ci_run(51, status="in_progress", conclusion=None)
+        self.ci_run(52, head_repository={"full_name": "fork/app"})
+        self.ci_run(53, event="pull_request")
+        for run_id in (50, 51, 52, 53):
+            self.upload(run_id, {"r.xml": self.REPORT.format(message="x")})
+        self.assertEqual(self.check(), [])
+        self.assertEqual(self.downloads(), [])
+
+    def test_without_evidence_artifacts_nothing_is_listed_or_downloaded(self):
+        self.cfg = make_config(autopilot={"enabled": True}, merge={"after_workflows": ["ci.yml"]})
+        self.ci_run()
+        self.upload(50, {"r.xml": self.REPORT.format(message="x")})
+        with mock.patch.object(self.gh, "run_artifacts", wraps=self.gh.run_artifacts) as listed:
+            self.assertEqual(self.check(), [])
+        self.assertEqual(listed.call_count, 0)
+        self.assertEqual(self.downloads(), [])
+
+    def test_only_artifacts_that_are_named_are_read(self):
+        self.ci_run()
+        self.upload(50, {"r.xml": self.REPORT.format(message="x")}, name="coverage")
+        self.assertEqual(self.check(), [])
+        self.assertEqual(self.downloads(), [])
+
+    def test_oversize_doctype_link_and_unsafe_members_are_skipped_and_text_is_redacted(self):
+        link = zipfile.ZipInfo("link.xml")
+        link.create_system = 3
+        link.external_attr = (0o120777) << 16
+        secret = "ghp_" + "a" * 36
+        report = self.REPORT.format(message=f"token {secret}")
+        big = report + " " * evidence_module.FLAKY_XML_LIMIT
+        self.ci_run()
+        self.upload(
+            50,
+            {
+                "big.xml": big,
+                "doctype.xml": '<!DOCTYPE x [<!ENTITY a "b">]>' + report,
+                link: report,
+                "../escape.xml": report,
+                "/abs.xml": report,
+                "nested/ok.XML": report,
+                "binary.xml": b"\xff\xfe",
+            },
+        )
+        seen = []
+
+        def spy(data):
+            seen.append(data)
+            return checks.junit_flaky(data)
+
+        with mock.patch.object(evidence_module, "junit_flaky", spy):
+            lines = self.check()
+        self.assertEqual(len(seen), 1)
+        self.assertNotIn(secret, seen[0])
+        self.assertIn("big.xml", "\n".join(lines))
+        [issue] = self.flaky()
+        self.assertNotIn(secret, issue["body"])
+
+    def test_the_xml_of_one_run_is_read_up_to_a_total(self):
+        self.ci_run()
+        self.upload(50, {"a.xml": "<testsuite/>", "b.xml": "<testsuite/>"})
+        with mock.patch.object(evidence_module, "FLAKY_XML_TOTAL", 15):
+            lines = self.check()
+        self.assertEqual(len(lines), 1)
+        self.assertIn("b.xml", lines[0])
+
+    def test_an_artifact_that_cannot_be_read_becomes_a_line_and_others_go_on(self):
+        self.ci_run(50)
+        self.ci_run(51)
+        self.upload(50, {"r.xml": "x"})
+        self.gh.zips[500] = b"not a zip"
+        self.upload(51, {"r.xml": self.REPORT.format(message="x")})
+        lines = self.check()
+        self.assertIn("Could not read the artifact `test-results-e2e` of run 50", lines[0])
+        self.assertEqual(len(self.flaky()), 1)
 
 
 class CIWaitTests(AutopilotCase):

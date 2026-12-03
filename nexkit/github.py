@@ -596,9 +596,12 @@ class GitHub:
     def workflow_run(self, run_id):
         return self.request("GET", f"{self._repo}/actions/runs/{run_id}")
 
-    def workflow_runs(self, workflow, branch, limit=5):
-        """The latest runs of a workflow on a branch, newest first: one page, at most 100."""
+    def workflow_runs(self, workflow, branch, limit=5, event=None):
+        """The latest runs of a workflow on a branch, newest first: one page, at most 100.
+        With `event`, only the runs that event started."""
         params = {"branch": branch, "per_page": min(limit, 100)}
+        if event:
+            params["event"] = event
         path = f"{self._repo}/actions/workflows/{quote(workflow)}/runs"
         return self.request("GET", path, params=params).get("workflow_runs") or []
 

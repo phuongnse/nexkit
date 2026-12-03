@@ -32,6 +32,12 @@ A run whose failures would open more than five issues, likely one cause such as 
 
 Sweeps run at least hourly, so the day they look back covers a missed sweep. A sweep reads the open issues NexKit opened, and those updated within that day, at most 1,000 of each, to know which runs are recorded. A record is written after its run started, so its issue was updated since. [When a finished run is noticed](autopilot.md#when-a-finished-run-is-noticed) says which finished runs start a sweep.
 
+A run that passed in its first attempt can hold a flaky test too: a test that failed and then passed when its check ran it again. A JUnit report marks it with `<flakyFailure>` or `<flakyError>`. The hourly scheduled run reads the `.xml` files in the artifacts that [`evidence.artifacts`](checks.md#evidence-from-ci-runs) names, for each workflow in `merge.after_workflows` and `autopilot.watch_workflows`. It records each such test on an issue of its test, with the workflow as its source. Without `evidence.artifacts`, nothing is downloaded.
+
+Only runs that passed on the default branch are read. They must have finished since the previous scheduled run was created, less a margin of 10 minutes, and at most a day back. A run that this run missed is not read again, for example when the hourly run failed or the repository has no `schedule` trigger. A sweep downloads no artifact.
+
+An artifact is downloaded whole, and one past the 250 MB that a run may use is skipped. Each `.xml` file is at most 5 MB, and a run's files at most 50 MB. A file with a `<!DOCTYPE` is skipped, and the text is redacted before it is read. A run whose artifacts hold no flaky test writes nothing and reads no issue. A run read again inside the margin writes no second record.
+
 A run whose failures all came with no failed job is not recorded when it passed on a rerun, or a newer run overtook it. That happens when GitHub never created some of its jobs, or the run failed before any job did. The sweep's log says so, since no code of the repository explains such a failure.
 
 When another run of the workflow did the same within the day, each such run is recorded as a flaky run. A run that GitHub refuses to run again is recorded at once. An attempt with no failed job is named by its workflow, and its record says to look for an outage of GitHub Actions first.

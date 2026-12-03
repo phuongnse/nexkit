@@ -3965,6 +3965,128 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(len(pipe.gh.issues), before)
         self.assertEqual(len(pipe.gh.comments(flaky["number"])), records)
 
+    def test_a_round_records_the_flaky_tests_of_its_passing_checks_on_one_issue(self):
+        flaky = {
+            "test": "checkout.spec.ts::pays",
+            "name": "pays",
+            "file": "checkout.spec.ts",
+            "error": "Timeout 5000ms exceeded",
+        }
+        question = {"question": "Which?", "options": ["a", "b"]}
+
+        def script(pipe, inputs):
+            number = int(inputs["number"])
+            if inputs["command"] == "plan":
+                # The flaky issue waits for a person, so that it stays open for the second round.
+                return plan() if number in (5, 6) else plan(questions=[question])
+            found = done()
+            # The checks passed on retry; the pull requests' files are not the test's.
+            found["checks"] = [
+                {**found["checks"][0], "name": "e2e", "flaky_tests": [flaky], "flaky_attempt": 1}
+            ]
+            return found
+
+        pipe = Pipeline(self, config(), script)
+        pipe.issue(5)
+        pipe.issue(6)
+        played = pipe.play()
+        self.assertNotIn("fix", [kind for kind, *_ in played])
+        [issue] = [i for i in pipe.gh.issues.values() if autopilot.flaky_workflow(i)]
+        self.assertEqual(issue["title"], 'Test "pays" in checkout.spec.ts fails at times on main')
+        self.assertEqual([x["name"] for x in issue["labels"]], ["bug", "nexkit:flaky"])
+        pulls = sorted(pipe.gh.pulls)
+        self.assertEqual(len(pulls), 2)
+        records = [issue["body"], *(c["body"] for c in pipe.gh.comments(issue["number"]))]
+        records = [text for text in records if "nexkit:ci-runs" in text]
+        self.assertEqual(len(records), 2)
+        # Each record names the pull request of its round, and the two rounds are two runs.
+        for text, pull in zip(records, pulls, strict=True):
+            self.assertIn(f"of #{pull}, a pull request into `main`", text)
+        self.assertEqual(len({re.search(r"ci-runs (\d+)", t).group(1) for t in records}), 2)
+        # The flaky test failed no check and started no fix round.
+        self.assertEqual({p["state"] for p in pipe.gh.pulls.values()}, {"closed"})
+        # A sweep records nothing more.
+        before = len(pipe.gh.comments(issue["number"]))
+        pipe.sweep()
+        self.assertEqual(len(pipe.gh.comments(issue["number"])), before)
+
+    def test_the_hourly_run_records_a_flaky_test_from_a_passing_runs_artifact_once(self):
+        def script(pipe, inputs):
+            return plan() if inputs["command"] == "plan" else done()
+
+        cfg = config(
+            merge={"after_workflows": ["ci.yml"]}, evidence={"artifacts": ["test-results*"]}
+        )
+        pipe = Pipeline(self, cfg, script)
+        pipe.issue(5)
+        now = datetime.now(autopilot.UTC)
+        # A run of `ci.yml` on `main` that passed at once, with a report of a test that passed
+        # on a retry.
+        pipe.gh.workflow_history["ci.yml"] = [
+            {
+                "id": 50,
+                "head_branch": "main",
+                "head_repository": {"full_name": "acme/app"},
+                "event": "push",
+                "head_sha": "e" * 40,
+                "status": "completed",
+                "conclusion": "success",
+                "run_attempt": 1,
+                "html_url": "https://github.com/acme/app/actions/runs/50",
+                "created_at": autopilot.iso(now - timedelta(minutes=10)),
+                "updated_at": autopilot.iso(now),
+            }
+        ]
+        report_xml = (
+            '<testsuite><testcase classname="e2e/checkout.spec.ts" name="pays">'
+            '<flakyError message="timeout"/></testcase></testsuite>'
+        )
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w") as archive:
+            archive.writestr("junit/results.xml", report_xml)
+        pipe.gh.run_artifact_list[50] = [
+            {"id": 500, "name": "test-results-e2e", "size_in_bytes": len(data.getvalue())}
+        ]
+        pipe.gh.zips[500] = data.getvalue()
+
+        def hourly(run_id):
+            with mock.patch.dict(os.environ, {"GITHUB_RUN_ID": str(run_id)}):
+                lines = maintain(
+                    pipe.gh,
+                    {"action": "maintain", "task": "schedule"},
+                    cfg,
+                    workflow="nexkit.yml",
+                    ref="main",
+                )
+            pipe.drain()
+            return lines
+
+        hourly(70)
+        [flaky] = [i for i in pipe.gh.issues.values() if autopilot.flaky_workflow(i)]
+        self.assertEqual([x["name"] for x in flaky["labels"]], ["bug", "nexkit:flaky"])
+        self.assertTrue(flaky["body"].endswith("<!-- nexkit:ci-runs 50.1 -->"))
+        # The next hourly run starts 5 minutes after the first, so run 50, which finished
+        # before it, is inside the margin and is read again. It writes nothing more.
+        pipe.gh.workflow_history["nexkit.yml"] = [
+            {
+                "id": 70,
+                "head_branch": "main",
+                "event": "schedule",
+                "conclusion": "success",
+                "created_at": autopilot.iso(now - timedelta(minutes=5)),
+            }
+        ]
+
+        def records():
+            found = [i for i in pipe.gh.issues.values() if autopilot.flaky_workflow(i)]
+            return len(found), len(pipe.gh.comments(flaky["number"]))
+
+        before = records()
+        downloads = len([c for c in pipe.gh.calls if c[0] == "artifact"])
+        hourly(71)
+        self.assertEqual(len([c for c in pipe.gh.calls if c[0] == "artifact"]), downloads + 1)
+        self.assertEqual(records(), before)
+
     def test_pull_requests_wait_while_main_fails_the_same_way_and_go_on_once_it_is_fixed(self):
         runs = itertools.count(60)
 

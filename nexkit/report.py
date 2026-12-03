@@ -2401,6 +2401,62 @@ def _with_repeated(feedback, repeated):
     return found
 
 
+def _flaky_records(checks, run_id):
+    """[(check name, flaky tests, attempt)] for each passed check of `checks.json` whose
+    `flaky_tests` has the shape `checks.find_flaky` writes. The file comes from repository
+    code, so each field is checked, and a test that does not fit is left out."""
+    if not isinstance(checks, list) or not run_id.isdigit():
+        return []
+    found = []
+    for check in checks:
+        if not isinstance(check, dict) or check.get("passed") is not True:
+            continue
+        name, listed = check.get("name"), check.get("flaky_tests")
+        if not isinstance(name, str) or not isinstance(listed, list):
+            continue
+        fields = ("test", "name", "file", "error")
+        tests = [
+            {key: test[key] for key in fields}
+            for test in listed
+            if isinstance(test, dict)
+            and all(isinstance(test.get(key), str) for key in fields)
+            and test["test"]
+        ]
+        attempt = check.get("flaky_attempt")
+        valid = isinstance(attempt, int) and not isinstance(attempt, bool) and attempt > 0
+        if tests:
+            found.append((name, tests, attempt if valid else 1))
+    return found
+
+
+def _record_flaky_tests(gh, cfg, decision, pr, head, checks):
+    """Record the tests that failed and then passed when a passed check ran them again
+    (`checks.find_flaky`), on the issues of `autopilot.record_flaky_tests`, when autopilot
+    is on. A record is written once for each test, run and attempt of the `verify` job, so
+    running this again writes nothing new. A failure to write is logged, never raised: a
+    flaky test does not change the round's outcome. Returns lines for the log."""
+    run_id = os.environ.get("GITHUB_RUN_ID") or ""
+    records = _flaky_records(checks, run_id) if autopilot.takes(cfg) else []
+    if not records:
+        return []
+    lines = []
+    try:
+        since = datetime.now(UTC) - autopilot.CI_LOOK_BACK
+        where = autopilot.locate(gh, cfg)
+        run = {"id": int(run_id), "html_url": run_url(), "head_sha": head}
+        for name, tests, attempt in records:
+            # Fetched again for each check: an earlier check may have opened the issue.
+            known = autopilot._ci_records(gh, name, autopilot.ci_issues(gh, since))
+            lines += autopilot.record_flaky_tests(
+                gh, cfg, where, name, decision["base"], known, tests, run, attempt, pull=pr
+            )
+    except GitHubError as exc:
+        print(f"::warning::Could not record flaky tests: {autopilot.quoted(str(exc), 300)}")
+    for line in lines:
+        print(one_line(line))
+    return lines
+
+
 def _ci_wait(gh, cfg, decision, checks, default_branch):
     """`autopilot.ci_wait` for a round that must not fail because of it: without what it
     reads, the round gets the usual fix round."""
@@ -2783,6 +2839,8 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
     if checks is not None and run_id.isdigit():
         # The run whose `nexkit-checks` artifact holds the failing checks' result files.
         state["feedback"]["run_id"] = int(run_id)
+    if checks is not None and not conflicting:
+        _record_flaky_tests(gh, cfg, decision, pr, head, checks)
 
     from .host import Refused, after_round, round_ended, round_published
 

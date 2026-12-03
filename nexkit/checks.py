@@ -81,6 +81,9 @@ TEST_FILE = re.compile(r"[/\\]|\.(?:[cm]?[jt]sx?|py|rb|go|java|kt|cs|fs|vb|php|r
 # The most failing tests a check records from its JUnit files. A check with more records
 # none, and is compared as a check that names no test (see `autopilot.same_failure`).
 FAILED_TESTS_LIMIT = 200
+# The most flaky tests (see `junit_flaky`) that a passing check records from its JUnit
+# files; a pull request's round writes one record for each.
+FLAKY_TESTS_LIMIT = 50
 
 
 def environment(commits=None):
@@ -295,7 +298,7 @@ def failing_signatures(results):
 
 # What a passed check's result holds that the state comment does not keep: no prompt reads
 # a passed check's output, and fourteen checks of 12,000 characters each would not fit.
-PASSED_LEFT_OUT = ("output", "failure_lines")
+PASSED_LEFT_OUT = ("output", "failure_lines", "flaky_tests", "flaky_attempt")
 
 
 def recorded(results):
@@ -346,29 +349,81 @@ def same_test(one, other):
     return name == other_name and not (file and other_file)
 
 
+def _case_test(case):
+    """The name and file of a JUnit `testcase` for `test_name`. A case's `classname` is its
+    class, joined to its name, unless it names a file, as JavaScript reporters do; a `file`
+    attribute names the file."""
+    name, owner = case.get("name") or "", case.get("classname") or ""
+    file = case.get("file") or ""
+    if TEST_FILE.search(owner):
+        file = file or owner
+    elif owner and " " not in TEST_ARGUMENTS.sub("", name) and not name.startswith(f"{owner}."):
+        name = f"{owner}.{name}"
+    return name, file
+
+
+def _junit_root(data):
+    """The root of a JUnit XML report, or None when `data` is not one."""
+    try:
+        root = ET.fromstring(data)
+    except ET.ParseError:
+        return None
+    return root if root.tag in ("testsuites", "testsuite") else None
+
+
 def junit_failures(data):
     """The names (see `test_name`) of the test cases that failed or erred in a JUnit XML
     report, or None when `data` is not one. A case's `classname` is its class, joined to
     its name, unless it names a file, as JavaScript reporters do; a `file` attribute names
     the file."""
-    try:
-        root = ET.fromstring(data)
-    except ET.ParseError:
-        return None
-    if root.tag not in ("testsuites", "testsuite"):
+    root = _junit_root(data)
+    if root is None:
         return None
     found = []
     for case in root.iter("testcase"):
         if case.find("failure") is None and case.find("error") is None:
             continue
-        name, owner = case.get("name") or "", case.get("classname") or ""
-        file = case.get("file") or ""
-        if TEST_FILE.search(owner):
-            file = file or owner
-        elif owner and " " not in TEST_ARGUMENTS.sub("", name) and not name.startswith(f"{owner}."):
-            name = f"{owner}.{name}"
-        found.append(test_name(name, file))
+        found.append(test_name(*_case_test(case)))
     return [name for name in dict.fromkeys(found) if name]
+
+
+def junit_flaky(data):
+    """The test cases of a JUnit XML report that failed and then passed when the check ran
+    them again: those with a `flakyFailure` or `flakyError` and no `failure` or `error`, as
+    a list of {"test": the name from `test_name`, "name", "file", "error": the first
+    error's message, else the first line of its text}. None when `data` is not a report."""
+    root = _junit_root(data)
+    if root is None:
+        return None
+    found = {}
+    for case in root.iter("testcase"):
+        if case.find("failure") is not None or case.find("error") is not None:
+            continue
+        first = case.find("flakyFailure")
+        if first is None:
+            first = case.find("flakyError")
+        if first is None:
+            continue
+        name, file = _case_test(case)
+        test = test_name(name, file)
+        if not test or test in found:
+            continue
+        found[test] = {"test": test, "name": name, "file": file, "error": _flaky_error(first)}
+    return list(found.values())
+
+
+def _flaky_error(element):
+    """The `message` of a JUnit `flakyFailure` or `flakyError`, else the first line of its
+    text or of its `stackTrace`, or ""."""
+    message = " ".join((element.get("message") or "").split())
+    if message:
+        return message
+    trace = element.find("stackTrace")
+    for text in (element.text, trace.text if trace is not None else None):
+        for line in (text or "").splitlines():
+            if line.strip():
+                return " ".join(line.split())
+    return ""
 
 
 def size_text(size):
@@ -498,6 +553,88 @@ def keep_results(cfg, results, cwd, out_dir, redact=None, jobs=1):
     return lines
 
 
+def changed_files(repo, base):
+    """The paths that changed from the merge base `base` (NEXKIT_BASE_SHA) to HEAD in the
+    checkout, or None when there is no `base` or git cannot say."""
+    return changed_since(repo, base, "HEAD") if base else None
+
+
+def _changed_test(file, changed, root):
+    """Whether the test file `file`, as a JUnit report names it, is one that the pull
+    request changed (`changed`, see `changed_files`), or may be, since a reporter writes a
+    path relative to a subfolder, or an absolute one: it matches a changed path when one
+    ends with the other at a `/`. A test that names no file is not. When `changed` is None
+    every test with a file counts as changed, since the base branch cannot be compared."""
+    path = TEST_LINE.sub("", str(file or "").strip().replace("\\", "/"))
+    if not path:
+        return False
+    if changed is None:
+        return True
+    if path.startswith("/"):
+        try:
+            path = Path(path).relative_to(Path(root).resolve()).as_posix()
+        except ValueError:
+            pass
+    path = path.removeprefix("./")
+    return any(c == path or c.endswith("/" + path) or path.endswith("/" + c) for c in changed)
+
+
+def find_flaky(cfg, results, cwd, redact, changed, jobs=1):
+    """Find the flaky tests of each passing check that names `results` (see
+    `junit_flaky`), in the JUnit `.xml` files under them, and set `flaky_tests` on its
+    result with the attempt of this job as `flaky_attempt`. The files are read, redacted,
+    and not kept. A test whose file the pull request changed (see `_changed_test`) is
+    left out, since the base branch may not have it; so are tests past FLAKY_TESTS_LIMIT.
+    Reads at most `results_limit(jobs)` bytes."""
+    root = Path(cwd)
+    named = {check["name"]: check.get("results") or [] for check in cfg["checks"]}
+    limit = results_limit(jobs)
+    used = 0
+    for result in results:
+        paths = named.get(result["name"]) or []
+        if not result["passed"] or result.get("skipped") or not paths:
+            continue
+        found = {}
+        for path in paths:
+            for file in _result_files(root, path) or []:
+                if file.suffix != ".xml":
+                    continue
+                try:
+                    if used + file.stat().st_size > limit:
+                        break
+                    data = file.read_bytes()
+                except OSError:
+                    continue
+                used += len(data)
+                if not _is_text(data):
+                    continue
+                tests = junit_flaky(redact(data.decode("utf-8")).encode("utf-8"))
+                for test in tests or []:
+                    found.setdefault(test["test"], test)
+        tests = []
+        for test in found.values():
+            if _changed_test(test["file"], changed, root):
+                shown = one_line(test["name"])
+                print(
+                    f"{result['name']}: flaky test `{shown}` is in a file that the pull "
+                    "request changed or that cannot be compared; not recorded.",
+                    flush=True,
+                )
+            else:
+                tests.append(test)
+        if len(tests) > FLAKY_TESTS_LIMIT:
+            print(
+                f"{result['name']}: {len(tests) - FLAKY_TESTS_LIMIT} flaky tests past "
+                f"{FLAKY_TESTS_LIMIT} left out.",
+                flush=True,
+            )
+            tests = tests[:FLAKY_TESTS_LIMIT]
+        if tests:
+            result["flaky_tests"] = tests
+            result["flaky_attempt"] = int(os.environ.get("GITHUB_RUN_ATTEMPT") or 1)
+            print(f"{result['name']}: {len(tests)} flaky tests passed when run again.", flush=True)
+
+
 def check_jobs(cfg):
     """{job: [check, ...]} for checks that run in parallel jobs, in the order of `checks`:
     with `parallel_checks`, the checks of one `group` share a job, and each other check
@@ -605,7 +742,9 @@ def run_checks(cfg, cwd, out_dir=None, commits=None, group="", heads=None, skipp
     commit on which it passed, from `heads` (see `check_commit`). A check that `route`
     skipped (`skipped`, the decision's `skipped_checks`) does not run and passes. With
     `out_dir`, the failing checks' result files are kept there too (see `keep_results`),
-    and the commit checked; each of several jobs keeps up to its `results_limit`."""
+    and the commit checked; each of several jobs keeps up to its `results_limit`. The
+    JUnit files of the passing checks are read, not kept, for their flaky tests (see
+    `find_flaky`)."""
     jobs = len(check_jobs(cfg)) if group else 1
     cfg = _only(cfg, group)
     names = skipped_names(skipped)
@@ -657,6 +796,9 @@ def run_checks(cfg, cwd, out_dir=None, commits=None, group="", heads=None, skipp
         Path(out_dir).mkdir(parents=True, exist_ok=True)
         redact = Redactor()
         lines = keep_results(cfg, results, cwd, out_dir, redact, jobs)
+        find_flaky(
+            cfg, results, cwd, redact, changed_files(cwd, (commits or {}).get(BASE_SHA)), jobs
+        )
         if lines:
             write_summary("\n".join(lines) + "\n", redact)
         (Path(out_dir) / "checks.json").write_text(json.dumps(results, indent=2))

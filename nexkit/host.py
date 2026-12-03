@@ -920,12 +920,13 @@ def _edited(edited):
 def store_created(gh, cfg, number, now=None):
     """Store the first state of the open work item `number` as the App's state comment at
     revision 1, as the engine answers a `created` event (`created_state`), when it has no state
-    comment, and answer whether it did. It raises `item_state.StateError`, posting nothing,
-    when the stored document cannot be read or the schema refuses it, and `Refused` when the
-    engine refuses the first state. It keeps no cursor, so that `take` answers what came after
-    the comment. A closed item stores nothing: it has nothing to carry on, and every closed
-    issue starts a run in its group. A state comment that someone other than the App changed is
-    not absent: it raises `Refused` and nothing is stored."""
+    comment, and answer whether it did. An open NexKit pull request of the issue is its change. It
+    raises `item_state.StateError`, posting nothing, when the stored document cannot be read or
+    the schema refuses it, and `Refused` when the engine refuses the first state. It keeps no
+    cursor, so that `take` answers what came after the comment. A closed item stores nothing: it
+    has nothing to carry on, and every closed issue starts a run in its group. A state comment
+    that someone other than the App changed is not absent: it raises `Refused` and nothing is
+    stored."""
     try:
         _, doc = item_state.read(gh, number)
     except item_state.Edited as edited:
@@ -945,7 +946,8 @@ def created_state(gh, cfg, number, now=None):
     event, and a `held` event when a hold label is on an issue that autopilot takes. It reads
     only GitHub's facts: the title, the open issues that block it (*blocked by* and the lower
     waves of its milestone), the depth of a part, a split that autopilot's record on an issue
-    above it says was asked, and a person's pull request with its head commit. The item's own
+    above it says was asked, a person's pull request with its head commit, and the open NexKit
+    pull request on an issue's branch, taken as the item's change at its head commit. The item's own
     run comments, plan, autopilot record and pull request state comment set none of it. `now` is
     unused: both events carry the issue's `created_at`, so every preview builds the same
     document. Raises `Refused` when the engine refuses."""
@@ -960,6 +962,8 @@ def created_state(gh, cfg, number, now=None):
         "plan": None,
         "change": None,
     }
+    from .route import branch_for
+
     person = "pull_request" in issue
     if person:
         fields["itemKind"] = "reviewOnly"
@@ -970,6 +974,9 @@ def created_state(gh, cfg, number, now=None):
         level = autopilot.depth(issue, above)
         if level > 0:
             fields["depth"] = level
+        opened = gh.open_pulls(branch_for(number))
+        if opened:
+            fields["change"] = {"id": str(opened[0]["number"]), "version": opened[0]["head"]["sha"]}
         ids = [str(one["number"]) for one in gh.blocked_by(number) if one.get("state") == "open"]
         waited = autopilot.waited_waves(gh, cfg, issue)
         ids += [str(one) for one in ((waited[2] or []) if waited else [])]

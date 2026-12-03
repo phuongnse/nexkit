@@ -374,7 +374,7 @@ class Events:
                 self.s["plan"]["approved"] = True
             self.start_change()
         elif what == "fix":
-            if self.review_only or not change or not self.takes_request(("ready", "failed")):
+            if self.review_only or not change or not self.takes_request(("new", "ready", "failed")):
                 return False
             # A round of its own, with the policies given now. An automatic round before it
             # was judged already, or it is a round that waits, whose count stands too.

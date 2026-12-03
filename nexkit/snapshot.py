@@ -513,6 +513,19 @@ class Snapshot:
         found = sorted(self._pulls.values(), key=lambda p: p["updated_at"] or "", reverse=True)
         return found[:limit]
 
+    def open_pulls(self, branch):
+        """The open pull requests of `branch` in this repository's owner's repositories, as the
+        client lists them, read from the pull requests that `load` read."""
+        if not self.loaded:
+            return self._once("open_pulls", branch)
+        owner = self.repository.split("/")[0]
+        return [
+            copy.deepcopy(pull)
+            for pull in self._pulls.values()
+            if pull["head"]["ref"] == branch
+            and ((pull["head"]["repo"] or {}).get("full_name") or "").split("/")[0] == owner
+        ]
+
     def issue(self, number):
         if self.loaded and number in self._issues:
             return dict(self._issues[number])

@@ -4568,6 +4568,26 @@ class ScenarioTests(unittest.TestCase):
         self.assertNotIn(f"comment-{asked['id']}", state["recentEvents"])
         self.assertEqual(group.cursor()[1], f"comment-{asked['id']}")
 
+    def test_a_fix_command_on_the_pull_request_of_a_first_state_starts_a_fix_round(self):
+        # The state comment was deleted: the next run stores the first state again, which takes
+        # the issue's open NexKit pull request as its change.
+        gh = FakeGitHub()
+        cfg = make_config(autopilot={"enabled": False})
+        gh.add_issue(5)
+        gh.add_pull(6, 5, head_sha="d" * 40)
+        self.assertTrue(host.store_created(gh, cfg, 5))
+        before = item_state.read(gh, 5)[1]
+        self.assertEqual(before["state"], "new")
+        self.assertEqual(before["change"], {"id": "6", "version": "d" * 40})
+        asked = gh.human_comment(6, "/nexkit fix Merge main", at="2026-01-02T00:00:01Z")
+        event = {"action": "created", "issue": {"number": 6, "pull_request": {}}, "comment": asked}
+        decision, _ = self.routed(gh, cfg, event)
+        self.assertEqual((decision["action"], decision["pr"], decision["base"]), ("fix", 6, "main"))
+        state = item_state.read(gh, 5)[1]
+        self.assertEqual(state["state"], "fixing")
+        runs = [a for a in state["pending"] if a["kind"] == "runAgent"]
+        self.assertEqual([a["stage"] for a in runs], ["fix"])
+
     def test_a_fix_command_on_a_closed_nexkit_pull_request_is_refused_without_the_engine(self):
         gh = FakeGitHub()
         cfg = make_config(autopilot={"enabled": True})

@@ -14,7 +14,7 @@ session.
    it. Read the relevant code, so the issue names real files, commands and behaviour.
 
 2. **Size it.** A good issue changes one behaviour, touches a handful of files and can be
-   verified by the project's tests. Prefer several small issues to one large one. Split a bigger
+   verified by the project's tests. Split a bigger
    idea into parts, each useful on its own and each leaving the default branch working when merged
    alone ([Automatic merge](../../docs/merges-and-waits.md#automatic-merge)). The list order is not
    a dependency; step 5 says when a part waits.
@@ -55,7 +55,7 @@ session.
    branch, and only `conflicts.auto_resolve` starts it by itself
    ([Conflicts with the base branch](../../docs/merges-and-waits.md#conflicts-with-the-base-branch)).
    Nor is a new case of something that another issue covers in every case: that issue's test
-   finds it. Keep marks narrow, since an unneeded one only slows the work.
+   finds it. Keep marks narrow: an unneeded one slows the work.
 
    Check each new issue against every open issue in autopilot's scope, or every open issue
    without autopilot ([GitHub commands](github.md)), not only this request's other parts. Give each mark its own line, `Depends on #N: <what this issue uses from #N>`. A mark
@@ -67,16 +67,19 @@ session.
    each thing the work needs: already in the code; being built by an open issue, which the new
    issue waits for; or built by nobody, which this work includes or waits for. Before creating
    anything, report *ready*, *ready with waits* (which issues wait for which) or *not ready*
-   (what must exist first). Then show the drafts: the parent, its parts in order, each *blocked
-   by* mark with its reason, and the milestone or labels. Adjust them with the user.
+   (what must exist first). Then show the drafts and adjust them with the user.
 
 7. **Create the issues and their relationships.** NexKit and autopilot read GitHub's own
    relationships, never text such as "Depends on #12". Create each issue, sub-issue and
    *blocked by* mark that step 5 allows, with the commands in [GitHub commands](github.md). Add
    an issue's relationships right after creating it, since with autopilot opening an issue starts
    a sweep. Write the `Depends on #N: …` line beside each relationship, never in its place.
-   Issues without a *blocked by* mark can run at the same time. These are guidelines for good
-   issues. NexKit does not check how issues are written.
+   Issues without a *blocked by* mark can run at the same time. NexKit does not check how
+   issues are written.
+
+   After you file sub-issues of an issue that NexKit planned already, a writer comments
+   `/nexkit split` on it, with their numbers or none for every sub-issue. Without it, a person
+   closes it.
 
 8. **Start the pipeline.** With autopilot on, the user does nothing for an issue that autopilot
    takes: it plans the issue once nothing blocks it, and starts `/nexkit go` on a plan that needs

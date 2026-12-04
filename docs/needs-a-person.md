@@ -17,7 +17,7 @@ Every mention, and every reason under *Needs a person*, says what to do, why Nex
 | Outcome | `@owner a person is needed: …` | It also names |
 |---|---|---|
 | plan with questions | answer the plan's questions with `/nexkit plan <answers>`. The plan asks for decisions that are the owner's to make | every question, with its options |
-| plan too large | split the issue by hand into parts that each fit one session, with the `request` skill, or make it smaller and comment the change on it. The plan says the issue is too large for one session | |
+| plan too large | split the issue by hand into parts that each fit one session, with the `request` skill, then comment `/nexkit split` on it, or make it smaller and comment the change on it. The plan says the issue is too large for one session | |
 | plan finds no change | check the plan's finding, then close the issue, or comment `/nexkit plan <what still needs changing>`. The plan finds that no change is needed, and NexKit closes an issue by itself only with autopilot | |
 | plan or round needs protected paths | make the change in the protected paths (…) by hand, as the plan says. Only a person changes protected paths | the paths |
 | a recommended close | answer the questions: an answer that is the option to close the issue closes it as not planned. The agent recommends closing the issue, and NexKit closes it by itself only when that is a round's one recommendation, with its finding that no change is needed | |
@@ -121,13 +121,17 @@ The merge that the round needs, for a conflict in a protected path, is one NexKi
 
 NexKit already asked for one split plan, and a part inherits the time-outs of the issues above it (see [Parts of a split](autopilot.md#parts-of-a-split)). Do not split it again blindly. Read the plan, the run log and the result files in the round's `nexkit-checks` artifact. When they show why the round did not finish, comment `/nexkit plan <the cause, with the evidence, and the smallest change that removes it>`.
 
-When they show no cause, find it first, for example by running the slow check locally; then split the issue by hand with the `request` skill, or comment a smaller plan. NexKit splits no issue again at the deepest level of parts that [Parts of a split](autopilot.md#parts-of-a-split) allows.
+When they show no cause, find it first, for example by running the slow check locally; then split the issue by hand with the `request` skill and comment `/nexkit split` on it, or comment a smaller plan. NexKit splits no issue again at the deepest level of parts that [Parts of a split](autopilot.md#parts-of-a-split) allows.
 
 ### A plan is too large again
 
 Autopilot already planned once more after a plan that was too large. That plan suggested no parts, or parts titled like the issue, or more parts than a plan may suggest (see [Parts of a split](autopilot.md#parts-of-a-split)), and the second plan did the same. Or the issue is at the deepest level of parts that autopilot allows, where NexKit splits no further.
 
-Read the plan's *What changes* and implementation notes, which usually show the steps. Split the issue by hand into parts that each fit one session, with the [`request` skill](../skills/request/SKILL.md), or make it smaller and comment the change, which with autopilot plans it again. File each part as a sub-issue of the issue. It then reads every issue above it, as NexKit's parts do, only when someone with write access files it, so link rather than copy the rules. At the deepest level, the scope was set levels above, so split it by hand or implement it yourself.
+Read the plan's *What changes* and implementation notes, which usually show the steps. Split the issue by hand into parts that each fit one session, with the [`request` skill](../skills/request/SKILL.md), or make it smaller and comment the change, which with autopilot plans it again.
+
+File each part as a sub-issue of the issue, then comment `/nexkit split` on the issue, with the parts' numbers or alone to take every sub-issue it has. NexKit then records the split and closes the issue once its parts are closed, as [Closing parent issues](work-without-a-command.md#closing-parent-issues) says.
+
+A part reads every issue above it, as NexKit's parts do, only when someone with write access files it, so link rather than copy the rules. At the deepest level, the scope was set levels above, so split it by hand or implement it yourself.
 
 ### A diagnosis round stopped as `blocked`
 

@@ -1502,7 +1502,7 @@ class MentionsTests(unittest.TestCase):
 
 class CommandsTests(unittest.TestCase):
     def test_the_commands_page_lists_each_command_the_code_accepts_and_no_other(self):
-        code = {("issue", command) for command in (*route.ISSUE_COMMANDS, route.TRUST)}
+        code = {("issue", command) for command in (*route.ISSUE_COMMANDS, route.TRUST, route.SPLIT)}
         code |= {("pull request", command) for command in route.PR_COMMANDS}
         rows = table(COMMANDS_PAGE, COMMANDS_HEADER)
         self.assertTrue(rows, "docs/commands.md has no table of the comment commands")

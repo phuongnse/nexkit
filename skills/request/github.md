@@ -37,6 +37,13 @@ To comment a plan on an issue that nothing blocks, without autopilot:
 gh issue comment <n> --body "/nexkit plan"
 ```
 
+To name the sub-issues of an issue that you split by hand after NexKit planned it, so that the
+issue closes with them (leave out the numbers to take every sub-issue it has):
+
+```sh
+gh issue comment <n> --body "/nexkit split #<a> #<b> #<c>"
+```
+
 To list the open issues, which the check against every open issue reads:
 
 ```sh

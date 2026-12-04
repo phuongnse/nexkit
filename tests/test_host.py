@@ -6658,6 +6658,96 @@ class PartEndedTest(RoundCase):
             self.assertEqual(self.ended(20, cfg=self.cfg), "close")
             self.assertEqual(step.call_args.args[2]["parentEnd"], "whenPartAccepted")
 
+    def waiting(self, *numbers, state="awaitingApproval"):
+        """The parent 1, stored with no split and waiting for a person, and the sub-issues 5 and
+        each of `numbers`, all open: an issue that was split by hand after it was planned."""
+        seed(self.gh, self.cfg, 1)
+        restate(self.gh, 1, state=state)
+        for number in (5, *numbers):
+            if number != 5:
+                self.gh.add_issue(number)
+            self.gh.parents[number] = 1
+
+    def state(self, text="/nexkit split #5 #20 #21"):
+        return self.gh.human_comment(1, text)
+
+    def test_a_split_that_a_writer_stated_is_stored_with_its_parts_and_ends_the_parent(self):
+        self.waiting(20, 21)
+        self.state()
+        for number in (5, 20, 21):
+            self.close(number)
+        self.assertEqual(self.ended(21, write=True), "close")
+        _, doc = item_state.read(self.gh, 1)
+        self.assertEqual(doc["state"], "accepted")
+        self.assertEqual([p["item"] for p in doc["parts"]], ["5", "20", "21"])
+
+    def test_the_first_end_of_the_row_carries_the_stated_parts_and_no_other(self):
+        self.waiting(20, 21)
+        self.state()
+        self.close(5)
+        self.close(21)
+        with mock.patch.object(host, "step", wraps=host.step) as step:
+            self.assertEqual(self.ended(21), "stays")
+        sent = [call.args[1] for call in step.call_args_list]
+        self.assertEqual([e["part"] for e in sent], ["5", "21"])
+        self.assertEqual(sent[0]["stated"], ["5", "20", "21"])
+        self.assertNotIn("stated", sent[1])
+
+    def test_an_open_sub_issue_that_the_statement_does_not_name_keeps_the_parent_open(self):
+        self.waiting(20, 21)
+        self.state("/nexkit split #5 #20")
+        self.close(5)
+        self.close(20)
+        before = item_state.read(self.gh, 1)
+        with mock.patch.object(host, "step") as step:
+            self.assertEqual(self.ended(20, write=True), "stays")
+        step.assert_not_called()
+        self.assertEqual(item_state.read(self.gh, 1), before)
+
+    def test_a_stored_split_keeps_its_own_parts_whatever_a_comment_says(self):
+        self.parts(20)
+        self.state("/nexkit split #5")
+        self.close(5)
+        self.assertEqual(self.ended(5), "stays")
+
+    def test_a_parent_with_no_valid_statement_is_left_to_a_person(self):
+        self.waiting(20)
+        self.close(5)
+        self.close(20)
+        with self.assertRaises(host.Refused) as refused:
+            self.ended()
+        self.assertTrue(
+            str(refused.exception).startswith(
+                "The parent's stored state holds no split, so a person decides its end."
+            )
+        )
+        self.assertIn("`/nexkit split`", str(refused.exception))
+        self.state("/nexkit split #5 #99")
+        with self.assertRaises(host.Refused) as refused:
+            self.ended()
+        counts = "Its latest `/nexkit split` does not count: #99 is not a sub-issue"
+        self.assertIn(counts, str(refused.exception))
+
+    def test_a_statement_of_someone_who_cannot_write_is_not_taken(self):
+        self.waiting(20)
+        self.gh.human_comment(1, "/nexkit split #5 #20", "bob")
+        self.close(5)
+        self.close(20)
+        with self.assertRaises(host.Refused):
+            self.ended()
+
+    def test_a_parent_with_a_change_or_a_final_state_does_not_take_the_statement(self):
+        self.waiting(20, state="noChange")
+        self.state("/nexkit split #5 #20")
+        self.close(5)
+        before = item_state.read(self.gh, 1)
+        with self.assertRaises(host.Refused) as refused:
+            self.ended(write=True)
+        found = str(refused.exception)
+        self.assertIn("The engine did not take the split that a writer stated", found)
+        self.assertIn("`noChange`", found)
+        self.assertEqual(item_state.read(self.gh, 1), before)
+
     def test_a_list_that_misses_the_part_still_counts_it(self):
         self.parts()
         self.close(5)

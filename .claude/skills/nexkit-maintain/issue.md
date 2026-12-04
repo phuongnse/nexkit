@@ -8,7 +8,11 @@ it is *blocked by*, and how to create the sub-issues and the *blocked by* relati
 
 1. **Give it its milestone and labels** as
    [Labels and milestones](../../../docs/delivery.md#labels-and-milestones) says. Take the rows of
-   [the roadmap](../../../docs/roadmap.md) and the labels of `gh label list`.
+   [the roadmap](../../../docs/roadmap.md) and the labels of `gh label list`. When the milestone
+   that the rule finds is closed, reopen it with
+   `gh api -X PATCH repos/{owner}/{repo}/milestones/<n> -f state=open`. Then say in the issue's
+   text that its pull request moves that milestone's row from *Done* to *Under way*, as the same
+   section says.
 2. **Decide whether NexKit may take it.** Autopilot on this repository takes every open issue the
    moment it opens, but not those with a hold label, as
    [NexKit on this repository](../../../docs/delivery.md#nexkit-on-this-repository) says. When

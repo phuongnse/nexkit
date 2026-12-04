@@ -41,29 +41,30 @@ Milestones group the work by feature and labels say its kind, so the [roadmap](r
 search on GitHub find every piece of a feature.
 
 - **An issue's milestone follows one test, taken in these steps.**
-  1. **The milestone whose roadmap row names what the issue builds,** in its *What it delivers*:
-     its features, and the fixes and follow-ups of that work while the milestone is open. A
-     `process` or `documentation` issue that a row names is in that row's milestone too.
-  2. **Otherwise no milestone, and the label that names its kind:**
+  1. **No milestone, for these kinds:**
 
      | Label | Kind |
      | --- | --- |
      | `nexkit:ci`, `nexkit:flaky`, `nexkit:dependabot` | NexKit's issues for a failure of CI on `main`, a flaky test, a Dependabot advisory |
      | `bug` | A fix of what a released NexKit already has |
-     | `refactor` | One concern moved to one shared mechanism, which keeps its behaviour |
-     | `process` | A change to how NexKit is built that no row names |
-     | `documentation` | A change to the docs that no row names |
      | `docs-audit` | An issue that the [docs audit](writing-docs.md#how-the-docs-stay-correct) opens |
 
-  3. **A part of a split and a follow-up take the same test.** A part builds part of its parent,
-     so it keeps the parent's milestone.
+  2. **The milestone whose roadmap row names what the issue builds or changes,** in its *What it
+     delivers*: its features, and the fixes and follow-ups of that work. When that milestone is
+     closed, the issue reopens it, and its row moves from *Done* to *Under way*.
+  3. **A part of a split or a follow-up takes its parent's milestone,** since it builds part of
+     the same work.
+  4. **Otherwise *Releases and upkeep*,** which always stays open. It takes every issue that no
+     other row names, such as a release pull request, a pin update, a docs sweep or NexKit's own
+     tests and CI.
 - Every issue and pull request carries at least one label of its kind (`enhancement`, `bug`,
   `refactor`, `process` or `documentation`) and every other label whose description on GitHub fits
   it, such as `security`. A release pull request carries `release` in place of a label of its
   kind, and one that updates a pin `dependencies`.
 - A pull request that closes an issue carries that issue's labels, but for the holds `on-hold` and
-  `hand-made`, and its milestone when it has one: NexKit sets them on the pull requests it opens,
-  and a session sets them on its own. A pull request that closes no issue takes the same test.
+  `hand-made`, and takes its milestone when the issue has one: NexKit sets them on the pull requests
+  it opens, and a session sets them on its own. A release pull request takes *Releases and
+  upkeep*. Any other pull request that closes no issue takes the milestone test of its change.
 
 ## NexKit on this repository
 
@@ -93,6 +94,9 @@ over the version or the changelog.
   and adds a `## X.Y.Z` changelog entry, ending with `### Upgrade` steps when the configuration,
   caller workflow or permissions must change. Its description holds the output of
   `python3 scripts/release_notes.py X.Y.Z`.
+- The release closes each milestone that has no open issue, except *Releases and upkeep*. Its
+  pull request moves that milestone's row under *Done*, with the version in *Since*, and the owner
+  closes the milestone after the merge.
 - The release pull request of 7.0, and each later one that raises `protocol.MINOR`, also runs
   `python3 scripts/protocol_freeze.py` and commits `tests/golden/protocol/`, the copy of the
   protocol's schemas that a test compares with the tree ([versions](engine.md#versions)).

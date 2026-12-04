@@ -150,6 +150,26 @@ class MissingTests(unittest.TestCase):
         self.assertEqual(found, [])
         self.assertEqual(release_notes.previous_tag("2.1.0", self.repo), "v2.0.0")
 
+    def test_a_number_in_the_body_counts_as_cited(self):
+        # A squash merge names its issue only in the body; the subject names the pull request.
+        git(
+            self.repo,
+            "commit",
+            "--allow-empty",
+            "-q",
+            "-m",
+            "h (#50)",
+            "-m",
+            "* h (#45)\n* Address feedback on #50",
+        )
+        git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+        self.shas["h"] = git(self.repo, "rev-parse", "--short", "HEAD")
+        for cites in ("#50", "#45"):
+            found = release_notes.missing("2.1.0", self.text(cites, "2.1.0"), cwd=self.repo)
+            self.assertNotIn(self.line("h", "h (#50)"), found)
+        found = release_notes.missing("2.1.0", self.text("#46", "2.1.0"), cwd=self.repo)
+        self.assertEqual(found, [self.line("h", "h (#50)")])
+
     def test_the_tag_below_the_version_is_chosen_and_higher_tags_are_ignored(self):
         self.assertEqual(release_notes.previous_tag("1.2.0", self.repo), "v1.1.0")
         found = release_notes.missing("1.1.0", self.text("", "1.1.0"), cwd=self.repo)

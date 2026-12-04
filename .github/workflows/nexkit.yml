@@ -73,7 +73,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: phuongnse/nexkit
-          ref: v7.0.1
+          ref: v7.1.0
           path: kit
           persist-credentials: false
       - id: python
@@ -94,10 +94,10 @@ jobs:
     # keep a group of their own, so they never replace a command that waits.
     concurrency:
       group: nexkit-${{ (github.event_name == 'milestone' || (github.event_name == 'issues' && github.event.action != 'closed')) && 'autopilot' || (github.event_name == 'pull_request_review' && github.event.review.state == 'approved') && format('approved-{0}', github.event.pull_request.number) || needs.item.outputs.item || github.event_name }}
-    uses: phuongnse/nexkit/.github/workflows/pipeline.yml@v7.0.1
+    uses: phuongnse/nexkit/.github/workflows/pipeline.yml@v7.1.0
     with:
       nexkit_repository: phuongnse/nexkit
-      nexkit_ref: v7.0.1
+      nexkit_ref: v7.1.0
     # The pipeline passes each job only the secrets .nexkit/config.json names for it (its
     # stages' agents, or the App's), so it can read them by those names.
     secrets: inherit

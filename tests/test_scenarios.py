@@ -3746,6 +3746,56 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(len(mention), 1)
         self.assertIn("Its plan lists 3 parts, but it has 2 sub-issues.", mention[0]["body"])
 
+    def closed_parts_under_a_stored_issue(self, script, grandparent):
+        """The issue 5, stored before it had sub-issues, whose sub-issues 6 and 7 are closed as
+        completed. With `grandparent`, 5 is a part of the issue 4, which autopilot split. 5 waits
+        for a person before its plan, for its stored state holds no split."""
+        pipe = Pipeline(self, config(close_parent_issues=True), script)
+        pipe.issue(5)
+        pipe.issue(6, state="closed", reason="completed")
+        pipe.issue(7, state="closed", reason="completed")
+        pipe.gh.parents.update({6: 5, 7: 5})
+        if grandparent:
+            pipe.issue(4)
+            pipe.gh.parents[5] = 4
+            split_stored(pipe.gh, pipe.cfg, 4)
+        _, steps = autopilot.preview(pipe.gh, pipe.cfg)
+        [step] = [s for s in steps if s["number"] == 5]
+        self.assertEqual(step["state"], "waits")
+        self.assertIn("The parent's stored state holds no split", step["reason"])
+        return pipe
+
+    def test_a_parent_whose_own_plan_found_no_change_is_closed_by_that_plan(self):
+        finding = "The behaviour already exists on main."
+
+        def script(pipe, inputs):
+            return plan(no_change=finding)
+
+        pipe = self.closed_parts_under_a_stored_issue(script, True)
+        inputs = {"command": "plan", "number": "5", "note": "", "auto": ""}
+        pipe.dispatched("nexkit.yml", "main", inputs)
+        self.assertEqual(pipe.play(), [("plan", 5)])
+        self.assertEqual(pipe.gh.issues[5]["state"], "closed")
+        self.assertEqual(pipe.gh.issues[5]["state_reason"], "completed")
+        [closing] = pipe.gh.comments_matching(5, "NexKit autopilot closes this issue")
+        self.assertIn(finding, closing["body"])
+        self.assertEqual(pipe.gh.issues[4]["state"], "closed")
+        self.assertEqual(len(pipe.gh.comments_matching(4, "<!-- nexkit:parent-closed -->")), 1)
+
+    def test_a_parent_whose_own_plan_needs_a_change_still_waits_for_a_person(self):
+        def script(pipe, inputs):
+            return plan()
+
+        pipe = self.closed_parts_under_a_stored_issue(script, False)
+        inputs = {"command": "plan", "number": "5", "note": "", "auto": ""}
+        pipe.dispatched("nexkit.yml", "main", inputs)
+        self.assertEqual(pipe.play(), [("plan", 5)])
+        self.assertEqual(pipe.gh.issues[5]["state"], "open")
+        # The plan needs a change, so the engine does not end the issue, and no `go` ran.
+        self.assertNotEqual(item_state.read(pipe.gh, 5)[1]["state"], "noChange")
+        mentions = pipe.gh.comments_matching(5, "@olivia a person is needed")
+        self.assertIn("The parent's stored state holds no split", mentions[-1]["body"])
+
     def parts_of_a_parent(self, cfg):
         """The parent 1 with the completed part 2 and the open part 5, stored in its split state,
         and the part 5 closed as completed after it."""

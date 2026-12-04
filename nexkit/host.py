@@ -220,8 +220,10 @@ be filed (`createParts`), the result that names the sub-issues autopilot filed. 
 keep a parent open: a sub-issue that GitHub shows open and the stored parts do not list, such as
 an eleventh or one added after the split, keeps it open, and a parent whose stored state is not
 `split`, because it was stored before it had sub-issues, is refused, so that a person decides its
-end (the merge's own `accepted` result is stored before, whatever its parent). The run of the part
-only previews that answer, and sends the end
+end (the merge's own `accepted` result is stored before, whatever its parent). A parent whose
+own plan found no change is refused there too, when a sub-issue closes, but its own `step`
+closes it as the plan decided (`autopilot._assess` skips the parent rule for it). The
+run of the part only previews that answer, and sends the end
 to the parent's group as a `step` event with the note `part N` (`maintain.send_part_end`); the
 run that takes it there stores the row in the parent's state (`maintain.record_part_end`),
 and so does the `step` run of a parent whose parts are all closed. Only the facts GitHub knows,
@@ -1387,6 +1389,22 @@ def decide(
     if with_changed:
         return state, answers[0][1], changed
     return state, answers[0][1]
+
+
+def ends_without_change(gh, cfg, number):
+    """Whether work item `number`'s stored state comment holds `noChange` with a pending `close`:
+    the engine already ended the item with no change, so its step closes it, as for an issue with
+    no sub-issues (`autopilot._assess`), whatever its sub-issues. It decides nothing and stores
+    nothing. False when no state comment can be read."""
+    try:
+        comment, doc = stored(gh, cfg, number)
+    except Refused:
+        return False
+    return (
+        comment is not None
+        and doc["state"] == "noChange"
+        and any(action["kind"] == "close" for action in doc["pending"])
+    )
 
 
 def close_done(gh, cfg, number):
@@ -3754,7 +3772,11 @@ def part_ended(gh, cfg, parent, subs, part, state, write=False):
     before it had sub-issues, raises `Refused`: a person decides its end. A completed sub-issue
     beyond the ten that a state holds is not sent either, so the engine may leave the parent to
     a person (`ParentAsksTheEngineTests`). A parent that the engine
-    already accepted answers `close` with nothing sent.
+    already accepted answers `close` with nothing sent. A parent whose own stored state is
+    `noChange` with a pending `close` is refused here too, as any state but `split` and
+    `accepted`, when a sub-issue closes (`maintain.close_parent`, `report`,
+    `maintain.record_part_end`). Only its own `step` skips this rule, and closes it as the engine
+    decided (`ends_without_change`, `autopilot._assess`).
 
     With `write`, which only the `step` run of the parent's group passes
     (`maintain.record_part_end`), the row is stored in the parent's state, when it has a state

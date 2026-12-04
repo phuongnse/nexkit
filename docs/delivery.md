@@ -66,6 +66,18 @@ search on GitHub find every piece of a feature.
   it opens, and a session sets them on its own. A release pull request takes *Releases and
   upkeep*. Any other pull request that closes no issue takes the milestone test of its change.
 
+Each kind label means:
+
+| Kind label | What it means |
+| --- | --- |
+| `enhancement` | A new feature, or a change to one |
+| `bug` | A fix of what a released NexKit already has |
+| `refactor` | One concern moved to one shared mechanism, which keeps its behaviour |
+| `process` | A change to how NexKit is built that no other row names |
+| `documentation` | A change to the docs that no other row names |
+
+The labels of NexKit's issues and of the docs audit's issues are in the table above.
+
 ## NexKit on this repository
 
 NexKit works this repository's issues itself, so a session and NexKit never work the same issue,

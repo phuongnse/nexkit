@@ -5,6 +5,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from nexkit import protocol
 from nexkit.agent import prompt_words, shortened_folders
@@ -977,6 +978,19 @@ class RecordTests(unittest.TestCase):
         found = gather(self.gh, decision, "review")
         self.assertEqual(found["previous_head"], "a" * 40)
         self.assertNotIn("merged", found)
+
+    def test_a_conflict_round_records_whether_github_reports_a_conflict(self):
+        self.gh.add_pull(6, 5, head_sha=HEAD)
+        decision = {"action": "fix", "issue": 5, "pr": 6, "head": HEAD, "note": ""}
+        # Only an answer of `false` is a conflict. `None` is GitHub not having worked it out.
+        for mergeable, reported in ((False, True), (True, False), (None, False)):
+            with self.subTest(mergeable=mergeable):
+                self.gh.pulls[6]["mergeable"] = mergeable
+                with mock.patch("nexkit.maintain.time.sleep"):
+                    found = gather(self.gh, {**decision, "conflicts": True})
+                self.assertIs(found["reported_conflict"], reported)
+        # Any other fix round does not ask, so it holds nothing GitHub said.
+        self.assertNotIn("reported_conflict", gather(self.gh, decision))
 
 
 class KeepTextsTests(unittest.TestCase):

@@ -25,6 +25,7 @@ from .checks import RESULTS_DIR, failing_signatures, results_limit
 from .config import NAME
 from .evidence import EVIDENCE_LIMIT, collect, named_runs, since_text, summary_lines
 from .github import TRUSTED_ASSOCIATIONS, GitHubError
+from .maintain import is_conflicting
 from .protocol.size import HISTORY, MOST, clip
 from .redact import Redactor
 from .route import parse_command
@@ -709,6 +710,9 @@ def fetch(gh, decision, stage, fix_result=None, results=None, ci=None, cfg=None,
         }
         inputs["discussion"]["said"] = people(gh, decision)
         host["merge_moved_base"] = _after_failed_checks(decision, pr_comments)
+        if decision.get("conflicts"):
+            # GitHub's view: git's merge may be clean where GitHub still sees a conflict.
+            host["reported_conflict"] = is_conflicting(gh, decision["pr"]) is True
         kept = evidence(saved, decision, results)
         evidence_found["results"] = {**kept, "limit": RESULTS_LIMIT_TEXT} if kept else None
         change = {
@@ -915,6 +919,7 @@ def record(stage, inputs, host):
     """What the context step hands the agent step: what `fetch` fetched (`inputs`, and the
     `state` document) and the fields that the agent and publish steps read: `title`,
     `person`, `replan` (a plan that revises an earlier one), `untrusted`, `merge_moved_base`,
+    `reported_conflict` (a conflict round: whether GitHub reports the pull request as conflicting),
     `linked.read`, `ci_evidence`, `diagnose`, `previous_head` (the version the last review
     read, for a person's pull request or a review of one) and `merged` (a review's merge of
     the base branch)."""
@@ -931,6 +936,8 @@ def record(stage, inputs, host):
         found["untrusted"] = host["untrusted"]
     if "merge_moved_base" in host:
         found["merge_moved_base"] = host["merge_moved_base"]
+    if "reported_conflict" in host:
+        found["reported_conflict"] = host["reported_conflict"]
     if "read" in host:
         found["linked"] = {"read": host["read"]}
     if stage in ("plan", "implement", "fix") and "ci" in host:

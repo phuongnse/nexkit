@@ -5,6 +5,7 @@ import copy
 import io
 import json
 import os
+import subprocess
 import tempfile
 import unittest
 import zipfile
@@ -12,7 +13,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
-from nexkit import agent, autopilot, cli, host, item_state
+from nexkit import agent, autopilot, cli, host, item_state, protocol
 from nexkit.github import GitHubError, run_url
 from nexkit.maintain import is_conflicting, maintain, resolve_conflicts, start_conflict_round
 from nexkit.report import _not_up_to_date
@@ -848,8 +849,8 @@ class UpToDateTests(unittest.TestCase):
         git(self.repo, "fetch", "-q", "origin")
         git(self.repo, "checkout", "-q", "-B", branch, f"origin/{branch}")
 
-    def run_agent(self, **fields):
-        (self.out / "context.json").write_text("{}")
+    def run_agent(self, context=None, **fields):
+        (self.out / "context.json").write_text(json.dumps(context or {}))
         d = decision("fix", pr=6, target=6, head=HEAD, auto=True, **fields)
         env = {"NEXKIT_DECISION": json.dumps(d), "NEXKIT_CONFIG": json.dumps(make_config())}
         with mock.patch.dict(os.environ, env), contextlib.redirect_stdout(io.StringIO()):
@@ -860,6 +861,63 @@ class UpToDateTests(unittest.TestCase):
         self.repos.push_commit("dev", "nexkit/issue-5", {"calc.py": CALC + SUB}, "Add sub")
         self.checkout()
         self.assertEqual(self.run_agent(conflicts=True)["status"], "up_to_date")
+
+    def moved_file(self):
+        """Both sides move `calc.py` to `lib/calc.py` and edit it differently. Git follows the
+        renames and merges cleanly, while a merge that does not follow them sees an add/add
+        conflict at the new path, as GitHub's mergeability check does. Return the base commit."""
+        body = "".join(f"def f{n}(a, b):\n    return a + {n}\n\n\n" for n in range(20))
+        self.repos.push_commit("dev", "main", {"calc.py": body}, "Grow calc")
+        self.repos.push_commit(
+            "dev", "nexkit/issue-5", {"calc.py": None, "lib/calc.py": body + SUB}, "Move, sub"
+        )
+        base = self.repos.push_commit(
+            "dev", "main", {"calc.py": None, "lib/calc.py": MUL_TOP + body}, "Move, mul"
+        )
+        self.checkout()
+        git(self.repo, "fetch", "-q", "origin")
+        merged = git(self.repo, "merge-tree", "--write-tree", "HEAD", base)
+        self.assertEqual(len(merged.split()), 1)  # clean: a tree id alone
+        plain = subprocess.run(
+            ["git", "-c", "merge.renames=false", "merge-tree", "--write-tree", "HEAD", base],
+            cwd=self.repo,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(plain.returncode, 1)
+        self.assertIn("CONFLICT (add/add)", plain.stdout)
+        return base
+
+    def test_a_clean_merge_that_github_reports_as_a_conflict_is_merged_alone(self):
+        base = self.moved_file()
+        result = self.run_agent({"reported_conflict": True}, conflicts=True)
+        self.assertEqual(
+            {key: result[key] for key in ("status", "start_base", "conflicts")},
+            {"status": "done", "start_base": base, "conflicts": []},
+        )
+        self.assertEqual(result["changed_files"], ["lib/calc.py"])
+        self.assertTrue((self.out / "changes.patch").read_bytes())
+        self.assertEqual(
+            protocol.check(
+                json.loads((self.out / "run.json").read_text()),
+                "actions/runAgent.result.schema.json",
+                "run",
+            ),
+            [],
+        )
+
+    def test_a_clean_merge_that_github_does_not_report_runs_nothing(self):
+        self.moved_file()
+        for context in ({}, {"reported_conflict": False}):
+            with self.subTest(context=context):
+                self.assertEqual(self.run_agent(context, conflicts=True)["status"], "up_to_date")
+                self.assertEqual(git(self.repo, "status", "--porcelain"), "")  # nothing merged
+
+    def test_a_branch_that_holds_the_base_runs_nothing_whatever_github_reports(self):
+        self.repos.push_commit("dev", "nexkit/issue-5", {"calc.py": CALC + SUB}, "Add sub")
+        self.checkout()
+        result = self.run_agent({"reported_conflict": True}, conflicts=True)
+        self.assertEqual(result["status"], "up_to_date")
 
     def test_a_change_the_base_branch_already_holds_runs_nothing(self):
         self.repos.push_commit("dev", "nexkit/issue-5", {"calc.py": CALC + SUB}, "Add sub")

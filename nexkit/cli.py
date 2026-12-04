@@ -572,7 +572,15 @@ def cmd_agent(args):
 
 
 def _agent(args, decision, stage, out):
-    from .agent import action_for, conflicts_with_base, on_base, run_action, up_to_date
+    from .agent import (
+        action_for,
+        conflicts_with_base,
+        finished,
+        merge_alone,
+        on_base,
+        run_action,
+        up_to_date,
+    )
     from .checks import find_commits, setup
     from .gitutil import git
     from .redact import Redactor
@@ -593,8 +601,14 @@ def _agent(args, decision, stage, out):
     result = on_base(args.repo, base) if stage == "fix" else None
     if result is None and stage == "fix" and decision.get("conflicts"):
         if not conflicts_with_base(args.repo, base):
-            # Another round or a person resolved it since this round was started.
-            result = up_to_date(base)
+            # Git merges cleanly. When GitHub still reports a conflict, which git's
+            # rename-aware merge does not have, the merge alone is what gets published.
+            if context.get("reported_conflict"):
+                result = merge_alone(args.repo, base, out, cfg)
+                if result:
+                    (out / "run.json").write_text(json.dumps(finished(result, "fix"), indent=2))
+            # Otherwise another round or a person resolved it since this round was started.
+            result = result or up_to_date(base)
     if result:
         (out / "result.json").write_text(json.dumps(result, indent=2))
         print(json.dumps(result, indent=2))

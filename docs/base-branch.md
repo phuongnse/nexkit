@@ -33,13 +33,21 @@ This section covers how a round resolves a conflict with its base branch. The se
 
 The round works in these steps:
 
-1. At the start of every fix round, the `agent` job checks with `git merge-tree` whether the branch conflicts with the base branch. Only then does it merge the base branch into the working tree, uncommitted. A branch that merges cleanly is not merged, so fix rounds stay small. The exception is an automatic round after failing checks, which merges whenever the base branch has commits the branch lacks (see [Failing checks the base branch fixed](#failing-checks-the-base-branch-fixed)).
+1. At the start of every fix round, the `agent` job checks with `git merge-tree` whether the branch conflicts with the base branch. Only then does it merge the base branch into the working tree, uncommitted. A branch that merges cleanly is not merged, so fix rounds stay small. The one case of a clean merge that an automatic conflict round still pushes is in [Which view decides](#which-view-decides). The exception is an automatic round after failing checks, which merges whenever the base branch has commits the branch lacks (see [Failing checks the base branch fixed](#failing-checks-the-base-branch-fixed)).
 2. The prompt lists the conflicted files. The agent resolves the markers with the round's other feedback. When conflicts are the only problem, the round only resolves them. The agent keeps the intent of both sides when one answer is right, such as both sides adding different lines, or one side renaming something the other uses.
 3. When a conflict needs a choice, the agent does not guess. A choice is needed when both sides changed the same behaviour differently, or one side deleted code the other changed, and nothing in the plan, the issue, the feedback or the note settles it. The agent returns `blocked`, and NexKit pushes nothing.
 
    The round's comment lists each open conflict: the file, what each side changed and the question. A person answers with a note on the same command, for example `/nexkit fix Keep main's validation in Program.cs and add this PR's endpoint after it.` The next round merges again, follows the note and resolves the rest itself.
 4. `publish` commits the result as a merge commit. Its parents are the branch head and the exact base commit the agent merged, never a newer tip. It pushes normally, never with force, so the reviewed commits stay. A squash merge keeps the base branch's history clean.
 5. The checks and the review run on the merge commit. The round's comment says that the base branch was merged and which files had conflicts.
+
+### Which view decides
+
+GitHub's mergeability check decides that a pull request needs a merge, and git decides how to merge it. The two can disagree. Git follows renames, and GitHub's check does not. When both sides move the same file to the same new path with different contents, git merges cleanly, while GitHub sees an add/add conflict at the new path. The pull request then cannot merge, though a local merge has nothing to resolve.
+
+An automatic conflict round therefore reads GitHub's flag when its context job starts. When git merges the base branch cleanly and GitHub still reports a conflict, the `agent` job runs no setup and no agent. It merges the base branch alone, and `publish` commits that merge as in step 4. The checks and the review then run on the new head. The round's comment says that git merged the base branch cleanly although GitHub reported a conflict.
+
+When GitHub reports the pull request as mergeable, or has not worked it out after the usual wait, a clean merge still ends the round as `up_to_date` with nothing pushed. The same holds when the branch already holds the base branch's tip. A person's `/nexkit fix` merges only when git finds a conflict.
 
 ### The agent's own merge
 

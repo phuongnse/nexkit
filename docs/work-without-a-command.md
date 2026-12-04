@@ -53,7 +53,7 @@ The start is recorded on the pull request's latest round, so a sweep that looks 
 
 A round that started the next one, which has not run within six hours, holds nothing up. While the implement round that opened the pull request runs, the conflict round waits for it (see [One run at a time](how-it-works.md#one-run-at-a-time)). A sweep skips a pull request that autopilot started a command on in the same sweep. The end of the round that held it back starts the round, if still needed.
 
-When the round starts and the branch does not conflict, it ends at once without running an agent.
+When the round starts and git merges the base branch cleanly, the round ends at once without running an agent, unless GitHub still reports a conflict. In that case the round pushes git's merge alone (see [Which view decides](base-branch.md#which-view-decides)).
 
 When two starters look at the same moment, such as a push and a sweep, both may start one. The second waits behind the first in the item's group. If the first ended on the same base commit, `route` lets the second run nothing.
 

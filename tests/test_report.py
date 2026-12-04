@@ -2462,6 +2462,26 @@ class ReportTests(ReportCase):
         _, state = read_state(self.gh.comments(6))
         self.assertEqual(state["fixes"][-1]["conflicts"], [])
 
+    def test_round_comment_says_git_merged_what_github_reported_as_a_conflict(self):
+        self.candidate()
+        merged = {
+            "status": "done",
+            "summary": "",
+            "start_base": "b" * 40,
+            "conflicts": [],
+            "reported_conflict": True,
+        }
+        self.write("nexkit-agent", "result.json", merged)
+        d = decision("fix", pr=6, target=6, head="a" * 40, auto=True)
+        self.run_report(d=d)
+        [row] = self.gh.run_comments(6)
+        self.assertIn(
+            "Merged `main` (`bbbbbbb`) into the branch. Git merged it cleanly, but GitHub "
+            "reported a conflict, for example over a file that both sides moved.",
+            row["body"],
+        )
+        self.assertNotIn("which was behind it", row["body"])
+
     def test_review_body_shows_previous_findings(self):
         review = review_result()
         review["output"]["previous_findings"] = [

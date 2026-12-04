@@ -3,7 +3,8 @@
 This page is for anyone who needs a feature's milestone or the work under way. After it, you can
 tell what is done, what is in progress and where to follow it.
 
-Each feature has one milestone on GitHub, open while the feature is planned or under way and closed when it is done. Which issues a
+Each feature has one milestone on GitHub, open while the feature is planned or under way and closed
+when it is done. *Releases and upkeep* stays open for the work on NexKit itself. Which issues a
 milestone holds, and the labels of the rest, are in
 [Delivery](delivery.md#labels-and-milestones). What each release changed is in the
 [changelog](../CHANGELOG.md).
@@ -23,14 +24,14 @@ These features make up NexKit 6.
 | [Autopilot](https://github.com/phuongnse/nexkit/milestone/13?closed=1) | Autopilot through every open issue: sweeps, priority, waves and holds, answers and splits, lost runs, and what waits for a person | 4.1 |
 | [GitHub App and security](https://github.com/phuongnse/nexkit/milestone/15?closed=1) | Jobs that keep the agent away from writes, secrets named in the configuration, redaction, markers, and writes only as the repository's GitHub App | 1.0 |
 | [Setup, status and skills](https://github.com/phuongnse/nexkit/milestone/16?closed=1) | `nexkit init`, `doctor` and `status`, the release the CLI runs, the plugin's skills and the docs for people | 1.0 |
-| [Releases and upkeep](https://github.com/phuongnse/nexkit/milestone/17?closed=1) | Release pull requests, runtime pin updates, docs sweeps and NexKit's own tests | 1.0 |
-| [Foundation](https://github.com/phuongnse/nexkit/milestone/18?closed=1) | NexKit's own docs, delivery and checks at the standard it asks of the repositories it runs on: a map of the docs, short agent instructions, architecture, security, decisions, CodeQL, a docs audit, the owner's maintenance skill, and NexKit working its own issues | 6.13 |
+| [Foundation](https://github.com/phuongnse/nexkit/milestone/18?closed=1) | NexKit's own repository, brought to the standard it asks of the repositories it runs on | 6.13 |
 
 ## Under way
 
 | Milestone | What it delivers | Status |
 | --- | --- | --- |
 | [Engine and hosts](https://github.com/phuongnse/nexkit/milestone/1) | The loop's decisions in one engine that any host runs, as [The engine](engine.md) describes. NexKit 7.0 ships when the GitHub host runs only through it | In progress |
+| [Releases and upkeep](https://github.com/phuongnse/nexkit/milestone/17) | Release pull requests, runtime pin updates, docs sweeps, the docs audit, decisions, delivery rules, the review checklist, NexKit's own `.nexkit/config.json` and maintenance skills, and NexKit's own tests and CI: every change to how NexKit is built and kept that no other row names | Always open |
 
 Built so far: the protocol's schemas, `nexkit-engine describe`, `step`, `prompt`, `sweep` and
 `serve` and the state document. The GitHub host runs the engine only as the `nexkit-engine`

@@ -1,18 +1,24 @@
 #!/usr/bin/env python3
 """Print the GitHub release notes of a NexKit version.
 
-    release_notes.py [VERSION]    default: the version in nexkit/__init__.py
+    release_notes.py [VERSION]              default: the version in nexkit/__init__.py
+    release_notes.py --missing [VERSION]    the commits the entry leaves out
 
 The notes are the version's CHANGELOG.md entry, with links made absolute at the tag, then
 `## Upgrade` and `## Install`. Upgrade always changes the three refs of the caller workflow and
 ends with `nexkit doctor`; the steps in between come from the entry's `### Upgrade`
 subsection, a list. An entry without one changes neither the configuration nor the
 caller's permissions.
+
+`--missing` prints `<short sha> <subject>` for each commit on `origin/main`, oldest first, since
+the highest release tag below VERSION whose `#N` numbers the entry does not cite, or that has
+none. It reads the entry from the working tree and fetches nothing.
 """
 
 from __future__ import annotations
 
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -35,6 +41,9 @@ to set up without the plugin."""
 # A link to a file of the repository, such as `](docs/configuration.md#agents)`.
 RELATIVE_LINK = re.compile(r"\]\((?!https?://|#|mailto:)([^)\s]+)\)")
 ITEM = re.compile(r"^(?:[-*]|\d+\.) ")
+TAG = re.compile(r"v(\d+)\.(\d+)\.(\d+)")
+NUMBER = re.compile(r"#(\d+)")
+RANGE = re.compile(r"#(\d+) to #(\d+)")
 
 
 class NotesError(ValueError):
@@ -98,9 +107,59 @@ def notes(version, text):
     return absolute(body, tag) + "\n"
 
 
+def cited(section):
+    """The numbers an entry cites: each `#N`, and every number of a range `#A to #B`."""
+    numbers = {int(n) for n in NUMBER.findall(section)}
+    for low, high in RANGE.findall(section):
+        numbers.update(range(int(low), int(high) + 1))
+    return numbers
+
+
+def git(cwd, *args):
+    done = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
+    if done.returncode:
+        raise NotesError(f"git {' '.join(args)} failed: {done.stderr.strip()}")
+    return done.stdout
+
+
+def previous_tag(version, cwd=ROOT):
+    """The highest `vA.B.C` tag strictly below VERSION."""
+    current = TAG.fullmatch(f"v{version}")
+    if not current:
+        raise NotesError(f"{version} is not a version X.Y.Z.")
+    below = []
+    for name in git(cwd, "tag", "--list", "v*").split():
+        found = TAG.fullmatch(name)
+        if found and tuple(map(int, found.groups())) < tuple(map(int, current.groups())):
+            below.append((tuple(map(int, found.groups())), name))
+    if not below:
+        raise NotesError(f"No release tag vA.B.C below v{version}.")
+    return max(below)[1]
+
+
+def missing(version, text, cwd=ROOT, ref="origin/main"):
+    """`<short sha> <subject>` of each commit since the previous release that the entry of
+    VERSION does not cite, oldest first. A subject with no number is always listed."""
+    numbers = cited(entry(text, version))
+    tag = previous_tag(version, cwd)
+    lines = git(cwd, "log", "--reverse", "--format=%h%x09%s", f"{tag}..{ref}").splitlines()
+    left = []
+    for line in lines:
+        sha, _, subject = line.partition("\t")
+        found = {int(n) for n in NUMBER.findall(subject)}
+        if not found & numbers:
+            left.append(f"{sha} {subject}")
+    return left
+
+
 def main(argv):
-    version = argv[0] if argv else __version__
     try:
+        if argv[:1] == ["--missing"]:
+            version = argv[1] if len(argv) > 1 else __version__
+            lines = missing(version, CHANGELOG.read_text())
+            sys.stdout.write("".join(f"{line}\n" for line in lines))
+            return 0
+        version = argv[0] if argv else __version__
         sys.stdout.write(notes(version, CHANGELOG.read_text()))
     except NotesError as exc:
         raise SystemExit(str(exc)) from None

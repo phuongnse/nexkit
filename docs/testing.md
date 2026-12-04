@@ -30,6 +30,7 @@ requests and on `main`, and NexKit's rounds on this repository run the commands 
 | The engine's image | `release.yml` | The image builds from the pinned base and gives every answer of the [conformance suite](engine.md#conformance) over HTTP. `update-image.yml` proposes a new base, and its pull request needs this check |
 | Code scanning | `codeql.yml` | CodeQL on the Python code and the workflows |
 | Smoke test | `scripts/smoke.py` | Real Claude Code at its pin, as [the smoke test](#the-smoke-test) says |
+| Sandbox | `verify github` and `verify app` on the `verify` branch of `phuongnse/nexkit-sandbox`, run by the owner's session on a release pull request's head | What only GitHub or a real host shows: issues carried through the GitHub pipeline by autopilot, and requests through an application host, each as named scenarios. [Releases](delivery.md#releases) says which item needs which |
 
 ## Rules for tests
 
@@ -102,3 +103,6 @@ that changes `ci.yml`.
 
 `live.yml` runs on every pull request what no check job can: the smoke test, the caches' jobs and
 the plugin's validation. The ruleset on `main` requires `nexkit/checks` and `smoke-claude-code`.
+
+On a release pull request, the owner's session also runs the sandbox's scenarios, as
+[Releases](delivery.md#releases) says.

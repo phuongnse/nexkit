@@ -94,6 +94,18 @@ over the version or the changelog.
   and adds a `## X.Y.Z` changelog entry, ending with `### Upgrade` steps when the configuration,
   caller workflow or permissions must change. Its description holds the output of
   `python3 scripts/release_notes.py X.Y.Z`.
+- Everything merged on `main` ships, since the tag goes on `main`'s merge commit. The description
+  also holds the output of `python3 scripts/release_notes.py --missing X.Y.Z`. Each commit it lists
+  joins the entry, or goes under *Left out* with its reason, such as a change to this repository's
+  `.nexkit/config.json` alone. A change that must not ship is reverted on `main` before the release.
+- The description marks each item of the entry as proven by the repository's own tests (`unit`), or
+  by a named scenario of `verify github` or `verify app` on the head. Both live on the `verify`
+  branch of `phuongnse/nexkit-sandbox`: `verify github` carries issues through the GitHub pipeline
+  with autopilot, and `verify app` carries requests through an application host. Only a change that
+  only GitHub or a real host shows needs the sandbox.
+- A change the sandbox must show, and that no scenario reaches, first gets a check in the scenario
+  whose run passes through its path. A new scenario comes only when no run reaches the path, and the
+  description says why in one sentence.
 - The release closes each milestone that has no open issue, except *Releases and upkeep*. Its
   pull request moves that milestone's row under *Done*, with the version in *Since*, and the owner
   closes the milestone after the merge.

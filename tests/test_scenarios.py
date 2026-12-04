@@ -5159,6 +5159,42 @@ class UpToDateConflictRoundTest(unittest.TestCase):
         self.assertEqual(pipe.gh.issues[5]["state"], "closed")
         pipe.check(quiet=True)
 
+    def test_a_clean_merge_that_github_reports_as_a_conflict_is_pushed_and_checked(self):
+        """Git merges the base branch cleanly where GitHub still sees a conflict: the round
+        pushes that merge, and the checks run on the new head instead of the round ending."""
+        waiting = []
+
+        def checking(pipe, number):
+            doc = item_state.read(pipe.gh, 5)[1]
+            checks = [a["changeVersion"] for a in doc["pending"] if a["kind"] == "runChecks"]
+            waiting.append((doc["state"], checks, pipe.gh.pulls[number]["head"]["sha"]))
+
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                return plan()
+            if "conflicts" in inputs["auto"]:
+                merged = {
+                    "status": "done",
+                    "summary": "Merged `main` alone.",
+                    "start_head": pipe.gh.pulls[6]["head"]["sha"],
+                    "start_base": "e" * 40,
+                    "conflicts": [],
+                    "reported_conflict": True,
+                }
+                return {**done(), "agent": merged, "checking": checking}
+            return done()
+
+        pipe = Pipeline(self, config(merge={"auto": False}), script)
+        pipe.issue(5)
+        pipe.play()
+        before = pipe.gh.pulls[6]["head"]["sha"]
+        self.assertEqual(len(self.push(pipe)), 1)
+        [(state, checks, head)] = waiting
+        self.assertNotEqual(head, before)
+        self.assertEqual((state, checks), ("checking", [head]))
+        self.assertNotEqual(pipe.played[-1][2], "up_to_date")
+        pipe.check(quiet=True)
+
     def test_a_later_conflict_starts_a_new_conflict_round(self):
         pipe = self.pipeline()
         self.assertEqual(len(self.push(pipe, "e" * 40)), 1)

@@ -3108,7 +3108,15 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
     if action == "fix" and agent and agent.get("start_base"):
         files = ", ".join(f"`{name}`" for name in agent.get("conflicts") or [])
         merged = f"Merged `{decision['base']}` (`{agent['start_base'][:7]}`) into the branch"
-        done = f" and resolved conflicts in {files}." if files else ", which was behind it."
+        if files:
+            done = f" and resolved conflicts in {files}."
+        elif agent.get("reported_conflict"):
+            done = (
+                ". Git merged it cleanly, but GitHub reported a conflict, for example over a "
+                "file that both sides moved."
+            )
+        else:
+            done = ", which was behind it."
         message = f"{merged}{done}\n\n{message}"
     if publish.get("updated"):
         message = (

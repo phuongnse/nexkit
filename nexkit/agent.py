@@ -289,6 +289,37 @@ def conflicts_with_base(repo, base):
     return bool(merge_tree(repo, "HEAD", commit)[1])
 
 
+def merge_alone(repo, base, out, cfg):
+    """The result of an automatic conflict round whose branch merges cleanly with git, which
+    follows renames, while GitHub still reports a conflict: git's merge of `origin/<base>`,
+    staged and left for publish to commit, with no setup and no agent. None when the branch
+    already holds the base branch's tip, so there is nothing to merge."""
+    commit = git(repo, "rev-parse", "--verify", f"origin/{base}^{{commit}}").strip()
+    if is_ancestor(repo, commit, "HEAD"):
+        return None
+    start = git(repo, "rev-parse", "HEAD").strip()
+    git(repo, *BOT, "merge", "--no-commit", "--no-ff", "-q", commit)
+    files, size = collect_changes(repo, start, out)
+    text = (
+        f"GitHub reported a conflict with `{base}` that git's merge, which follows renames, "
+        f"does not have, so NexKit merged `{base}` alone."
+    )
+    result = {
+        "stage": "fix",
+        "status": "done",
+        "summary": text,
+        "output": {"status": "done", "summary": text, "checks_run": []},
+        "changed_files": files,
+        "start_head": start,
+        "start_base": commit,
+        "conflicts": [],
+        "reported_conflict": True,
+    }
+    if size > cfg["limits"]["max_patch_mb"] * 1_000_000:
+        result.update(status="error", error=f"The change is too large ({size} bytes).")
+    return result
+
+
 def up_to_date(base):
     """The result of an automatic conflict round whose branch no longer conflicts: nothing
     to do, so the agent does not run."""

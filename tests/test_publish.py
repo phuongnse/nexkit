@@ -1026,6 +1026,30 @@ class MergePublishTests(unittest.TestCase):
         self.assertEqual(git(self.repos.origin, "show", f"{new_head}:flaky.py"), "fixed = True")
         self.assertEqual(git(self.repos.origin, "diff", base, new_head, "--name-only"), "calc.py")
 
+    def test_a_clean_merge_that_github_reports_as_a_conflict_is_published_as_a_merge(self):
+        body = "".join(f"def f{n}(a, b):\n    return a + {n}\n\n\n" for n in range(20))
+        self.repos.push_commit("dev", "main", {"calc.py": body}, "Grow calc")
+        head = self.repos.push_commit(
+            "dev", "nexkit/issue-5", {"calc.py": None, "lib/calc.py": body + SUB}, "Move, sub"
+        )
+        base = self.repos.push_commit(
+            "dev", "main", {"calc.py": None, "lib/calc.py": MUL + body}, "Move, mul"
+        )
+        self.rounds = getattr(self, "rounds", 0) + 1
+        work = self.repos.clone(f"agent-{self.rounds}")
+        git(work, "checkout", "-q", "-B", "nexkit/issue-5", "origin/nexkit/issue-5")
+        self.out.mkdir(exist_ok=True)
+        result = agent.merge_alone(work, "main", self.out, self.cfg)
+        self.assertEqual((result["status"], result["start_base"]), ("done", base))
+        outcome = self.publish_fix(result)
+        new_head = git(self.repos.origin, "rev-parse", "nexkit/issue-5")
+        self.assertEqual(outcome["head"], new_head)
+        parents = git(self.repos.origin, "log", "-1", "--format=%P", new_head).split()
+        self.assertEqual(parents, [head, base])
+        moved = git(self.repos.origin, "show", f"{new_head}:lib/calc.py")
+        self.assertIn("def sub(a, b):", moved)
+        self.assertIn("def mul(a, b):", moved)
+
     def agent_merges_main(self):
         """A branch that merges cleanly into a main that moved and changed a protected
         path, so NexKit merges nothing. Return (branch head, main)."""

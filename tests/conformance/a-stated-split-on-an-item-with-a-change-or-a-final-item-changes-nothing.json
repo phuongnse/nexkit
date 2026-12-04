@@ -1,0 +1,44 @@
+{
+  "policies": {},
+  "state": {
+    "example": "failed",
+    "set": {}
+  },
+  "steps": [
+    {
+      "event": {
+        "kind": "partEnded",
+        "part": "6",
+        "state": "accepted",
+        "stated": [
+          "6",
+          "7"
+        ]
+      },
+      "state": "failed",
+      "changed": false,
+      "actions": []
+    },
+    {
+      "event": {
+        "kind": "dropRequested"
+      },
+      "state": "dropped",
+      "changed": true
+    },
+    {
+      "event": {
+        "kind": "partEnded",
+        "part": "6",
+        "state": "accepted",
+        "stated": [
+          "6",
+          "7"
+        ]
+      },
+      "state": "dropped",
+      "changed": false,
+      "actions": []
+    }
+  ]
+}

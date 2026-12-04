@@ -25,7 +25,7 @@ A failing check or review sends the item to `fixing` first.
 
 | State | What happens | Next |
 | --- | --- | --- |
-| `new` | Waits to be started | `planning`, `working`, `checking`, and `fixing` for an item with a change, on a person's go or fix request |
+| `new` | Waits to be started | `planning`, `working`, `checking`, and `fixing` for an item with a change, on a person's go or fix request; `split` when a part of a split that a writer stated ends |
 | `planning` | An agent writes a plan | `awaitingApproval`, `working` or `fixing`, `split`, `noChange`, `failed` |
 | `awaitingApproval` | Waits for approval, or for answers to questions | `planning`, `working` or `fixing`, `split`, `noChange`, `dropped` |
 | `working` | An agent makes the change | `checking`, `awaitingApproval`, `planning`, `noChange`, `failed` |
@@ -38,7 +38,7 @@ A failing check or review sends the item to `fixing` first.
 | `split` | The parts carry the work | `accepted`, `dropped` |
 | `noChange` | Nothing needs to change | `new`, when a person reopens it |
 | `dropped` | A person ended the work | `new`, when a person reopens it |
-| `failed` | A step failed, or a budget ran out. The change is kept, and a person decides, except on a merge or an emptied change | `planning` when a person asks, when a writer vouches after an untrusted stop, or when the failure policy plans an item with no change again; `fixing` and `checking` only when a person asks, or a writer vouches after an untrusted stop; `ready` when a writer vouches and no automatic fix round is left; `dropped` |
+| `failed` | A step failed, or a budget ran out. The change is kept, and a person decides, except on a merge or an emptied change | `planning` when a person asks, when a writer vouches after an untrusted stop, or when the failure policy plans an item with no change again; `fixing` and `checking` only when a person asks, or a writer vouches after an untrusted stop; `ready` when a writer vouches and no automatic fix round is left; `split` on an item with no change, when a part of a split that a writer stated ends; `dropped` |
 
 ### Plans and questions
 
@@ -64,6 +64,7 @@ A failing check or review sends the item to `fixing` first.
 - **A split.** Under `autoWhenClean`, with `splits` on, a plan that is too large is split into all its parts when the item has no change. It is also split when the item has a change and the plan is the one a time-out asked for (`supersede`). A split withdraws the change, so nothing is left with no end. A person's approval of a plan that its split rules refuse, or of a plan for an item with a change, goes on as one change.
 - **Refusals.** A split is refused for an item at `splitDepth` levels of parts, which waits for a person. It is also refused for a plan with more than `splitParts` parts, no parts, or a part titled as the item's own title or starting with it, ignoring case, spaces and end punctuation. Each of the last three is planned once more, and a second such plan waits for a person.
 - **A plan too large that is not split.** When `splits` is off, or the item has a change and the plan is not the one a time-out asked for, the plan waits for a person (`approval`).
+- **A split a writer stated.** A `partEnded` event may carry `stated`, the parts that a writer named for a split made by hand. It moves an item in `new`, `awaitingApproval` or `failed` with no change to `split` with those parts, when the ended part is one of them. The part's end counts at once, and the split ends as *A split's end* says. In any other state, on an item with a change, or when the part is not stated, the field changes nothing. An item that is already `split` keeps its own parts.
 - **A split's end.** Under `parentEnd` `whenPartAccepted`, a split ends as `accepted` once every part ended and one was accepted. Under `parentEnd` `person`, or when no part was accepted, a person decides (`splitIncomplete`).
 - **An agent that runs out of time** in an implement or fix stage asks once for a split when
   `splits` is on, and the state records that it asked. Otherwise, the second time, or at

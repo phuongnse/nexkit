@@ -42,7 +42,7 @@ deleted state comment move on again. The protocol is 1.1.
   other form, such as an offset like `+07:00` or a bare date, now gets an error answer that names
   `event.at`, and `serve` answers 400.
   Every time the engine writes is whole seconds with a `Z`. The GitHub host always sends that form,
-  so NexKit on GitHub sees no difference; see [Times](docs/engine-events.md).
+  so NexKit on GitHub sees no difference; see [Times](docs/engine-events.md#events).
 - The engine's rules live in one module for each concern, and one table says which states each
   round marker stays in (#1254, #1255). No answer or state document changes.
 - The protocol is 1.1, with two optional fields: `stated` in `partEnded`, the parts a writer

@@ -11,7 +11,7 @@ milestone holds, and the labels of the rest, are in
 
 ## Done
 
-These features make up NexKit 6.
+*Since* is the release that first had each feature.
 
 | Milestone | What it delivers | Since |
 | --- | --- | --- |
@@ -25,17 +25,13 @@ These features make up NexKit 6.
 | [GitHub App and security](https://github.com/phuongnse/nexkit/milestone/15?closed=1) | Jobs that keep the agent away from writes, secrets named in the configuration, redaction, markers, and writes only as the repository's GitHub App | 1.0 |
 | [Setup, status and skills](https://github.com/phuongnse/nexkit/milestone/16?closed=1) | `nexkit init`, `doctor` and `status`, the release the CLI runs, the plugin's skills and the docs for people | 1.0 |
 | [Foundation](https://github.com/phuongnse/nexkit/milestone/18?closed=1) | NexKit's own repository, brought to the standard it asks of the repositories it runs on | 6.13 |
+| [Engine and hosts](https://github.com/phuongnse/nexkit/milestone/1?closed=1) | The loop's decisions in one engine that any host runs, as [The engine](engine.md) describes, and the GitHub host running only through it | 7.0 |
 
 ## Under way
 
 | Milestone | What it delivers | Status |
 | --- | --- | --- |
-| [Engine and hosts](https://github.com/phuongnse/nexkit/milestone/1) | The loop's decisions in one engine that any host runs, as [The engine](engine.md) describes. NexKit 7.0 ships when the GitHub host runs only through it | In progress |
 | [Releases and upkeep](https://github.com/phuongnse/nexkit/milestone/17) | Release pull requests, runtime pin updates, docs sweeps, the docs audit, decisions, delivery rules, the review checklist, NexKit's own `.nexkit/config.json` and maintenance skills, and NexKit's own tests and CI: every change to how NexKit is built and kept that no other row names | Always open |
-
-Built so far: the protocol's schemas, `nexkit-engine describe`, `step`, `prompt`, `sweep` and
-`serve` and the state document. The GitHub host runs the engine only as the `nexkit-engine`
-program, imports none of its code and sends it every decision that moves an item.
 
 ## Later
 

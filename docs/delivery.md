@@ -119,8 +119,8 @@ over the version or the changelog.
   whose run passes through its path. A new scenario comes only when no run reaches the path, and the
   description says why in one sentence.
 - The release closes each milestone that has no open issue, except *Releases and upkeep*. Its
-  pull request moves that milestone's row under *Done*, with the version in *Since*, and the owner
-  closes the milestone after the merge.
+  pull request moves that milestone's row under *Done*, with the release that first had the
+  feature in *Since*, and the owner closes the milestone after the merge.
 - The release pull request of 7.0, and each later one that raises `protocol.MINOR`, also runs
   `python3 scripts/protocol_freeze.py` and commits `tests/golden/protocol/`, the copy of the
   protocol's schemas that a test compares with the tree ([versions](engine.md#versions)).

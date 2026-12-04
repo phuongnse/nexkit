@@ -182,7 +182,7 @@ class ChecksTests(unittest.TestCase):
     def test_the_roadmap_rows_of_this_repository(self):
         rows = audit.roadmap_rows((ROOT / "docs/roadmap.md").read_text())
         self.assertEqual(rows[18], "Done")
-        self.assertEqual(rows[1], "Under way")
+        self.assertEqual(rows[1], "Done")
         self.assertEqual(rows[8], "Done")
         self.assertEqual(rows[17], "Under way")
         self.assertTrue(all(s in ("Done", "Under way") for s in rows.values()))

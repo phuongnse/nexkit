@@ -220,8 +220,10 @@ be filed (`createParts`), the result that names the sub-issues autopilot filed. 
 keep a parent open: a sub-issue that GitHub shows open and the stored parts do not list, such as
 an eleventh or one added after the split, keeps it open, and a parent whose stored state is not
 `split`, because it was stored before it had sub-issues, is refused, so that a person decides its
-end (the merge's own `accepted` result is stored before, whatever its parent). The run of the part
-only previews that answer, and sends the end
+end (the merge's own `accepted` result is stored before, whatever its parent). A parent whose
+own plan found no change is refused there too, when a sub-issue closes, but its own `step`
+closes it as the plan decided (`autopilot._assess` skips the parent rule for it). The
+run of the part only previews that answer, and sends the end
 to the parent's group as a `step` event with the note `part N` (`maintain.send_part_end`); the
 run that takes it there stores the row in the parent's state (`maintain.record_part_end`),
 and so does the `step` run of a parent whose parts are all closed. Only the facts GitHub knows,
@@ -920,12 +922,13 @@ def _edited(edited):
 def store_created(gh, cfg, number, now=None):
     """Store the first state of the open work item `number` as the App's state comment at
     revision 1, as the engine answers a `created` event (`created_state`), when it has no state
-    comment, and answer whether it did. It raises `item_state.StateError`, posting nothing,
-    when the stored document cannot be read or the schema refuses it, and `Refused` when the
-    engine refuses the first state. It keeps no cursor, so that `take` answers what came after
-    the comment. A closed item stores nothing: it has nothing to carry on, and every closed
-    issue starts a run in its group. A state comment that someone other than the App changed is
-    not absent: it raises `Refused` and nothing is stored."""
+    comment, and answer whether it did. An open NexKit pull request of the issue is its change. It
+    raises `item_state.StateError`, posting nothing, when the stored document cannot be read or
+    the schema refuses it, and `Refused` when the engine refuses the first state. It keeps no
+    cursor, so that `take` answers what came after the comment. A closed item stores nothing: it
+    has nothing to carry on, and every closed issue starts a run in its group. A state comment
+    that someone other than the App changed is not absent: it raises `Refused` and nothing is
+    stored."""
     try:
         _, doc = item_state.read(gh, number)
     except item_state.Edited as edited:
@@ -945,7 +948,8 @@ def created_state(gh, cfg, number, now=None):
     event, and a `held` event when a hold label is on an issue that autopilot takes. It reads
     only GitHub's facts: the title, the open issues that block it (*blocked by* and the lower
     waves of its milestone), the depth of a part, a split that autopilot's record on an issue
-    above it says was asked, and a person's pull request with its head commit. The item's own
+    above it says was asked, a person's pull request with its head commit, and the open NexKit
+    pull request on an issue's branch, taken as the item's change at its head commit. The item's own
     run comments, plan, autopilot record and pull request state comment set none of it. `now` is
     unused: both events carry the issue's `created_at`, so every preview builds the same
     document. Raises `Refused` when the engine refuses."""
@@ -960,6 +964,8 @@ def created_state(gh, cfg, number, now=None):
         "plan": None,
         "change": None,
     }
+    from .route import branch_for
+
     person = "pull_request" in issue
     if person:
         fields["itemKind"] = "reviewOnly"
@@ -970,6 +976,9 @@ def created_state(gh, cfg, number, now=None):
         level = autopilot.depth(issue, above)
         if level > 0:
             fields["depth"] = level
+        opened = gh.open_pulls(branch_for(number))
+        if opened:
+            fields["change"] = {"id": str(opened[0]["number"]), "version": opened[0]["head"]["sha"]}
         ids = [str(one["number"]) for one in gh.blocked_by(number) if one.get("state") == "open"]
         waited = autopilot.waited_waves(gh, cfg, issue)
         ids += [str(one) for one in ((waited[2] or []) if waited else [])]
@@ -1380,6 +1389,22 @@ def decide(
     if with_changed:
         return state, answers[0][1], changed
     return state, answers[0][1]
+
+
+def ends_without_change(gh, cfg, number):
+    """Whether work item `number`'s stored state comment holds `noChange` with a pending `close`:
+    the engine already ended the item with no change, so its step closes it, as for an issue with
+    no sub-issues (`autopilot._assess`), whatever its sub-issues. It decides nothing and stores
+    nothing. False when no state comment can be read."""
+    try:
+        comment, doc = stored(gh, cfg, number)
+    except Refused:
+        return False
+    return (
+        comment is not None
+        and doc["state"] == "noChange"
+        and any(action["kind"] == "close" for action in doc["pending"])
+    )
 
 
 def close_done(gh, cfg, number):
@@ -3744,10 +3769,18 @@ def part_ended(gh, cfg, parent, subs, part, state, write=False):
     open (D10). A sub-issue other than `part` that GitHub shows open and the stored `parts` do
     not list, such as an eleventh one or one added after the split, answers `stays` before
     anything is sent or stored. A parent whose stored state is not `split`, such as one stored
-    before it had sub-issues, raises `Refused`: a person decides its end. A completed sub-issue
+    before it had sub-issues, takes the split that a writer stated with `/nexkit split`
+    (`autopilot.stated_split`) when it has one: the stated parts are the ones listed, the first
+    event of the row carries them as `stated`, and the engine takes them only for an item that
+    waits with no change. Without a valid statement, or when the engine did not take it, it
+    raises `Refused`: a person decides its end. A completed sub-issue
     beyond the ten that a state holds is not sent either, so the engine may leave the parent to
     a person (`ParentAsksTheEngineTests`). A parent that the engine
-    already accepted answers `close` with nothing sent.
+    already accepted answers `close` with nothing sent. A parent whose own stored state is
+    `noChange` with a pending `close` is refused here too, as any state but `split` and
+    `accepted`, when a sub-issue closes (`maintain.close_parent`, `report`,
+    `maintain.record_part_end`). Only its own `step` skips this rule, and closes it as the engine
+    decided (`ends_without_change`, `autopilot._assess`).
 
     With `write`, which only the `step` run of the parent's group passes
     (`maintain.record_part_end`), the row is stored in the parent's state, when it has a state
@@ -3755,7 +3788,10 @@ def part_ended(gh, cfg, parent, subs, part, state, write=False):
     _, doc = stored(gh, cfg, parent)
     if doc is None:
         raise Refused("The parent has no state to decide on.")
-    listed = {held["item"] for held in doc["parts"]}
+    stated, problem = [], ""
+    if doc["state"] not in ("split", "accepted"):
+        stated, problem = autopilot.stated_split(gh, parent, subs)
+    listed = set(stated) or {held["item"] for held in doc["parts"]}
     unlisted = [
         sub
         for sub in subs
@@ -3767,13 +3803,23 @@ def part_ended(gh, cfg, parent, subs, part, state, write=False):
         return "stays"
     if doc["state"] == "accepted":
         return "close"
-    if doc["state"] != "split":
-        raise Refused("The parent's stored state holds no split, so a person decides its end.")
+    if doc["state"] != "split" and not stated:
+        why = (
+            "The parent's stored state holds no split, so a person decides its end. A writer "
+            "may comment `/nexkit split` on it to name its parts."
+        )
+        if problem:
+            why += f" Its latest `/nexkit split` does not count: {problem}."
+        raise Refused(why)
     own = str(part)
 
     def row(stored_state):
         events = []
-        ended = {held["item"]: held["state"] for held in stored_state["parts"]}
+        taking = bool(stated) and stored_state["state"] != "split"
+        if taking:
+            ended = {item: None for item in stated}
+        else:
+            ended = {held["item"]: held["state"] for held in stored_state["parts"]}
         filing = [a for a in stored_state.get("pending") or [] if a["kind"] == "createParts"]
         if filing:
             keys = [made["key"] for made in filing[0]["parts"]]
@@ -3791,10 +3837,17 @@ def part_ended(gh, cfg, parent, subs, part, state, write=False):
                 events.append(_event("partEnded", parent, None, name, part=number, state=how))
         name = f"part-{parent}-{part}"
         events.append(_event("partEnded", parent, None, name, part=own, state=state))
+        if taking:
+            events[0] = {**events[0], "stated": list(stated)}
         return events
 
     found = parent_policies(cfg)
     after, answers = decide_all(gh, cfg, parent, row, found_policies=found, write=write)
+    if stated and after["state"] not in ("split", "accepted"):
+        raise Refused(
+            f"The engine did not take the split that a writer stated: the parent is "
+            f"`{after['state']}`, so a person decides its end."
+        )
     kinds = {action["kind"] for _, actions in answers for action in actions}
     if "close" in kinds or after["state"] == "accepted":
         return "close"
@@ -3846,6 +3899,40 @@ def stopped_counts(gh, cfg, issue, pr, head, by_host, write=False):
         action = ("runAgent", "fix")
     state, _ = decide(gh, cfg, issue, event, pull=pr, found_policies={}, action=action, write=write)
     return state["rounds"]["counted"]
+
+
+def conflict_up_to_date(gh, cfg, decision, write=False):
+    """What follows a conflict round of the NexKit pull request of `decision` whose agent job
+    found, before any agent ran, that the base branch merges cleanly into it already, as the
+    engine decides it from the stored state alone: `merge` when it answers with an `accept`
+    action, which `merge.auto` and a review of this head that approved it lead to, `ready` when
+    it answers that a person accepts the pull request (`accept`, `unverifiableCriterion` or
+    `personChecklistItem`), and `review` when its last checks and review were of another head or
+    did not pass, so it runs the checks again on this head. The stored state decides which, and
+    nothing else: the round counts no automatic fix round, so `rounds.counted` stays. The result
+    is the pending fix run's, with `upToDate`; its id holds the pull request, its head and the
+    run (`_run_event_id`), because the engine drops an event whose id is among its last twenty,
+    so a second conflict round on the same head that also found nothing to do is not taken for a
+    repeat, while a second end of the same job is. `pending_id` raises `Refused` when the stored
+    state holds no pending fix run, as it also does for any answer that is none of the three,
+    since the round's end would not be stored. With `write`, which only a run of the item's group
+    passes, the answer is stored (`decide`)."""
+    number, pr = decision["issue"], decision["pr"]
+    version = str(decision.get("head") or pr)
+    result = {**AGENT, "changeVersion": version, "output": None, "upToDate": True}
+    fields = {"changeVersion": version, "result": result}
+    name = f"uptodate-{pr}-{version}-{_run_event_id()}"
+    event = _event("actionFinished", number, None, name, **fields)
+    _, actions = decide(gh, cfg, number, event, pull=pr, action=("runAgent", "fix"), write=write)
+    kinds = {a["kind"]: a for a in actions}
+    if "accept" in kinds:
+        return "merge"
+    if "runChecks" in kinds:
+        return "review"
+    person = (kinds.get("needPerson") or {}).get("reason")
+    if person in ("accept", "unverifiableCriterion", "personChecklistItem"):
+        return "ready"
+    raise Refused(f"The engine answers {sorted(kinds)} to a conflict round with nothing to do.")
 
 
 # -- a stage that stops at a usage limit or on a transient error, and its resume ------------

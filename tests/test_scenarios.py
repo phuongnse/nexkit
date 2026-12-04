@@ -26,7 +26,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
-from nexkit import autopilot, cli, host, item_state, progress, state
+from nexkit import agent, autopilot, cli, host, item_state, progress, state
 from nexkit.checks import check_matrix
 from nexkit.github import GitHubError
 from nexkit.maintain import maintain, paused_runs, within_reach
@@ -3716,6 +3716,80 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(issues(pipe), [5])
         self.assertEqual(len(pipe.gh.comments_matching(5, "@olivia a person is needed")), 1)
 
+    def hand_split(self, extra=()):
+        """The issues 1, 2, 3 and 4, each a part of the one before as NexKit's App filed them, so
+        that 4 is at the deepest level of parts. Its plan is too large, so it waits for a person,
+        who files the sub-issues 5, 6 and 7 of it by hand, and the `extra` ones. Gives the
+        pipeline, with the sub-issues open."""
+
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                return plan(too_large=True) if inputs["number"] == "4" else plan()
+            return done()
+
+        pipe = Pipeline(self, config(close_parent_issues=True), script)
+        pipe.issue(1)
+        for child, parent in ((2, 1), (3, 2), (4, 3)):
+            body = f"<!-- nexkit:part {parent} -->\nDo."
+            pipe.issue(child, user=BOT_LOGIN, body=body)
+            pipe.gh.parents[child] = parent
+        for parent in (3, 2, 1):
+            split_stored(pipe.gh, pipe.cfg, parent)
+        # Not `play`, whose check wants every issue above 4 to wait for an issue with a number.
+        autopilot.request(pipe.gh, "nexkit.yml", "main")
+        pipe.drain()
+        self.assertEqual({number for _, number, _ in pipe.played}, {4})
+        self.assertEqual(item_state.read(pipe.gh, 4)[1]["state"], "awaitingApproval")
+        for number in (5, 6, 7, *extra):
+            pipe.gh.add_issue(number, title=f"Part {number}", user="olivia", milestone=1)
+            pipe.gh.parents[number] = 4
+        return pipe
+
+    def state_split(self, pipe, parts=()):
+        body = "/nexkit split " + " ".join(f"#{n}" for n in parts)
+        comment = pipe.gh.human_comment(4, body.strip(), "olivia", "OWNER")
+        decision = {
+            "task": "split",
+            "issue": 4,
+            "parts": list(parts),
+            "actor": "olivia",
+            "comment_id": comment["id"],
+        }
+        maintain(pipe.gh, decision, pipe.cfg, workflow="nexkit.yml", ref="main")
+
+    def test_a_writers_split_at_the_deepest_level_closes_the_parent_after_its_last_part(self):
+        pipe = self.hand_split()
+        self.state_split(pipe)
+        # The parts run as autopilot takes them, and the parent's state holds them after the first.
+        played = pipe.play()
+        self.assertEqual({number for _, number in played}, {4, 5, 6, 7})
+        # Each closed part's own run, which the pipeline does not play, sends its end to 4's queue.
+        for number in (5, 6, 7):
+            decision = {"task": "parents", "issue": number}
+            maintain(pipe.gh, decision, pipe.cfg, workflow="nexkit.yml", ref="main")
+        pipe.drain()
+        doc = item_state.read(pipe.gh, 4)[1]
+        held = [p["item"] for p in doc["parts"]]
+        self.assertEqual((doc["state"], held), ("accepted", ["5", "6", "7"]))
+        self.assertTrue(all(pipe.gh.issues[n]["state"] == "closed" for n in (4, 5, 6, 7)), played)
+        self.assertEqual(pipe.gh.issues[4]["state_reason"], "completed")
+        self.assertEqual(len(pipe.gh.comments_matching(4, "<!-- nexkit:parent-closed -->")), 1)
+        # The parents above it close by the same rules, one after the other.
+        self.assertTrue(all(pipe.gh.issues[n]["state"] == "closed" for n in (1, 2, 3)))
+
+    def test_an_open_sub_issue_that_the_split_does_not_name_keeps_the_parent_open(self):
+        pipe = self.hand_split(extra=(8,))
+        self.state_split(pipe, [5, 6, 7])
+        for number in (5, 6, 7):
+            pipe.gh.issues[number].update(state="closed", state_reason="completed")
+            maintain(pipe.gh, {"task": "part_ended", "issue": 4, "part": number}, pipe.cfg)
+            decision = {"task": "parents", "issue": number}
+            maintain(pipe.gh, decision, pipe.cfg, workflow="nexkit.yml", ref="main")
+        # The parts that the comment names are closed, and 8, which it does not, is open.
+        self.assertEqual(pipe.gh.issues[4]["state"], "open")
+        self.assertFalse(pipe.gh.comments_matching(4, "<!-- nexkit:parent-closed -->"))
+        self.assertEqual(item_state.read(pipe.gh, 4)[1]["state"], "awaitingApproval")
+
     def test_a_parent_missing_parts_of_its_plan_waits_when_its_sub_issues_close(self):
         parts = [{"title": f"Part {n}", "body": f"Do {n}.", "depends_on": []} for n in (1, 2, 3)]
 
@@ -3745,6 +3819,56 @@ class ScenarioTests(unittest.TestCase):
         mention = pipe.gh.comments_matching(5, "@olivia a person is needed")
         self.assertEqual(len(mention), 1)
         self.assertIn("Its plan lists 3 parts, but it has 2 sub-issues.", mention[0]["body"])
+
+    def closed_parts_under_a_stored_issue(self, script, grandparent):
+        """The issue 5, stored before it had sub-issues, whose sub-issues 6 and 7 are closed as
+        completed. With `grandparent`, 5 is a part of the issue 4, which autopilot split. 5 waits
+        for a person before its plan, for its stored state holds no split."""
+        pipe = Pipeline(self, config(close_parent_issues=True), script)
+        pipe.issue(5)
+        pipe.issue(6, state="closed", reason="completed")
+        pipe.issue(7, state="closed", reason="completed")
+        pipe.gh.parents.update({6: 5, 7: 5})
+        if grandparent:
+            pipe.issue(4)
+            pipe.gh.parents[5] = 4
+            split_stored(pipe.gh, pipe.cfg, 4)
+        _, steps = autopilot.preview(pipe.gh, pipe.cfg)
+        [step] = [s for s in steps if s["number"] == 5]
+        self.assertEqual(step["state"], "waits")
+        self.assertIn("The parent's stored state holds no split", step["reason"])
+        return pipe
+
+    def test_a_parent_whose_own_plan_found_no_change_is_closed_by_that_plan(self):
+        finding = "The behaviour already exists on main."
+
+        def script(pipe, inputs):
+            return plan(no_change=finding)
+
+        pipe = self.closed_parts_under_a_stored_issue(script, True)
+        inputs = {"command": "plan", "number": "5", "note": "", "auto": ""}
+        pipe.dispatched("nexkit.yml", "main", inputs)
+        self.assertEqual(pipe.play(), [("plan", 5)])
+        self.assertEqual(pipe.gh.issues[5]["state"], "closed")
+        self.assertEqual(pipe.gh.issues[5]["state_reason"], "completed")
+        [closing] = pipe.gh.comments_matching(5, "NexKit autopilot closes this issue")
+        self.assertIn(finding, closing["body"])
+        self.assertEqual(pipe.gh.issues[4]["state"], "closed")
+        self.assertEqual(len(pipe.gh.comments_matching(4, "<!-- nexkit:parent-closed -->")), 1)
+
+    def test_a_parent_whose_own_plan_needs_a_change_still_waits_for_a_person(self):
+        def script(pipe, inputs):
+            return plan()
+
+        pipe = self.closed_parts_under_a_stored_issue(script, False)
+        inputs = {"command": "plan", "number": "5", "note": "", "auto": ""}
+        pipe.dispatched("nexkit.yml", "main", inputs)
+        self.assertEqual(pipe.play(), [("plan", 5)])
+        self.assertEqual(pipe.gh.issues[5]["state"], "open")
+        # The plan needs a change, so the engine does not end the issue, and no `go` ran.
+        self.assertNotEqual(item_state.read(pipe.gh, 5)[1]["state"], "noChange")
+        mentions = pipe.gh.comments_matching(5, "@olivia a person is needed")
+        self.assertIn("The parent's stored state holds no split", mentions[-1]["body"])
 
     def parts_of_a_parent(self, cfg):
         """The parent 1 with the completed part 2 and the open part 5, stored in its split state,
@@ -4568,6 +4692,26 @@ class ScenarioTests(unittest.TestCase):
         self.assertNotIn(f"comment-{asked['id']}", state["recentEvents"])
         self.assertEqual(group.cursor()[1], f"comment-{asked['id']}")
 
+    def test_a_fix_command_on_the_pull_request_of_a_first_state_starts_a_fix_round(self):
+        # The state comment was deleted: the next run stores the first state again, which takes
+        # the issue's open NexKit pull request as its change.
+        gh = FakeGitHub()
+        cfg = make_config(autopilot={"enabled": False})
+        gh.add_issue(5)
+        gh.add_pull(6, 5, head_sha="d" * 40)
+        self.assertTrue(host.store_created(gh, cfg, 5))
+        before = item_state.read(gh, 5)[1]
+        self.assertEqual(before["state"], "new")
+        self.assertEqual(before["change"], {"id": "6", "version": "d" * 40})
+        asked = gh.human_comment(6, "/nexkit fix Merge main", at="2026-01-02T00:00:01Z")
+        event = {"action": "created", "issue": {"number": 6, "pull_request": {}}, "comment": asked}
+        decision, _ = self.routed(gh, cfg, event)
+        self.assertEqual((decision["action"], decision["pr"], decision["base"]), ("fix", 6, "main"))
+        state = item_state.read(gh, 5)[1]
+        self.assertEqual(state["state"], "fixing")
+        runs = [a for a in state["pending"] if a["kind"] == "runAgent"]
+        self.assertEqual([a["stage"] for a in runs], ["fix"])
+
     def test_a_fix_command_on_a_closed_nexkit_pull_request_is_refused_without_the_engine(self):
         gh = FakeGitHub()
         cfg = make_config(autopilot={"enabled": True})
@@ -4940,6 +5084,99 @@ class UpdatesStoredTest(unittest.TestCase):
         self.assertEqual((after["revision"], after["rounds"]["updates"]), (revision + 1, 1))
         checks = next(a for a in after["pending"] if a["kind"] == "runChecks")
         self.assertTrue(checks["started"])
+
+
+class UpToDateConflictRoundTest(unittest.TestCase):
+    """A conflict round whose agent job found that the base branch merges cleanly already
+    reports its end to the engine, which leaves the item where its checks and review left it,
+    with no automatic fix round counted."""
+
+    EVENT = {"ref": "refs/heads/main", "repository": {"default_branch": "main"}}
+
+    def pipeline(self, fix_rounds=0, owner=False):
+        """A pipeline with `merge.auto` off, played until its pull request is ready. With
+        `owner`, `merge.auto` is on and a code owner's approval is missing, so GitHub refuses the
+        merge and the item waits for that approval."""
+        goes = []
+
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                return plan()
+            if "conflicts" in inputs["auto"]:
+                # The base branch merges cleanly by the time the agent job looks.
+                pipe.gh.pulls[int(inputs["number"])]["mergeable"] = True
+                return {"agent": agent.up_to_date("main")}
+            goes.append(inputs["command"])
+            return done(checks=len(goes) > fix_rounds)
+
+        pipe = Pipeline(self, config(merge={"auto": owner}), script)
+        pipe.issue(5)
+        if owner:
+            pipe.gh.review_states[6] = {"decision": "REVIEW_REQUIRED"}
+            pipe.gh.files["CODEOWNERS"] = "* @olivia\n"
+            pipe.gh.pr_files[6] = [{"filename": "app.py", "additions": 3, "deletions": 1}]
+            pipe.gh.merge_error = GitHubError(405, "Waiting on code owner review from olivia.")
+        pipe.play()
+        return pipe
+
+    def push(self, pipe, sha="e" * 40):
+        """A push to the base branch that leaves the pull request conflicting. Gives the
+        conflict rounds it dispatched."""
+        pipe.gh.branches["main"] = sha
+        pipe.gh.pulls[6]["mergeable"] = False
+        before = len(pipe.gh.dispatches)
+        maintain(
+            pipe.gh, route(pipe.gh, "push", self.EVENT), pipe.cfg, workflow="nexkit.yml", ref="main"
+        )
+        pipe.drain()
+        return [d for d in pipe.gh.dispatches[before:] if d["inputs"]["auto"] == "conflicts"]
+
+    def stored(self, pipe):
+        return item_state.read(pipe.gh, 5)[1]
+
+    def test_a_round_that_finds_nothing_to_do_leaves_the_item_ready(self):
+        pipe = self.pipeline()
+        self.assertEqual(self.stored(pipe)["state"], "ready")
+        self.assertEqual(len(self.push(pipe)), 1)
+        after = self.stored(pipe)
+        self.assertEqual(after["state"], "ready")
+        self.assertEqual([a for a in after["pending"] if a["kind"] == "runAgent"], [])
+        self.assertEqual(pipe.gh.issues[5]["state"], "open")
+        pipe.check(quiet=True)
+
+    def test_an_approval_after_that_round_merges_the_pull_request(self):
+        pipe = self.pipeline(owner=True)
+        self.assertEqual(pipe.played[-1][2], "merge_refused")
+        self.assertEqual(len(self.push(pipe)), 1)
+        # The engine's answer is the merge, which GitHub refuses again until the owner approves.
+        self.assertEqual(pipe.played[-1][2], "merge_refused")
+        self.assertEqual(self.stored(pipe)["state"], "ready")
+        self.assertEqual(pipe.gh.merged, [])
+        pipe.gh.merge_error = None
+        pipe.approve()
+        pipe.drain()
+        self.assertEqual(pipe.gh.merged, [(6, pipe.gh.pulls[6]["head"]["sha"], "squash")])
+        self.assertEqual(pipe.gh.issues[5]["state"], "closed")
+        pipe.check(quiet=True)
+
+    def test_a_later_conflict_starts_a_new_conflict_round(self):
+        pipe = self.pipeline()
+        self.assertEqual(len(self.push(pipe, "e" * 40)), 1)
+        self.assertEqual(len(self.push(pipe, "f" * 40)), 1)
+        self.assertEqual(self.stored(pipe)["state"], "ready")
+        pipe.check(quiet=True)
+
+    def test_a_round_after_an_automatic_fix_round_keeps_its_count(self):
+        pipe = self.pipeline(fix_rounds=1)
+        before = self.stored(pipe)
+        self.assertEqual(before["state"], "ready")
+        self.assertEqual(before["rounds"]["counted"], 1)
+        self.assertEqual(len(self.push(pipe)), 1)
+        after = self.stored(pipe)
+        self.assertEqual(after["state"], "ready")
+        self.assertEqual(after["rounds"]["counted"], 1)
+        self.assertEqual(state.read_state(pipe.gh.comments(6))[1]["auto_fixes"], 1)
+        pipe.check(quiet=True)
 
 
 if __name__ == "__main__":

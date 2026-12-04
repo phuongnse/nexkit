@@ -101,7 +101,8 @@ NexKit decides on the parent's stored state, which lists at most ten sub-issues.
 
 - an open sub-issue that the state does not list keeps the parent open, such as an eleventh one or one added after the split;
 - only the first ten sub-issues count as completed parts, so a parent whose only completed part is the eleventh waits for a person;
-- a parent that NexKit stored before it had sub-issues, such as one a person split by hand later, is left to a person. Its run's log and `nexkit status` say why.
+- a parent that NexKit stored before it had sub-issues, such as one a person split by hand later, is left to a person, unless a writer comments `/nexkit split` on it. The comment names its parts, or takes every sub-issue it has when it names none, and the parent then ends by the rules above, with the named parts as its list. An open sub-issue that the comment does not name keeps the parent open. Without that comment, its run's log and `nexkit status` say why it waits;
+- a parent whose own plan found no change is closed by that plan once all its sub-issues are closed, with or without `close_parent_issues`. It is the plan's own close, as for an issue with no sub-issues. A sub-issue that is still open keeps it waiting.
 
 Without this setting, autopilot lists a parent whose sub-issues are all closed under *Needs a person*. The workflow must listen to `issues: closed`, as `nexkit init` writes it. `nexkit doctor` warns when it does not.
 

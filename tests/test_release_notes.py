@@ -1,6 +1,9 @@
 import importlib.util
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import nexkit
 
@@ -80,6 +83,95 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertIn("## Upgrade\n", text)
         self.assertIn("## Install\n", text)
         self.assertNotRegex(text, r"\]\((?!https?://|#)")
+
+
+def git(cwd, *args):
+    done = subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True)
+    return done.stdout.strip()
+
+
+class MissingTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.repo = Path(tmp.name)
+        git(self.repo, "init", "-q", "-b", "main")
+        git(self.repo, "config", "user.email", "a@example.com")
+        git(self.repo, "config", "user.name", "A")
+        self.shas = {}
+        for name, subject, tag in [
+            ("a", "a (#1)", "v1.0.0"),
+            ("b", "b (#2)", "v1.1.0"),
+            ("c", "c (#10)", None),
+            ("d", "d (#12) (#15)", None),
+            ("e", "e no number", None),
+            ("f", "f (#30)", None),
+            ("g", "g (#40)", "v2.0.0"),
+        ]:
+            git(self.repo, "commit", "--allow-empty", "-q", "-m", subject)
+            self.shas[name] = git(self.repo, "rev-parse", "--short", "HEAD")
+            if tag:
+                git(self.repo, "tag", tag)
+        git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+
+    def line(self, name, subject):
+        return f"{self.shas[name]} {subject}"
+
+    def text(self, cites, version="1.2.0"):
+        return f"# Changelog\n\n## {version}\n\n- Changes {cites}.\n\n## 1.0.0\n\n- First.\n"
+
+    def test_it_lists_the_commits_the_entry_leaves_out_oldest_first(self):
+        found = release_notes.missing("1.2.0", self.text("(#15, #10 to #20)"), cwd=self.repo)
+        self.assertEqual(
+            found,
+            [self.line("e", "e no number"), self.line("f", "f (#30)"), self.line("g", "g (#40)")],
+        )
+
+    def test_a_commit_with_two_numbers_is_covered_by_either(self):
+        for cites in ("#12", "#15"):
+            found = release_notes.missing("1.2.0", self.text(cites), cwd=self.repo)
+            self.assertNotIn(self.line("d", "d (#12) (#15)"), found)
+        found = release_notes.missing("1.2.0", self.text("#13"), cwd=self.repo)
+        self.assertIn(self.line("d", "d (#12) (#15)"), found)
+
+    def test_a_number_strictly_inside_a_range_counts_as_cited(self):
+        # `#10` and `#12` are written nowhere in the entry, only between its range's ends.
+        found = release_notes.missing("1.2.0", self.text("(#9 to #13)"), cwd=self.repo)
+        self.assertNotIn(self.line("c", "c (#10)"), found)
+        self.assertNotIn(self.line("d", "d (#12) (#15)"), found)
+        found = release_notes.missing("1.2.0", self.text("(#11 to #13)"), cwd=self.repo)
+        self.assertIn(self.line("c", "c (#10)"), found)
+        self.assertNotIn(self.line("d", "d (#12) (#15)"), found)
+
+    def test_nothing_is_missing_when_the_entry_cites_every_commit(self):
+        git(self.repo, "commit", "--allow-empty", "-q", "-m", "h (#50)")
+        git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+        found = release_notes.missing("2.1.0", self.text("#50", "2.1.0"), cwd=self.repo)
+        self.assertEqual(found, [])
+        self.assertEqual(release_notes.previous_tag("2.1.0", self.repo), "v2.0.0")
+
+    def test_the_tag_below_the_version_is_chosen_and_higher_tags_are_ignored(self):
+        self.assertEqual(release_notes.previous_tag("1.2.0", self.repo), "v1.1.0")
+        found = release_notes.missing("1.1.0", self.text("", "1.1.0"), cwd=self.repo)
+        self.assertEqual(found[0], self.line("b", "b (#2)"))
+        self.assertEqual(len(found), 6)
+
+    def test_errors_name_what_is_missing(self):
+        with self.assertRaisesRegex(release_notes.NotesError, "no entry for 1.3.0"):
+            release_notes.missing("1.3.0", self.text("#1"), cwd=self.repo)
+        with self.assertRaisesRegex(release_notes.NotesError, "No release tag vA.B.C below v1.0.0"):
+            release_notes.missing("1.0.0", self.text("#1", "1.0.0"), cwd=self.repo)
+
+    def test_a_repository_with_only_a_higher_tag_has_no_tag_below(self):
+        git(self.repo, "tag", "-d", "v1.0.0", "v1.1.0", "v2.0.0")
+        git(self.repo, "tag", "v3.0.0")
+        with self.assertRaisesRegex(release_notes.NotesError, "No release tag vA.B.C below v1.2.0"):
+            release_notes.missing("1.2.0", self.text("#1"), cwd=self.repo)
+
+    def test_main_turns_an_error_into_an_exit(self):
+        with mock.patch.object(release_notes, "missing", side_effect=release_notes.NotesError("x")):
+            with self.assertRaises(SystemExit):
+                release_notes.main(["--missing", "1.2.0"])
 
 
 if __name__ == "__main__":

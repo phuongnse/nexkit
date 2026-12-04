@@ -29,6 +29,17 @@
         "dropped",
         "failed"
       ]
+    },
+    "stated": {
+      "$comment": "The parts a writer named for a split made by hand. An item in new, awaitingApproval or failed with no change becomes split with them when one of them ends.",
+      "x-since": "1.1",
+      "type": "array",
+      "items": {
+        "$ref": "../common.schema.json#/$defs/id"
+      },
+      "minItems": 1,
+      "maxItems": 10,
+      "uniqueItems": true
     }
   },
   "required": [

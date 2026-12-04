@@ -176,6 +176,9 @@ class Again:
             # `move` cancels the agent of a state the item leaves, so this is a state that a
             # host changed by hand.
             raise EngineError(f"{action['id']} runs {stage}, which {self.state} does not run.")
+        if stage == "fix" and result.get("upToDate"):
+            self.up_to_date()
+            return
         if result.get("untrusted"):
             # The host stopped the run before its agent started, because someone without write
             # access edited what it reads. An automatic fix round gives its count back, which

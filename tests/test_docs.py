@@ -1502,7 +1502,7 @@ class MentionsTests(unittest.TestCase):
 
 class CommandsTests(unittest.TestCase):
     def test_the_commands_page_lists_each_command_the_code_accepts_and_no_other(self):
-        code = {("issue", command) for command in (*route.ISSUE_COMMANDS, route.TRUST)}
+        code = {("issue", command) for command in (*route.ISSUE_COMMANDS, route.TRUST, route.SPLIT)}
         code |= {("pull request", command) for command in route.PR_COMMANDS}
         rows = table(COMMANDS_PAGE, COMMANDS_HEADER)
         self.assertTrue(rows, "docs/commands.md has no table of the comment commands")
@@ -2673,8 +2673,11 @@ VALUES = (
     ("autopilot.md", f"more than {NUMBERS[autopilot.CI_NEW_ISSUES]} issues"),
     ("autopilot.md", f"GitHub's {autopilot.CI_TITLE} characters"),
     ("autopilot.md", f"up to {NUMBERS[autopilot.CI_TITLE_FAILURES]} of one kind"),
-    ("autopilot.md", f"A sweep opens at most {NUMBERS[autopilot.DEPENDABOT_NEW_ISSUES]}"),
-    ("autopilot.md", f"oldest {github.DEPENDABOT_ALERTS} alerts"),
+    (
+        "dependabot-advisories.md",
+        f"A sweep opens at most {NUMBERS[autopilot.DEPENDABOT_NEW_ISSUES]}",
+    ),
+    ("dependabot-advisories.md", f"oldest {github.DEPENDABOT_ALERTS} alerts"),
     ("stages.md", f"at most {NUMBERS[textutil.MAX_PARTS]} parts"),
     ("stages.md", f"cut to {publish.PLAN_FLOOR} characters"),
     ("base-branch.md", f"more than {checks.FAILED_TESTS_LIMIT} failing tests"),

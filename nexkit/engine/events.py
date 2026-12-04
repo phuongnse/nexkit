@@ -166,7 +166,24 @@ class Events:
         self.resume()
         return True
 
+    def take_stated(self, event):
+        """Take the split that a writer stated, when the item can: it waits with no change and
+        the ended part is one of the stated parts (docs/engine-states.md#splits-and-time-outs)."""
+        if (
+            self.review_only
+            or self.s["change"]
+            or self.state not in ("new", "awaitingApproval", "failed")
+            or event["part"] not in event["stated"]
+        ):
+            return False
+        self.move("split")
+        self.s["parts"] = [{"item": p, "state": None} for p in event["stated"][: MOST["split"]]]
+        self.wait("parts")
+        return True
+
     def on_partEnded(self, event):
+        if self.state != "split" and event.get("stated") and not self.take_stated(event):
+            return False
         parts = self.s["parts"]
         match = [part for part in parts if part["item"] == event["part"]]
         if self.state != "split" or (match and match[0]["state"] is not None):
@@ -374,7 +391,7 @@ class Events:
                 self.s["plan"]["approved"] = True
             self.start_change()
         elif what == "fix":
-            if self.review_only or not change or not self.takes_request(("ready", "failed")):
+            if self.review_only or not change or not self.takes_request(("new", "ready", "failed")):
                 return False
             # A round of its own, with the policies given now. An automatic round before it
             # was judged already, or it is a round that waits, whose count stands too.

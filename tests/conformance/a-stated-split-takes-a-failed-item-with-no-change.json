@@ -1,0 +1,37 @@
+{
+  "policies": {},
+  "steps": [
+    {
+      "event": {
+        "kind": "created"
+      },
+      "state": "new",
+      "changed": true
+    },
+    {
+      "event": {
+        "kind": "stopped",
+        "outcome": "failed"
+      },
+      "state": "failed",
+      "changed": true
+    },
+    {
+      "event": {
+        "kind": "partEnded",
+        "part": "6",
+        "state": "dropped",
+        "stated": [
+          "6",
+          "7"
+        ]
+      },
+      "state": "split",
+      "changed": true,
+      "expect": {
+        "parts.0.state": "dropped",
+        "parts.1.item": "7"
+      }
+    }
+  ]
+}

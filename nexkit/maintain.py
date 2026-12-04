@@ -88,6 +88,9 @@ TASKS = {
     "close_answer": (),
     # A writer's `/nexkit trust` on an issue.
     "trust": ("autopilot.enabled",),
+    # A writer's `/nexkit split` on an issue: the parts of a split done by hand. No setting
+    # gates it, since only the final close depends on `close_parent_issues`.
+    "split": (),
     # A writer's approval of a NexKit pull request whose merge GitHub refused, or whose
     # review found checklist items not met that a person decides: the run of the approval
     # itself, which only sends a `step` into the item's queue.
@@ -1300,6 +1303,79 @@ def answer_trust(gh, cfg, decision, workflow, ref):
     return [f"@{actor} vouched for #{number}.", *autopilot.request_safely(gh, cfg, workflow, ref)]
 
 
+def _numbers(parts):
+    """`parts`, issue numbers as strings, as a list of `#n` for a reply."""
+    listed = [f"#{part}" for part in parts]
+    if len(listed) < 2:
+        return "".join(listed)
+    return f"{', '.join(listed[:-1])} and {listed[-1]}"
+
+
+def answer_split(gh, cfg, decision):
+    """Answer a writer's `/nexkit split`, which `route` let through: check that the parts it names
+    are sub-issues of this issue (`autopilot.split_parts`), reply with the parts it took, and
+    store the split in the issue's state when a named part has closed already, as that part's
+    end does (`host.part_ended`), then close the issue when the engine decides so and
+    `close_parent_issues` is on. It runs in the issue's own queue, which may store its state.
+    The reply names only issue numbers and quotes nothing of the comment. Returns lines for the
+    log."""
+    from . import host  # host imports this module
+
+    number, actor = decision["issue"], decision["actor"]
+    gh.react(decision["comment_id"], "rocket")
+    subs = gh.sub_issues(number)
+    parts, problem = autopilot.split_parts(gh, subs, decision["parts"])
+    if problem:
+        gh.comment(number, f"NexKit stored nothing: {problem}.")
+        return [f"Stored nothing for #{number}: {problem}."]
+    try:
+        _, doc = host.stored(gh, cfg, number)
+    except host.Refused as error:
+        why = autopilot.quoted(str(error), 300)
+        gh.comment(number, f"NexKit stored nothing: {why}")
+        return [f"Stored nothing for #{number}: {why}"]
+    if doc is not None and doc["state"] in ("split", "accepted"):
+        gh.comment(
+            number,
+            "NexKit stored nothing: this issue's state already holds a split whose parts "
+            "decide its end, so a `/nexkit split` does not change it.",
+        )
+        return [f"Stored nothing for #{number}: its state already holds a split."]
+    named = _numbers(parts)
+    by_number = {str(sub["number"]): sub for sub in subs}
+    closed = [by_number[part] for part in parts if by_number[part].get("state") == "closed"]
+    if not closed:
+        gh.comment(
+            number,
+            f"@{actor} named {named} as the parts of this issue. NexKit records the split when "
+            "the first of them closes, and closes this issue by the rules of closing parent "
+            "issues once all are closed and one was completed.",
+        )
+        return [f"Took {named} as the parts of #{number}: none is closed yet."]
+    part = _last_closed(closed)
+    state = autopilot.part_end(by_number[str(part)]) or "accepted"
+    try:
+        answer = host.part_ended(gh, cfg, number, subs, part, state, write=True)
+    except host.Refused as error:
+        why = autopilot.quoted(str(error), 300)
+        gh.comment(number, f"NexKit stored nothing: {why}")
+        return [f"Stored nothing for #{number}: {why}"]
+    _, now = host.stored(gh, cfg, number)
+    lines = [f"Took {named} as the parts of #{number}."]
+    if now is not None and now["state"] in ("split", "accepted"):
+        text = f"@{actor} named {named} as the parts of this issue. NexKit stored the split."
+    else:
+        text = (
+            f"@{actor} named {named} as the parts of this issue. NexKit stores the split once "
+            "the open sub-issues that the comment does not name close."
+        )
+    gh.comment(number, text)
+    if answer == "close" and cfg["close_parent_issues"]:
+        lines += close_parent(gh, cfg, number, part)[0]
+        _close_done(gh, cfg, number)
+    return lines
+
+
 # The outcomes of a round after which a person's approval may let the merge through: one
 # that GitHub refused, and a ready one that NexKit left to a person, such as for criteria
 # the review could not verify, which the approval confirms.
@@ -1454,6 +1530,8 @@ def maintain(gh, decision, cfg, *, workflow="", ref="", alerts=None):
     task = decision["task"]
     if task == "trust":
         return answer_trust(gh, cfg, decision, workflow, ref)
+    if task == "split":
+        return answer_split(gh, cfg, decision)
     if task == "close_answer":
         return close_answered(gh, decision)
     if task == "approval":

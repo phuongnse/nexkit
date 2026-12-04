@@ -106,7 +106,7 @@ Autopilot then watches its runs, but NexKit does not start it, so a schedule or 
 Offer `"autopilot": {"dependabot": "high"}` when the repository relays Dependabot alerts or wants
 them worked on. Each sweep opens one issue per advisory at or above that severity. The App then
 needs the *Dependabot alerts: read* permission, which the user adds on its settings page and accepts
-on the installation. Alerts must be on ([Dependabot advisories](../../docs/autopilot.md#dependabot-advisories)).
+on the installation. Alerts must be on ([Dependabot advisories](../../docs/dependabot-advisories.md)).
 
 ## Retries of a stopped command
 

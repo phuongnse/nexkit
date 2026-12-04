@@ -71,7 +71,8 @@ class ConformanceFileTest(unittest.TestCase):
 
     def test_the_file_fits_its_schema_and_names_the_versions(self):
         self.assertEqual(protocol.check(self.document, "conformance.schema.json"), [])
-        self.assertEqual(self.document["protocol"], {"major": protocol.VERSION, "minor": 0})
+        version = {"major": protocol.VERSION, "minor": protocol.MINOR}
+        self.assertEqual(self.document["protocol"], version)
         self.assertEqual(self.document["protocol"]["minor"], protocol.MINOR)
         self.assertEqual(self.document["nexkit"], __version__)
 

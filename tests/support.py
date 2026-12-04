@@ -910,7 +910,7 @@ def store_steps(gh, cfg, number, events, policies=None):
     from nexkit import host, item_state
 
     found = item_state.read(gh, number)
-    state = found[1] if found[1] is not None else host.created_state(gh, cfg, number)
+    state = found[1] if found[1] is not None else first_state(gh, cfg, number)
     if policies is None:
         policies = host.policies(cfg, host.item_profile(cfg, gh.comments(number)))
     for event in events:
@@ -960,6 +960,19 @@ def _plan_started(gh, cfg, number, state):
     return answer["state"], runs[0]
 
 
+def first_state(gh, cfg, number):
+    """The first state of item `number` as it was before an open NexKit pull request counted as
+    its change: with no change, whatever pull requests the fake holds. The helpers that store a
+    plan's states start from it."""
+    from nexkit import host
+
+    pulls, gh.pulls = gh.pulls, {}
+    try:
+        return host.created_state(gh, cfg, number)
+    finally:
+        gh.pulls = pulls
+
+
 def plan_running(gh, cfg, number, **fields):
     """Store a state of item `number` while its plan runs, which the plan's result answers:
     `planning` with the plan run pending and no earlier answers. The plan run is the engine's
@@ -968,7 +981,7 @@ def plan_running(gh, cfg, number, **fields):
     the stored change's version, is written on the stored state at the next revision
     (`store_fields`). `fields` replace fields of the document, such as `asked`, which is empty
     unless the marks of an earlier plan fill it. Gives the stored document."""
-    from nexkit import host, item_state
+    from nexkit import item_state
 
     found = item_state.read(gh, number)[1]
     if found is not None:
@@ -983,7 +996,7 @@ def plan_running(gh, cfg, number, **fields):
             "recentEvents": [],
         }
         return store_fields(gh, number, **{**stored, **fields})
-    state, _ = _plan_started(gh, cfg, number, host.created_state(gh, cfg, number))
+    state, _ = _plan_started(gh, cfg, number, first_state(gh, cfg, number))
     doc = {**state, "attention": None, "asked": [], "recentEvents": [], **fields, "revision": 1}
     assert item_state.write(gh, number, doc, (None, None)), f"#{number} cannot store its state"
     return item_state.read(gh, number)[1]

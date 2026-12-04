@@ -20,7 +20,7 @@ When an issue closes and it is a sub-issue, NexKit checks its parent by the rule
 
 - A parent that is closed already, or has an open sub-issue, stays as it is. Reopening a sub-issue does not reopen its parent.
 - A parent that autopilot split, whose plan lists more parts than it has sub-issues, waits for a person, even while its other parts are open. NexKit's comment gives both counts, and says a person should open the missing parts as sub-issues or close the parent.
-- A parent a person split by hand has the parts that person chose. A parent that NexKit stored before it had sub-issues is left to a person, as [Parent issues](merges-and-waits.md#parent-issues) says.
+- A parent a person split by hand has the parts that person chose, once a writer names them with `/nexkit split`: an open sub-issue that comment does not name keeps the parent open. A parent that NexKit stored before it had sub-issues, and has no such comment, is left to a person, as [Parent issues](merges-and-waits.md#parent-issues) says. A parent whose own plan found no change is closed by that plan, as that page says.
 - A parent in another repository is left alone.
 
 A merge by a person closes the issue through GitHub, and the `issues: closed` event starts the check. After an automatic merge, `report` runs the same check in its own run, so the event's run finds nothing left. With autopilot and `close_parent_issues`, each sweep also sends a `step` run that closes an open parent in scope by the same rules as the closing check, with the same exceptions, once every sub-issue is closed and one was completed. That covers a check that did not run or failed. Otherwise such a parent waits for a person, as [Parent issues](merges-and-waits.md#parent-issues) says.
@@ -151,7 +151,7 @@ A split has at most ten parts, as the plan prompt says, and autopilot never file
 
 A part inherits the time-outs of the issues above it, found through GitHub's sub-issue parents. So when an issue above it already asked for a split, a part that runs out of time waits for a person, however deep it is. A part titled like its parent, or one that starts with the parent's title (ignoring case, spaces and trailing punctuation), is not created. Autopilot plans once more with a note that names those titles. A second such plan waits for a person.
 
-Parts go at most three levels deep, and the issue that was split first is level 0. So an issue at level 3 is not split after a plan that is too large or a time-out. A person splits it by hand into sub-issues, which read every issue above them only when someone with write access files them, or implements it. The limit is fixed, not a setting. `nexkit status` shows each of these reasons.
+Parts go at most three levels deep, and the issue that was split first is level 0. So an issue at level 3 is not split after a plan that is too large or a time-out. A person splits it by hand into sub-issues, which read every issue above them only when someone with write access files them, and comments `/nexkit split` on it so that its parts close it, or implements it. The limit is fixed, not a setting. `nexkit status` shows each of these reasons.
 
 ### Done notices
 

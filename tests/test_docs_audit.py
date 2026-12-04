@@ -184,7 +184,16 @@ class ChecksTests(unittest.TestCase):
         self.assertEqual(rows[18], "Done")
         self.assertEqual(rows[1], "Under way")
         self.assertEqual(rows[8], "Done")
+        self.assertEqual(rows[17], "Under way")
         self.assertTrue(all(s in ("Done", "Under way") for s in rows.values()))
+
+    def test_releases_and_upkeep_open_under_way_is_no_finding(self):
+        rows = audit.roadmap_rows((ROOT / "docs/roadmap.md").read_text())
+        self.assertEqual(rows[17], "Under way")
+        github = [{"number": 17, "title": "Releases and upkeep", "state": "open"}]
+        found = audit.milestone_findings(rows, github)
+        self.assertEqual(found, [])
+        self.assertEqual(audit.plan([], [], "1", REPO, milestones=found), ([], []))
 
     def test_a_milestone_whose_close_and_row_disagree(self):
         rows = {1: "Done", 2: "Under way", 3: "Done", 4: "Under way"}

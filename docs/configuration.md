@@ -101,7 +101,7 @@ Checks, autopilot, and merges and waits have their own pages: [Configuring check
 | `autopilot.priority` | `["nexkit:ci", "nexkit:dependabot", "nexkit:flaky"]` | Labels, highest first, whose issues go before the others. See [Labels](autopilot.md#order-issues-and-steer-them-with-labels). |
 | `autopilot.labels` | `{}` | `{"wave": N}` holds an issue until the lower waves of its milestone close; `{"hold": true}` makes autopilot start nothing for it. See [Labels](autopilot.md#order-issues-and-steer-them-with-labels). |
 | `autopilot.trusted_workflows` | `[]` | Workflow files, such as `["docs-audit.yml"]`, whose issues autopilot takes. See [Issues from a workflow](autopilot.md#issues-from-a-workflow). |
-| `autopilot.dependabot` | `null` | The lowest Dependabot alert severity that gets an issue: `"low"`, `"medium"`, `"high"` or `"critical"`. `null` opens none. See [Dependabot advisories](autopilot.md#dependabot-advisories). |
+| `autopilot.dependabot` | `null` | The lowest Dependabot alert severity that gets an issue: `"low"`, `"medium"`, `"high"` or `"critical"`. `null` opens none. See [Dependabot advisories](dependabot-advisories.md). |
 | `autopilot.watch_workflows` | `[]` | Workflow files, such as `["ci.yml"]`, whose default-branch runs autopilot watches. File names only, each listed once, and none also in `merge.after_workflows`. See [Watch CI on the default branch](autopilot.md#watch-ci-on-the-default-branch). |
 | `notify` | `[]` | GitHub logins to mention when a run needs a person, such as `["owner"]`, each listed once. See [Mentions](merges-and-waits.md#mentions). |
 
@@ -329,7 +329,7 @@ Each job asks for only the permissions it uses:
 | Pull requests | write | Opening, updating and reviewing pull requests |
 | Commit statuses | write | `nexkit/checks` and `nexkit/review` |
 | Workflows | write | Pushing and merging changes to `.github/workflows/` |
-| Dependabot alerts | read | Only with [`autopilot.dependabot`](autopilot.md#dependabot-advisories); `nexkit init` leaves it out. |
+| Dependabot alerts | read | Only with [`autopilot.dependabot`](dependabot-advisories.md); `nexkit init` leaves it out. |
 
 Each job that writes mints its installation token in a step of its own, with [`actions/create-github-app-token`](https://github.com/actions/create-github-app-token). [Tokens and secrets](architecture.md#tokens-and-secrets) lists the token each job holds. The `agent` and `review` jobs read with `github.token`, so the workflow file still grants read permissions.
 

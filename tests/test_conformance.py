@@ -86,6 +86,7 @@ RESULTS = {
     "@timeout": {**AGENT, "output": None, "timedOut": True},
     "@error": {**AGENT, "output": None, "error": "The agent stopped."},
     "@transient": {**AGENT, "output": None, "transient": True, "error": "Overloaded."},
+    "@uptodate": {**AGENT, "output": None, "upToDate": True},
     "@untrusted": {
         **AGENT,
         "output": None,

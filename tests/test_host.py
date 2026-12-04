@@ -1239,6 +1239,21 @@ class CreatedStateTest(TestCase):
         gh.comment(2, render_run({**run, "outcome": "agent_error", "timed_out": True}, "Ran."))
         return gh, make_config(autopilot={"enabled": True, "scope": None})
 
+    def test_an_open_nexkit_pull_request_of_the_issue_is_the_change_of_its_first_state(self):
+        cfg = make_config(autopilot={"enabled": False})
+        gh = FakeGitHub()
+        gh.add_issue(5)
+        self.assertTrue(host.store_created(gh, cfg, 5))
+        self.assertIsNone(item_state.read(gh, 5)[1]["change"])
+        gh = FakeGitHub()
+        gh.add_issue(5)
+        gh.add_pull(6, 5, head_sha="d" * 40)
+        self.assertTrue(host.store_created(gh, cfg, 5))
+        state = item_state.read(gh, 5)[1]
+        self.assertEqual(state["change"], {"id": "6", "version": "d" * 40})
+        found = (state["itemKind"], state["state"], state["revision"])
+        self.assertEqual(found, ("change", "new", 1))
+
     def test_an_issue_with_earlier_run_comments_is_stored_as_new_and_waits_for_its_blockers(self):
         cfg = make_config(autopilot={"enabled": True, "scope": None, "labels": self.LABELS})
         gh = FakeGitHub()
@@ -6643,6 +6658,96 @@ class PartEndedTest(RoundCase):
             self.assertEqual(self.ended(20, cfg=self.cfg), "close")
             self.assertEqual(step.call_args.args[2]["parentEnd"], "whenPartAccepted")
 
+    def waiting(self, *numbers, state="awaitingApproval"):
+        """The parent 1, stored with no split and waiting for a person, and the sub-issues 5 and
+        each of `numbers`, all open: an issue that was split by hand after it was planned."""
+        seed(self.gh, self.cfg, 1)
+        restate(self.gh, 1, state=state)
+        for number in (5, *numbers):
+            if number != 5:
+                self.gh.add_issue(number)
+            self.gh.parents[number] = 1
+
+    def state(self, text="/nexkit split #5 #20 #21"):
+        return self.gh.human_comment(1, text)
+
+    def test_a_split_that_a_writer_stated_is_stored_with_its_parts_and_ends_the_parent(self):
+        self.waiting(20, 21)
+        self.state()
+        for number in (5, 20, 21):
+            self.close(number)
+        self.assertEqual(self.ended(21, write=True), "close")
+        _, doc = item_state.read(self.gh, 1)
+        self.assertEqual(doc["state"], "accepted")
+        self.assertEqual([p["item"] for p in doc["parts"]], ["5", "20", "21"])
+
+    def test_the_first_end_of_the_row_carries_the_stated_parts_and_no_other(self):
+        self.waiting(20, 21)
+        self.state()
+        self.close(5)
+        self.close(21)
+        with mock.patch.object(host, "step", wraps=host.step) as step:
+            self.assertEqual(self.ended(21), "stays")
+        sent = [call.args[1] for call in step.call_args_list]
+        self.assertEqual([e["part"] for e in sent], ["5", "21"])
+        self.assertEqual(sent[0]["stated"], ["5", "20", "21"])
+        self.assertNotIn("stated", sent[1])
+
+    def test_an_open_sub_issue_that_the_statement_does_not_name_keeps_the_parent_open(self):
+        self.waiting(20, 21)
+        self.state("/nexkit split #5 #20")
+        self.close(5)
+        self.close(20)
+        before = item_state.read(self.gh, 1)
+        with mock.patch.object(host, "step") as step:
+            self.assertEqual(self.ended(20, write=True), "stays")
+        step.assert_not_called()
+        self.assertEqual(item_state.read(self.gh, 1), before)
+
+    def test_a_stored_split_keeps_its_own_parts_whatever_a_comment_says(self):
+        self.parts(20)
+        self.state("/nexkit split #5")
+        self.close(5)
+        self.assertEqual(self.ended(5), "stays")
+
+    def test_a_parent_with_no_valid_statement_is_left_to_a_person(self):
+        self.waiting(20)
+        self.close(5)
+        self.close(20)
+        with self.assertRaises(host.Refused) as refused:
+            self.ended()
+        self.assertTrue(
+            str(refused.exception).startswith(
+                "The parent's stored state holds no split, so a person decides its end."
+            )
+        )
+        self.assertIn("`/nexkit split`", str(refused.exception))
+        self.state("/nexkit split #5 #99")
+        with self.assertRaises(host.Refused) as refused:
+            self.ended()
+        counts = "Its latest `/nexkit split` does not count: #99 is not a sub-issue"
+        self.assertIn(counts, str(refused.exception))
+
+    def test_a_statement_of_someone_who_cannot_write_is_not_taken(self):
+        self.waiting(20)
+        self.gh.human_comment(1, "/nexkit split #5 #20", "bob")
+        self.close(5)
+        self.close(20)
+        with self.assertRaises(host.Refused):
+            self.ended()
+
+    def test_a_parent_with_a_change_or_a_final_state_does_not_take_the_statement(self):
+        self.waiting(20, state="noChange")
+        self.state("/nexkit split #5 #20")
+        self.close(5)
+        before = item_state.read(self.gh, 1)
+        with self.assertRaises(host.Refused) as refused:
+            self.ended(write=True)
+        found = str(refused.exception)
+        self.assertIn("The engine did not take the split that a writer stated", found)
+        self.assertIn("`noChange`", found)
+        self.assertEqual(item_state.read(self.gh, 1), before)
+
     def test_a_list_that_misses_the_part_still_counts_it(self):
         self.parts()
         self.close(5)
@@ -7861,6 +7966,88 @@ class StoredStopsTest(HostCase):
     def test_a_state_stored_before_the_label_came_gets_held_first(self):
         self.assertEqual(self.hold_kinds(False), ["held", "actionFinished"])
         self.assertTrue(self.read()[1]["hold"])
+
+
+class ConflictUpToDateTest(HostCase):
+    """The end of a conflict round whose agent job found that the base branch merges cleanly:
+    the engine's answer, as a name, from the stored state alone."""
+
+    HEAD = "c" * 40
+    REVIEW = {"round": 1, "version": HEAD, "verdict": "approve", "findings": []}
+
+    def stored(self, cfg, review=None, pending=True, **rounds):
+        """Issue 5 with its fix round on pull request 6 running at `HEAD`, whose last review is
+        `review` (an approval of the head by default), under the configuration `cfg`."""
+        self.cfg = cfg
+        self.gh.add_issue(5)
+        self.gh.add_pull(6, 5, head_sha=self.HEAD)
+        last = review or self.REVIEW
+        rounds = {"lastReview": last, "criteria": ["met"], "conflicts": 1, **rounds}
+        round_stored(
+            self.gh,
+            cfg,
+            5,
+            6,
+            self.HEAD,
+            state="fixing",
+            pending=[engine_run("fix", self.HEAD)] if pending else [],
+            rounds=rounds,
+        )
+
+    def end(self, write=False):
+        decision = {"issue": 5, "pr": 6, "head": self.HEAD}
+        with mock.patch.dict(os.environ, {"GITHUB_RUN_ID": "7"}):
+            return host.conflict_up_to_date(self.gh, self.cfg, decision, write=write)
+
+    def read(self):
+        return item_state.read(self.gh, 5)[1]
+
+    def test_a_review_of_the_head_leaves_the_item_ready_while_a_person_merges(self):
+        self.stored(make_config(merge={"auto": False}))
+        self.assertEqual(self.end(), "ready")
+
+    def test_a_review_of_the_head_merges_with_automatic_merging_on(self):
+        self.stored(make_config(merge={"auto": True}))
+        self.assertEqual(self.end(), "merge")
+
+    def test_a_review_of_an_earlier_version_reviews_the_head_again(self):
+        self.stored(make_config(merge={"auto": True}), review={**self.REVIEW, "version": "b" * 40})
+        self.assertEqual(self.end(), "review")
+
+    def test_a_round_with_no_pending_fix_run_is_refused(self):
+        self.stored(make_config(merge={"auto": True}), pending=False)
+        before = self.read()
+        with self.assertRaises(host.Refused):
+            self.end(write=True)
+        self.assertEqual(self.read(), before)
+
+    def test_a_missing_state_is_refused(self):
+        self.gh.add_issue(5)
+        self.gh.add_pull(6, 5, head_sha=self.HEAD)
+        self.cfg = make_config()
+        with self.assertRaises(host.Refused):
+            self.end(write=True)
+
+    def test_the_end_is_stored_once_and_counts_no_automatic_fix_round(self):
+        self.stored(make_config(merge={"auto": False}), counted=2)
+        before = self.read()
+        self.assertEqual(self.end(), "ready")
+        self.assertEqual(self.read(), before)  # a preview stores nothing
+        self.assertEqual(self.end(write=True), "ready")
+        after = self.read()
+        self.assertEqual(after["revision"], before["revision"] + 1)
+        self.assertEqual(after["state"], "ready")
+        self.assertEqual(after["rounds"]["counted"], 2)
+        self.assertEqual([a for a in after["pending"] if a["kind"] == "runAgent"], [])
+        self.assertIn(f"uptodate-6-{self.HEAD}-run-7", after["recentEvents"])
+
+    def test_a_second_end_of_the_same_run_is_not_stored_again(self):
+        self.stored(make_config(merge={"auto": False}))
+        self.assertEqual(self.end(write=True), "ready")
+        revision = self.read()["revision"]
+        with self.assertRaises(host.Refused):
+            self.end(write=True)
+        self.assertEqual(self.read()["revision"], revision)
 
 
 class ProgramTransportTest(HostCase):

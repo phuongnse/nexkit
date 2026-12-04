@@ -220,8 +220,9 @@ be filed (`createParts`), the result that names the sub-issues autopilot filed. 
 keep a parent open: a sub-issue that GitHub shows open and the stored parts do not list, such as
 an eleventh or one added after the split, keeps it open, and a parent whose stored state is not
 `split`, because it was stored before it had sub-issues, is refused, so that a person decides its
-end (the merge's own `accepted` result is stored before, whatever its parent, and a parent whose
-own plan found no change never gets here, since its step closes it as the plan decided). The
+end (the merge's own `accepted` result is stored before, whatever its parent). A parent whose
+own plan found no change is refused there too, when a sub-issue closes, but its own `step`
+closes it as the plan decided (`autopilot._assess` skips the parent rule for it). The
 run of the part only previews that answer, and sends the end
 to the parent's group as a `step` event with the note `part N` (`maintain.send_part_end`); the
 run that takes it there stores the row in the parent's state (`maintain.record_part_end`),
@@ -3772,8 +3773,10 @@ def part_ended(gh, cfg, parent, subs, part, state, write=False):
     beyond the ten that a state holds is not sent either, so the engine may leave the parent to
     a person (`ParentAsksTheEngineTests`). A parent that the engine
     already accepted answers `close` with nothing sent. A parent whose own stored state is
-    `noChange` with a pending `close` never gets here: its step closes it as the engine decided
-    (`ends_without_change`).
+    `noChange` with a pending `close` is refused here too, as any state but `split` and
+    `accepted`, when a sub-issue closes (`maintain.close_parent`, `report`,
+    `maintain.record_part_end`). Only its own `step` skips this rule, and closes it as the engine
+    decided (`ends_without_change`, `autopilot._assess`).
 
     With `write`, which only the `step` run of the parent's group passes
     (`maintain.record_part_end`), the row is stored in the parent's state, when it has a state

@@ -1,6 +1,6 @@
 # Configuring autopilot
 
-This page is for the owner who turns autopilot on, or who changes what it takes. After it, you can set autopilot up, choose its scope and order, and see what it does with each issue. [Work NexKit starts by itself](work-without-a-command.md#autopilot) says how its sweeps decide, and the [configuration reference](configuration.md) gives every default.
+This page is for the owner who turns autopilot on, or who changes what it takes. After it, you can set autopilot up, choose its scope and order, and see what it does with each issue. [Work NexKit starts by itself](work-without-a-command.md#autopilot) says how its sweeps decide and the [configuration reference](configuration.md) gives every default.
 
 ## Autopilot
 
@@ -58,8 +58,8 @@ This table gives the outcome for each state of an open issue in scope, at each s
 | Plan splits it into more than ten parts | Creates no parts, and starts `/nexkit plan` once more, asking for fewer, larger parts. A second such plan waits for a person. Autopilot never files a split cut. |
 | Blocked or failed `/nexkit go`, not for running out of time, and something changed since its round started. A change is a collaborator's comment, other than with a command, or an issue that blocks it closed, such as one a person marked as its blocker after the round asked to wait for it. | Starts `/nexkit plan`, so the plan holds the change. Otherwise it waits for a person. A blocker that closed before the round started changes nothing. |
 | `/nexkit go` or fix round ran out of time | Starts `/nexkit plan` once, asking for parts that each fit one session. When that plan does not split the issue and needs nobody, starts `/nexkit go`, or `/nexkit fix` on its pull request. |
-| Parent whose sub-issues are all closed | With `close_parent_issues`, NexKit closes it, unless a person must decide: no sub-issue completed, a state written before it had sub-issues, or its only completed one is past the first ten. Without the setting, a person closes it. Its own plan, when it finds no change, closes it. |
-| Parent that autopilot split, whose plan lists more parts than it has sub-issues | Nothing, even when its sub-issues close: a person opens the missing parts or closes the parent. |
+| Parent whose sub-issues are all closed | With `close_parent_issues`, NexKit closes it, unless a person must decide: no sub-issue completed, a parent whose stored state was written before it had sub-issues, or its only completed one is past the first ten. Without the setting, a person closes it. Its own plan, when it finds no change, closes it. |
+| Parent that autopilot split, whose plan lists more parts than it has sub-issues | Nothing: a person opens the missing parts or closes the parent. NexKit does not close it when its sub-issues close. |
 | In a wave above 0, with an issue of a lower wave in its milestone open | Nothing yet: it starts once they are closed (see [Labels](#order-issues-and-steer-them-with-labels)). |
 | On hold | Nothing: no plan, no `/nexkit go`, no round and no merge (see [Labels](#order-issues-and-steer-them-with-labels)). |
 | A label of `autopilot.priority`, such as `nexkit:ci` | Goes first, in the list's order, and is in scope without a milestone. |
@@ -82,7 +82,7 @@ The scope decides which open issues autopilot takes, and it never touches one ou
 
 The order decides which ready issue starts first. The settings below can change that order, or make an issue wait or hold.
 
-- **Order.** Issues with a label of `autopilot.priority` go first, in the list's order, and an issue with several takes the highest. By default those are NexKit's own issues: `bug` issues for CI failures, then Dependabot advisories, then flaky runs. Then, with `null`, come the issues of each open milestone in the milestone scope's order, then those without one. Each group is oldest first. With `max_parallel`, an earlier milestone's issues start first.
+- **Order.** Issues with a label of `autopilot.priority` go first, in the list's order, and an issue with several takes the highest. By default those are NexKit's own issues: `bug` issues for CI failures, then [Dependabot advisories](dependabot-advisories.md), then flaky runs. Then, with `null`, come the issues of each open milestone in the milestone scope's order, then those without one. Each group is oldest first. With `max_parallel`, an earlier milestone's issues start first.
 - **Ready.** An issue is ready when no issue that blocks it (GitHub's *blocked by* relationships) is open. Sub-issue order does not count, and text such as "Depends on #12" is not read. A parent issue is never planned itself: its sub-issues are. Mark *blocked by* only for a real prerequisite, since an unneeded mark slows the work. Touching the same files is no reason, since NexKit resolves conflicts. The [`request` skill](../skills/request/SKILL.md) has the rules.
 - **Labels.** Each label is declared once in `autopilot.labels`:
 
@@ -276,23 +276,3 @@ Autopilot then takes the issue at the next sweep, like one a writer opened. That
   Commenting the command again starts the same work. When the stopped round was a fix round and no automatic fix round is left under `fix.max_auto_rounds`, the comment starts nothing: the pull request waits for a person, who comments `/nexkit fix`. A round a person started with a command goes on, since that person answers for the text.
 - Parts that autopilot creates from a split inherit the trust, and lose it with the issue. A part not opened by NexKit's App inherits nothing, so it needs the comment itself.
 - With autopilot off, the command says so and does nothing.
-
-### Dependabot advisories
-
-Autopilot can turn Dependabot alerts into issues, without a relay of your own:
-
-```json
-"autopilot": {"enabled": true, "dependabot": "high"}
-```
-
-Each sweep then opens one issue for each advisory of an open alert at or above that severity. It is opened as NexKit's App, in no milestone, with a marker of the advisory id. Its text names the advisory, the packages, their manifests and the patched versions, and mentions `notify`. Autopilot takes it in every scope, whatever `autopilot.priority` lists. It is labelled `nexkit:dependabot`.
-
-- An advisory that an open issue marks gets no other issue, whatever its alerts.
-- A sweep opens at most five, so the first sweep on a repository with old alerts stays short. The next sweeps open the rest. It reads the oldest 100 alerts of those severities.
-- A split of such an issue keeps its parts in scope, without a milestone.
-- The issue holds the advisory's summary as quoted text. Its title holds only the packages, the advisory's id and its severity, such as `Dependabot: lodash (GHSA-aaaa-bbbb-cccc, high)`. The agent asks a person about a package with no patched version, so such a plan waits for one.
-- A closed issue leads to no other for the same alerts, so a fix that an alert outlives is not repeated. A day after it closed, one comment on it mentions `notify`. Reopen the issue or dismiss the alerts. An alert no issue covered, such as one in another manifest, opens a new issue that links the closed one.
-
-This takes the App's *Dependabot alerts: read* permission, which NexKit asks for only in a sweep with this setting and in a token of its own. `nexkit init` does not grant it: add it on the App's settings page and accept it on the installation (see [The GitHub App](configuration.md#the-github-app)).
-
-Without the permission, or with alerts turned off for the repository, the sweep opens nothing and the rest of its work goes on. It leaves a `nexkit/dependabot` commit status on the default branch's tip. The status turns green once a sweep can read the alerts. `nexkit status` shows the status under *Needs a person*, and `nexkit doctor` reports it. The status belongs to one commit, so on a new tip nothing shows until the next sweep looks. `nexkit doctor` also asks GitHub whether alerts are on, and with `--app-id ID --app-private-key FILE` it checks the permission itself.

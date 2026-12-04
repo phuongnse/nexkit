@@ -1883,9 +1883,10 @@ def _parent_step(gh, cfg, issue, parts, write=False):
     close it while this sweep runs, whichever comes first; or wait for a person, without
     `close_parent_issues` or a completed part. An issue whose next step the engine refuses to
     decide waits for a person, alone. With `write`, which the step run of the parent's group
-    passes, the engine's answer is stored in the parent's state; a sweep only previews it. A parent
-    whose own stored state is `noChange` with a pending `close` never gets here (`_assess`): its
-    own plan's close is carried out as for an issue with no sub-issues."""
+    passes, the engine's answer is stored in the parent's state; a sweep only previews it. The
+    step of a parent whose own stored state is `noChange` with a pending `close` never gets here
+    (`_assess`): its own plan's close is carried out as for an issue with no sub-issues. A
+    sub-issue's close still asks `part_ended` about such a parent, which refuses."""
     from .host import Refused, part_ended, refused_reason
     from .maintain import _last_closed  # maintain imports this module
 

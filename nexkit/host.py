@@ -3769,7 +3769,11 @@ def part_ended(gh, cfg, parent, subs, part, state, write=False):
     open (D10). A sub-issue other than `part` that GitHub shows open and the stored `parts` do
     not list, such as an eleventh one or one added after the split, answers `stays` before
     anything is sent or stored. A parent whose stored state is not `split`, such as one stored
-    before it had sub-issues, raises `Refused`: a person decides its end. A completed sub-issue
+    before it had sub-issues, takes the split that a writer stated with `/nexkit split`
+    (`autopilot.stated_split`) when it has one: the stated parts are the ones listed, the first
+    event of the row carries them as `stated`, and the engine takes them only for an item that
+    waits with no change. Without a valid statement, or when the engine did not take it, it
+    raises `Refused`: a person decides its end. A completed sub-issue
     beyond the ten that a state holds is not sent either, so the engine may leave the parent to
     a person (`ParentAsksTheEngineTests`). A parent that the engine
     already accepted answers `close` with nothing sent. A parent whose own stored state is
@@ -3784,7 +3788,10 @@ def part_ended(gh, cfg, parent, subs, part, state, write=False):
     _, doc = stored(gh, cfg, parent)
     if doc is None:
         raise Refused("The parent has no state to decide on.")
-    listed = {held["item"] for held in doc["parts"]}
+    stated, problem = [], ""
+    if doc["state"] not in ("split", "accepted"):
+        stated, problem = autopilot.stated_split(gh, parent, subs)
+    listed = set(stated) or {held["item"] for held in doc["parts"]}
     unlisted = [
         sub
         for sub in subs
@@ -3796,13 +3803,23 @@ def part_ended(gh, cfg, parent, subs, part, state, write=False):
         return "stays"
     if doc["state"] == "accepted":
         return "close"
-    if doc["state"] != "split":
-        raise Refused("The parent's stored state holds no split, so a person decides its end.")
+    if doc["state"] != "split" and not stated:
+        why = (
+            "The parent's stored state holds no split, so a person decides its end. A writer "
+            "may comment `/nexkit split` on it to name its parts."
+        )
+        if problem:
+            why += f" Its latest `/nexkit split` does not count: {problem}."
+        raise Refused(why)
     own = str(part)
 
     def row(stored_state):
         events = []
-        ended = {held["item"]: held["state"] for held in stored_state["parts"]}
+        taking = bool(stated) and stored_state["state"] != "split"
+        if taking:
+            ended = {item: None for item in stated}
+        else:
+            ended = {held["item"]: held["state"] for held in stored_state["parts"]}
         filing = [a for a in stored_state.get("pending") or [] if a["kind"] == "createParts"]
         if filing:
             keys = [made["key"] for made in filing[0]["parts"]]
@@ -3820,10 +3837,17 @@ def part_ended(gh, cfg, parent, subs, part, state, write=False):
                 events.append(_event("partEnded", parent, None, name, part=number, state=how))
         name = f"part-{parent}-{part}"
         events.append(_event("partEnded", parent, None, name, part=own, state=state))
+        if taking:
+            events[0] = {**events[0], "stated": list(stated)}
         return events
 
     found = parent_policies(cfg)
     after, answers = decide_all(gh, cfg, parent, row, found_policies=found, write=write)
+    if stated and after["state"] not in ("split", "accepted"):
+        raise Refused(
+            f"The engine did not take the split that a writer stated: the parent is "
+            f"`{after['state']}`, so a person decides its end."
+        )
     kinds = {action["kind"] for _, actions in answers for action in actions}
     if "close" in kinds or after["state"] == "accepted":
         return "close"

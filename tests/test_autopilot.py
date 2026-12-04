@@ -5149,6 +5149,84 @@ class TrustedWorkflowTests(unittest.TestCase):
         )
 
 
+class StatedSplitTests(AutopilotCase):
+    """What a writer's `/nexkit split` says about the parts of an issue split by hand
+    (`autopilot.stated_split`)."""
+
+    def setUp(self):
+        super().setUp()
+        self.gh.add_issue(5, user="alice")
+        for number in (6, 7, 8):
+            self.gh.add_issue(number)
+            self.gh.parents[number] = 5
+
+    def stated(self):
+        return autopilot.stated_split(self.gh, 5, self.gh.sub_issues(5))
+
+    def test_the_latest_comment_of_a_writer_is_the_record(self):
+        self.gh.human_comment(5, "/nexkit split #6 #7")
+        self.assertEqual(self.stated(), (["6", "7"], ""))
+        self.gh.human_comment(5, "/nexkit split #8", "olivia")
+        self.assertEqual(self.stated(), (["8"], ""))
+
+    def test_without_a_comment_nothing_is_stated(self):
+        self.assertEqual(self.stated(), ([], ""))
+        self.gh.human_comment(5, "Please split it #6")
+        self.assertEqual(self.stated(), ([], ""))
+
+    def test_a_comment_of_someone_who_cannot_write_or_of_a_bot_counts_for_nothing(self):
+        self.gh.human_comment(5, "/nexkit split #6", "bob")
+        bot = self.gh.human_comment(5, "/nexkit split #7", "github-actions[bot]")
+        bot["user"]["type"] = "Bot"
+        self.gh.roles["github-actions[bot]"] = "write"
+        self.gh.comment(5, "/nexkit split #8")
+        self.assertEqual(self.stated(), ([], ""))
+        self.gh.human_comment(5, "/nexkit split #6 #7")
+        self.assertEqual(self.stated(), (["6", "7"], ""))
+        self.gh.roles["alice"] = "read"
+        self.assertEqual(self.stated(), ([], ""))
+
+    def test_a_number_that_is_not_a_sub_issue_is_a_problem(self):
+        self.gh.add_issue(9)
+        self.gh.human_comment(5, "/nexkit split #6 #9")
+        parts, problem = self.stated()
+        self.assertEqual(parts, [])
+        self.assertEqual(problem, "#9 is not a sub-issue of this issue in this repository")
+
+    def test_a_sub_issue_of_another_repository_is_not_a_part(self):
+        self.gh.issues[7]["repository_url"] = "https://api.github.com/repos/acme/other"
+        self.gh.human_comment(5, "/nexkit split #6 #7")
+        self.assertIn("#7 is not a sub-issue", self.stated()[1])
+        self.gh.human_comment(5, "/nexkit split")
+        self.assertEqual(self.stated(), (["6", "8"], ""))
+
+    def test_a_bare_command_takes_every_sub_issue(self):
+        self.gh.human_comment(5, "/nexkit split")
+        self.assertEqual(self.stated(), (["6", "7", "8"], ""))
+
+    def test_more_than_ten_parts_are_a_problem(self):
+        for number in range(20, 31):
+            self.gh.add_issue(number)
+            self.gh.parents[number] = 5
+        self.gh.human_comment(5, "/nexkit split")
+        parts, problem = self.stated()
+        self.assertEqual(parts, [])
+        self.assertIn("at most 10", problem)
+
+    def test_a_latest_comment_that_is_wrong_does_not_fall_back_to_an_earlier_one(self):
+        self.gh.human_comment(5, "/nexkit split #6 #7")
+        self.gh.human_comment(5, "/nexkit split and more")
+        parts, problem = self.stated()
+        self.assertEqual(parts, [])
+        self.assertTrue(problem)
+
+    def test_an_issue_with_no_sub_issues_has_nothing_to_state(self):
+        self.gh.parents.clear()
+        self.gh.human_comment(5, "/nexkit split")
+        self.assertEqual(self.stated()[0], [])
+        self.assertIn("no sub-issues", self.stated()[1])
+
+
 class TrustTests(AutopilotCase):
     """A writer's `/nexkit trust`. Comments of `FakeGitHub.human_comment` date from
     2026-01-01."""

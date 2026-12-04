@@ -21,7 +21,7 @@ from nexkit.maintain import (
 from nexkit.state import render_run
 from tests import support
 from tests.support import BOT_LOGIN, FakeGitHub, make_config
-from tests.test_host import split_stored
+from tests.test_host import restate, seed, split_stored
 
 HEAD = "a" * 40
 PARENTS = make_config(close_parent_issues=True)
@@ -515,6 +515,117 @@ class ParentAsksTheEngineTests(unittest.TestCase):
             close_parents(self.gh, self.CFG, 5),
             ["Closed #1 as completed: all its sub-issues are closed."],
         )
+
+
+class AnswerSplitTests(unittest.TestCase):
+    """A writer's `/nexkit split` on issue 1, which NexKit planned and a person split by hand
+    into the sub-issues 5, 6 and 7 (`maintain.answer_split`)."""
+
+    CFG = PARENTS
+
+    def setUp(self):
+        self.gh = FakeGitHub()
+        self.gh.add_issue(1, title="Epic")
+        for number in (5, 6, 7):
+            self.gh.add_issue(number, title=f"Part {number}")
+            self.gh.parents[number] = 1
+        seed(self.gh, self.CFG, 1)
+        restate(self.gh, 1, state="awaitingApproval")
+
+    def close(self, *numbers, reason="completed"):
+        for number in numbers:
+            self.gh.issues[number].update(state="closed", state_reason=reason)
+
+    def split(self, parts=(), body=None, cfg=None):
+        comment = self.gh.human_comment(1, body or "/nexkit split " + " ".join(map(str, parts)))
+        decision = {
+            "task": "split",
+            "issue": 1,
+            "parts": list(parts),
+            "actor": "alice",
+            "comment_id": comment["id"],
+        }
+        return maintain(self.gh, decision, cfg or self.CFG)
+
+    def replies(self):
+        return [c["body"] for c in notes(self.gh, 1) if c["user"]["login"] == BOT_LOGIN]
+
+    def doc(self):
+        return item_state.read(self.gh, 1)[1]
+
+    def test_a_number_that_is_not_a_sub_issue_stores_nothing_and_says_why(self):
+        self.gh.add_issue(9)
+        before = item_state.read(self.gh, 1)
+        self.close(5)
+        self.split([5, 9])
+        self.assertEqual(item_state.read(self.gh, 1), before)
+        self.assertEqual(
+            self.replies(),
+            ["NexKit stored nothing: #9 is not a sub-issue of this issue in this repository."],
+        )
+
+    def test_without_a_closed_part_it_replies_with_the_parts_and_stores_nothing(self):
+        before = item_state.read(self.gh, 1)
+        self.split([5, 6])
+        self.assertEqual(item_state.read(self.gh, 1), before)
+        [reply] = self.replies()
+        self.assertIn("@alice named #5 and #6 as the parts of this issue", reply)
+        self.assertIn("records the split when the first of them closes", reply)
+
+    def test_a_closed_part_stores_the_split_with_the_parts_it_names(self):
+        self.close(5)
+        lines = self.split([5, 6, 7])
+        doc = self.doc()
+        self.assertEqual(doc["state"], "split")
+        self.assertEqual([p["item"] for p in doc["parts"]], ["5", "6", "7"])
+        self.assertEqual(self.gh.issues[1]["state"], "open")
+        self.assertIn("NexKit stored the split.", self.replies()[0])
+        self.assertEqual(lines[0], "Took #5, #6 and #7 as the parts of #1.")
+
+    def test_every_named_part_closed_closes_the_parent_as_completed(self):
+        self.close(5, 6, 7)
+        self.split([5, 6, 7])
+        self.assertEqual(self.gh.issues[1]["state"], "closed")
+        self.assertEqual(self.gh.issues[1]["state_reason"], "completed")
+        self.assertEqual(self.doc()["state"], "accepted")
+        self.assertTrue(self.gh.comments_matching(1, CLOSED))
+
+    def test_without_close_parent_issues_it_stores_the_split_and_leaves_the_close(self):
+        cfg = make_config(close_parent_issues=False)
+        self.close(5, 6, 7)
+        self.split([5, 6, 7], cfg=cfg)
+        self.assertEqual(self.gh.issues[1]["state"], "open")
+        self.assertEqual(self.doc()["state"], "split")
+        self.assertFalse(self.gh.comments_matching(1, CLOSED))
+
+    def test_an_unnamed_open_sub_issue_stores_nothing_and_the_reply_says_when(self):
+        self.close(5, 6)
+        before = item_state.read(self.gh, 1)
+        self.split([5])
+        self.assertEqual(self.gh.issues[1]["state"], "open")
+        self.assertEqual(item_state.read(self.gh, 1), before)
+        self.assertIn(
+            "once the open sub-issues that the comment does not name close", self.replies()[0]
+        )
+
+    def test_a_bare_command_takes_every_sub_issue(self):
+        self.close(5)
+        self.split()
+        self.assertEqual([p["item"] for p in self.doc()["parts"]], ["5", "6", "7"])
+        self.assertIn("#5, #6 and #7", self.replies()[0])
+
+    def test_a_state_that_holds_a_split_already_decides_and_nothing_is_stored(self):
+        self.close(5)
+        split_stored(self.gh, self.CFG, 1)
+        before = item_state.read(self.gh, 1)
+        self.split([5])
+        self.assertEqual(item_state.read(self.gh, 1), before)
+        self.assertIn("already holds a split", self.replies()[0])
+
+    def test_a_reply_quotes_nothing_of_the_comment(self):
+        self.close(5)
+        self.split([5], body="/nexkit split #5 @mallory")
+        self.assertFalse(any("mallory" in reply for reply in self.replies()))
 
 
 class PartEndTests(unittest.TestCase):

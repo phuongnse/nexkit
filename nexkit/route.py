@@ -24,6 +24,7 @@ from .state import (
     setup_fingerprint,
     verified_head,
 )
+from .textutil import MAX_PARTS
 
 BRANCH_PREFIX = "nexkit/issue-"
 COMMAND = re.compile(r"^\s*/nexkit\s+([a-z]+)\b[ \t]*(.*)$", re.DOTALL)
@@ -32,10 +33,14 @@ PR_COMMANDS = {"fix": "fix", "review": "review"}
 # A writer's word for an issue that autopilot leaves alone (see `autopilot.distrust`). Its
 # comment is the record, so only a comment counts, never a dispatch.
 TRUST = "trust"
+# A writer's list of the sub-issues that make up a split done by hand (see
+# `autopilot.stated_split`). Its comment is the record too.
+SPLIT = "split"
 
 USAGE = (
     "NexKit commands: on an issue, `/nexkit plan` drafts a plan, `/nexkit go` implements it and "
-    "`/nexkit trust` vouches for it, so that autopilot takes it; on a NexKit pull request, "
+    "`/nexkit trust` vouches for it, so that autopilot takes it and `/nexkit split [#n ...]` names "
+    "the sub-issues that make up a split done by hand; on a NexKit pull request, "
     "`/nexkit fix <instructions>` starts a repair round; on any pull request of this "
     "repository's branches, `/nexkit review` checks and reviews the current commit."
 )
@@ -363,6 +368,8 @@ def _route(gh, event_name, event, inputs, cfg, taken, problem=None):
         on_pull = "pull_request" in event["issue"]
         if command == TRUST and not on_pull:
             decision = _trust(event["issue"], note)
+        elif command == SPLIT and not on_pull:
+            decision = _split(event["issue"], note)
         else:
             decision = _decide(
                 gh,
@@ -650,6 +657,43 @@ def _trust(issue, note):
         reason = "`/nexkit trust` takes no note. Comment it alone once you read the issue."
         return _none(reason, number)
     return {"action": "maintain", "task": "trust", "issue": number, "reply_to": number}
+
+
+def split_numbers(note):
+    """(numbers, problem) of the note of a `/nexkit split`: the issue numbers it lists, as
+    `#12` or `12`, separated by spaces or commas, in order. An empty note gives ([], ""), which
+    names every sub-issue. Any other text, a repeated number or more than `MAX_PARTS` gives
+    ([], problem). The problem quotes nothing of the note."""
+    tokens = [token for token in re.split(r"[\s,]+", note or "") if token]
+    numbers = []
+    for token in tokens:
+        digits = token[1:] if token.startswith("#") else token
+        if not (digits.isascii() and digits.isdigit()) or int(digits) < 1:
+            return [], "the comment holds more than issue numbers"
+        numbers.append(int(digits))
+    if len(set(numbers)) != len(numbers):
+        return [], "an issue is named twice"
+    if len(numbers) > MAX_PARTS:
+        return [], f"it names {len(numbers)} parts, and a split holds at most {MAX_PARTS}"
+    return numbers, ""
+
+
+def _split(issue, note):
+    """A writer's `/nexkit split` on `issue`: the `maintain` job checks its numbers against the
+    issue's sub-issues, answers it and stores the split once a named part has closed."""
+    number = issue["number"]
+    if issue.get("state", "open") != "open":
+        return _none("The issue is closed", number)
+    numbers, problem = split_numbers(note)
+    if problem:
+        return _none(f"NexKit stored nothing: {problem}. {USAGE}", number)
+    return {
+        "action": "maintain",
+        "task": "split",
+        "issue": number,
+        "parts": numbers,
+        "reply_to": number,
+    }
 
 
 def _conflicts_tried(gh, decision):

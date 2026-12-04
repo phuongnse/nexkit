@@ -11,6 +11,7 @@ from nexkit.route import (
     parse_command,
     route,
     skip_unaffected,
+    split_numbers,
     with_profile,
 )
 from nexkit.scaffold import workflow_text
@@ -483,6 +484,78 @@ class TrustCommandTests(unittest.TestCase):
     def test_the_usage_names_it(self):
         decision = route(self.gh, "issue_comment", comment_event(5, "/nexkit help"))
         self.assertIn("`/nexkit trust`", decision["reason"])
+
+
+class SplitCommandTests(unittest.TestCase):
+    def setUp(self):
+        self.gh = FakeGitHub()
+        self.gh.add_issue(5, user="bob")
+        self.gh.add_pull(6, 5)
+
+    def test_numbers_come_as_issue_numbers_or_plain_ones(self):
+        self.assertEqual(split_numbers("#6 #7"), ([6, 7], ""))
+        self.assertEqual(split_numbers("6, 7"), ([6, 7], ""))
+        self.assertEqual(split_numbers("#6,#7 8"), ([6, 7, 8], ""))
+        self.assertEqual(split_numbers(""), ([], ""))
+
+    def test_anything_else_is_a_problem_that_quotes_nothing(self):
+        for note in ("#6 and #7", "see #6", "0", "#six", "#6 #6"):
+            with self.subTest(note=note):
+                numbers, problem = split_numbers(note)
+                self.assertEqual(numbers, [])
+                self.assertTrue(problem)
+                self.assertNotIn("six", problem)
+        numbers, problem = split_numbers(" ".join(f"#{n}" for n in range(1, 12)))
+        self.assertEqual(numbers, [])
+        self.assertIn("at most 10", problem)
+
+    def test_a_writers_comment_goes_to_the_maintain_job(self):
+        decision = route(self.gh, "issue_comment", comment_event(5, "/nexkit split #6 #7"))
+        self.assertEqual(
+            decision,
+            {
+                "action": "maintain",
+                "task": "split",
+                "issue": 5,
+                "parts": [6, 7],
+                "reply_to": 5,
+                "actor": "alice",
+                "comment_id": 7,
+            },
+        )
+        decision = route(self.gh, "issue_comment", comment_event(5, "/nexkit split"))
+        self.assertEqual((decision["task"], decision["parts"]), ("split", []))
+
+    def test_someone_without_write_access_is_told_why(self):
+        event = comment_event(5, "/nexkit split #6", login="bob")
+        decision = route(self.gh, "issue_comment", event)
+        self.assertEqual(decision["action"], "none")
+        self.assertEqual(decision["reply_to"], 5)
+        self.assertIn("@bob needs write access", decision["reason"])
+
+    def test_text_in_the_comment_is_refused_with_the_reason(self):
+        decision = route(self.gh, "issue_comment", comment_event(5, "/nexkit split the rest"))
+        self.assertEqual((decision["action"], decision["reply_to"]), ("none", 5))
+        self.assertIn("NexKit stored nothing", decision["reason"])
+
+    def test_it_is_a_command_of_open_issues_only(self):
+        event = comment_event(6, "/nexkit split #7", on_pull=True)
+        decision = route(self.gh, "issue_comment", event)
+        self.assertEqual(decision["action"], "none")
+        self.assertIn("not a pull request command", decision["reason"])
+        event = comment_event(5, "/nexkit split #7")
+        event["issue"]["state"] = "closed"
+        decision = route(self.gh, "issue_comment", event)
+        self.assertEqual((decision["action"], decision["reason"]), ("none", "The issue is closed"))
+
+    def test_only_a_comment_splits_never_a_dispatch(self):
+        inputs = {"command": "split", "number": "5"}
+        decision = route(self.gh, "workflow_dispatch", {"sender": {"login": "alice"}}, inputs)
+        self.assertEqual(decision["action"], "none")
+
+    def test_the_usage_names_it(self):
+        decision = route(self.gh, "issue_comment", comment_event(5, "/nexkit help"))
+        self.assertIn("`/nexkit split", decision["reason"])
 
 
 class RouteTests(unittest.TestCase):

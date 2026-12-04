@@ -34,7 +34,17 @@ from .config import SEVERITIES, after_workflow_names, autopilot_labels, watched_
 from .github import DOWNLOAD_LIMIT, LOG_CUT, TRUSTED_ASSOCIATIONS, GitHubError, alerts_off
 from .progress import STATUS_CONTEXTS, StateMoved, save_state
 from .redact import Redactor
-from .route import AFTER_RUN, RUN_ID, STEP, TRUST, issue_from_branch, parse_command, retry_kind
+from .route import (
+    AFTER_RUN,
+    RUN_ID,
+    SPLIT,
+    STEP,
+    TRUST,
+    issue_from_branch,
+    parse_command,
+    retry_kind,
+    split_numbers,
+)
 from .state import (
     ACTIONS_BOT,
     BOT_LOGINS,
@@ -67,6 +77,7 @@ from .state import (
     run_kinds,
     with_run,
 )
+from .textutil import MAX_PARTS
 from .usage import PAUSE_WINDOW, iso, parse_iso, shown
 
 # The dispatch that starts a sweep. Its `number` input is not a number, so `nexkit item`
@@ -529,6 +540,48 @@ def vouch(gh, issue):
         if parse_command(comment.get("body")) == (TRUST, "") and gh.can_write(login):
             return comment
     return None
+
+
+def split_parts(gh, subs, numbers):
+    """(parts, problem) of a `/nexkit split` that names `numbers`, as issue numbers, among the
+    sub-issues `subs` of an issue: the numbers as strings, in the order named. With no numbers
+    it takes every sub-issue of this repository. The problem, which quotes nothing of the
+    comment, says why nothing counts: no sub-issues, a number that is not one of them (another
+    repository's sub-issue is not), or more than `MAX_PARTS`."""
+    held = {sub["number"] for sub in subs if in_repository(gh, sub)}
+    if not held:
+        return [], "the issue has no sub-issues in this repository"
+    named = list(numbers) or sorted(held)
+    missing = [number for number in named if number not in held]
+    if missing:
+        listed = ", ".join(f"#{number}" for number in missing)
+        if len(missing) == 1:
+            return [], f"{listed} is not a sub-issue of this issue in this repository"
+        return [], f"{listed} are not sub-issues of this issue in this repository"
+    if len(named) > MAX_PARTS:
+        return [], f"it names {len(named)} parts, and a split holds at most {MAX_PARTS}"
+    return [str(number) for number in named], ""
+
+
+def stated_split(gh, number, subs):
+    """(parts, problem) of the split that a writer stated on issue `number` with `/nexkit
+    split`, whose sub-issues are `subs`: the latest such comment by someone who can write now,
+    filtered as `vouch` does, and read again at each part's end. The comment itself is the
+    record, and only issue numbers are read from it. With no such comment it gives ([], ""); a
+    latest comment that is not valid gives ([], problem), and an earlier one never takes its
+    place, so a wrong statement only keeps the parent open."""
+    for comment in reversed(gh.comments(number)):
+        user = comment.get("user") or {}
+        login = user.get("login") or ""
+        if not login or user.get("type") == "Bot" or by_bot(comment):
+            continue
+        if parse_command(comment.get("body"))[0] != SPLIT or not gh.can_write(login):
+            continue
+        numbers, problem = split_numbers(parse_command(comment.get("body"))[1])
+        if problem:
+            return [], problem
+        return split_parts(gh, subs, numbers)
+    return [], ""
 
 
 def _vouch_problem(gh, issue, problem):
@@ -1058,7 +1111,7 @@ OUTAGE_DO = (
 )
 SPLIT_DO = (
     "split the issue by hand into parts that each fit one session, with the `request` skill, "
-    "or make it smaller and comment the change on it"
+    "then comment `/nexkit split` on it, or make it smaller and comment the change on it"
 )
 TIMED_OUT_DO = (
     "read the plan, the run log and the result files for why the round did not finish, then "

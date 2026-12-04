@@ -1,9 +1,10 @@
 # Changelog
 
-## 7.0.2
+## 7.1.0
 
-Autopilot records the flaky tests that a check's own retry hides, the engine reads event times in
-one form, and its rules are split into a module for each concern.
+Autopilot records the flaky tests that a check's own retry hides, a writer can state the parts of a
+split made by hand with `/nexkit split`, and items that 7.0 left stuck after a conflict round or a
+deleted state comment move on again. The protocol is 1.1.
 
 - With autopilot on, NexKit records a test that failed and then passed when its check ran it
   again, which a JUnit report marks with `<flakyFailure>` or `<flakyError>` (#1261). A flaky test
@@ -18,6 +19,23 @@ one form, and its rules are split into a module for each concern.
     [Flaky runs](docs/ci-on-the-default-branch.md#flaky-runs).
   - Playwright writes `<flakyFailure>` only with `includeRetries` set, and Maven Surefire with
     `rerunFailingTestsCount`.
+- A writer comments `/nexkit split [#n ...]` on an issue to name the sub-issues of a split made
+  by hand, such as at the deepest level of parts or after the issue was planned (#1277, #1278,
+  #1279). NexKit records the split when the first part closes, and closes the issue by the rules
+  of [Parent issues](docs/merges-and-waits.md#parent-issues). Before, such a parent always waited
+  for a person. See [Commands](docs/commands.md#comment-commands).
+- An issue whose own plan found that no change is needed closes as its plan decided, also when
+  all its sub-issues are closed (#1276). Before, it stayed open and waited for a person.
+- A conflict round that finds the base branch now merges cleanly reports its end to the engine,
+  and the item goes back to where its last checks and review left it, such as `ready`, also when
+  no automatic fix round was used (#1269, #1271, #1272). Before, the item stayed in `fixing` for
+  good: an approval merged nothing, later conflicts started no round, and `/nexkit fix` was
+  refused.
+- After an issue's `### NexKit state` comment is deleted, the first state the next run stores
+  takes the issue's open NexKit pull request as its change, at its head commit (#1270). Before,
+  the item started as `new` with no change, so neither `/nexkit fix` on the pull request nor
+  `/nexkit go` on the issue carried it on. See
+  [Store the first state](docs/github-host.md#store-the-first-state).
 - The engine reads `event.at` as UTC with a `Z`, `YYYY-MM-DDTHH:MM:SSZ`, with an optional fraction
   of a second that it cuts off and never rounds (#1253). Before, a fraction kept an item with
   `budgets.item.seconds` set from moving, and some other forms failed or ended a wait at once. Any
@@ -27,6 +45,10 @@ one form, and its rules are split into a module for each concern.
   so NexKit on GitHub sees no difference; see [Times](docs/engine-events.md).
 - The engine's rules live in one module for each concern, and one table says which states each
   round marker stays in (#1254, #1255). No answer or state document changes.
+- The protocol is 1.1, with two optional fields: `stated` in `partEnded`, the parts a writer
+  named, and `upToDate` in the result of `runAgent`, for a fix round that found its change
+  merges cleanly into its base (#1271, #1278). A host of 1.0 sends neither and sees no change.
+  See [Versions](docs/engine.md#versions).
 
 ## 7.0.1
 

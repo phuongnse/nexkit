@@ -134,6 +134,15 @@ class MissingTests(unittest.TestCase):
         found = release_notes.missing("1.2.0", self.text("#13"), cwd=self.repo)
         self.assertIn(self.line("d", "d (#12) (#15)"), found)
 
+    def test_a_number_strictly_inside_a_range_counts_as_cited(self):
+        # `#10` and `#12` are written nowhere in the entry, only between its range's ends.
+        found = release_notes.missing("1.2.0", self.text("(#9 to #13)"), cwd=self.repo)
+        self.assertNotIn(self.line("c", "c (#10)"), found)
+        self.assertNotIn(self.line("d", "d (#12) (#15)"), found)
+        found = release_notes.missing("1.2.0", self.text("(#11 to #13)"), cwd=self.repo)
+        self.assertIn(self.line("c", "c (#10)"), found)
+        self.assertNotIn(self.line("d", "d (#12) (#15)"), found)
+
     def test_nothing_is_missing_when_the_entry_cites_every_commit(self):
         git(self.repo, "commit", "--allow-empty", "-q", "-m", "h (#50)")
         git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")

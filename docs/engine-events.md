@@ -18,7 +18,8 @@ This section lists the events a host sends the engine, and when. A person's role
 | `changeObserved` | The host read the change: its version, and whether it conflicts, was merged, became empty or, when it says so, is behind its base or acceptable |
 | `stopped` | The host stops the item, with the outcome |
 | `held`, `released` | A hold was set, with the host's reason, which the engine neither reads nor keeps, or taken off |
-| `blockerClosed`, `partEnded` | Work that this item waits for ended |
+| `blockerClosed` | Work that this item waits for ended |
+| `partEnded` | A part of this item's split ended. It may carry `stated` (protocol 1.1), the parts that a writer named for a split made by hand, as [Splits and time-outs](engine-states.md#splits-and-time-outs) says |
 | `reopened` | A final item was opened again |
 | `tick` | The time of a wait came, naming the wait |
 

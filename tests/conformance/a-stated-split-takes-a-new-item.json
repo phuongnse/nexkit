@@ -1,0 +1,57 @@
+{
+  "policies": {
+    "parentEnd": "whenPartAccepted"
+  },
+  "steps": [
+    {
+      "event": {
+        "kind": "created"
+      },
+      "state": "new",
+      "changed": true
+    },
+    {
+      "event": {
+        "kind": "partEnded",
+        "part": "5",
+        "state": "accepted",
+        "stated": [
+          "6",
+          "7"
+        ]
+      },
+      "state": "new",
+      "changed": false,
+      "actions": []
+    },
+    {
+      "event": {
+        "kind": "partEnded",
+        "part": "6",
+        "state": "accepted",
+        "stated": [
+          "6",
+          "7"
+        ]
+      },
+      "state": "split",
+      "changed": true,
+      "expect": {
+        "parts.0.state": "accepted",
+        "parts.1.item": "7"
+      }
+    },
+    {
+      "event": {
+        "kind": "partEnded",
+        "part": "7",
+        "state": "failed"
+      },
+      "state": "accepted",
+      "changed": true,
+      "actions": [
+        "close"
+      ]
+    }
+  ]
+}

@@ -11,8 +11,9 @@ subsection, a list. An entry without one changes neither the configuration nor t
 caller's permissions.
 
 `--missing` prints `<short sha> <subject>` for each commit on `origin/main`, oldest first, since
-the highest release tag below VERSION whose `#N` numbers the entry does not cite, or that has
-none. It reads the entry from the working tree and fetches nothing.
+the highest release tag below VERSION, when the entry cites none of the `#N` numbers in the
+commit's subject or body. A squash merge often names its issue only in its body. A commit with no
+number in either is always listed. It reads the entry from the working tree and fetches nothing.
 """
 
 from __future__ import annotations
@@ -139,14 +140,15 @@ def previous_tag(version, cwd=ROOT):
 
 def missing(version, text, cwd=ROOT, ref="origin/main"):
     """`<short sha> <subject>` of each commit since the previous release that the entry of
-    VERSION does not cite, oldest first. A subject with no number is always listed."""
+    VERSION does not cite, oldest first. A commit counts as cited when the entry cites any `#N`
+    number in its subject or its body. A commit with no number in either is always listed."""
     numbers = cited(entry(text, version))
     tag = previous_tag(version, cwd)
-    lines = git(cwd, "log", "--reverse", "--format=%h%x09%s", f"{tag}..{ref}").splitlines()
+    out = git(cwd, "log", "-z", "--reverse", "--format=%h%x1f%s%x1f%b", f"{tag}..{ref}")
     left = []
-    for line in lines:
-        sha, _, subject = line.partition("\t")
-        found = {int(n) for n in NUMBER.findall(subject)}
+    for record in filter(None, out.split("\0")):
+        sha, subject, body = record.lstrip("\n").split("\x1f", 2)
+        found = {int(n) for n in NUMBER.findall(subject + "\n" + body)}
         if not found & numbers:
             left.append(f"{sha} {subject}")
     return left

@@ -20,7 +20,7 @@ When an issue closes and it is a sub-issue, NexKit checks its parent by the rule
 
 - A parent that is closed already, or has an open sub-issue, stays as it is. Reopening a sub-issue does not reopen its parent.
 - A parent that autopilot split, whose plan lists more parts than it has sub-issues, waits for a person, even while its other parts are open. NexKit's comment gives both counts, and says a person should open the missing parts as sub-issues or close the parent.
-- A parent a person split by hand has the parts that person chose. A parent that NexKit stored before it had sub-issues is left to a person, as [Parent issues](merges-and-waits.md#parent-issues) says.
+- A parent a person split by hand has the parts that person chose. A parent that NexKit stored before it had sub-issues is left to a person, as [Parent issues](merges-and-waits.md#parent-issues) says. A parent whose own plan found no change is closed by that plan, as that page says.
 - A parent in another repository is left alone.
 
 A merge by a person closes the issue through GitHub, and the `issues: closed` event starts the check. After an automatic merge, `report` runs the same check in its own run, so the event's run finds nothing left. With autopilot and `close_parent_issues`, each sweep also sends a `step` run that closes an open parent in scope by the same rules as the closing check, with the same exceptions, once every sub-issue is closed and one was completed. That covers a check that did not run or failed. Otherwise such a parent waits for a person, as [Parent issues](merges-and-waits.md#parent-issues) says.

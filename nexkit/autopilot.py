@@ -1883,7 +1883,9 @@ def _parent_step(gh, cfg, issue, parts, write=False):
     close it while this sweep runs, whichever comes first; or wait for a person, without
     `close_parent_issues` or a completed part. An issue whose next step the engine refuses to
     decide waits for a person, alone. With `write`, which the step run of the parent's group
-    passes, the engine's answer is stored in the parent's state; a sweep only previews it."""
+    passes, the engine's answer is stored in the parent's state; a sweep only previews it. A parent
+    whose own stored state is `noChange` with a pending `close` never gets here (`_assess`): its
+    own plan's close is carried out as for an issue with no sub-issues."""
     from .host import Refused, part_ended, refused_reason
     from .maintain import _last_closed  # maintain imports this module
 
@@ -1928,8 +1930,13 @@ def _assess(gh, cfg, issue, open_pulls, now=None, where=None, write=False):
     if missing:
         return _step(issue, "waits", person(UNFILED_DO, missing))
     if parts and all(part.get("state") == "closed" for part in parts):
-        return _parent_step(gh, cfg, issue, parts, write=write)
-    if parts:
+        from .host import ends_without_change
+
+        # A parent whose own plan found no change is closed by that plan, as an issue with no
+        # sub-issues is: the step goes on to `_after_plan`, which carries out the stored `close`.
+        if not ends_without_change(gh, cfg, number):
+            return _parent_step(gh, cfg, issue, parts, write=write)
+    elif parts:
         reason = "a parent issue: autopilot works on its sub-issues"
         return _step(issue, "waits", reason, person=False)
     comments = gh.comments(number)

@@ -5215,5 +5215,102 @@ class UpToDateConflictRoundTest(unittest.TestCase):
         pipe.check(quiet=True)
 
 
+class DuplicateConflictRoundTest(unittest.TestCase):
+    """The same conflict round dispatched twice: the second run waits for the first, and
+    `route` drops it. It asks the engine nothing, so it leaves no fix action pending and the
+    item stays where the first round left it."""
+
+    EVENT = {"ref": "refs/heads/main", "repository": {"default_branch": "main"}}
+
+    def pipeline(self):
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                return plan()
+            if "conflicts" in inputs["auto"]:
+                # The round merges the base branch: the pull request no longer conflicts.
+                pipe.gh.pulls[int(inputs["number"])]["mergeable"] = True
+            return done()
+
+        pipe = Pipeline(self, config(merge={"auto": True}), script)
+        pipe.issue(5)
+        pipe.gh.review_states[6] = {"decision": "REVIEW_REQUIRED"}
+        pipe.gh.files["CODEOWNERS"] = "* @olivia\n"
+        pipe.gh.pr_files[6] = [{"filename": "app.py", "additions": 3, "deletions": 1}]
+        pipe.gh.merge_error = GitHubError(405, "Waiting on code owner review from olivia.")
+        pipe.play()
+        return pipe
+
+    def push(self, pipe, sha="e" * 40):
+        """A push to the base branch that leaves the pull request conflicting, with the
+        conflict round dispatched but not run. Returns that dispatch."""
+        pipe.gh.branches["main"] = sha
+        pipe.gh.pulls[6]["mergeable"] = False
+        before = len(pipe.gh.dispatches)
+        maintain(
+            pipe.gh, route(pipe.gh, "push", self.EVENT), pipe.cfg, workflow="nexkit.yml", ref="main"
+        )
+        [found] = [d for d in pipe.gh.dispatches[before:] if d["inputs"]["auto"] == "conflicts"]
+        return found
+
+    def twice(self, pipe):
+        """The conflict round, dispatched a second time before either runs."""
+        first = self.push(pipe)
+        pipe.dispatched(first["workflow"], first["ref"], dict(first["inputs"]))
+        return first, pipe.gh.dispatches[-1]
+
+    def stored(self, pipe):
+        return item_state.read(pipe.gh, 5)[1]
+
+    def fixes(self, pipe):
+        return [a for a in self.stored(pipe)["pending"] if a["kind"] == "runAgent"]
+
+    def test_the_dropped_duplicate_leaves_no_fix_action_and_an_approval_merges(self):
+        pipe = self.pipeline()
+        self.assertEqual(pipe.played[-1][2], "merge_refused")
+        self.twice(pipe)
+        pipe.drain()
+        self.assertEqual(pipe.played[-2][2], "merge_refused")
+        self.assertEqual(pipe.played[-1][0], "fix")
+        self.assertIn("already ran", pipe.played[-1][2])
+        self.assertEqual(self.stored(pipe)["state"], "ready")
+        self.assertEqual(self.fixes(pipe), [])
+        pipe.gh.merge_error = None
+        pipe.approve()
+        pipe.drain()
+        self.assertEqual(pipe.gh.merged, [(6, pipe.gh.pulls[6]["head"]["sha"], "squash")])
+        pipe.check(quiet=True)
+
+    def test_the_dropped_run_stores_nothing_before_its_sweep_runs(self):
+        pipe = self.pipeline()
+        _, second = self.twice(pipe)
+        while pipe.handled < len(pipe.gh.dispatches):
+            pipe.drain_one()
+            if pipe.played[-1][0] == "fix" and "already ran" in str(pipe.played[-1][2]):
+                break
+        self.assertIn("already ran", pipe.played[-1][2])
+        stored = self.stored(pipe)
+        self.assertEqual(self.fixes(pipe), [])
+        events = stored["recentEvents"]
+        self.assertNotIn(f"dispatch-{second['run_id']}", [str(e) for e in events])
+        self.assertFalse([e for e in events if str(second["run_id"]) in str(e)])
+        pipe.drain()
+        self.assertEqual(self.fixes(pipe), [])
+
+    def test_a_newer_base_commit_starts_a_round_after_the_duplicate_was_dropped(self):
+        pipe = self.pipeline()
+        self.twice(pipe)
+        pipe.drain()
+        self.assertIn("already ran", pipe.played[-1][2])
+        before = len(pipe.played)
+        newer = self.push(pipe, "f" * 40)
+        pipe.drain()
+        self.assertEqual(newer["inputs"]["auto"], "conflicts")
+        ran = pipe.played[before:]
+        self.assertEqual(len(ran), 1)
+        self.assertEqual(ran[0][0], "fix")
+        self.assertNotIn("already ran", str(ran[0][2]))
+        pipe.check(quiet=True)
+
+
 if __name__ == "__main__":
     unittest.main()

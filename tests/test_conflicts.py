@@ -793,8 +793,13 @@ class ConcurrentStartTests(unittest.TestCase):
         row = {"round": 2, "url": "https://x/6/2", "status": "failure", "outcome": "agent_blocked"}
         row.update(trigger="fix (auto, conflicts)", conflicts=True, base_sha=first["base_sha"])
         self.gh.comment(6, render_run(row))
-        # The second, which waited behind it in the pull request's group, runs nothing.
+        # The second, which waited behind it in the pull request's group, runs nothing, and
+        # asks the engine nothing: the item's stored state stays as it was.
+        stored = item_state.read(self.gh, 5)
         second = route(self.gh, "workflow_dispatch", sender, started[1], cfg=self.cfg)
+        after = item_state.read(self.gh, 5)
+        self.assertEqual(after[1]["revision"], stored[1]["revision"])
+        self.assertEqual(after[1]["pending"], stored[1]["pending"])
         self.assertEqual((second["action"], second["reply_to"]), ("none", None))
         self.assertIn("A conflict round already ran on `main`", second["reason"])
         # A round that resumes or retries it, or starts once more after it ended without a

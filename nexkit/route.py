@@ -556,13 +556,8 @@ def _route(gh, event_name, event, inputs, cfg, taken, problem=None):
                 decision["carry_from"] = approved
         if decision.get("conflicts"):
             # Which base commit this round resolves, so the same conflict is tried once.
+            # (`_decide` dropped a repeat of the latest round before it asked the engine.)
             decision["base_sha"] = gh.branch_sha(decision["base"])
-            if _conflicts_tried(gh, decision):
-                return _none(
-                    f"A conflict round already ran on `{decision['base']}` at "
-                    f"`{decision['base_sha'][:7]}`; this one, started at the same time, "
-                    "has nothing to add"
-                )
         return decision
 
     return _none(f"Event '{event_name}' is not handled")
@@ -800,7 +795,8 @@ def _decide(
     `auto` input names a kind), which carries out the action the stored state has pending.
     `observe_conflict` says that this is the first dispatch of a conflict round, which its own
     run counts in the item's state (`host.command`), unless the same conflict was tried
-    already. `updated` says that this is the first dispatch of the review after NexKit updated a
+    already: then the answer is `none` before the engine is asked, and the stored state stays.
+    `updated` says that this is the first dispatch of the review after NexKit updated a
     pull request's branch (`maintain.update_branch`), which its own run stores in the item's
     state (`host.command`), except for a person's pull request. `automatic` says that this is
     NexKit's own first automatic fix round (its `auto` input names `true`, and not `conflicts`,
@@ -858,10 +854,17 @@ def _decide(
             if busy is not stub:
                 return busy
         if observe_conflict:
-            # Before the round is counted: a second starter on the same base commit has
-            # nothing to add and must not use up a round (`_conflicts_tried` below).
-            tried = {"pr": number, "base_sha": gh.branch_sha(pull["base"]["ref"])}
-            observe_conflict = not _conflicts_tried(gh, tried)
+            # Before the engine is asked: a second starter on the same base commit has
+            # nothing to add. It must not use up a round, and it must leave the item's stored
+            # state as the first round left it, or its fix request would stay pending with
+            # no run to carry it out (`_conflicts_tried`).
+            base = pull["base"]["ref"]
+            base_sha = gh.branch_sha(base)
+            if _conflicts_tried(gh, {"pr": number, "base_sha": base_sha}):
+                return _none(
+                    f"A conflict round already ran on `{base}` at `{base_sha[:7]}`; this "
+                    "one, started at the same time, has nothing to add"
+                )
         try:
             answer = host.command(
                 item=item,

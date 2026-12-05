@@ -55,7 +55,7 @@ A round that started the next one, which has not run within six hours, holds not
 
 When the round starts and git merges the base branch cleanly, the round ends at once without running an agent, unless GitHub still reports a conflict. In that case the round pushes git's merge alone (see [Which view decides](base-branch.md#which-view-decides)).
 
-When two starters look at the same moment, such as a push and a sweep, both may start one. The second waits behind the first in the item's group. If the first ended on the same base commit, `route` lets the second run nothing.
+When two starters look at the same moment, such as a push and a sweep, both may start one. The second waits behind the first in the item's group. If the first ended on the same base commit, `route` lets the second run nothing. It asks the engine nothing, so the item's stored state stays as the first round left it.
 
 ### Stopping a round in its checks
 

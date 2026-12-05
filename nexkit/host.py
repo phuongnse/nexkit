@@ -315,8 +315,9 @@ The run asks the engine nothing else, so the same round dispatched again is neve
 duplicate. The first dispatch of a conflict round with
 nothing pending asks the engine about the conflict instead (`base_moved` with `write`) and
 stores the answer, one more conflict round used, before it starts the round, unless an earlier
-round on the same base commit ended (`route._conflicts_tried`); a resumed or retried round was
-counted when it started. The first dispatch of a review that follows a branch update (its `auto`
+round on the same base commit ended (`route._conflicts_tried`), which `route` drops before the
+engine is asked, so the stored state stays; a resumed or retried round was counted when it
+started. The first dispatch of a review that follows a branch update (its `auto`
 input names `carry`, and neither `resumed` nor `retry`) stores the update before it looks for a
 pending action, and starts the checks only as the engine answers them (`_branch_updated`). Any
 other command, a person's own dispatch and a dispatch with nothing pending too, is a new request,
@@ -2496,26 +2497,28 @@ def command(
     `diagnosis` reads its checks; the fix run that the engine starts for NexKit's own first
     automatic fix round (below) is added to it too. With nothing pending, a conflict round
     (`observe_conflict`, which `route` sets for the first dispatch of one that no earlier round on
-    that base commit stops) is counted here, by its own run in the item's group: the run sends the
-    observation that the head conflicts through `base_moved` with `write`, named `dispatch-<run
-    id>`, with the configuration's policies and `conflicts.auto_resolve` on, as the push run
-    previewed it, and stores the answer, one more conflict round used and the fix round pending. The
-    round starts only when the engine answers one (`fix`), and `refused` otherwise. The review that
-    follows a branch update (`updated`, which `route` sets for a `review` dispatch whose `auto`
-    input names `carry` and neither `resumed` nor `retry`) stores that update first
-    (`_branch_updated`), before it looks for a pending action, and starts when the engine answers
-    its checks. With nothing pending, an automatic fix round (`automatic`, which `route` sets when
-    the `auto` input names `true` and none of `conflicts`, `retry` or `resumed`) is a new request
-    named `dispatch-<run id>` (`_dispatch_id`) that says it is automatic, with `by` null: the engine
-    counts it, marks it automatic and diagnoses the repeated checks, as it does its own due round,
-    and the run it starts is added to `carried`. A person's own dispatch, and any other command with
-    nothing pending, is a new request of that name from the person, decided on the stored state
-    (`decide_all`, which stores the answer in the item's group). A `review` request is sent after
-    an observation of the pull request's head (`_moved_head`) when the stored change has another
-    version, in the same write: the engine then checks the head that the run checks, and answers
-    `review` on that observation, where it refuses the request as already checking. A `review`
-    that an earlier run answered with such an observation is `answered` too. No closed issue or
-    pull request reaches it: `route._decide` refuses a command on one before, in the GitHub
+    that base commit stops: `route` drops such a repeat before the engine is asked, so it never
+    reaches here and the stored state stays) is counted here, by its own run in the item's group:
+    the run sends the observation that the head conflicts through `base_moved` with `write`, named
+    `dispatch-<run id>`, with the configuration's policies and `conflicts.auto_resolve` on, as the
+    push run previewed it, and stores the answer, one more conflict round used and the fix round
+    pending. The round starts only when the engine answers one (`fix`), and `refused` otherwise.
+    The review that follows a branch update (`updated`, which `route` sets for a `review`
+    dispatch whose `auto` input names `carry` and neither `resumed` nor `retry`) stores that
+    update first (`_branch_updated`), before it looks for a pending action, and starts when the
+    engine answers its checks. With nothing pending, an automatic fix round (`automatic`, which
+    `route` sets when the `auto` input names `true` and none of `conflicts`, `retry` or
+    `resumed`) is a new request named `dispatch-<run id>` (`_dispatch_id`) that says it is
+    automatic, with `by` null: the engine counts it, marks it automatic and diagnoses the
+    repeated checks, as it does its own due round, and the run it starts is added to `carried`.
+    A person's own dispatch, and any other command with nothing pending, is a new request of
+    that name from the person, decided on the stored state (`decide_all`, which stores the
+    answer in the item's group). A `review` request is sent after an observation of the pull
+    request's head (`_moved_head`) when the stored change has another version, in the same
+    write: the engine then checks the head that the run checks, and answers `review` on that
+    observation, where it refuses the request as already checking. A `review` that an earlier
+    run answered with such an observation is `answered` too. No closed issue or pull request
+    reaches it: `route._decide` refuses a command on one before, in the GitHub
     host's own words, so that no command changes the stored state of a closed item.
 
     The item's state decides all of it: nothing is built from markers in comments. `change`,

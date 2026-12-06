@@ -5386,15 +5386,18 @@ class LostAgentRunTest(unittest.TestCase):
         reason = decision["reason"]
         self.assertIn(action["id"], reason)
         self.assertIn("push a commit", reason)
+        self.assertIn("then comment `/nexkit review`", reason)
         self.assertNotIn("lost_after_minutes", reason)
         self.assertNotIn("/nexkit plan", reason)
         self.assertNotIn("/nexkit go", reason)
 
-    def test_a_push_to_the_branch_stops_the_run_that_was_never_started(self):
+    def test_a_push_then_a_review_command_leaves_no_pending_fix_run(self):
         pipe = self.pipeline()
         self.lost(pipe)
         new = pipe.head(6)
-        host.decide(pipe.gh, pipe.cfg, 5, host.head_observed(5, 6, new), pull=6, write=True)
+        decision = self.refused(pipe, "/nexkit review")
+        self.assertEqual(decision["action"], "review")
+        self.assertEqual(decision["head"], new)
         self.assertEqual(self.fixes(pipe), [])
         self.assertEqual(self.stored(pipe)["state"], "checking")
 

@@ -522,7 +522,7 @@ REFUSED_DO = "read why below, then carry the issue on with `/nexkit plan` or `/n
 # `/nexkit go` do not carry on (`{pull}` is its number).
 REFUSED_PULL_DO = (
     "read why below, then carry pull request #{pull} on with `/nexkit fix <instructions>` or "
-    "`/nexkit review` on it, or push a commit to its branch"
+    "`/nexkit review` on it, which also checks a commit that you pushed to its branch"
 )
 
 
@@ -669,8 +669,8 @@ def command_refusal(gh, cfg, item, command, pull=None):
             f"NexKit starts nothing for `/nexkit {command}`: {named} is running",
         )
     push = (
-        f"push a commit to pull request #{pull}'s branch, which stops that run and checks the "
-        "new head"
+        f"push a commit to pull request #{pull}'s branch, then comment `/nexkit review`, which "
+        "stops that run and checks the new head"
     )
     wait = ""
     if item_taken(gh, cfg, item):

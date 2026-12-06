@@ -213,7 +213,7 @@ NexKit's engine decides what an issue or pull request does next. When it refuses
 
 If the refusal names a NexKit comment that someone else changed, see [A comment of NexKit was changed by someone else](#a-comment-of-nexkit-was-changed-by-someone-else). Otherwise comment `/nexkit plan`, or `/nexkit go` when the plan still holds. If that command stops on the same refusal, report a NexKit issue with the refusal, as for [NexKit stopped on `<exception>`](troubleshooting.md#nexkit-stopped-on-exception).
 
-The reply to a writer's command that starts nothing, on an issue with an open NexKit pull request, points to `/nexkit fix <instructions>`, `/nexkit review` or a push to its branch, never to `/nexkit plan` or `/nexkit go`. It names the item's state or its agent run that has not started. For autopilot's issues it adds the sweep of [A stored agent run that never started](work-without-a-command.md#a-stored-agent-run-that-never-started).
+The reply to a writer's command that starts nothing, on an issue with an open NexKit pull request, points to `/nexkit fix <instructions>` or `/nexkit review` on the pull request, never to `/nexkit plan` or `/nexkit go`. It names the item's state or its agent run that has not started. For autopilot's issues it adds the sweep of [A stored agent run that never started](work-without-a-command.md#a-stored-agent-run-that-never-started). A push alone starts no run: comment `/nexkit review` after it.
 
 ### Evidence from a CI run is missing
 

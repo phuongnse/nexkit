@@ -73,9 +73,10 @@ The engine decides which fix rounds count against `fixRounds`, as [States](engin
 **Someone else may do a stage.** `created` says who does each stage: the engine's runners, a
 person, or an outside app that writes the plan and the change through the host. An item made
 with its plan starts in `awaitingApproval`. A stage done outside ends with `actionFinished` for
-the action the engine waits for, as a runner's would, under the host's rules of trust. The one
-who made a change never reviews it. A review that could not run, because no reviewer was
-available, leaves the accept to a person.
+the action the engine waits for, as a runner's would, under the host's rules of trust. The
+engine always does the review, because `actors.review` takes only `engine`. So it also reviews
+a change that it made itself. The engine keeps `actors` in the state document and decides
+nothing by it.
 
 ## Hosts
 

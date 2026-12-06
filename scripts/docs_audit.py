@@ -469,19 +469,24 @@ def moved(path, files, root=ROOT):
     """Where git says `path` went: its new name, "deleted", or "" when git does not say."""
     if path in files:
         return ""
-    log = subprocess.run(
-        ["git", "log", "-M", "--diff-filter=RD", "--name-status", "--format=", "--", path],
-        cwd=root,
-        capture_output=True,
-        text=True,
-    ).stdout
-    for line in log.splitlines():
+
+    def git(*args):
+        result = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True)
+        return result.stdout if result.returncode == 0 else ""
+
+    # A pathspec hides the rename's new name from git, so find the commit that removed the old
+    # path, then read that whole commit with rename detection.
+    commit = git("log", "--diff-filter=D", "--format=%H", "-1", "--", path).strip()
+    if not commit:
+        return ""
+    changes = git("diff-tree", "-M", "-r", "--root", "--no-commit-id", "--name-status", commit)
+    if not changes:
+        return ""
+    for line in changes.splitlines():
         parts = line.split("\t")
         if parts[0].startswith("R") and len(parts) == 3 and parts[1] == path:
             return parts[2]
-        if parts[0] == "D":
-            return "deleted"
-    return ""
+    return "deleted"
 
 
 def homes_prompt(links):

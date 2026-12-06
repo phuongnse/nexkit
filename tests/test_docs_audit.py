@@ -13,7 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 import nexkit.config
-from tests.support import FakeClaude
+from tests.support import FakeClaude, git
 from tests.test_docs import table
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -239,6 +239,41 @@ class ChecksTests(unittest.TestCase):
             [(f["issue"], f["link"], f["moved"]) for f in found],
             [(3, f"{base}docs/engine.md#gone", ""), (3, f"{base}docs/nowhere.md", "")],
         )
+
+    def test_a_renamed_file_is_moved_to_its_new_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            git(root, "init", "-q", "-b", "main")
+            git(root, "config", "user.name", "t")
+            git(root, "config", "user.email", "t@t")
+            (root / "docs").mkdir()
+            (root / "docs" / "old.md").write_text(
+                "# Old\n\nA few lines of text.\nThat git can match to the new name.\n"
+                "A third line, so the rename is found.\n",
+                encoding="utf-8",
+            )
+            git(root, "add", "-A")
+            git(root, "commit", "-q", "-m", "add")
+            git(root, "mv", "docs/old.md", "docs/new.md")
+            (root / "docs" / "unrelated.md").write_text("# Unrelated\n", encoding="utf-8")
+            git(root, "add", "-A")
+            git(root, "commit", "-q", "-m", "rename")
+            self.assertEqual(audit.moved("docs/old.md", {"docs/new.md"}, root=root), "docs/new.md")
+
+    def test_a_deleted_file_is_moved_to_deleted_and_a_never_tracked_path_to_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            git(root, "init", "-q", "-b", "main")
+            git(root, "config", "user.name", "t")
+            git(root, "config", "user.email", "t@t")
+            (root / "docs").mkdir()
+            (root / "docs" / "gone.md").write_text("# Gone\n", encoding="utf-8")
+            git(root, "add", "-A")
+            git(root, "commit", "-q", "-m", "add")
+            git(root, "rm", "-q", "docs/gone.md")
+            git(root, "commit", "-q", "-m", "delete")
+            self.assertEqual(audit.moved("docs/gone.md", set(), root=root), "deleted")
+            self.assertEqual(audit.moved("docs/never.md", set(), root=root), "")
 
     def test_an_anchor_keeps_underscores_and_hyphens(self):
         text = (

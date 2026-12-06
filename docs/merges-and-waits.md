@@ -38,7 +38,7 @@ These rules block every automatic merge:
 
 - a required merge queue;
 - a base branch that requires signed commits, since NexKit's commits are not signed;
-- squash merging turned off for the repository.
+- squash merging turned off for the repository, or left out of the merge methods that a ruleset on the base branch allows.
 
 ### Branches that must be up to date
 

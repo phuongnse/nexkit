@@ -193,7 +193,7 @@ NexKit reads the base branch's rules, the pull request's reviews, files and conv
 - **required approvals**: how many the rule wants and how many there are;
 - **a review that requests changes**: its reviewer approves or dismisses it;
 - **open review conversations**: resolve them;
-- **a draft, a merge queue, signed commits, a required deployment, or squash merges turned off**: the step each needs.
+- **a draft, a merge queue, signed commits, a required deployment, or squash merges not allowed**: the step each needs.
 
 Classic branch protection, which NexKit's token may not read, is named from GitHub's review decision and its words. Any other refusal quotes GitHub's answer: merge the pull request yourself, or change the rule.
 

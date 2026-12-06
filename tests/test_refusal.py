@@ -169,6 +169,18 @@ class ExplainTests(unittest.TestCase):
                 "deploy the pull request to `staging`, then merge it",
             ),
             (
+                [
+                    {
+                        "type": "pull_request",
+                        "parameters": {"allowed_merge_methods": ["merge", "rebase"]},
+                    }
+                ],
+                {},
+                {},
+                "allow squash merges in the repository's settings, or merge the pull request "
+                "yourself",
+            ),
+            (
                 [],
                 {},
                 {"allow_squash_merge": False},
@@ -177,7 +189,7 @@ class ExplainTests(unittest.TestCase):
             ),
         ]
         for rules, state, settings, do in cases:
-            with self.subTest(do):
+            with self.subTest(rules=rules, settings=settings):
                 self.gh.rules = rules
                 self.gh.review_states[6] = state
                 self.gh.repo_settings.update({"allow_squash_merge": True, **settings})

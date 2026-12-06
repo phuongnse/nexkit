@@ -29,7 +29,8 @@ FALLBACK_DO = (
 )
 # The rules that block every automatic merge, since NexKit cannot meet them: a merge queue and
 # signed commits among the base branch's rules, and squash merging that the repository turned
-# off (`squash`). docs/merges-and-waits.md lists them.
+# off or a base-branch ruleset leaves out of its allowed merge methods (`squash`).
+# docs/merges-and-waits.md lists them.
 EVERY_MERGE = ("merge_queue", "required_signatures", "squash")
 
 

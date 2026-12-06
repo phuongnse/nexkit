@@ -32,6 +32,7 @@ from nexkit import (
     progress,
     publish,
     redact,
+    refusal,
     report,
     route,
     runlog,
@@ -43,10 +44,11 @@ from nexkit import (
     usage,
 )
 from nexkit.engine import MAX_DEPTH, machine, prompt, serve
+from nexkit.github import GitHubError
 from nexkit.protocol import LIMIT, size
 from nexkit.runtimes import claude_code
 from tests import test_conformance, walk
-from tests.support import make_config, with_claude
+from tests.support import FakeGitHub, make_config, with_claude
 from tests.test_cli import jobs_of, permissions_of, run_scripts
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -2767,6 +2769,17 @@ APPROVAL_OUTCOMES = re.compile(r"latest round ended (as .+?), merges it on the h
 # of Automatic merge. The text is searched with its whitespace collapsed, since the sentence wraps.
 MERGE_PAGE = DOCS / "merges-and-waits.md"
 MERGEABLE_LIST = re.compile(r"reports the pull request as mergeable \(([^)]*)\)")
+# The bullets after "These rules block every automatic merge:", up to the next heading. Each
+# bullet is "- " and its text, which ends at a semicolon or at the period of the last one.
+EVERY_MERGE_LIST = re.compile(r"These rules block every automatic merge: (.+?)(?: ###|$)")
+EVERY_MERGE_BULLET = re.compile(r"- (.+?);?(?= - |\.?$)")
+# Each listed rule: a word that its bullet holds, then its entry in refusal.EVERY_MERGE and the
+# branch rules and repository settings of a GitHub that has only that rule.
+EVERY_MERGE_SAMPLES = {
+    "merge queue": ("merge_queue", [{"type": "merge_queue"}], {}),
+    "signed commits": ("required_signatures", [{"type": "required_signatures"}], {}),
+    "squash merging": ("squash", [], {"allow_squash_merge": False}),
+}
 # The rows of failure handling that give the retry delays of `publish`, of every other GitHub API
 # call and of the agent CLI's install. Each row's first cell starts with its ROW; its second cell is
 # the one the regexes read.
@@ -3464,6 +3477,59 @@ class MergeableStatesTests(unittest.TestCase):
                     f"docs/merges-and-waits.md lists {mergeable!r}, which "
                     "autopilot.MERGEABLE_STATES lacks"
                 )
+
+
+class EveryMergeTests(unittest.TestCase):
+    def test_the_page_lists_each_rule_that_blocks_every_merge_and_no_other(self):
+        # Lines are wrapped, so the page is searched with its spaces made one each.
+        text = " ".join(MERGE_PAGE.read_text().split())
+        match = EVERY_MERGE_LIST.search(text)
+        if match is None:
+            self.fail("docs/merges-and-waits.md has no list of the rules that block every merge")
+        listed = set()
+        for bullet in EVERY_MERGE_BULLET.findall(match.group(1)):
+            words = [word for word in EVERY_MERGE_SAMPLES if word in bullet]
+            if not words:
+                with self.subTest(bullet=bullet):
+                    self.fail(
+                        f"docs/merges-and-waits.md lists {bullet!r}, which "
+                        "refusal.EVERY_MERGE lacks"
+                    )
+            listed.update(EVERY_MERGE_SAMPLES[word][0] for word in words)
+        code = set(refusal.EVERY_MERGE)
+        samples = {entry for entry, _, _ in EVERY_MERGE_SAMPLES.values()}
+        for entry in sorted(listed - code):
+            with self.subTest(entry=entry):
+                self.fail(
+                    f"docs/merges-and-waits.md lists {entry!r}, which refusal.EVERY_MERGE lacks"
+                )
+        for entry in sorted(code - samples):
+            with self.subTest(entry=entry):
+                self.fail(f"tests/test_docs.py has no sample for {entry!r}, which EVERY_MERGE has")
+        for entry in sorted((code & samples) - listed):
+            with self.subTest(entry=entry):
+                self.fail(
+                    f"docs/merges-and-waits.md does not list {entry!r}, which "
+                    "refusal.EVERY_MERGE has"
+                )
+        # Each sample GitHub has only its rule, so the answer must name that rule, not the fallback.
+        answers = {}
+        for entry, rules, settings in EVERY_MERGE_SAMPLES.values():
+            with self.subTest(entry=entry):
+                gh = FakeGitHub()
+                gh.add_pull(6, 5)
+                gh.rules = rules
+                gh.repo_settings.update({"allow_squash_merge": True, **settings})
+                do, _ = refusal.explain(gh, {"pr": 6, "base": "main"}, GitHubError(405, "no"))
+                self.assertNotEqual(
+                    do, refusal.FALLBACK_DO, f"refusal.explain has no answer for {entry!r}"
+                )
+                answers[entry] = do
+        self.assertEqual(
+            len(set(answers.values())),
+            len(answers),
+            "refusal.explain gives two rules of refusal.EVERY_MERGE the same answer",
+        )
 
 
 def _ci_note(title="", path="e2e/order-checkout.spec.ts", line=12):

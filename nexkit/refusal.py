@@ -27,6 +27,10 @@ FALLBACK_DO = (
     "read GitHub's answer in the round's comment, then merge the pull request yourself or "
     "change the rule"
 )
+# The rules that block every automatic merge, since NexKit cannot meet them: a merge queue and
+# signed commits among the base branch's rules, and squash merging that the repository turned
+# off (`squash`). docs/merges-and-waits.md lists them.
+EVERY_MERGE = ("merge_queue", "required_signatures", "squash")
 
 
 def _pattern(text):

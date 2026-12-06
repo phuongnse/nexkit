@@ -62,7 +62,7 @@ When a prompt does not show all that NexKit kept, NexKit writes it to `texts/` t
 
 ### A result that does not fit
 
-An agent may finish its work and still give no result that fits the stage's schema. For example, the result leaves out a field, or Claude Code turns it down as often as it allows (`error_max_structured_output_retries`). A field whose empty value means the same as leaving it out takes that empty value instead: `questions`, `blocker`, `outside_plan`, `reviewer_notes`, `protected` or `no_change`. A blocked implement or fix result with an empty `blocker`, and no question or open conflict to answer, does not fit either, because a blocked result must say why it stopped.
+An agent may finish its work and still give no result that fits the stage's schema. For example, the result leaves out a field, or Claude Code turns it down as often as it allows (`error_max_structured_output_retries`). A field whose empty value means the same as leaving it out takes that empty value instead: `questions`, `blocker`, `outside_plan`, `reviewer_notes`, `protected`, `no_change`, `too_large`, `split`, `cause`, `cause_outside` or `open_conflicts`. A blocked implement or fix result with an empty `blocker`, and no question or open conflict to answer, does not fit either, because a blocked result must say why it stopped.
 
 Otherwise NexKit asks the same session once for its result alone, saying what was wrong. It leaves the working tree as the agent left it, so an implement or fix round keeps its change. That request gets at most 10 minutes of the time the stage has left, and the log and `result-again/` in the agent's artifact show it. A result that fits then goes on as usual.
 

@@ -244,13 +244,14 @@ class ParallelChecksTests(unittest.TestCase):
             '<testsuite><testcase classname="Shop.Orders" name="Pays">'
             '<flakyFailure message="first"/></testcase></testsuite>'
         )
-        for group in ("unit", "e2e", "fast"):
-            self.run_job(group)
+        with mock.patch.dict(os.environ, {"GITHUB_RUN_ATTEMPT": "3"}):
+            for group in ("unit", "e2e", "fast"):
+                self.run_job(group)
         out = self.root / "out"
         combined = checks.combine(self.cfg, self.root / "parts", out)
         self.assertEqual(combined[1]["name"], "e2e")
         self.assertEqual(combined[1]["flaky_tests"][0]["test"], "orders.pays")
-        self.assertEqual(combined[1]["flaky_attempt"], 1)
+        self.assertEqual(combined[1]["flaky_attempt"], 3)
         self.assertEqual(json.loads((out / "checks.json").read_text()), combined)
         self.assertFalse((out / "results").exists())
 

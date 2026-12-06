@@ -1,0 +1,84 @@
+{
+  "policies": {
+    "accept": "autoWhenPassed"
+  },
+  "state": {
+    "example": "ready",
+    "set": {
+      "rounds": {
+        "started": 1,
+        "counted": 0,
+        "conflicts": 0,
+        "signatures": [],
+        "findings": [],
+        "criteria": [
+          "met"
+        ],
+        "checklist": [],
+        "lastReview": {
+          "round": 1,
+          "version": "5a54e2b",
+          "verdict": "request_changes",
+          "findings": []
+        }
+      },
+      "attention": {
+        "reason": "acceptRefused",
+        "text": "GitHub refused the accept.",
+        "ref": null
+      }
+    }
+  },
+  "steps": [
+    {
+      "state": "fixing",
+      "changed": true,
+      "actions": [
+        "runAgent"
+      ],
+      "expect": {
+        "rounds.started": 2,
+        "pending.-1.stage": "fix"
+      },
+      "note": "A person's fix request starts a fix round.",
+      "event": {
+        "kind": "requested",
+        "what": "fix"
+      }
+    },
+    {
+      "event": {
+        "kind": "actionFinished",
+        "action": "runAgent",
+        "result": "@notrun"
+      },
+      "state": "failed",
+      "changed": true,
+      "actions": [
+        "needPerson"
+      ],
+      "expect": {
+        "attention.reason": "failed",
+        "rounds.started": 1,
+        "pending.0.kind": "needPerson"
+      },
+      "note": "The last review asked for changes, so nothing proves the item may go back to ready: a person is asked."
+    },
+    {
+      "event": {
+        "kind": "requested",
+        "what": "fix"
+      },
+      "state": "fixing",
+      "changed": true,
+      "actions": [
+        "cancel",
+        "runAgent"
+      ],
+      "expect": {
+        "pending.-1.stage": "fix"
+      },
+      "note": "A person's fix request carries the item on."
+    }
+  ]
+}

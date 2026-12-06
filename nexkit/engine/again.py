@@ -176,6 +176,9 @@ class Again:
             # `move` cancels the agent of a state the item leaves, so this is a state that a
             # host changed by hand.
             raise EngineError(f"{action['id']} runs {stage}, which {self.state} does not run.")
+        if result.get("notRun"):
+            self.not_run(action)
+            return
         if stage == "fix" and result.get("upToDate"):
             self.up_to_date()
             return

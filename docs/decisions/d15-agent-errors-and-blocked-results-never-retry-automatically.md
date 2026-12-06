@@ -12,12 +12,12 @@ a problem with the inputs, such as an outage or a session that ended without a r
 
 - An agent error or a `blocked` result stops the round. NexKit starts no automatic round after it,
   apart from what autopilot answers or splits, and the two retries below.
-- With autopilot, an issue with no pull request yet is planned again once a collaborator comments,
-  or an issue that blocks it closes. This holds only when its `/nexkit go` round stopped as
-  `blocked` with nothing to answer, or failed on an error other than a time-out or a usage limit. A
-  comment from outside the repository starts nothing. That plan follows a change, not the same
-  inputs. After any other blocked or failed round, a comment or a blocker's close starts nothing,
-  such as a fix round on a pull request, a time-out or a failed plan.
+- With autopilot, a `/nexkit go` round on an issue with no pull request yet is planned again once a
+  collaborator comments, or an issue that blocks it closes. This holds when the round stopped as
+  `blocked`, with nothing to answer or with questions that wait for a person. It also holds when
+  the round failed on an error other than a time-out or a usage limit. Other stops start nothing: a
+  fix round on a pull request, a `/nexkit go` on an item with a change, a round that ran out of
+  time, and a failed plan.
 - After a failure, automatic rounds follow only check failures and review findings, up to
   `fix.max_auto_rounds`.
 - With `conflicts.auto_resolve`, NexKit also starts a round by itself when a pull request conflicts

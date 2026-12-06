@@ -171,12 +171,14 @@ wait, sends only that wait's tick once it is due, and before then says when
 autopilot starts the command again and sends nothing. A stored state that holds neither carries
 out its attention, an `outage` that waits for a person. A lost command that is not a plan, whose
 stored state holds only a pending plan run, was replaced by a plan after a person's comment: the
-step starts `/nexkit plan` and sends nothing. The ids hold the stored count
-(`lost-<n>-<count>`, `lost-tick-<n>-<count>`), so the sweep's preview and the step run send the
-same ones and the engine counts each loss once. The host gives the waits of each loss
-(`lostWaits`): the first only for a start that may run only once more (the record's `once`),
-none for a person's command, so that both wait for a person, with no tokens made up. What
-counts as lost stays `autopilot`'s, as does the choice of autopilot's record.
+step starts `/nexkit plan` and sends nothing. A lost `/nexkit go` whose round published its pull
+request, whose stored state therefore holds a pending `runChecks` for that open pull request,
+starts `/nexkit review` on it instead, which `route` accepts where it refuses a go. The ids hold
+the stored count (`lost-<n>-<count>`, `lost-tick-<n>-<count>`), so the sweep's preview and the
+step run send the same ones and the engine counts each loss once. The host gives the waits of
+each loss (`lostWaits`): the first only for a start that may run only once more (the record's
+`once`), none for a person's command, so that both wait for a person, with no tokens made up.
+What counts as lost stays `autopilot`'s, as does the choice of autopilot's record.
 
 The three results of a merge (`required_failed`, `accept_answer`, `update_failed`) decide on
 the stored state alone. A result names the pending action that it answers by its id and its
@@ -4253,7 +4255,9 @@ def _pending_of(doc, stage):
     """The action of `doc`'s outbox that a lost command of `stage` was running, or None: its
     `runAgent`, and for a review also `runChecks`, since a review runs its checks first. With
     none of those, the one run that the outbox holds, whatever its stage: the host starts a round
-    of a pull request again as a review or a fix, whichever stage the round's comment shows."""
+    of a pull request again as a review or a fix, whichever stage the round's comment shows.
+    A lost `/nexkit go` that published its pull request holds only `runChecks`, which `lost_again`
+    then starts as `/nexkit review` on that pull request."""
     found = [one for one in doc.get("pending") or [] if one["kind"] in ("runAgent", "runChecks")]
     for one in found:
         if one["kind"] == "runAgent" and one.get("stage") == stage:
@@ -4261,6 +4265,18 @@ def _pending_of(doc, stage):
         if one["kind"] == "runChecks" and stage == "review":
             return one
     return found[0] if len(found) == 1 else None
+
+
+def _published_pull(gh, doc, pending):
+    """The number of the open pull request that a lost `/nexkit go` published, or None: the
+    stored state waits for the checks of that pull request (`pending` is a `runChecks`, which
+    `publish` stores with the round's pull request), and the pull request is open."""
+    if pending is None or pending["kind"] != "runChecks":
+        return None
+    found = str((doc.get("change") or {}).get("id") or "")
+    if not found.isdigit() or gh.pull(int(found)).get("state") != "open":
+        return None
+    return int(found)
 
 
 def lost_again(
@@ -4291,7 +4307,11 @@ def lost_again(
     person. A lost `/nexkit go` whose stored state holds only a pending plan
     `runAgent` was replaced by a plan: a person's comment before the engine's own go began made
     the engine plan again (`on_commented`). The step then starts `/nexkit plan` ("collaborators
-    commented after the plan"), counts no loss and sends nothing. The ids hold the stored count:
+    commented after the plan"), counts no loss and sends nothing. A lost `/nexkit go` whose
+    stored state holds only a pending `runChecks` for an open pull request, which its round
+    published (`_published_pull`), goes on as `/nexkit review` on that pull request, since
+    `route` refuses `/nexkit go` on an issue whose pull request is open; the loss is counted and
+    the start limited as for a lost review. The ids hold the stored count:
     `lost-<n>-<count>` and
     `lost-tick-<n>-<count>`, so that the sweep's preview and the step run send the same ones.
 
@@ -4312,12 +4332,21 @@ def lost_again(
     doc = stored(gh, cfg, number)[1]
     if doc is None:
         raise Refused("The item has no state to decide on.")
+    pending = _pending_of(doc, stage)
+    published = _published_pull(gh, doc, pending) if command == "go" and not person else None
+    if published is not None:
+        # The go's round published its pull request and only its report was lost: `route`
+        # refuses a `/nexkit go` on an issue whose pull request is open, so the lost round goes
+        # on as a review of that pull request, which carries out the checks that the stored
+        # state still waits for.
+        command, stage, pull, shown = "review", "review", published, "`/nexkit review`"
+        fields = {**fields, "command": command, "target": pull}
+        pending = _pending_of(doc, stage)
     waits = [int(wait.total_seconds() // 60) for wait in autopilot.AGAIN]
     waits = [] if person else waits[:1] if record.get("once") else waits
     found = {**policies(cfg), "lostWaits": waits}
     options = {"pull": pull, "found_policies": found, "write": write}
     at = _time(record.get("at")) or usage.iso(now)
-    pending = _pending_of(doc, stage)
     if stage == "implement" and pending and pending["kind"] == "runAgent":
         if pending.get("stage") == "plan":
             # A person's comment replaced the engine's own go with a plan (`on_commented`): the

@@ -868,5 +868,37 @@ class OnBaseTests(unittest.TestCase):
         self.assertTrue(enabled("on_base", make_config()))
 
 
+class LostTaskTests(unittest.TestCase):
+    def test_the_lost_task_stores_the_refusal_and_starts_the_sweep_even_when_it_cannot(self):
+        gh = FakeGitHub()
+        decision = {
+            "action": "maintain",
+            "task": "lost",
+            "after": 81,
+            "number": 5,
+            "reason": "Refused.",
+        }
+        with (
+            mock.patch("nexkit.autopilot.note_refused") as note,
+            mock.patch("nexkit.autopilot.request_safely", return_value=["Sweep."]) as sweep,
+        ):
+            lines = maintain(gh, decision, make_config(), workflow="nexkit.yml", ref="main")
+            note.assert_called_once_with(gh, 5, 81, "Refused.")
+            self.assertEqual(lines, ["Sweep."])
+            note.side_effect = GitHubError(500, "no")
+            lines = maintain(gh, decision, make_config(), workflow="nexkit.yml", ref="main")
+            self.assertEqual((lines, sweep.call_count), (["Sweep."], 2))
+            # A decision of an older run names no issue: there is nothing to store.
+            note.reset_mock()
+            maintain(
+                gh,
+                {"action": "maintain", "task": "lost", "after": 81},
+                make_config(),
+                workflow="nexkit.yml",
+                ref="main",
+            )
+            note.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

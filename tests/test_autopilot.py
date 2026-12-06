@@ -892,6 +892,54 @@ class SweepTests(AutopilotCase):
         self.assertEqual((again["state"], again.get("person")), ("active", None))
         self.assertEqual(step(31)["state"], "start")
 
+    def test_a_command_that_route_refused_starts_once_more_and_then_waits_with_the_refusal(self):
+        refusal = "Pull request #6 is already open for this issue."
+        self.gh.dispatch_runs["nexkit.yml"] = "https://github.com/acme/app/actions/runs/77"
+        self.issue(5)
+        self.sweep()
+        self.plan_started(5)
+        self.gh.runs[77] = {"status": "completed", "conclusion": "cancelled"}
+        # The record stores a refusal only for the run that it names.
+        autopilot.note_refused(self.gh, 5, 78, refusal)
+        self.assertNotIn("refused", autopilot.find_record(self.gh.comments(5))[1])
+        before = autopilot.find_record(self.gh.comments(5))[1]
+        autopilot.note_refused(self.gh, 5, 77, refusal)
+        record = autopilot.find_record(self.gh.comments(5))[1]
+        self.assertEqual(record, {**before, "refused": autopilot.quoted(refusal, 300)})
+        # The refused start starts once more, as it did, and its reason names the refusal.
+        step = autopilot.assess(self.gh, self.cfg, self.gh.issues[5], {}, write=True)
+        self.assertEqual((step["state"], step["command"]), ("start", "plan"))
+        self.assertIn(refusal, step["reason"])
+        self.assertNotIn("did not run", step["reason"])
+        self.gh.dispatch_runs["nexkit.yml"] = "https://github.com/acme/app/actions/runs/78"
+        autopilot.start(self.gh, step, "nexkit.yml", "main")
+        self.gh.runs[78] = {"status": "completed", "conclusion": "cancelled"}
+        self.assertNotIn("refused", autopilot.find_record(self.gh.comments(5))[1])
+        autopilot.note_refused(self.gh, 5, 78, refusal)
+        # That start was refused too: a person decides, with the refusal in the reason.
+        step = autopilot.assess(self.gh, self.cfg, self.gh.issues[5], {})
+        self.assertEqual((step["state"], step["person"]), ("waits", True))
+        self.assertIn(refusal, step["reason"])
+        self.assertIn("after autopilot started it once more", step["reason"])
+        self.assertNotIn("did not run", step["reason"])
+        self.assertEqual(self.started(), [("plan", 5)] * 2)
+
+    def test_a_refusal_on_a_pull_request_is_stored_in_the_record_of_its_issue(self):
+        self.gh.dispatch_runs["nexkit.yml"] = "https://github.com/acme/app/actions/runs/77"
+        self.issue(5)
+        self.sweep()
+        self.gh.add_pull(6, 5)
+        autopilot.note_refused(self.gh, 6, 77, "No.")
+        self.assertEqual(
+            autopilot.find_record(self.gh.comments(5))[1]["refused"], autopilot.quoted("No.", 300)
+        )
+        # A pull request on another branch has no issue to store it on.
+        self.gh.add_pull(7, 5, branch="feature")
+        autopilot.note_refused(self.gh, 7, 77, "Other.")
+        self.assertEqual(
+            autopilot.find_record(self.gh.comments(5))[1]["refused"], autopilot.quoted("No.", 300)
+        )
+
     def test_a_lost_command_whose_run_is_unknown_starts_after_lost_after_minutes(self):
         self.gh.dispatch_runs["nexkit.yml"] = "https://github.com/acme/app/actions/runs/77"
         self.issue(5)

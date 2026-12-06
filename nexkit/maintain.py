@@ -1579,7 +1579,15 @@ def maintain(gh, decision, cfg, *, workflow="", ref="", alerts=None):
     if task == "on_base":
         return on_base_round(gh, cfg, decision, workflow, ref)
     if task == "lost":
-        # The sweep waits for this run to end, so it sees that the command never ran.
+        # The sweep waits for this run to end, so it sees that the command never ran, and
+        # what `route` answered when it refused it.
+        if decision.get("number") and decision.get("reason"):
+            try:
+                autopilot.note_refused(
+                    gh, decision["number"], decision["after"], decision["reason"]
+                )
+            except GitHubError as exc:  # StateMoved is one
+                print(f"warning: could not store the refusal: {exc}", file=sys.stderr)
         return autopilot.request_safely(gh, cfg, workflow, ref, after=decision["after"])
     if task == "conflicts":
         return resolve_conflicts(

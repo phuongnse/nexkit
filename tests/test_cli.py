@@ -1616,6 +1616,9 @@ class PipelineCommandTests(unittest.TestCase):
         decision = json.loads(out["decision"])
         self.assertEqual(out["action"], "maintain")
         self.assertEqual((decision["task"], decision["after"]), ("lost", 81))
+        # The task stores the refusal in autopilot's record, so it carries the issue and the text.
+        self.assertEqual(decision["number"], 5)
+        self.assertIn("Pull request #6 is already open", decision["reason"])
         cfg = json.loads(out["config"])
         lines = maintain.maintain(self.gh, decision, cfg, workflow="nexkit.yml", ref="main")
         self.assertEqual(lines, ["Started an autopilot sweep."])

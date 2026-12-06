@@ -1,0 +1,71 @@
+{
+  "policies": {
+    "accept": "autoWhenPassed"
+  },
+  "state": {
+    "example": "ready",
+    "set": {
+      "rounds": {
+        "started": 1,
+        "counted": 0,
+        "conflicts": 0,
+        "signatures": [],
+        "findings": [],
+        "criteria": [
+          "met"
+        ],
+        "checklist": [],
+        "lastReview": {
+          "round": 1,
+          "version": "5a54e2b",
+          "verdict": "approve",
+          "findings": []
+        }
+      },
+      "attention": {
+        "reason": "acceptRefused",
+        "text": "GitHub refused the accept.",
+        "ref": null
+      }
+    }
+  },
+  "steps": [
+    {
+      "state": "fixing",
+      "changed": true,
+      "actions": [
+        "runAgent"
+      ],
+      "expect": {
+        "rounds.started": 2,
+        "pending.-1.stage": "fix"
+      },
+      "note": "A person's fix request starts a fix round.",
+      "event": {
+        "kind": "requested",
+        "what": "fix"
+      }
+    },
+    {
+      "event": {
+        "kind": "actionStarted",
+        "action": "runAgent"
+      },
+      "state": "fixing",
+      "changed": true,
+      "actions": []
+    },
+    {
+      "event": {
+        "kind": "actionFinished",
+        "action": "runAgent",
+        "result": "@notrun"
+      },
+      "error": "has started",
+      "state": "fixing",
+      "changed": false,
+      "actions": [],
+      "note": "A host cannot report a run that it has started as never started."
+    }
+  ]
+}

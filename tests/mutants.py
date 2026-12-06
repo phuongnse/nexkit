@@ -586,6 +586,31 @@ MUTANTS = {
         "old": """            if self.s["change"] and "supersede" not in self.s["asked"]:""",
         "new": """            if False:""",
     },
+    # A fix run that never started goes back to `ready` whatever the last review said. The
+    # conformance suite sees it.
+    "not-run-fix-ignores-the-review": {
+        "path": ACCEPTS,
+        "old": """        if stage == "fix" and self.review_passed():
+            self.ready()
+            return
+""",
+        "new": """        if stage == "fix":
+            self.ready()
+            return
+""",
+    },
+    # A run that never started keeps its round counted as started. The conformance suite sees it.
+    "not-run-keeps-the-round-started": {
+        "path": ACCEPTS,
+        "old": """            rounds["started"] = max(rounds["started"] - 1, 0)
+        if stage == "fix":
+            rounds.pop("fixRound", None)
+""",
+        "new": """            pass
+        if stage == "fix":
+            rounds.pop("fixRound", None)
+""",
+    },
 }
 
 

@@ -72,6 +72,8 @@ INVARIANTS = {
     "wait of `lostWaits` in turn, counting nothing, once more only when the agent ran, and a "
     "person's work and what is past the last wait wait for a person; a hold keeps the start "
     "back; the count starts afresh when work finishes",
+    "not-run": "a run that the host reports as never started fails its item with `failed`, or for "
+    "a fix whose last review passed goes where `ready` leads, and stays pending no longer",
     "hold": "no conflict round starts and no change is made again while a hold is on",
     "answers": "the engine answers a round's questions at most once in a row, and only under "
     "`autoWhenClean` with `answers: recommended`",
@@ -410,6 +412,8 @@ class Walker:
                 pool += ["@timeout", "@error", "@untrusted"]
             if stage == "fix":
                 pool += ["@uptodate"]
+            if not action.get("started"):
+                pool += ["@notrun"]
             return tc.result_of(rng.choice(pool or ["@error"]))
         if kind == "runChecks":
             if rng.random() < 0.6:
@@ -1056,6 +1060,18 @@ class Walker:
                 flag("diagnosis", "repeated names a check that does not fail", info)
         # retry
         result = (event["result"] or {}) if finished else {}
+        # a run that never started: a fix goes where `ready` leads, and any other stage fails
+        if done and done["kind"] == "runAgent" and result.get("notRun"):
+            if done["stage"] == "fix":
+                leads = ("ready", "accepting", "fixing", "failed")
+                if new["state"] not in leads:
+                    flag("not-run", f"a fix that never started went to {new['state']}", info)
+            elif new["state"] != "failed":
+                flag("not-run", f"a {done['stage']} run that never started did not fail", info)
+            if new["state"] == "failed" and (new["attention"] or {}).get("reason") != "failed":
+                flag("not-run", "a run that never started fails with another reason", info)
+            if any(a["id"] == done["id"] for a in new["pending"]):
+                flag("not-run", "a run that never started stays pending", info)
         again = (state.get("again") or {}).get("transient", 0)
         after = (new.get("again") or {}).get("transient", 0)
         stopped = bool(done and done["kind"] == "runAgent" and result.get("transient"))

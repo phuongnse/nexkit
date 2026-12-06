@@ -199,17 +199,45 @@ class Accepts:
         if observed and observed["version"] == self.version:
             observed["conflicts"] = False
         rounds.pop("fixRound", None)
+        if self.review_passed():
+            self.ready()
+        else:
+            self.check()
+
+    def review_passed(self):
+        """Whether the last review was of this version, did not request changes and left no
+        criterion unmet and no check failing."""
+        rounds = self.s["rounds"]
         review = rounds.get("lastReview")
-        if (
+        return bool(
             review
             and review["version"] == self.version
             and review["verdict"] != "request_changes"
             and "unmet" not in rounds["criteria"]
             and not rounds["signatures"]
-        ):
+        )
+
+    def not_run(self, action):
+        """End an agent run that the host found never started and that no run will carry out
+        (protocol 1.2): undo the round's start, its fix-round record and an automatic fix
+        round's count. A fix goes to `ready` when the last review passed this version,
+        where the conflict policy and the accept apply as usual; otherwise a person decides."""
+        if action.get("started"):
+            raise EngineError(
+                f"{action['id']} has started, so it cannot be a run that never started."
+            )
+        stage, rounds = action["stage"], self.s["rounds"]
+        if stage in ("implement", "fix"):
+            rounds["started"] = max(rounds["started"] - 1, 0)
+        if stage == "fix":
+            rounds.pop("fixRound", None)
+        # Before any `move`, which drops `automatic` and keeps the count.
+        self.give_back(action)
+        if stage == "fix" and self.review_passed():
             self.ready()
-        else:
-            self.check()
+            return
+        self.move("failed")
+        self.need("failed", f"The {stage} run never started, and no run will carry it out.")
 
     def on_conflict_found(self):
         # A conflict round is the engine's own work.

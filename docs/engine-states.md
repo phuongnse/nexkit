@@ -31,7 +31,7 @@ A failing check or review sends the item to `fixing` first.
 | `working` | An agent makes the change | `checking`, `awaitingApproval`, `planning`, `noChange`, `failed` |
 | `checking` | The host's checks run | `reviewing`, `fixing`, `ready`, `failed` |
 | `reviewing` | A second agent reviews the change | `ready`, `accepting`, `fixing`, `failed` |
-| `fixing` | An agent fixes failures and findings, or its round waits to start | `checking`, `awaitingApproval`, `planning`, `working`, `ready`, `failed` |
+| `fixing` | An agent fixes failures and findings, or its round waits to start | `checking`, `awaitingApproval`, `planning`, `working`, `ready`, `accepting`, `failed` |
 | `ready` | The change passed, or a person decides | `accepting`, `fixing`, `checking` |
 | `accepting` | The host accepts the change | `accepted`, `ready`, `checking`, `fixing`, `working`, `failed` |
 | `accepted` | The change is in | `new`, when a person reopens it |
@@ -116,6 +116,11 @@ A failing check or review sends the item to `fixing` first.
   them even if the conflict clears without a push.
 - **Conflict rounds count.** A round that resolves a conflict is no automatic fix round, though one whose change conflicts at its publish keeps its count. A conflict round counts toward `conflictRounds` alone. When no round is left, a conflict goes to a person in `ready`, so conflicts that keep coming never run agents without end.
 - **A fix round with nothing to do.** A fix round whose host found, before the agent ran, that the change merges cleanly into its base (`upToDate`) ends with nothing to do. It clears the conflict observed on the version and counts no fix round. The item goes to `ready` when the last review was of this version, did not request changes, left no criterion unmet and saw no failing check. Otherwise it goes to its checks on the same version.
+- **An agent run that never started (protocol 1.2).** A result with `notRun` says the host found that a run never started and that no run will carry it out. `notRun` is read before every other field of the result.
+  - The engine undoes the round: `rounds.started` goes back by one, a fix round's record is dropped and an automatic fix round gives its count back. A conflict round keeps its count in `rounds.conflicts`.
+  - A fix run goes to `ready` when the last review was of this version, did not request changes, left no criterion unmet and saw no failing check. There the accept, the conflict policy or a person's decision follows as usual, so the item may go on to `accepting` or start a conflict round.
+  - In every other case, and for every other stage, the item goes to `failed` and a person is asked with `failed`: the run never started. `/nexkit fix` or another request then carries it on.
+  - A `notRun` result for a run that has started is an engine error, and nothing changes.
 - **Other observations.** An observation of another change changes nothing. A publish, replace or update that ends sets the change with the observation its result carries, so an observation of a replaced change never touches the new one, even when the new one keeps its id and version. An item in `failed`, and one in `new` other than a review-only item that waits to start, take only a merge or an emptied change, so their attention stands. A new version waits in the observation until a person's request takes the item on, such as a review, a retry or a fix.
 - **Checks on a branch behind its base** stop, and the branch is updated at once, when the latest
   observation says the current version is `behind` with no conflict. This applies while an update is

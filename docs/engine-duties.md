@@ -108,11 +108,18 @@ The protocol is built for delivery at least once, in any order a host's queues g
 
   Work that a person started, and the rest of that round, which carries `by: "person"` on its
   actions, waits for a person at once when lost, and so does a run of a person's that waits after a
-  usage limit or a transient stop.
+  usage limit or a transient stop, unless the event carries a limit's reset (below).
+
+  A lost agent run or lost checks of the state that runs them, whoever started it, whose event
+  carries `limit` with the reset of a limit that stopped it, waits for that reset as after a usage
+  limit. It counts no loss and no round, whatever `lostWaits` holds, and at the tick the same stage
+  or the same checks run again, as the person's when a person started them. A `limit` on any other
+  lost action, or on work of another state, changes nothing.
 
   A lost publish, replace, update, accept or parts creation moves the item to `failed` and asks a
   person (`outage`), since the engine never repeats such a write on its own. So does every lost
-  agent run or checks run under the default `lostWaits`, which is empty.
+  agent run or checks run under the default `lostWaits`, which is empty, unless the event carries a
+  limit's reset (above).
 - **The state is an outbox.** Each action the engine answered stays in the state, whole, as pending
   until its result arrives, the engine cancels it, or the host reports it lost. A host that crashed
   between storing the state and carrying out its actions carries out the pending ones when it starts

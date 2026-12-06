@@ -231,6 +231,9 @@ Three things sit beside the state, never in place of it:
   on the item about that failure as the checks' or accept's result names it, or required checks
   before a merge (`requiredChecks`), whose first start is kept, as the accept rule above says.
 
+  The run that waits for the reset of a limit that stopped lost work waits for the hold to end only
+  while earlier lost work of the round still counts.
+
   Each wait has a new id, which the event that ends it names. Only a wait for a time ends on a tick:
   `time`, `usageLimit` or `requiredChecks`. When a blocker, or the item about a base failure,
   closes, its waits end, and an item does not start while a blocker is open. Each open item that

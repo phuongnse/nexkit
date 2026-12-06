@@ -71,7 +71,9 @@ INVARIANTS = {
     "lost": "a lost agent run or checks that the engine started by itself start again after each "
     "wait of `lostWaits` in turn, counting nothing, once more only when the agent ran, and a "
     "person's work and what is past the last wait wait for a person; a hold keeps the start "
-    "back; the count starts afresh when work finishes",
+    "back; the count starts afresh when work finishes; one that a limit stopped (its event "
+    "carries the limit's reset) waits for the reset instead, counting no loss and no round, and "
+    "the same work starts at its tick",
     "not-run": "a run that the host reports as never started fails its item with `failed`, or for "
     "a fix whose last review passed goes where `ready` leads, and stays pending no longer",
     "hold": "no conflict round starts and no change is made again while a hold is on",
@@ -598,6 +600,10 @@ class Walker:
             if rng.random() < 0.3:
                 # The agent ran: it spent tokens.
                 event["tokens"] = {"input": 10, "cached": 0, "output": 5}
+            # A limit stopped the work (protocol 1.3). It is drawn from a stream of its own, so
+            # that the walks that never lose work this way draw what they drew before.
+            if random.Random(f"{state['revision']}{lost['id']}").random() < 0.2:
+                event["limit"] = {"reset": "2026-11-25T04:40:00Z"}
             return event
         if kind == "tick":
             timed = [w for w in state["waits"] if w["until"] is not None]
@@ -660,7 +666,7 @@ class Walker:
         if not any(a["kind"] == "wait" for a in actions):
             flag("retry", "a transient stop asks for no tick", info)
 
-    def lost_check(self, gone, state, new, event, actions, given, info):
+    def lost_check(self, gone, state, new, event, actions, given, info, memory):
         """An agent run or checks lost with `lostWaits` as the host gives them now: what
         follows it."""
         flag = self.flag
@@ -676,6 +682,9 @@ class Walker:
             else state["state"] == "checking"
         )
         limit = min(1, len(waits)) if once else len(waits)
+        if event.get("limit") and runs_here:
+            self.limit_check(gone, state, new, event, actions, memory, info)
+            return
         if gone.get("by") == "person" or not runs_here or count >= limit:
             if new["state"] != "failed" or (new["attention"] or {}).get("reason") != "outage":
                 why = "a person's" if gone.get("by") == "person" else "a past-the-last"
@@ -713,6 +722,36 @@ class Walker:
             flag("lost", "a lost run asks for no tick", info)
         if starts:
             flag("lost", "a lost run starts again before its wait", info)
+
+    def limit_check(self, gone, state, new, event, actions, memory, info):
+        """An agent run or checks lost with a limit's reset (protocol 1.3), whoever started it
+        and whatever `lostWaits` is: the item waits for the reset, counting no loss and no
+        round, and the same work starts at its tick (`limit_tick`)."""
+        flag = self.flag
+        if (new["observed"] or {}).get("conflicts") or self.stopped_for_budget(state, new):
+            return
+        before, after = state.get("again") or {}, new.get("again") or {}
+        reset = event["limit"]["reset"]
+        wait = next(
+            (w for w in new["waits"] if w["for"] == "usageLimit" and w["until"] == reset), None
+        )
+        if new["state"] != state["state"]:
+            flag("lost", "a lost run with a limit moved the item", info)
+        if wait is None:
+            flag("lost", "a lost run with a limit waits for no reset", info)
+        else:
+            memory["lostLimit"] = (gone["kind"], gone.get("stage"), new["state"], wait["id"])
+        if not any(a["kind"] == "wait" for a in actions):
+            flag("lost", "a lost run with a limit asks for no tick", info)
+        if any(a["kind"] in ("runAgent", "runChecks") for a in actions):
+            flag("lost", "a lost run with a limit starts before its reset", info)
+        if any(after.get(key) != before.get(key) for key in ("lost", "once")):
+            flag("lost", "a lost run with a limit counted as lost", info)
+        old, rounds = state["rounds"], new["rounds"]
+        if rounds["started"] != old["started"] or rounds["counted"] != old["counted"]:
+            flag("lost", "a lost run with a limit counted as a round", info)
+        if gone.get("by") == "person" and not after.get("person"):
+            flag("lost", "a person's lost run with a limit does not run again as theirs", info)
 
     @staticmethod
     def stopped_for_budget(state, new):
@@ -1095,7 +1134,7 @@ class Walker:
         if event["kind"] == "actionLost" and answer["changed"]:
             gone = next((a for a in state["pending"] if a["id"] == event["action"]), None)
         if gone and gone["kind"] in ("runAgent", "runChecks"):
-            self.lost_check(gone, state, new, event, actions, given, info)
+            self.lost_check(gone, state, new, event, actions, given, info, memory)
         if done and done["kind"] in tc.WORK and done["kind"] != "wait":
             if {"lost", "once"} & set(new.get("again") or {}):
                 flag("lost", "the count of lost work stands after work finished", info)
@@ -1145,6 +1184,17 @@ class Walker:
                     flag("usage-limit", "the run after a usage limit counted", info)
         elif limited and answer["changed"] and new["state"] != limited[2]:
             memory.pop("limited")
+        lost_limit = memory.get("lostLimit")
+        if lost_limit and event["kind"] == "tick" and event["wait"] == lost_limit[3]:
+            memory.pop("lostLimit")
+            kind, stage, name, _ = lost_limit
+            free = not (new["hold"] or new["attention"] or new["waits"] or budget_stop)
+            if answer["changed"] and new["state"] == name and free:
+                starts = [a for a in actions if a["kind"] == kind and a.get("stage") == stage]
+                if not starts:
+                    flag("lost", "the tick after a lost run with a limit runs nothing again", info)
+        elif lost_limit and answer["changed"] and new["state"] != lost_limit[2]:
+            memory.pop("lostLimit")
         if event["kind"] == "tick" and answer["changed"] and rounds["started"] != old["started"]:
             # The reconcile after any event may start a conflict round.
             if not old.get("due") and rounds["conflicts"] == old["conflicts"]:

@@ -1,0 +1,101 @@
+{
+  "policies": {
+    "lostWaits": [
+      0
+    ]
+  },
+  "steps": [
+    {
+      "event": {
+        "kind": "created"
+      },
+      "state": "new",
+      "changed": true,
+      "actions": []
+    },
+    {
+      "event": {
+        "kind": "requested",
+        "what": "go",
+        "by": null
+      },
+      "state": "working",
+      "changed": true,
+      "actions": [
+        "runAgent"
+      ]
+    },
+    {
+      "event": {
+        "kind": "actionLost",
+        "action": "runAgent"
+      },
+      "state": "working",
+      "changed": true,
+      "actions": [
+        "runAgent"
+      ],
+      "expect": {
+        "again.lost": 1,
+        "rounds.started": 1
+      }
+    },
+    {
+      "event": {
+        "kind": "actionLost",
+        "action": "runAgent",
+        "limit": {
+          "reset": "2026-11-23T16:00:00Z"
+        }
+      },
+      "state": "working",
+      "changed": true,
+      "actions": [
+        "wait"
+      ],
+      "expect": {
+        "again.lost": 1,
+        "waits.0.for": "usageLimit",
+        "rounds.started": 1
+      }
+    },
+    {
+      "event": {
+        "kind": "held"
+      },
+      "state": "working",
+      "changed": true,
+      "actions": [],
+      "expect": {
+        "hold": true
+      }
+    },
+    {
+      "event": {
+        "kind": "tick",
+        "wait": "w4.1"
+      },
+      "state": "working",
+      "changed": true,
+      "actions": [],
+      "expect": {
+        "waits": [],
+        "again.lost": 1
+      }
+    },
+    {
+      "event": {
+        "kind": "released"
+      },
+      "state": "working",
+      "changed": true,
+      "actions": [
+        "runAgent"
+      ],
+      "expect": {
+        "hold": false,
+        "rounds.started": 1
+      }
+    }
+  ]
+}

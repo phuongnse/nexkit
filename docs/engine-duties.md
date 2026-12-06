@@ -118,7 +118,8 @@ The protocol is built for delivery at least once, in any order a host's queues g
 
   A lost publish, replace, update, accept or parts creation moves the item to `failed` and asks a
   person (`outage`), since the engine never repeats such a write on its own. So does every lost
-  agent run or checks run under the default `lostWaits`, which is empty.
+  agent run or checks run under the default `lostWaits`, which is empty, unless the event carries a
+  limit's reset (above).
 - **The state is an outbox.** Each action the engine answered stays in the state, whole, as pending
   until its result arrives, the engine cancels it, or the host reports it lost. A host that crashed
   between storing the state and carrying out its actions carries out the pending ones when it starts

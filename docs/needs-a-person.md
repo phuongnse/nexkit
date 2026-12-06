@@ -54,7 +54,7 @@ Text that an agent, GitHub or a person wrote is quoted in a code span on one lin
 
 ### Publishing failed after `/nexkit go`
 
-Read the error the mention quotes, and the `publish` job's log. A server error, a rate limit or a dropped connection is not the cause, since `publish` already tried four times and NexKit runs the command again after each wait of `retry.wait_minutes` (see [A run kept stopping on a transient error](#a-run-kept-stopping-on-a-transient-error)). When the base branch was force-pushed, the same `/nexkit go` implements the plan again (see [the troubleshooting entry](troubleshooting.md#which-is-no-longer-on-main)). Otherwise find the cause, such as a branch rule or a missing App permission, before you post `/nexkit go`, which runs the whole implement round again.
+Read the quoted error and the `publish` job's log. A server error, rate limit or dropped connection is not the cause, since `publish` already retries or waits for a near reset, and NexKit runs the command again after each wait of `retry.wait_minutes` (see [A run kept stopping on a transient error](#a-run-kept-stopping-on-a-transient-error)). When the base branch was force-pushed, the same `/nexkit go` implements the plan again (see [the troubleshooting entry](troubleshooting.md#which-is-no-longer-on-main)). Otherwise find the cause, such as a branch rule or a missing App permission, before you post `/nexkit go`, which runs the whole implement round again.
 
 ### A question without a recommended option, or asked again
 

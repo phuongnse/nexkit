@@ -281,9 +281,9 @@ class ProgramTest(unittest.TestCase):
         self.assertEqual(answer["engine"], nexkit.__version__)
         self.assertEqual(answer["calls"], list(engine.CALLS))
         self.assertIn("describe", engine.CALLS)
-        with mock.patch.object(protocol, "MINOR", 3):
+        with mock.patch.object(protocol, "MINOR", 4):
             self.assertEqual(
-                engine.answer({"protocol": 1, "call": "describe"})["protocol"]["minor"], 3
+                engine.answer({"protocol": 1, "call": "describe"})["protocol"]["minor"], 4
             )
         self.assertIn("error", engine.answer({"protocol": 2, "call": "describe"}))
 

@@ -100,6 +100,12 @@ class Again:
         if action["kind"] in AGAIN:
             fields = {key: value for key, value in action.items() if key not in ("id", "next")}
             self.do(fields.pop("kind"), **fields)
+        elif (
+            event.get("limit")
+            and action["kind"] in ("runAgent", "runChecks")
+            and self.runs_here(action)
+        ):
+            self.lost_at_limit(action, event["limit"]["reset"])
         elif self.restarts(action):
             self.lost(action, event)
         else:
@@ -107,15 +113,26 @@ class Again:
             self.need("outage", "An action the host started never reported.")
         return True
 
+    def runs_here(self, action):
+        """Whether the action is an agent run or checks of the item's current state."""
+        if action["kind"] == "runAgent":
+            return RUNS.get(action["stage"]) == self.state
+        return action["kind"] == "runChecks" and self.state == "checking"
+
     def restarts(self, action):
         """Whether lost work starts again: an agent run or checks that the engine started by
         itself, in the state that runs them. A person's work waits for a person, and a lost
         publish, replace, update, accept or parts creation fails, as it writes."""
+        return action.get("by") != "person" and self.runs_here(action)
+
+    def lost_at_limit(self, action, reset):
+        """Lost work that a limit stopped (protocol 1.3) waits for its reset, as after a usage
+        limit, counting no loss, and a person's runs again as theirs
+        (docs/engine-duties.md#events-and-actions-arrive-more-than-once)."""
+        wait = self.wait("usageLimit", until=reset)
         if action.get("by") == "person":
-            return False
-        if action["kind"] == "runAgent":
-            return RUNS.get(action["stage"]) == self.state
-        return action["kind"] == "runChecks" and self.state == "checking"
+            self.s.setdefault("again", {})["person"] = True
+        self.do("wait", wait=wait["id"], until=reset)
 
     def lost(self, action, event):
         """Lost work starts again after each wait of `lostWaits` in turn, a wait of 0 at once,

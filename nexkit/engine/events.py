@@ -236,8 +236,9 @@ class Events:
         # A step that runs goes on under a hold, since a pause only delays work that already
         # started: a run paused at a usage limit or after a transient stop runs again at its
         # tick. A fix round that is due, an accept, a conflict round and the restart of lost
-        # work (a `time` wait while the count of lost work stands) wait for `released`.
-        restart = wait["for"] == "time" and self.s.get("again", {}).get("lost")
+        # work (a `time` wait, or a limit's reset, while the count of lost work stands) wait
+        # for `released`.
+        restart = wait["for"] in ("time", "usageLimit") and self.s.get("again", {}).get("lost")
         paused = (
             wait["for"] in ("time", "usageLimit")
             and self.state in RUNS.values()

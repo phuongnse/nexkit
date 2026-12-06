@@ -295,10 +295,19 @@ MUTANTS = {
     # walker see it.
     "lost-person-restarts": {
         "path": AGAIN_RULES,
-        "old": """        if action.get("by") == "person":
-            return False
-        if action["kind"] == "runAgent":""",
-        "new": """        if action["kind"] == "runAgent":""",
+        "old": """        return action.get("by") != "person" and self.runs_here(action)""",
+        "new": """        return self.runs_here(action)""",
+    },
+    # Lost work that a limit stopped waits for its reset, counting no loss, not as lost work
+    # does. The conformance suite and the walker see it.
+    "lost-limit-ignored": {
+        "path": AGAIN_RULES,
+        "old": """        elif (
+            event.get("limit")
+            and action["kind"] in ("runAgent", "runChecks")
+            and self.runs_here(action)
+        ):""",
+        "new": """        elif False:""",
     },
     # Lost work waits for the next wait, not the last. The conformance suite sees it.
     "lost-waits-shifted": {

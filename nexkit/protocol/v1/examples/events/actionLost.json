@@ -11,5 +11,8 @@
     "cached": 0,
     "output": 300
   },
-  "seconds": 840
+  "seconds": 840,
+  "limit": {
+    "reset": "2026-11-23T16:00:00Z"
+  }
 }

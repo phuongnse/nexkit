@@ -1,9 +1,14 @@
+import hashlib
 import io
 import json
 import unittest
 from unittest import mock
+from urllib.error import HTTPError
+from urllib.parse import urlsplit
 
-from nexkit.github import LOG_CUT, GitHub, GitHubError
+from nexkit import autopilot
+from nexkit.github import LOG_CUT, GitHub, GitHubError, Usage, counting
+from tests.support import make_config
 
 
 def editors(nodes, more=False, events=()):
@@ -341,7 +346,9 @@ class DownloadTests(unittest.TestCase):
         """What `call` returns when the storage a download goes to answers `data`."""
         gh = GitHub(repository="acme/app", token="t")
         with mock.patch("nexkit.github.build_opener") as opener:
-            opener.return_value.open.return_value = io.BytesIO(data)
+            answer = io.BytesIO(data)
+            answer.headers = {}
+            opener.return_value.open.return_value = answer
             return call(gh)
 
     def test_a_job_log_longer_than_nexkit_reads_keeps_its_end_and_says_it_was_cut(self):
@@ -361,3 +368,227 @@ class DownloadTests(unittest.TestCase):
         self.assertEqual(self.download(data, lambda gh: gh.job_log(7)), data)
         zipped = self.download(data, lambda gh: gh.artifact_zip(8, 100))
         self.assertEqual(zipped, data[:101])
+
+
+class Answer:
+    """What `urlopen` gives: a body, headers and a status, as a context manager."""
+
+    status = 200
+
+    def __init__(self, data, headers=None):
+        self.raw = data if isinstance(data, bytes) else json.dumps(data).encode()
+        self.headers = headers or {}
+
+    def read(self):
+        return self.raw
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def not_modified(headers=None):
+    return HTTPError("https://api.github.com/x", 304, "Not Modified", headers or {}, io.BytesIO())
+
+
+class ConditionalTests(unittest.TestCase):
+    def setUp(self):
+        self.gh = GitHub(repository="acme/app", token="t")
+        self.sent = []
+
+    def run_with(self, *answers):
+        """`urlopen` giving `answers` in order, raising an exception among them, and keeping
+        the requests in `self.sent`."""
+        queue = list(answers)
+
+        def opened(req, timeout=None):
+            self.sent.append(req)
+            answer = queue.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        return mock.patch("nexkit.github.urlopen", side_effect=opened)
+
+    def etag(self, req):
+        return req.get_header("If-none-match")
+
+    def test_a_second_read_is_conditional_and_a_304_returns_the_first_body(self):
+        with self.run_with(Answer({"n": 1}, {"ETag": '"a"'}), not_modified()):
+            first = self.gh.request("GET", "/x")
+            second = self.gh.request("GET", "/x")
+        self.assertEqual((first, second), ({"n": 1}, {"n": 1}))
+        self.assertEqual([self.etag(r) for r in self.sent], [None, '"a"'])
+
+    def test_a_changed_answer_replaces_what_is_remembered(self):
+        answers = (Answer({"n": 1}, {"ETag": '"a"'}), Answer({"n": 2}, {"ETag": '"b"'}))
+        with self.run_with(*answers, not_modified()):
+            self.gh.request("GET", "/x")
+            self.assertEqual(self.gh.request("GET", "/x"), {"n": 2})
+            self.assertEqual(self.gh.request("GET", "/x"), {"n": 2})
+        self.assertEqual([self.etag(r) for r in self.sent], [None, '"a"', '"b"'])
+
+    def test_each_url_is_remembered_on_its_own(self):
+        with self.run_with(Answer({"n": 1}, {"ETag": '"a"'}), Answer({"n": 2})):
+            self.gh.request("GET", "/x")
+            self.gh.request("GET", "/y")
+        self.assertEqual([self.etag(r) for r in self.sent], [None, None])
+
+    def test_an_answer_without_an_etag_is_never_asked_about(self):
+        with self.run_with(Answer({"n": 1}), Answer({"n": 2})):
+            self.gh.request("GET", "/x")
+            self.assertEqual(self.gh.request("GET", "/x"), {"n": 2})
+        self.assertEqual([self.etag(r) for r in self.sent], [None, None])
+
+    def test_a_write_is_never_conditional_nor_answered_from_memory(self):
+        for method in ("POST", "PATCH", "PUT", "DELETE"):
+            self.sent.clear()
+            gh = GitHub(repository="acme/app", token="t")
+            with self.run_with(
+                Answer({"n": 1}, {"ETag": '"a"'}),
+                Answer({"w": 1}, {"ETag": '"w"'}),
+                Answer({"w": 2}, {"ETag": '"w"'}),
+            ):
+                gh.request("GET", "/x")
+                self.assertEqual(gh.request(method, "/x", {}), {"w": 1})
+                self.assertEqual(gh.request(method, "/x", {}), {"w": 2})
+            self.assertEqual([self.etag(r) for r in self.sent], [None, None, None], method)
+
+    def test_a_read_after_a_write_sends_no_etag_from_before_it(self):
+        with self.run_with(
+            Answer({"n": 1}, {"ETag": '"a"'}), Answer({}), Answer({"n": 2}, {"ETag": '"b"'})
+        ):
+            self.gh.request("GET", "/x")
+            self.gh.request("PATCH", "/y", {"state": "closed"})
+            self.assertEqual(self.gh.request("GET", "/x"), {"n": 2})
+        self.assertEqual([self.etag(r) for r in self.sent], [None, None, None])
+
+    def test_a_write_that_fails_also_forgets(self):
+        refused = HTTPError("u", 422, "x", {}, io.BytesIO(b"no"))
+        with self.run_with(Answer({"n": 1}, {"ETag": '"a"'}), refused, Answer({"n": 1})):
+            self.gh.request("GET", "/x")
+            with self.assertRaises(GitHubError):
+                self.gh.request("POST", "/x", {})
+            self.gh.request("GET", "/x")
+        self.assertIsNone(self.etag(self.sent[2]))
+
+    def test_a_graphql_query_is_a_read_that_is_never_remembered_and_forgets_nothing(self):
+        with self.run_with(
+            Answer({"n": 1}, {"ETag": '"a"'}),
+            Answer({"data": {}}, {"ETag": '"g"'}),
+            Answer({"data": {}}, {"ETag": '"g"'}),
+            not_modified(),
+        ):
+            self.gh.request("GET", "/x")
+            self.gh.graphql("query { viewer { login } }", {})
+            self.gh.graphql("query { viewer { login } }", {})
+            self.assertEqual(self.gh.request("GET", "/x"), {"n": 1})
+        self.assertEqual([self.etag(r) for r in self.sent], [None, None, None, '"a"'])
+
+    def test_a_body_from_memory_is_a_fresh_copy(self):
+        with self.run_with(Answer({"items": [1]}, {"ETag": '"a"'}), not_modified(), not_modified()):
+            first = self.gh.request("GET", "/x")
+            first["items"].append(2)
+            second = self.gh.request("GET", "/x")
+            second["editors"] = ["mallory"]
+            self.assertEqual(self.gh.request("GET", "/x"), {"items": [1]})
+
+    def test_the_usage_counts_calls_and_the_answers_that_cost_nothing(self):
+        gh = GitHub(repository="acme/app", token="t")
+        core = {
+            "ETag": '"a"',
+            "x-ratelimit-resource": "core",
+            "x-ratelimit-remaining": "4999",
+            "x-ratelimit-reset": "1796565720",
+        }
+        with self.run_with(Answer({}, core), not_modified(core)):
+            gh.request("GET", "/x")
+            gh.request("GET", "/x")
+        self.assertEqual((gh.usage.calls, gh.usage.free), (2, 1))
+        self.assertEqual(
+            gh.usage.line(),
+            "GitHub API: 1 call spent, 1 more answered 304 at no cost;"
+            " core: 4999 left, resets 14:02 UTC.",
+        )
+
+    def test_the_limits_of_each_resource_are_kept_apart_and_only_digits_count(self):
+        usage = Usage()
+        usage.record({"x-ratelimit-remaining": "10", "x-ratelimit-reset": "0"})
+        usage.record(
+            {
+                "x-ratelimit-resource": "graphql",
+                "x-ratelimit-remaining": "20",
+                "x-ratelimit-reset": "60",
+            }
+        )
+        usage.record({"x-ratelimit-remaining": "::set-output", "x-ratelimit-reset": "5"})
+        usage.record(mock.MagicMock())
+        self.assertEqual(usage.calls, 4)
+        self.assertEqual(
+            usage.line(),
+            "GitHub API: 4 calls spent; core: 10 left, resets 00:00 UTC;"
+            " graphql: 20 left, resets 00:01 UTC.",
+        )
+
+    def test_clients_made_while_counting_share_one_usage(self):
+        with counting() as usage:
+            one, two = GitHub(repository="a/b"), GitHub(repository="a/c")
+        self.assertIs(one.usage, usage)
+        self.assertIs(two.usage, usage)
+        self.assertIsNot(GitHub(repository="a/b").usage, usage)
+
+
+class FakeHTTP:
+    """GitHub's HTTP answers for a sweep: JSON for the paths it is given, `[]` for another
+    collection and an ETag from each body's hash. With `conditional`, a read that carries a
+    matching `If-None-Match` is answered `304`."""
+
+    def __init__(self, routes, conditional):
+        self.routes, self.conditional = routes, conditional
+        self.reads, self.full, self.writes = 0, 0, []
+
+    def __call__(self, req, timeout=None):
+        url = urlsplit(req.full_url)
+        if url.path.endswith("/graphql"):
+            return Answer({"data": {}})
+        if req.get_method() != "GET":
+            body = json.loads(req.data) if req.data else None
+            self.writes.append((req.get_method(), url.path, body))
+            return Answer({"id": 1, "number": 1, "html_url": "https://github.com/x"})
+        self.reads += 1
+        raw = json.dumps(self.routes.get(url.path, [])).encode()
+        etag = '"' + hashlib.sha256(raw + url.query.encode()).hexdigest()[:16] + '"'
+        if self.conditional and req.get_header("If-none-match") == etag:
+            raise not_modified({"ETag": etag})
+        self.full += 1
+        return Answer(raw, {"ETag": etag})
+
+
+class SweepOverHTTPTests(unittest.TestCase):
+    ROUTES = {
+        "/repos/acme/app/milestones": [
+            {"number": 1, "title": "Now", "open_issues": 0, "closed_issues": 0, "due_on": None}
+        ],
+        "/repos/acme/app": {"default_branch": "main", "full_name": "acme/app"},
+    }
+
+    def sweep(self, conditional):
+        fake = FakeHTTP(self.ROUTES, conditional)
+        cfg = make_config(autopilot={"enabled": True})
+        with (
+            mock.patch("nexkit.github.urlopen", side_effect=fake),
+            mock.patch("nexkit.github.time.sleep"),
+        ):
+            lines = autopilot.sweep(GitHub("acme/app", token="t"), cfg, "nexkit.yml", "main")
+        return lines, fake
+
+    def test_unchanged_reads_come_back_as_304_and_the_sweep_decides_the_same(self):
+        plain, without = self.sweep(False)
+        lines, fake = self.sweep(True)
+        self.assertEqual(lines, plain)
+        self.assertEqual(fake.writes, without.writes)
+        self.assertEqual(fake.reads, without.reads)
+        self.assertEqual(without.full, without.reads)
+        self.assertLess(fake.full, fake.reads)

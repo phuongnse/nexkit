@@ -1134,11 +1134,15 @@ def build_parser():
     return parser
 
 
+# The commands a person runs: they print no line of GitHub's rate limit.
+LOCAL_COMMANDS = ("init", "doctor", "status")
+
+
 def main(argv=None):
     if not python_supported(sys.version_info):
         print(python_error(sys.version_info), file=sys.stderr)
         return 2
-    from . import pin
+    from . import github, pin, runlog
 
     argv = sys.argv[1:] if argv is None else list(argv)
     pinned = pin.run(argv)
@@ -1146,7 +1150,14 @@ def main(argv=None):
         return pinned
     args = build_parser().parse_args(argv)
     try:
-        return args.func(args)
+        with github.counting() as usage:
+            try:
+                return args.func(args)
+            finally:
+                # What the command spent of GitHub's rate limits, also when it failed. The
+                # local commands print none, so that `status --json` stays JSON.
+                if args.command not in LOCAL_COMMANDS and usage.calls:
+                    print(runlog.stopped(usage.line()), flush=True)
     except (configuration.ConfigError, FileExistsError) as exc:
         print(f"nexkit: {exc}", file=sys.stderr)
         return 2

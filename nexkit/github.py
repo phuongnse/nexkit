@@ -27,6 +27,31 @@ DOWNLOAD_LIMIT = 64_000_000
 LOG_CUT = b"[NexKit: the start of this log is cut; what follows is its end.]\n"
 # How many open Dependabot alerts a sweep reads, the oldest first: one page.
 DEPENDABOT_ALERTS = 100
+# The farthest rate-limit reset, in seconds, that a call waits for. A call whose limit
+# resets later fails at once, since short tries cannot pass before it.
+NEAR = 120
+
+
+def _now():
+    return datetime.now(UTC)
+
+
+def _reset(headers, now):
+    """When the rate limit that GitHub's answer reports resets, as an aware UTC time, or
+    None: `retry-after` (seconds from `now`), else `x-ratelimit-reset` (Unix seconds) when
+    `x-ratelimit-remaining` is 0. A header that is not a whole number gives None."""
+    headers = headers or {}
+    try:
+        after = str(headers.get("retry-after") or "").strip()
+        if after.isascii() and after.isdigit():
+            return now + timedelta(seconds=int(after))
+        at = str(headers.get("x-ratelimit-reset") or "").strip()
+        left = str(headers.get("x-ratelimit-remaining") or "").strip()
+        if left == "0" and at.isascii() and at.isdigit():
+            return datetime.fromtimestamp(int(at), UTC)
+    except (OverflowError, OSError, ValueError, AttributeError):
+        pass
+    return None
 
 
 def log_end(data, limit=DOWNLOAD_LIMIT):
@@ -158,9 +183,11 @@ def _required_state(item):
 
 
 class GitHubError(RuntimeError):
-    def __init__(self, status, message):
+    def __init__(self, status, message, reset=None):
         super().__init__(f"GitHub API {status}: {message}")
         self.status = status
+        # When a rate limit resets, if GitHub's answer says so (see `_reset`).
+        self.reset = reset
         # A server error, a rate limit, or a connection that failed (status 0): another try
         # a little later may pass. A refusal, such as a missing permission, is not.
         self.transient = (
@@ -261,7 +288,9 @@ class GitHub:
 
     def request(self, method, path, body=None, params=None, waits=None):
         """`waits`: the seconds to wait before each further try after a transient error,
-        `self.waits` unless given; `()` tries once."""
+        `self.waits` unless given; `()` tries once. An error that gives a rate limit's reset
+        waits once, in place of `waits`, for a reset at most `NEAR` seconds away and tries
+        once more, whose error is raised whatever it is; a farther reset raises at once."""
         url = path if path.startswith("http") else f"{self.api_url}{path}"
         if params:
             url += "?" + urlencode(params)
@@ -280,7 +309,9 @@ class GitHub:
         with self._lock:
             if method != "GET" and url != self._graphql_url():
                 self._etags.clear()
-        for wait in (*(self.waits if waits is None else waits), None):
+        short = iter((*(self.waits if waits is None else waits), None))
+        waited = False
+        while True:
             with self._lock:
                 known = self._etags.get(url) if method == "GET" else None
             sent = dict(headers)
@@ -300,14 +331,30 @@ class GitHub:
                 self.usage.record(exc.headers, free=exc.code == 304 and bool(known))
                 if exc.code == 304 and known:
                     return json.loads(known[1])
-                error = GitHubError(exc.code, exc.read().decode(errors="replace")[:500])
+                error = GitHubError(
+                    exc.code,
+                    exc.read().decode(errors="replace")[:500],
+                    reset=_reset(exc.headers, _now()),
+                )
             except (URLError, TimeoutError, ConnectionError) as exc:
                 # A read that timed out or a connection that dropped, like a network error.
                 error = GitHubError(0, str(getattr(exc, "reason", exc)))
-            if not error.transient or wait is None:
+            if not error.transient:
+                raise error
+            if error.reset is not None:
+                delay = (error.reset - _now()).total_seconds()
+                if waited or delay > NEAR:
+                    raise error
+                waited = True
+                # GitHub gives the reset in whole seconds and clocks differ a little.
+                time.sleep(max(0.0, delay) + 1)
+                continue
+            if waited:
+                raise error
+            wait = next(short)
+            if wait is None:
                 raise error
             time.sleep(wait)
-        raise AssertionError("unreachable")
 
     def download(self, path, limit=DOWNLOAD_LIMIT, end=False):
         """The bytes behind an API path that redirects to storage, such as a job's log or an
@@ -325,7 +372,11 @@ class GitHub:
         except HTTPError as exc:
             self.usage.record(exc.headers)
             if exc.code not in (301, 302, 303, 307, 308) or not exc.headers.get("Location"):
-                raise GitHubError(exc.code, exc.read().decode(errors="replace")[:500]) from None
+                raise GitHubError(
+                    exc.code,
+                    exc.read().decode(errors="replace")[:500],
+                    reset=_reset(exc.headers, _now()),
+                ) from None
             location = exc.headers["Location"]
         except URLError as exc:
             raise GitHubError(0, str(exc.reason)) from None
@@ -641,7 +692,9 @@ class GitHub:
             try:
                 return self.request("POST", path, {"body": body}, waits=())
             except GitHubError as exc:
-                if not exc.transient or wait is None:
+                # A reset that `request` waited for or found too far is not waited for again.
+                # A rate-limited POST was not carried out, so no comment is posted twice.
+                if not exc.transient or exc.reset is not None or wait is None:
                     raise
             time.sleep(wait)
             try:

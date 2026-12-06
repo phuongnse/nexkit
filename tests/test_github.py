@@ -2,6 +2,7 @@ import hashlib
 import io
 import json
 import unittest
+from datetime import UTC, datetime
 from unittest import mock
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
@@ -258,6 +259,136 @@ def http_error(code, body):
     from urllib.error import HTTPError
 
     return HTTPError("https://api.github.com/x", code, "error", {}, BytesIO(body.encode()))
+
+
+def http_error_with(code, body, headers):
+    from email.message import Message
+    from io import BytesIO
+
+    message = Message()
+    for name, value in headers.items():
+        message[name] = value
+    return HTTPError("https://api.github.com/x", code, "error", message, BytesIO(body.encode()))
+
+
+NOW = datetime(2026, 12, 6, 12, 0, tzinfo=UTC)
+LIMITED = "API rate limit exceeded for installation ID 1"
+
+
+class RateLimitResetTests(unittest.TestCase):
+    def answer(self, data):
+        answer = mock.MagicMock()
+        answer.__enter__.return_value.read.return_value = json.dumps(data).encode()
+        return answer
+
+    def limited(self, remaining="0", at=None):
+        at = NOW.timestamp() + 90 if at is None else at
+        headers = {"x-ratelimit-remaining": remaining, "x-ratelimit-reset": str(int(at))}
+        return http_error_with(403, LIMITED, headers)
+
+    def run_call(self, answers, call):
+        gh = GitHub(repository="acme/app", token="t")
+        with (
+            mock.patch("nexkit.github._now", return_value=NOW),
+            mock.patch("nexkit.github.urlopen", side_effect=answers) as opened,
+            mock.patch("nexkit.github.time.sleep") as sleep,
+        ):
+            try:
+                found = call(gh)
+            except GitHubError as exc:
+                found = exc
+        return found, sleep, opened
+
+    def test_a_403_rate_limit_carries_the_reset_of_x_ratelimit_reset(self):
+        found, sleep, _ = self.run_call(
+            [self.limited() for _ in range(3)], lambda gh: gh.request("GET", "/x", waits=())
+        )
+        self.assertIsInstance(found, GitHubError)
+        self.assertEqual(found.reset, datetime(2026, 12, 6, 12, 1, 30, tzinfo=UTC))
+        sleep.assert_called_once_with(91.0)
+
+    def test_a_429_carries_the_reset_of_retry_after(self):
+        errors = [http_error_with(429, "x", {"retry-after": "60"}) for _ in range(2)]
+        found, _, _ = self.run_call(errors, lambda gh: gh.request("GET", "/x"))
+        self.assertEqual(found.reset, datetime(2026, 12, 6, 12, 1, tzinfo=UTC))
+
+    def test_a_near_reset_is_waited_for_and_the_request_tried_again(self):
+        error = http_error_with(429, "slow down", {"retry-after": "60"})
+        found, sleep, opened = self.run_call(
+            [error, self.answer({"number": 7})], lambda gh: gh.request("GET", "/x")
+        )
+        self.assertEqual(found, {"number": 7})
+        sleep.assert_called_once_with(61.0)
+        self.assertEqual(opened.call_count, 2)
+
+    def test_only_one_wait_for_a_reset_happens_in_a_call(self):
+        errors = [http_error_with(429, "x", {"retry-after": "60"}) for _ in range(3)]
+        found, sleep, opened = self.run_call(errors, lambda gh: gh.request("GET", "/x"))
+        self.assertIsInstance(found, GitHubError)
+        self.assertEqual(found.reset, datetime(2026, 12, 6, 12, 1, tzinfo=UTC))
+        sleep.assert_called_once_with(61.0)
+        self.assertEqual(opened.call_count, 2)
+
+    def test_a_reset_already_past_waits_one_second(self):
+        found, sleep, _ = self.run_call(
+            [self.limited(at=NOW.timestamp() - 30), self.answer({"ok": 1})],
+            lambda gh: gh.request("GET", "/x"),
+        )
+        self.assertEqual(found, {"ok": 1})
+        sleep.assert_called_once_with(1.0)
+
+    def test_a_far_reset_raises_at_once(self):
+        errors = [self.limited(at=NOW.timestamp() + 3600) for _ in range(3)]
+        found, sleep, opened = self.run_call(errors, lambda gh: gh.request("GET", "/x"))
+        self.assertIsInstance(found, GitHubError)
+        self.assertEqual(found.reset, datetime(2026, 12, 6, 13, 0, tzinfo=UTC))
+        sleep.assert_not_called()
+        self.assertEqual(opened.call_count, 1)
+
+    def test_a_reset_with_requests_left_is_no_reset_and_the_short_waits_apply(self):
+        found, sleep, opened = self.run_call(
+            [self.limited(remaining="1") for _ in range(3)], lambda gh: gh.request("GET", "/x")
+        )
+        self.assertIsInstance(found, GitHubError)
+        self.assertIsNone(found.reset)
+        self.assertEqual([c.args[0] for c in sleep.call_args_list], [2, 4])
+        self.assertEqual(opened.call_count, 3)
+
+    def test_a_header_that_is_no_number_gives_no_reset(self):
+        error = http_error_with(429, "slow down", {"retry-after": "soon"})
+        found, _, _ = self.run_call([error], lambda gh: gh.request("GET", "/x", waits=()))
+        self.assertIsNone(found.reset)
+
+    def test_a_download_records_the_reset_and_does_not_wait(self):
+        gh = GitHub(repository="acme/app", token="t")
+        error = http_error_with(429, "slow down", {"retry-after": "60"})
+        with (
+            mock.patch("nexkit.github._now", return_value=NOW),
+            mock.patch("nexkit.github.build_opener") as opener,
+            mock.patch("nexkit.github.time.sleep") as sleep,
+        ):
+            opener.return_value.open.side_effect = error
+            with self.assertRaises(GitHubError) as caught:
+                gh.download("/x")
+        self.assertEqual(caught.exception.reset, datetime(2026, 12, 6, 12, 1, tzinfo=UTC))
+        sleep.assert_not_called()
+
+    def test_a_comment_waits_for_a_near_reset_and_posts_it(self):
+        error = http_error_with(429, "slow down", {"retry-after": "60"})
+        posted = {"id": 9, "body": "## Plan"}
+        found, sleep, opened = self.run_call(
+            [error, self.answer(posted)], lambda gh: gh.comment(5, "## Plan")
+        )
+        self.assertEqual(found, posted)
+        sleep.assert_called_once_with(61.0)
+        self.assertEqual([c.args[0].get_method() for c in opened.call_args_list], ["POST", "POST"])
+
+    def test_a_comment_raises_at_once_on_a_far_reset(self):
+        errors = [self.limited(at=NOW.timestamp() + 3600) for _ in range(3)]
+        found, sleep, opened = self.run_call(errors, lambda gh: gh.comment(5, "## Plan"))
+        self.assertIsInstance(found, GitHubError)
+        sleep.assert_not_called()
+        self.assertEqual([c.args[0].get_method() for c in opened.call_args_list], ["POST"])
 
 
 class RetryTests(unittest.TestCase):

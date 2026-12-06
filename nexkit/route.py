@@ -243,8 +243,14 @@ def parse_command(body):
 EARLIER_RUN = "An earlier run of this item already took this command"
 
 
-def _none(reason, reply_to=None):
-    return {"action": "none", "reason": reason, "reply_to": reply_to}
+def _none(reason, reply_to=None, refused=None):
+    """A decision that starts nothing. `refused` is the command that the engine's generic
+    refusal answers: it marks the decision for `route`, which drops the mark before it
+    returns."""
+    decision = {"action": "none", "reason": reason, "reply_to": reply_to}
+    if refused is not None:
+        decision["generic_refusal"] = refused
+    return decision
 
 
 # What the reply says when the configuration did not load and no message is at hand.
@@ -271,9 +277,10 @@ def route(gh, event_name, event, inputs=None, cfg=None, taken=None, again=False,
     GitHub already restricts to writers and to this repository's own workflows.
     """
     decision = _route(gh, event_name, event, inputs or {}, cfg, taken, problem)
+    generic = decision.pop("generic_refusal", None)
     if again or not taken or decision["action"] != "none":
         return decision
-    return _taken_start(gh, cfg, taken, decision, event_name, event)
+    return _taken_start(gh, cfg, taken, decision, event_name, event, generic)
 
 
 def _own_id(event_name, event):
@@ -290,7 +297,7 @@ def _own_id(event_name, event):
     return None
 
 
-def _taken_start(gh, cfg, taken, decision, event_name, event):
+def _taken_start(gh, cfg, taken, decision, event_name, event, generic=None):
     """`decision`, which starts nothing, or the decision that the first command taken in this
     run starts, other than the run's own: its comment or review is routed as its own run
     would have routed it, and the run that ran gives it 👀 and starts its stage. A writer's
@@ -298,7 +305,8 @@ def _taken_start(gh, cfg, taken, decision, event_name, event):
     run carries out the close (`host.closing_command`). A reply that
     `decision` had stays as `also_reply`, except the engine's generic refusal of an own comment
     that asks for the same stage on the same item (`_asks_the_same`): the round's comment
-    answers both."""
+    answers both. That refusal is the one routing marked (`generic` is its command), not one
+    matched by its text."""
     from .host import starts
 
     own = _own_id(event_name, event)
@@ -316,19 +324,18 @@ def _taken_start(gh, cfg, taken, decision, event_name, event):
         if found is None or (closes and found.get("task") != "close_answer"):
             # A plain comment that closed the issue is a comment, which no command carries out.
             continue
-        if decision.get("reply_to") and not _asks_the_same(event_name, event, decision, found):
+        if decision.get("reply_to") and not _asks_the_same(event_name, event, generic, found):
             found["also_reply"] = {"to": decision["reply_to"], "reason": decision["reason"]}
         return found
     return decision
 
 
-def _asks_the_same(event_name, event, decision, found):
-    """Whether `decision` is the engine's generic refusal of the run's own comment, which asks
-    for the stage that `found` starts, on the same issue or pull request."""
+def _asks_the_same(event_name, event, generic, found):
+    """Whether the run's own comment got the engine's generic refusal, marked by routing as
+    the refusal of the command `generic`, and asks for the stage that `found` starts, on the
+    same issue or pull request."""
     if event_name != "issue_comment":
         return False
-    from . import host
-
     command, _ = parse_command((event.get("comment") or {}).get("body"))
     on_pull = "pull_request" in event.get("issue", {})
     asks = (PR_COMMANDS if on_pull else ISSUE_COMMANDS).get(command)
@@ -336,7 +343,7 @@ def _asks_the_same(event_name, event, decision, found):
         asks is not None
         and asks == found.get("action")
         and found.get("target") == event["issue"]["number"]
-        and decision.get("reason") == _refusal(host, command)
+        and generic == command
     )
 
 
@@ -919,7 +926,11 @@ def _decide(
                 "merge_base": merged,
             }
         if answer != PR_COMMANDS[command]:
-            return _none(_refusal(host, gh, cfg, item, command, None if person else number), number)
+            return _none(
+                _refusal(host, gh, cfg, item, command, None if person else number),
+                number,
+                refused=command,
+            )
         decision = {
             "action": PR_COMMANDS[command],
             # GitHub keeps a pull request's text and comments as an issue's.
@@ -1009,7 +1020,7 @@ def _decide(
                 "or close it to start over.",
                 number,
             )
-        return _none(_refusal(host, gh, cfg, number, command, other), number)
+        return _none(_refusal(host, gh, cfg, number, command, other), number, refused=command)
     return {
         "action": action,
         "issue": number,

@@ -1489,6 +1489,21 @@ class EngineStartsTests(unittest.TestCase):
                 self.assertIsNotNone(found["reply_to"])
                 self.assertIn("No.", found["reason"])
 
+    def test_a_routed_generic_refusal_leaves_no_mark_in_the_decision(self):
+        real = host.step
+
+        def step(state, event, policies):
+            if state is None:
+                return real(state, event, policies)
+            return {"state": state, "actions": [], "changed": False}
+
+        for command in ("review", "fix"):
+            with self.subTest(command), mock.patch("nexkit.host.step", side_effect=step):
+                found = self.comment(6, f"/nexkit {command}", on_pull=True)
+                self.assertEqual(found["action"], "none")
+                self.assertIn("starts nothing for", found["reason"])
+                self.assertNotIn("generic_refusal", found)
+
     def test_the_engine_is_asked_what_the_person_asked(self):
         asked = []
 

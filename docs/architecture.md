@@ -38,6 +38,13 @@ Python 3.12 or later, for the reasons in [D8](decisions/d8-standard-library-only
 | `engine/` | The engine: states and moves in `machine.py`, which builds `Step` from one module for each concern: `plumbing.py` (steps every rule uses), `events.py` (the events that start or steer work), `plans.py` (plans, answers and splits), `rounds.py` (rounds, checks and reviews), `accepts.py` (accepts and conflicts with the base branch) and `again.py` (lost actions and runs again), with the constants and plain functions they share in `common.py`; prompts in `prompt.py` and `prompts/`; `sweep.py` (starts); `cli.py` and `__main__.py` (`nexkit-engine`) and `serve.py` |
 | `templates/` | The caller workflow that `nexkit init` installs in a repository |
 
+`github.py` remembers the ETag and body of each read for the life of one command, and asks again
+with `If-None-Match`, so that an unchanged answer comes back as `304 Not Modified`, which GitHub
+leaves out of the rate limit. A write through the client makes it forget everything it remembered,
+and a GraphQL query is a read that is never remembered. Each pipeline command ends with one log
+line of the calls it spent, those answered `304` and what each rate limit has left. The local
+commands print none.
+
 `scripts/` holds the scripts that maintain NexKit itself:
 
 | Script | Purpose |

@@ -13,6 +13,7 @@ from unittest import mock
 import nexkit
 import nexkit.config
 from nexkit import app, cli, host, item_state, maintain, route, scaffold
+from nexkit.github import GitHub
 from nexkit.globs import branch_matches
 from nexkit.runtimes import DECLARED_SECRETS, RUNTIMES, SECRET_SLOTS
 from nexkit.state import (
@@ -2054,6 +2055,62 @@ class PipelineCommandTests(unittest.TestCase):
         self.assertEqual(kept.read_text(), "select failed ***\n")
         self.assertFalse(kept.is_relative_to(agent_repo.resolve()))
         self.assertNotIn("test-results", claude.call()["files"])
+
+
+class UsageLineTests(unittest.TestCase):
+    """The line that a pipeline command prints of what it spent of GitHub's rate limit."""
+
+    HEADERS = {
+        "x-ratelimit-resource": "core",
+        "x-ratelimit-remaining": "4999",
+        "x-ratelimit-reset": "1796565720",
+    }
+
+    def run_command(self, name, spend=True, fail=False, flags=()):
+        """The output and code of `cli.main([name])`, whose command makes one read."""
+
+        def command(args):
+            if spend:
+                GitHub(repository="acme/app", token="t").request("GET", "/x")
+            if fail:
+                raise RuntimeError("boom")
+            return 0
+
+        answer = mock.MagicMock()
+        answer.__enter__.return_value.read.return_value = b"{}"
+        answer.__enter__.return_value.headers = self.HEADERS
+        out = io.StringIO()
+        with (
+            mock.patch(f"nexkit.cli.cmd_{name}", command),
+            mock.patch("nexkit.github.urlopen", return_value=answer),
+            contextlib.redirect_stdout(out),
+        ):
+            try:
+                code = cli.main([name, *flags])
+            except RuntimeError:
+                code = "raised"
+        return out.getvalue(), code
+
+    def test_a_pipeline_command_ends_with_its_calls_between_stop_commands_markers(self):
+        out, code = self.run_command("finish")
+        self.assertEqual(code, 0)
+        match = re.fullmatch(r"::stop-commands::(\w+)\n(.+)\n::\1::\n", out)
+        self.assertTrue(match, out)
+        self.assertEqual(
+            match.group(2),
+            "GitHub API: 1 call spent; core: 4999 left, resets 14:02 UTC.",
+        )
+
+    def test_the_line_is_printed_when_the_command_fails(self):
+        out, code = self.run_command("finish", fail=True)
+        self.assertEqual(code, "raised")
+        self.assertIn("1 call spent", out)
+
+    def test_a_command_that_called_nothing_prints_no_line(self):
+        self.assertEqual(self.run_command("finish", spend=False), ("", 0))
+
+    def test_a_local_command_prints_no_line(self):
+        self.assertEqual(self.run_command("status", flags=("--own-release",)), ("", 0))
 
 
 class InstallAgentsTests(unittest.TestCase):

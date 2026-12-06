@@ -6,8 +6,10 @@ import base64
 import json
 import os
 import sys
+import threading
 import time
 from collections import deque
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode
@@ -175,6 +177,70 @@ def alerts_off(text):
     return "alerts are disabled" in str(text).lower()
 
 
+class Usage:
+    """What a command spent of GitHub's rate limits: the requests it sent to the API, those
+    answered `304 Not Modified` at no cost, and what each limit had left by the last answer."""
+
+    def __init__(self):
+        self.calls = 0
+        self.free = 0
+        # {resource: (calls left, reset as epoch seconds)}
+        self.limits = {}
+        self._lock = threading.Lock()
+
+    def record(self, headers, free=False):
+        """Count one request, with the rate-limit headers of its answer. Only digits count."""
+        get = getattr(headers, "get", None)
+        found = None
+        if get is not None:
+            resource = get("x-ratelimit-resource")
+            left, reset = get("x-ratelimit-remaining"), get("x-ratelimit-reset")
+            if (
+                isinstance(left, str)
+                and isinstance(reset, str)
+                and left.isascii()
+                and reset.isascii()
+                and left.isdigit()
+                and reset.isdigit()
+            ):
+                name = resource if isinstance(resource, str) and resource.isalnum() else "core"
+                found = (name, (int(left), int(reset)))
+        with self._lock:
+            self.calls += 1
+            self.free += bool(free)
+            if found:
+                self.limits[found[0]] = found[1]
+
+    def line(self):
+        """One line for the log: the calls spent, those that cost nothing, what is left."""
+        spent = self.calls - self.free
+        text = f"GitHub API: {spent} {'call' if spent == 1 else 'calls'} spent"
+        if self.free:
+            text += f", {self.free} more answered 304 at no cost"
+        left = []
+        for name, (remaining, reset) in sorted(self.limits.items()):
+            try:
+                at = datetime.fromtimestamp(reset, UTC).strftime("%H:%M")
+            except (OverflowError, OSError, ValueError):
+                at = "?"
+            left.append(f"{name}: {remaining} left, resets {at} UTC")
+        return text + ("; " + "; ".join(left) if left else "") + "."
+
+
+_counting = []
+
+
+@contextmanager
+def counting():
+    """Clients made inside share one `Usage`, which this yields."""
+    usage = Usage()
+    _counting.append(usage)
+    try:
+        yield usage
+    finally:
+        _counting.remove(usage)
+
+
 class GitHub:
     # How long `request` waits before each further try after a transient error, in seconds.
     # The `publish` job waits longer (see `publish.WAITS`): its writes carry a whole round.
@@ -186,6 +252,10 @@ class GitHub:
         self.api_url = api_url or os.environ.get("GITHUB_API_URL") or "https://api.github.com"
         self.api_url = self.api_url.rstrip("/")
         self._roles = {}
+        self.usage = _counting[-1] if _counting else Usage()
+        # url -> (ETag, the body as GitHub sent it) of each read, for conditional reads
+        self._etags = {}
+        self._lock = threading.Lock()
 
     # -- transport -----------------------------------------------------------------
 
@@ -205,12 +275,31 @@ class GitHub:
             headers["Authorization"] = f"Bearer {self.token}"
         if data is not None:
             headers["Content-Type"] = "application/json"
+        # A write may change any resource GitHub links to what it wrote, so nothing read
+        # before it is asked about again. A GraphQL query is a read sent as a POST.
+        with self._lock:
+            if method != "GET" and url != self._graphql_url():
+                self._etags.clear()
         for wait in (*(self.waits if waits is None else waits), None):
+            with self._lock:
+                known = self._etags.get(url) if method == "GET" else None
+            sent = dict(headers)
+            if known:
+                sent["If-None-Match"] = known[0]
             try:
-                with urlopen(Request(url, data, headers, method=method), timeout=60) as resp:
+                with urlopen(Request(url, data, sent, method=method), timeout=60) as resp:
                     raw = resp.read()
+                    self.usage.record(resp.headers)
+                    etag = resp.headers.get("ETag") if method == "GET" else None
+                    stored = isinstance(etag, str) and etag and getattr(resp, "status", 200) == 200
+                    if raw and stored:
+                        with self._lock:
+                            self._etags[url] = (etag, raw)
                     return json.loads(raw) if raw else None
             except HTTPError as exc:
+                self.usage.record(exc.headers, free=exc.code == 304 and bool(known))
+                if exc.code == 304 and known:
+                    return json.loads(known[1])
                 error = GitHubError(exc.code, exc.read().decode(errors="replace")[:500])
             except (URLError, TimeoutError, ConnectionError) as exc:
                 # A read that timed out or a connection that dropped, like a network error.
@@ -231,8 +320,10 @@ class GitHub:
             with build_opener(_NoRedirect).open(
                 Request(f"{self.api_url}{path}", headers=headers), timeout=120
             ) as resp:
+                self.usage.record(resp.headers)
                 return _read(resp, limit, end)
         except HTTPError as exc:
+            self.usage.record(exc.headers)
             if exc.code not in (301, 302, 303, 307, 308) or not exc.headers.get("Location"):
                 raise GitHubError(exc.code, exc.read().decode(errors="replace")[:500]) from None
             location = exc.headers["Location"]
@@ -717,12 +808,15 @@ class GitHub:
         }
         return {name for name in names if isinstance(name, str) and name}, complete
 
+    def _graphql_url(self):
+        base = self.api_url
+        return base[: -len("/v3")] + "/graphql" if base.endswith("/api/v3") else base + "/graphql"
+
     def graphql(self, query, variables):
         """The `data` of a GraphQL query. GitHub Enterprise Server serves GraphQL beside its
         REST API, at `/api/graphql` rather than `/api/v3`."""
-        base = self.api_url
-        url = base[: -len("/v3")] + "/graphql" if base.endswith("/api/v3") else base + "/graphql"
-        found = self.request("POST", url, {"query": query, "variables": variables}) or {}
+        body = {"query": query, "variables": variables}
+        found = self.request("POST", self._graphql_url(), body) or {}
         if found.get("errors"):
             message = "; ".join(
                 str(e.get("message")) for e in found["errors"] if isinstance(e, dict)

@@ -96,7 +96,7 @@ Checks, autopilot, and merges and waits have their own pages: [Configuring check
 | `autopilot.enabled` | `false` | Work through the open issues in scope without commands. See [Autopilot](autopilot.md#autopilot). |
 | `autopilot.scope` | `"milestone"` | `"milestone"` takes the open issues of the earliest open milestone; `null` takes every open issue. |
 | `autopilot.max_parallel` | `null` | Issues in scope with a run or an open pull request at once, from 1 to 100; `null` means no limit. |
-| `autopilot.lost_after_minutes` | `30` | How long autopilot waits before restarting a command whose run it cannot read, from 5 to 1440. See [Commands autopilot starts](autopilot.md#commands-autopilot-starts). |
+| `autopilot.lost_after_minutes` | `30` | How long autopilot waits before restarting a command whose run it cannot read, and before it lets go of an agent run that the item's state holds and no run carries out, from 5 to 1440. See [Commands autopilot starts](autopilot.md#commands-autopilot-starts). |
 | `autopilot.answer` | `"never"` | `"recommended"` takes each question's recommended option, if every question has one; `"never"` leaves all to a person. |
 | `autopilot.priority` | `["nexkit:ci", "nexkit:dependabot", "nexkit:flaky"]` | Labels, highest first, whose issues go before the others. See [Labels](autopilot.md#order-issues-and-steer-them-with-labels). |
 | `autopilot.labels` | `{}` | `{"wave": N}` holds an issue until the lower waves of its milestone close; `{"hold": true}` makes autopilot start nothing for it. See [Labels](autopilot.md#order-issues-and-steer-them-with-labels). |

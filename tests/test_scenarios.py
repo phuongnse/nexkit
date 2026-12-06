@@ -5312,5 +5312,154 @@ class DuplicateConflictRoundTest(unittest.TestCase):
         pipe.check(quiet=True)
 
 
+class LostAgentRunTest(unittest.TestCase):
+    """A fix action that the stored state holds as pending, though the run that took its
+    dispatch ended and nothing carries it out, as a duplicate dispatch that `route` dropped
+    leaves it: one sweep lets it go once the state has not changed for
+    `autopilot.lost_after_minutes`, and the item goes where its last review left it."""
+
+    EVENT = DuplicateConflictRoundTest.EVENT
+    pipeline = DuplicateConflictRoundTest.pipeline
+    push = DuplicateConflictRoundTest.push
+    stored = DuplicateConflictRoundTest.stored
+    fixes = DuplicateConflictRoundTest.fixes
+
+    def lost(self, pipe, status="completed"):
+        """A person's fix request that the item stored with the dispatch of run 999, which is
+        `status`, and that no run carries out. Returns the pending action."""
+        pipe.gh.runs[999] = {"status": status}
+        event = host._event(
+            "requested",
+            5,
+            None,
+            "dispatch-999",
+            what="fix",
+            by=host._person("olivia", "writer"),
+            note="",
+            plan=None,
+        )
+        host.decide(pipe.gh, pipe.cfg, 5, event, pull=6, write=True)
+        [action] = self.fixes(pipe)
+        self.assertFalse(action.get("started"))
+        return action
+
+    def wait(self, pipe, minutes):
+        pipe.later(timedelta(minutes=minutes))
+
+    def overdue(self, pipe):
+        return pipe.cfg["autopilot"]["lost_after_minutes"] + 1
+
+    def test_the_action_is_let_go_then_an_approval_merges_and_a_conflict_starts_one_round(self):
+        pipe = self.pipeline()
+        self.assertEqual(pipe.played[-1][2], "merge_refused")
+        self.lost(pipe)
+        self.assertEqual(self.stored(pipe)["state"], "fixing")
+        self.wait(pipe, self.overdue(pipe))
+        pipe.sweep()
+        pipe.drain()
+        self.assertEqual(self.fixes(pipe), [])
+        self.assertEqual(self.stored(pipe)["state"], "ready")
+        pipe.gh.merge_error = None
+        pipe.approve()
+        pipe.drain()
+        self.assertEqual(pipe.gh.merged, [(6, pipe.gh.pulls[6]["head"]["sha"], "squash")])
+        pipe.check(quiet=True)
+
+    def test_a_newer_base_commit_starts_one_conflict_round_after_it_was_let_go(self):
+        pipe = self.pipeline()
+        self.lost(pipe)
+        self.wait(pipe, self.overdue(pipe))
+        pipe.sweep()
+        pipe.drain()
+        self.assertEqual(self.stored(pipe)["state"], "ready")
+        before = len(pipe.played)
+        self.push(pipe, "f" * 40)
+        pipe.drain()
+        ran = pipe.played[before:]
+        self.assertEqual([command for command, *_ in ran], ["fix"])
+        pipe.check(quiet=True)
+
+    def test_a_merge_that_is_refused_again_asks_for_the_code_owner(self):
+        pipe = self.pipeline()
+        self.lost(pipe)
+        self.wait(pipe, self.overdue(pipe))
+        pipe.sweep()
+        pipe.drain()
+        needs = collect(pipe.gh, pipe.cfg, workers=1)["needs_person"]
+        self.assertTrue(any("code owner" in item["reason"] for item in needs), needs)
+        self.assertEqual(self.fixes(pipe), [])
+
+    def test_the_action_stays_while_a_round_comment_says_running(self):
+        pipe = self.pipeline()
+        action = self.lost(pipe)
+        [(comment, run)] = [(c, r) for c, r in run_comments(pipe.gh.comments(6)) if "round" in r][
+            -1:
+        ]
+        # The round's own run is still going.
+        pipe.gh.runs[998] = {"status": "in_progress"}
+        run.update(status=autopilot.RUNNING, url="https://github.com/acme/app/actions/runs/998")
+        pipe.gh.update_comment(comment["id"], with_run(comment["body"], run))
+        self.wait(pipe, self.overdue(pipe))
+        pipe.sweep()
+        pipe.drain()
+        self.assertEqual([a["id"] for a in self.fixes(pipe)], [action["id"]])
+
+    def test_the_action_stays_while_the_newest_dispatch_run_is_queued(self):
+        pipe = self.pipeline()
+        action = self.lost(pipe, "queued")
+        self.wait(pipe, self.overdue(pipe))
+        pipe.sweep()
+        pipe.drain()
+        self.assertEqual([a["id"] for a in self.fixes(pipe)], [action["id"]])
+
+    def test_the_action_stays_while_the_state_was_written_within_the_wait(self):
+        pipe = self.pipeline()
+        action = self.lost(pipe)
+        self.wait(pipe, pipe.cfg["autopilot"]["lost_after_minutes"] - 1)
+        pipe.sweep()
+        pipe.drain()
+        self.assertEqual([a["id"] for a in self.fixes(pipe)], [action["id"]])
+
+    def test_after_a_failed_review_a_person_is_mentioned_once_and_status_lists_the_reason(self):
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                return plan()
+            return done(verdict="request_changes")
+
+        pipe = Pipeline(self, config(fix={"max_auto_rounds": 0}), script)
+        pipe.issue(5)
+        pipe.play()
+        # The review requested changes, and no automatic fix round is left.
+        self.assertEqual(self.stored(pipe)["rounds"]["lastReview"]["verdict"], "request_changes")
+        action = self.lost(pipe)
+        self.wait(pipe, self.overdue(pipe))
+        pipe.sweep()
+        pipe.drain()
+        self.assertEqual(self.fixes(pipe), [])
+        self.assertEqual(self.stored(pipe)["state"], "failed")
+        found = [
+            c
+            for number in (5, 6)
+            for c in pipe.gh.comments_matching(number, "a person is needed")
+            if f"`{action['id']}`" in c["body"]
+        ]
+        self.assertEqual(len(found), 1)
+        self.assertIn("`/nexkit fix`", found[0]["body"])
+        needs = collect(pipe.gh, pipe.cfg, workers=1)["needs_person"]
+        [item] = [n for n in needs if f"`{action['id']}`" in n["reason"]]
+        self.assertIn("`/nexkit fix`", item["reason"])
+        self.assertEqual(len([n for n in needs if n["number"] == item["number"]]), 1)
+        pipe.sweep()
+        pipe.drain()
+        again = [
+            c
+            for number in (5, 6)
+            for c in pipe.gh.comments_matching(number, "a person is needed")
+            if f"`{action['id']}`" in c["body"]
+        ]
+        self.assertEqual(len(again), 1)
+        pipe.check(quiet=True)
+
+
 if __name__ == "__main__":
     unittest.main()

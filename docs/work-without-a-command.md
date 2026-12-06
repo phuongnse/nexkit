@@ -171,6 +171,19 @@ A step that GitHub replaced or never ran leaves the issue as it was, so the next
 
 A dispatch that names no run, as on older GitHub Enterprise Servers, or whose run cannot be read, counts as lost after `autopilot.lost_after_minutes`. Only the first sweep after that time notices it: at the end of any NexKit run, or on the hourly schedule.
 
+### A stored agent run that never started
+
+An item's stored state can hold a pending agent run that no run carries out, such as the fix run that a dispatch `route` dropped left behind. A sweep finds it when all of these hold:
+
+- No round comment says running, no round started the next one, and autopilot's own command is not in flight.
+- The state comment has not changed for `autopilot.lost_after_minutes`, and the newest `dispatch-<run id>` that the state remembers names an ended run, or there is none.
+- The step that the sweep would take anyway starts nothing and waits for no other issue, so the sweep is not about to start the run.
+
+The sweep asks the engine to end that run as one that never started (`host.not_run`) and only previews the answer. The `step` run in the item's group stores it, also when `notify` is empty, and carries it out:
+
+- After a review that passed this head, the item is ready again. NexKit tries the merge again, or starts `/nexkit review` when the head moved. It starts the conflict round that the engine asks for, or waits for the approval that the latest round names.
+- Otherwise the item waits for a person, who is mentioned once with the run's id and the command that carries the item on, such as `/nexkit fix`. NexKit writes that reason on the latest round's comment, so that later sweeps and `nexkit status` list it under *Needs a person* in place of the round's earlier reason. See [A stored agent run never started](needs-a-person.md#a-stored-agent-run-never-started).
+
 ## Usage limits
 
 When an agent hits its usage limit, NexKit moves the stage to a fallback agent, or pauses the run. After the reset, the same command runs again.

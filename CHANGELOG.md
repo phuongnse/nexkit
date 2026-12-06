@@ -1,5 +1,20 @@
 # Changelog
 
+## 7.1.1
+
+Fixes for conflict rounds, found while NexKit 7.1.0 ran on other repositories.
+
+- An automatic conflict round pushes git's clean merge of the base branch when GitHub still
+  reports the pull request as conflicting (#1291). Git follows renames and GitHub's mergeability
+  check does not, so when both sides move one file to the same new path, git merges cleanly while
+  GitHub sees a conflict. Before, every round ended with nothing to do and the pull request could
+  not merge until a person pushed the merge. When GitHub reports the pull request as mergeable, a
+  clean round still pushes nothing. See [Which view decides](docs/base-branch.md#which-view-decides).
+- A second conflict round on the same base commit, which `route` drops because the first one
+  already ran, now leaves the item's stored state alone (#1293). Before, it stored a fix request
+  that no run carried out, so the item stayed in `fixing` and a code owner's approval merged
+  nothing.
+
 ## 7.1.0
 
 Autopilot records the flaky tests that a check's own retry hides, a writer can state the parts of a

@@ -3938,6 +3938,60 @@ def conflict_up_to_date(gh, cfg, decision, write=False):
     raise Refused(f"The engine answers {sorted(kinds)} to a conflict round with nothing to do.")
 
 
+def not_run(gh, cfg, number, pull, write=False):
+    """What follows the agent run that the stored state of work item `number` holds as pending
+    with no `started` mark, once a sweep found that no run will carry it out
+    (`autopilot._unrun`), as the engine decides it: the result is that run's, with `notRun`
+    (protocol 1.2). Returns None when the stored state holds no such run, and otherwise
+    (word, action, state), `action` being the run that was let go and `state` the state after the
+    answer. `word` is `merge` when the engine answers with an `accept` action, which `merge.auto`
+    and a review of this head that approved it lead to, `round` when it starts a conflict
+    round, `ready` when a person accepts the pull request (`accept`, `unverifiableCriterion`,
+    `personChecklistItem` or `acceptRefused`) or when the item is held and the engine answers
+    nothing, and `waits` for any other need of a person, such as a `failed` item, which the
+    lost action's own command carries on. The engine never answers a conflict round with
+    checks, and the host's conflict policy is never `redo` here, so any other answer raises
+    `Refused`, as it does when the engine refuses the result. The event is a function of the
+    stored state, since the run is the first pending one that has not started, which
+    `pending_id` cannot tell. Its id holds the action's, so a second end of the same action is
+    dropped. With `write`, which only a run of the item's group passes, the answer is stored
+    (`decide_all`). `pull` is the item's pull request, or None."""
+    found = []
+
+    def events(state):
+        found[:] = [
+            a
+            for a in (state or {}).get("pending") or []
+            if a["kind"] == "runAgent" and not a.get("started")
+        ][:1]
+        if not found:
+            return []
+        action = found[0]
+        version = action.get("changeVersion")
+        result = {**AGENT, "changeVersion": version, "output": None, "notRun": True}
+        fields = {"action": action["id"], "changeVersion": version, "result": result}
+        return [_event("actionFinished", number, None, f"notrun-{number}-{action['id']}", **fields)]
+
+    state, answers = decide_all(gh, cfg, number, events, pull=pull, write=write)
+    if not found:
+        return None
+    kinds = _answered(answers)
+    person = (kinds.get("needPerson") or {}).get("reason")
+    if "accept" in kinds:
+        word = "merge"
+    elif (kinds.get("runAgent") or {}).get("stage") == "fix":
+        word = "round"
+    elif person in ("accept", "unverifiableCriterion", "personChecklistItem", "acceptRefused"):
+        word = "ready"
+    elif person:
+        word = "waits"
+    elif not kinds:
+        word = "ready"
+    else:
+        raise Refused(f"The engine answers {sorted(kinds)} to a run that never started.")
+    return word, found[0], state
+
+
 # -- a stage that stops at a usage limit or on a transient error, and its resume ------------
 
 # The stage that a resume record's command runs again.

@@ -1522,6 +1522,113 @@ def _conflict_wait(gh, cfg, pull, rounds, details=None):
     return None
 
 
+# The event of a dispatch that no comment or review gave (`host._dispatch_id`).
+DISPATCH_EVENT = re.compile(r"dispatch-(\d+)")
+# The command that carries an item on after the agent run of a stage that never started.
+UNRUN_COMMAND = {"plan": "plan", "implement": "go", "fix": "fix", "review": "review"}
+
+
+def _dispatch_ended(gh, doc):
+    """Whether the newest `dispatch-<run id>` event of the stored state `doc` names a workflow
+    run that ended or that GitHub does not know, or the state holds none: a run that is queued
+    or running may still carry the item's pending action out."""
+    found = [m for m in map(DISPATCH_EVENT.fullmatch, map(str, doc.get("recentEvents") or [])) if m]
+    if not found:
+        return True
+    try:
+        return gh.workflow_run(int(found[-1].group(1))).get("status") in (None, "completed")
+    except GitHubError:
+        return True
+
+
+def _unrun(gh, cfg, issue, pull, comments, rounds, start, now, standing, write=False):
+    """The step for an item whose stored state holds an agent run that never started and that
+    no run will carry out, or None: a pending `runAgent` with no `started` mark, whose state
+    comment, which `comments` of the issue hold, has not changed for `autopilot.lost_after_minutes`,
+    while the newest dispatch in the state names an ended run. The callers ask only when no round
+    comment says running, no run is on its way and autopilot's own command is not in flight.
+    The engine ends that run (`host.not_run`) and decides what follows: `merge` tries the
+    merge again, while the pull request's head is still the action's version, and `/nexkit
+    review` starts for one that moved; `round` starts the conflict round that it asks for; `ready`
+    waits for the approval that the latest round names; `waits` waits for a person, with the
+    action and the command that carries the item on, which `carry_out` writes on the latest
+    round's comment (`unrun`) and mentions once. The step with a wait carries `stores`, so
+    `writes` has the `step` run of the item's group store the answer even when `notify` is empty.
+    With `write`, which only that run passes, the answer is stored; the sweep only previews it. An
+    answer that the engine refuses waits for a person, alone. `rounds` are the (comment, run)
+    pairs of the pull request's rounds, or of the issue's runs when it has no pull request.
+    `standing()` gives the step that the callers would give without this check, as a preview:
+    a stored run that waits for the sweep to start it, as the autopilot-approved implement run
+    of a planned issue does, or for another issue or a place within `max_parallel`, is not lost."""
+    from .host import Refused, not_run, refused_reason
+
+    try:
+        stored, doc = item_state.find(comments)
+    except (item_state.Edited, item_state.StateError):
+        return None
+    pending = [a for a in (doc or {}).get("pending") or [] if _unstarted_run(a)]
+    since = parse_iso((stored or {}).get("updated_at"))
+    wait = timedelta(minutes=cfg["autopilot"]["lost_after_minutes"])
+    if not pending or since is None or now - since <= wait or not _dispatch_ended(gh, doc):
+        return None
+    ahead = standing()
+    if ahead["state"] in ("start", "split", "close", "merge") or (
+        ahead["state"] == "waits" and not ahead["person"]
+    ):
+        # The sweep carries the stored run out itself, or waits for another issue or a place to
+        # start it: it is not lost.
+        return None
+    try:
+        found = not_run(gh, cfg, issue["number"], pull, write=write)
+    except Refused as error:
+        return _step(issue, "waits", refused_reason(error))
+    if found is None:
+        return None
+    word, action, _ = found
+    comment, run = _meaningful(rounds)
+    details = gh.pull(pull) if pull else {}
+    head = (details.get("head") or {}).get("sha")
+    base = (details.get("base") or {}).get("ref") or ""
+    done = f"The {action['stage']} run `{action['id']}` never started, so NexKit let it go"
+    if word == "merge" and pull and comment is not None:
+        if head != action.get("changeVersion"):
+            return {
+                **_moved_head(gh, cfg, issue, pull, head, "meanwhile", start, write),
+                "stores": True,
+            }
+        reason = f"{done}, and tries the merge of pull request #{pull} again"
+        return _step(issue, "merge", reason, round_comment=comment["id"], base=base)
+    if word == "round" and pull:
+        from .maintain import conflict_note  # maintain imports this module
+
+        fields = {**start, "target": pull, "auto": "conflicts", "note": conflict_note(base)}
+        reason = f"{done}, and pull request #{pull} gets the round that resolves its conflicts"
+        return _step(issue, "start", reason, command="fix", **fields)
+    if word != "waits" and pull:
+        accept = person(
+            f"approve pull request #{pull}, or comment `/nexkit review` on it",
+            f"{done}, and the pull request waits for an accept",
+        )
+        conflict = _conflict_wait(gh, cfg, pull, [r for _, r in rounds])
+        reason = (run or {}).get("attention") or conflict
+        return _step(issue, "waits", reason or accept, stores=True)
+    stage = action["stage"]
+    where = f"pull request #{pull}" if pull and stage in ("fix", "review") else "the issue"
+    do = f"comment `/nexkit {UNRUN_COMMAND.get(stage, 'plan')}` on {where}"
+    minutes = cfg["autopilot"]["lost_after_minutes"]
+    why = (
+        f"its {stage} run `{action['id']}` was stored more than {minutes} minutes ago and never "
+        "started, and no run will carry it out"
+    )
+    fields = {"unrun": action["id"], "unrun_comment": comment["id"] if comment else None}
+    return _step(issue, "waits", person(do, why), stores=True, **fields)
+
+
+def _unstarted_run(action):
+    """Whether `action` of a stored state is an agent run that has not started."""
+    return action["kind"] == "runAgent" and not action.get("started")
+
+
 def _pull_step(
     gh, cfg, issue, pull, rounds, record, start, comments, pull_comments, now, write=False
 ):
@@ -1539,10 +1646,28 @@ def _pull_step(
         what = f"the round that pull request #{pull} started next"
         lost = _handed_on(gh, issue, comment, latest, start, now, cfg, what, write)
         return lost or _step(issue, "active", f"pull request #{pull} has a round on its way")
+    if latest.get("unrun"):
+        # A stored run that never started was let go, and the item waits for a person.
+        return _step(issue, "waits", latest["attention"], unrun=latest["unrun"])
     if latest.get("outcome") == "lost":
         lost = _reportless(gh, cfg, issue, comment, latest, record, start, pull, now, write=write)
         if lost:
             return lost
+    args = (gh, cfg, issue, pull, rounds, record, start, comments, pull_comments, now)
+
+    def standing():
+        return _pull_outcome(*args, write=False)
+
+    unrun = _unrun(gh, cfg, issue, pull, comments, rounds, start, now, standing, write=write)
+    return unrun or _pull_outcome(*args, write=write)
+
+
+def _pull_outcome(
+    gh, cfg, issue, pull, rounds, record, start, comments, pull_comments, now, write=False
+):
+    """The step for an issue whose NexKit pull request is open, from the outcome of its latest
+    round that none of `_pull_step`'s first checks answered."""
+    comment, latest = _meaningful(rounds)
     if latest.get("outcome") in (UNTRUSTED_ROUND, UNTRUSTED_MERGE):
         if not _vouched_again(gh, issue, comment):
             return _step(issue, "waits", latest.get("attention") or UNTRUSTED_REASON)
@@ -1702,6 +1827,23 @@ def _refused_step(gh, cfg, issue, pull, comment, run, write=False):
     return _step(issue, "merge", reason, round_comment=comment["id"], base=base, clean=True)
 
 
+def _moved_head(gh, cfg, issue, pull, head, why, start, write=False):
+    """The step for a pull request whose merge NexKit was to try, when its head `head` is not
+    the version that its round approved: `/nexkit review` of the new commit, after the engine
+    looked at it (`host.change_seen`), which waits for a person when it refuses. `why` says
+    when the commit came."""
+    from .host import Refused, change_seen, refused_reason
+
+    seen = {"version": head, "merged": False, "empty": False}
+    try:
+        change_seen(gh, cfg, issue["number"], pull, seen, write=write)
+    except Refused as error:
+        return _step(issue, "waits", refused_reason(error))
+    reason = f"pull request #{pull} got the new commit `{head[:7]}` {why}"
+    fields = {**start, "target": pull, "auto": "true"}
+    return _step(issue, "start", reason, command="review", **fields)
+
+
 def _merge_step(gh, cfg, issue, pull, comment, run, start, now, write=False):
     """The step for a pull request whose merge waits for required checks: try the merge
     again while its head is the one approved, for at most `LOST`. A new commit on its
@@ -1714,21 +1856,8 @@ def _merge_step(gh, cfg, issue, pull, comment, run, start, now, write=False):
     details = gh.pull(pull)
     head = details["head"]["sha"]
     if head != run.get("head"):
-        # The engine checks what a person pushed (`host.change_seen`).
-        from .host import Refused, change_seen, refused_reason
-
-        seen = {"version": head, "merged": False, "empty": False}
-        try:
-            number = issue["number"]
-            change_seen(gh, cfg, number, pull, seen, write=write)
-        except Refused as error:
-            return _step(issue, "waits", refused_reason(error))
-        reason = (
-            f"pull request #{pull} got the new commit `{head[:7]}` while its merge waited for "
-            "required checks"
-        )
-        fields = {**start, "target": pull, "auto": "true"}
-        return _step(issue, "start", reason, command="review", **fields)
+        why = "while its merge waited for required checks"
+        return _moved_head(gh, cfg, issue, pull, head, why, start, write=write)
     # The six hours are the engine's (`host.checks_waited`), and so is the exception of a
     # branch behind its base, and the merge of a round with no start of its wait recorded.
     from .host import Refused, checks_waited, refused_reason
@@ -1845,7 +1974,10 @@ def assess(gh, cfg, issue, open_pulls, now=None, where=None, write=False):
     if step.get("person"):
         pull = step.get("pull")
         found = [gh.comments(issue["number"]), gh.comments(pull) if pull else []]
-        step["mentioned"] = mentioned(*found)
+        if step.get("unrun"):
+            step["mentioned"] = mentioned_for(step["unrun"], *found)
+        else:
+            step["mentioned"] = mentioned(*found)
     return step
 
 
@@ -1855,6 +1987,21 @@ def mentioned(*groups):
     latest = max((c["id"] for found in groups for c, _ in run_comments(found)), default=0)
     return any(
         bot_record(c) and MENTION_START.match(c.get("body") or "") and c["id"] > latest
+        for found in groups
+        for c in found
+    )
+
+
+def mentioned_for(action, *groups):
+    """Whether NexKit mentioned a person about the lost agent run `action` in these comments
+    since the latest run comment in any of them: an earlier mention for another reason does not
+    count, since each lost action has a reason of its own (see `_unrun`)."""
+    latest = max((c["id"] for found in groups for c, _ in run_comments(found)), default=0)
+    return any(
+        bot_record(c)
+        and MENTION_START.match(c.get("body") or "")
+        and c["id"] > latest
+        and f"`{action}`" in c["body"]
         for found in groups
         for c in found
     )
@@ -2025,6 +2172,8 @@ def _assess(gh, cfg, issue, open_pulls, now=None, where=None, write=False):
         stalled = _stalled(gh, issue, *found[-1], record, start, number, now, cfg, write)
         reason = retry_waits(last) or f"`/nexkit {last['command']}` is {last['status']}"
         return stalled or _step(issue, "active", reason)
+    if last and last.get("unrun") and not pull:
+        return _step(issue, "waits", last["attention"], unrun=last["unrun"])
     if last and last.get("outcome") == "lost" and not pull:
         lost = _reportless(
             gh, cfg, issue, found[-1][0], last, record, start, number, now, write=write
@@ -2044,6 +2193,19 @@ def _assess(gh, cfg, issue, open_pulls, now=None, where=None, write=False):
                 gh, cfg, issue, pull, rounds, record, start, comments, pull_comments, now, write
             )
         return {**step, "pull": pull}
+    args = (gh, cfg, issue, where, found, last, plan, record, start, comments)
+
+    def standing():
+        return _issue_outcome(*args, write=False)
+
+    unrun = _unrun(gh, cfg, issue, None, comments, found, start, now, standing, write=write)
+    return unrun or _issue_outcome(*args, write=write)
+
+
+def _issue_outcome(gh, cfg, issue, where, found, last, plan, record, start, comments, write=False):
+    """The step for an issue with no pull request, from its latest run `last`, one of the
+    command runs `found` of its comments, and its latest `plan`, once `_assess` checked that no
+    run is on its way."""
     blocked = waits_for(gh, issue, where) or lower_waves(gh, cfg, issue)
     if blocked:
         return _step(issue, "waits", blocked[0], person=blocked[1])
@@ -2261,6 +2423,8 @@ def writes(cfg, step):
     a run that ended without a report to show as ended, or a wait for a person that
     `notify` has not mentioned yet (see `mention`)."""
     if step["state"] in ("start", "split", "close", "merge") or step.get("stale"):
+        return True
+    if step.get("stores"):
         return True
     return bool(
         step["state"] == "waits"
@@ -4035,6 +4199,21 @@ def _count_round(gh, pull):
     return lambda: save_state(gh, pull, saved[0], before, saved[1])
 
 
+def note_unrun(gh, step):
+    """Write on the latest round's comment, or the issue's latest run's, why the item waits
+    after the stored agent run that never started was let go (`_unrun`): the reason as its
+    `attention` and the action as its `unrun`, so that later sweeps and `nexkit status` show
+    this reason in place of the round's old one. Only the `step` run of the item's group gets
+    here. The edit is the App's own comment's, as `settle` makes."""
+    if not step.get("unrun_comment"):
+        return
+    for comment, run in run_comments(gh.comments(step.get("pull") or step["number"])):
+        if comment["id"] != step["unrun_comment"] or run.get("unrun") == step["unrun"]:
+            continue
+        run.update(attention=step["reason"], unrun=step["unrun"])
+        gh.update_comment(comment["id"], with_run(comment["body"], run))
+
+
 def carry_out(gh, cfg, step, workflow, ref):
     """Do what one step of `assess` says, as a sweep does for each issue: start, split,
     close or merge, show a run that ended without a report as ended, or mention who is
@@ -4070,6 +4249,7 @@ def carry_out(gh, cfg, step, workflow, ref):
     if state == "waits":
         try:
             settle(gh, step)
+            note_unrun(gh, step)
             line = mention(gh, cfg, step)
         except GitHubError as exc:
             line = f"Could not mention anyone on #{step['number']}: {exc}"

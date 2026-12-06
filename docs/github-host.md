@@ -196,6 +196,12 @@ The round then carries out the answer. It does nothing when the item is ready. I
 
 The review that follows a branch update is stored the same way: it sends the update's result for the pending update, after the observation that the old head was behind when the push run made the update, so that the update is counted and the checks of the new head follow. When the push run stopped the checks of a counted automatic fix round, the run that it started (the conflict round or that review) gives the round's count back in the stored state.
 
+### Let go of an agent run that never started
+
+A sweep that finds a pending agent run which no run carries out (see [A stored agent run that never started](work-without-a-command.md#a-stored-agent-run-that-never-started)) sends that run's result with `notRun`, named by the item and the action (`host.not_run`). The host picks the first pending run without a `started` mark itself, since the id of the action that a result answers is not the first pending run's when that one has started. With no such run it sends nothing.
+
+The engine's answer is one of four: an `accept` action, which `merge.auto` and a review of this head that approved it lead to; a fix run, which a conflict observed on this head leads to; a request that a person accepts the pull request or decides what failed; or nothing. The host never gets checks from it, since its conflict policy never replaces the change. Any other answer is refused. The `step` run in the item's group stores the answer, as for every other write.
+
 ### Preview without storing
 
 The sweep, `nexkit status`, the run in `resume`, the push run, the hourly schedule and another item's merge only preview the engine's answers and store nothing, and an item with no state comment stores nothing from them. The sweep keeps the time of its first wait for required checks in the stored state. The `autopilot`, `resume` and `approved-N` groups are groups of their own, and no run in them takes an item's events (`nexkit/templates/workflow.yml`).

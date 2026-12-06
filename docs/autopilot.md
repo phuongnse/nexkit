@@ -139,7 +139,7 @@ Autopilot starts one command for each state of an issue, and keeps one comment o
 
 A command that did not run, such as one `route` refused, starts again at once, then 30, 60 and 120 minutes after its last start. When the fifth start does not run either, the issue waits for a person. A person's own command waits for a person. [A command starts once](work-without-a-command.md#a-command-starts-once) and [Runs that never end](work-without-a-command.md#runs-that-never-end) give the details. [Replaced sweeps and lost steps](work-without-a-command.md#replaced-sweeps-and-lost-steps) covers a dispatch that names no run.
 
-`autopilot.lost_after_minutes` is how long a sweep waits when it cannot read the command's workflow run, and how long a run that a round started next may go unstarted. It takes 5 to 1440 minutes.
+`autopilot.lost_after_minutes` is how long a sweep waits when it cannot read the command's workflow run, how long a run that a round started next may go unstarted, and how long an item's state may hold an agent run that never started before a sweep lets it go (see [A stored agent run that never started](work-without-a-command.md#a-stored-agent-run-that-never-started)). It takes 5 to 1440 minutes.
 
 ### Watch CI on the default branch
 

@@ -201,6 +201,12 @@ Classic branch protection, which NexKit's token may not read, is named from GitH
 
 Check each listed criterion as [Reviewing a pull request](how-it-works.md#reviewing-a-pull-request) says. When a test or a check could show it, comment `/nexkit fix Add tests that show these criteria, so the review can verify them: <criteria>`. When nothing can, the person who decides confirms the criterion from the diff and the check results, then merges.
 
+### A stored agent run never started
+
+The mention names the run's id, and says that its state was stored more than `autopilot.lost_after_minutes` minutes ago, that the run never started and that no run will carry it out. A sweep let the run go, and either the last review of the head did not pass or the run was a plan, implement or review run.
+
+Comment the command that the mention names, such as `/nexkit fix` on the pull request, or `/nexkit review` or `/nexkit plan` on the issue, or push a commit yourself. `nexkit status` lists this reason in place of the earlier reason of the round's comment. See [A stored agent run that never started](work-without-a-command.md#a-stored-agent-run-that-never-started).
+
 ### NexKit's engine refused to decide the next step
 
 NexKit's engine decides what an issue or pull request does next. When it refuses to decide, the mention and `nexkit status` under *Needs a person* quote its reason: "read why below, then carry the issue on with `/nexkit plan` or `/nexkit go`. NexKit's engine refused to decide its next step: `…`".

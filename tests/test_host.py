@@ -8050,6 +8050,102 @@ class ConflictUpToDateTest(HostCase):
         self.assertEqual(self.read()["revision"], revision)
 
 
+class NotRunTest(HostCase):
+    """The end of an agent run that the stored state holds as pending and that never started
+    (`host.not_run`): None without one, and otherwise the engine's answer, as a name, with the
+    run that was let go, from the stored state alone."""
+
+    HEAD = "c" * 40
+    REVIEW = {"round": 1, "version": HEAD, "verdict": "approve", "findings": []}
+
+    def stored(self, cfg, review=None, run=None, state="fixing", observed=None):
+        """Issue 5 with its fix round on pull request 6 at `HEAD` pending, as `run` (an unstarted
+        fix run by default) and last reviewed as `review` (an approval of the head by default)."""
+        self.cfg = cfg
+        self.gh.add_issue(5)
+        self.gh.add_pull(6, 5, head_sha=self.HEAD)
+        rounds = {"lastReview": review or self.REVIEW, "criteria": ["met"], "conflicts": 0}
+        round_stored(
+            self.gh,
+            cfg,
+            5,
+            6,
+            self.HEAD,
+            state=state,
+            pending=[run or engine_run("fix", self.HEAD)],
+            rounds=rounds,
+            observed=observed,
+        )
+
+    def read(self):
+        return item_state.read(self.gh, 5)[1]
+
+    def lose(self, write=False):
+        return host.not_run(self.gh, self.cfg, 5, 6, write=write)
+
+    def test_a_state_with_no_pending_run_gives_none_and_stores_nothing(self):
+        self.stored(
+            make_config(), run=action("runChecks", changeVersion=self.HEAD), state="checking"
+        )
+        before = self.read()
+        self.assertIsNone(self.lose(write=True))
+        self.assertEqual(self.read(), before)
+
+    def test_a_run_that_started_is_left_alone(self):
+        self.stored(make_config(), run={**engine_run("fix", self.HEAD), "started": True})
+        before = self.read()
+        self.assertIsNone(self.lose(write=True))
+        self.assertEqual(self.read(), before)
+
+    def test_a_review_of_the_head_merges_with_automatic_merging_on(self):
+        self.stored(make_config(merge={"auto": True}))
+        word, found, _ = self.lose()
+        self.assertEqual((word, found["id"], found["stage"]), ("merge", "a2.1", "fix"))
+
+    def test_a_review_of_the_head_leaves_the_item_ready_while_a_person_merges(self):
+        self.stored(make_config(merge={"auto": False}))
+        self.assertEqual(self.lose()[0], "ready")
+
+    def test_a_conflict_observed_on_the_head_starts_the_conflict_round(self):
+        observed = {"changeId": "6", "version": self.HEAD, "conflicts": True}
+        observed.update(merged=False, empty=False)
+        cfg = make_config(merge={"auto": True}, conflicts={"auto_resolve": True})
+        self.stored(cfg, observed=observed)
+        self.assertEqual(self.lose()[0], "round")
+
+    def test_a_review_that_requested_changes_waits_for_a_person(self):
+        review = {**self.REVIEW, "verdict": "request_changes"}
+        self.stored(make_config(merge={"auto": True}), review=review)
+        word, found, state = self.lose()
+        self.assertEqual((word, state["state"]), ("waits", "failed"))
+        self.assertEqual(found["id"], "a2.1")
+
+    def test_a_plan_run_that_never_started_waits_for_a_person(self):
+        self.cfg = make_config()
+        self.gh.add_issue(5)
+        plan_running(self.gh, self.cfg, 5)
+        word, found, state = self.lose()
+        self.assertEqual((word, found["stage"], state["state"]), ("waits", "plan", "failed"))
+
+    def test_the_answer_is_stored_once_and_no_run_stays_pending(self):
+        self.stored(make_config(merge={"auto": False}))
+        before = self.read()
+        self.assertEqual(self.lose()[0], "ready")
+        self.assertEqual(self.read(), before)  # a preview stores nothing
+        self.assertEqual(self.lose(write=True)[0], "ready")
+        after = self.read()
+        self.assertEqual(after["revision"], before["revision"] + 1)
+        self.assertEqual([a for a in after["pending"] if a["kind"] == "runAgent"], [])
+        self.assertIn("notrun-5-a2.1", after["recentEvents"])
+        self.assertIsNone(self.lose(write=True))
+
+    def test_an_item_with_no_stored_state_has_no_pending_run(self):
+        self.gh.add_issue(5)
+        self.cfg = make_config()
+        self.assertIsNone(self.lose(write=True))
+        self.assertIsNone(item_state.read(self.gh, 5)[1])
+
+
 class ProgramTransportTest(HostCase):
     """`host.step` and the sweep reach the real `nexkit-engine` program (`nexkit/program.py`),
     which the other tests stand in for in process (`tests/engine_here.py`); a program that fails

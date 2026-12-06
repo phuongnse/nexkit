@@ -3,6 +3,7 @@ import unittest
 from unittest import mock
 
 from nexkit import config, host, item_state
+from nexkit import route as route_module
 from nexkit.github import GitHubError
 from nexkit.host import Refused
 from nexkit.route import (
@@ -1488,6 +1489,21 @@ class EngineStartsTests(unittest.TestCase):
                 self.assertEqual(found["action"], "none")
                 self.assertIsNotNone(found["reply_to"])
                 self.assertIn("No.", found["reason"])
+
+    def test_a_routed_generic_refusal_leaves_no_mark_in_the_decision(self):
+        real = host.step
+
+        def step(state, event, policies):
+            if state is None:
+                return real(state, event, policies)
+            return {"state": state, "actions": [], "changed": False}
+
+        for command in ("review", "fix"):
+            with self.subTest(command), mock.patch("nexkit.host.step", side_effect=step):
+                found = self.comment(6, f"/nexkit {command}", on_pull=True)
+                self.assertEqual(found["action"], "none")
+                self.assertIn("starts nothing for", found["reason"])
+                self.assertNotIn(route_module._GENERIC, found)
 
     def test_the_engine_is_asked_what_the_person_asked(self):
         asked = []

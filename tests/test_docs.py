@@ -20,6 +20,7 @@ from unittest import mock
 
 import nexkit
 from nexkit import (
+    agent,
     app,
     autopilot,
     checks,
@@ -2743,6 +2744,9 @@ STOPPED_JOBS = re.compile(r"so that only ((?:`[\w-]+`(?:, |,? or )?)+) jobs stil
 KEPT_JOBS = re.compile(r"A round in ((?:`[\w-]+`(?:, |,? or )?)+) is never stopped")
 # The page and the row of its access table that give the tools of the plan and review stages.
 ACCESS_PAGE = DOCS / "agents-and-profiles.md"
+# The sentence of the agents page that lists the fields of a result that take their empty value
+# when the result leaves them out.
+OPTIONAL_FIELDS = re.compile(r"takes that empty value instead: ((?:`\w+`(?:, |,? or )?)+)")
 READ_ACCESS_ROW = "| plan, review |"
 # The status skill's list of issue states: the `issues` bullet names them after "a `state` (". The
 # lookahead keeps the match inside that bullet, so a bullet without the list is not read as another.
@@ -3167,6 +3171,27 @@ class ReadOnlyToolsTests(unittest.TestCase):
                     f"docs/agents-and-profiles.md lists {tool!r}, "
                     "which READ_ONLY_TOOLS does not give Claude Code"
                 )
+
+
+class OptionalFieldsTests(unittest.TestCase):
+    def test_the_page_lists_each_optional_result_field_and_no_other(self):
+        # Lines are wrapped, so the page is searched with its spaces made one each.
+        text = " ".join(ACCESS_PAGE.read_text().split())
+        page = f"docs/{ACCESS_PAGE.name}"
+        match = OPTIONAL_FIELDS.search(text)
+        if match is None:
+            self.fail(f"{page} has no list of the fields that take their empty value")
+        listed = re.findall(r"`(\w+)`", match.group(1))
+        code = {field for fields in agent.OPTIONAL.values() for field in fields}
+        for field in sorted({f for f in listed if listed.count(f) > 1}):
+            with self.subTest(field=field):
+                self.fail(f"{page} lists {field!r} more than once")
+        for field in sorted(code - set(listed)):
+            with self.subTest(field=field):
+                self.fail(f"{page} does not list {field!r}, which agent.OPTIONAL defines")
+        for field in sorted(set(listed) - code):
+            with self.subTest(field=field):
+                self.fail(f"{page} lists {field!r}, which agent.OPTIONAL does not define")
 
 
 def state_values(node):

@@ -518,6 +518,12 @@ REMEMBER = {"fewer": "fewer_asked", "parts": "parts_asked", "titles": "titles_as
 NO_TIME = "1970-01-01T00:00:00Z"
 # What a person does about an issue whose next step the engine refused to decide.
 REFUSED_DO = "read why below, then carry the issue on with `/nexkit plan` or `/nexkit go`"
+# The same for an issue that has an open NexKit pull request, which `/nexkit plan` and
+# `/nexkit go` do not carry on (`{pull}` is its number).
+REFUSED_PULL_DO = (
+    "read why below, then carry pull request #{pull} on with `/nexkit fix <instructions>` or "
+    "`/nexkit review` on it, or push a commit to its branch"
+)
 
 
 class Refused(Exception):
@@ -622,15 +628,63 @@ def step(state, event, found_policies):
     return found
 
 
-def refused_reason(error):
-    """Why an issue waits whose next step the engine refused to decide."""
-    return autopilot.person(*refused_parts(error))
+def refused_reason(error, pull=None):
+    """Why an issue waits whose next step the engine refused to decide. With `pull`, the number
+    of the issue's open NexKit pull request, what to do names that pull request."""
+    return autopilot.person(*refused_parts(error, pull))
 
 
-def refused_parts(error):
+def refused_parts(error, pull=None):
     """(do, why) of `refused_reason`."""
     why = f"NexKit's engine refused to decide its next step: {autopilot.quoted(str(error), 300)}"
-    return REFUSED_DO, why
+    return (REFUSED_PULL_DO.format(pull=pull) if pull else REFUSED_DO), why
+
+
+def command_refusal(gh, cfg, item, command, pull=None):
+    """The reply to a writer's `/nexkit {command}` on work item `item` for which the engine
+    started nothing. Without `pull`, the number of the item's open NexKit pull request, it is
+    `refused_reason`. With it, the reply reads the stored state, which it changes in nothing, and
+    names what the item holds: the agent run that is pending, with what carries it on, or else
+    the state, and it points to the pull request's own commands, never to `/nexkit plan` or
+    `/nexkit go`."""
+    nothing = f"it starts nothing for `/nexkit {command}`"
+    if not pull:
+        return refused_reason(nothing)
+    try:
+        doc = stored(gh, cfg, item)[1]
+    except Refused:
+        doc = None
+    doc = doc or {}
+    run = next((a for a in doc.get("pending") or [] if a["kind"] == "runAgent"), None)
+    if run is None:
+        state = doc.get("state")
+        return refused_reason(f"{nothing} while the item is `{state}`" if state else nothing, pull)
+    named = (
+        f"the {run.get('stage')} run {autopilot.quoted(run['id'])} for "
+        f"{autopilot.quoted(str(run.get('changeVersion') or '')[:7])}"
+    )
+    if run.get("started"):
+        return autopilot.person(
+            f"wait for {named} to end, then comment the command again",
+            f"NexKit starts nothing for `/nexkit {command}`: {named} is running",
+        )
+    push = (
+        f"push a commit to pull request #{pull}'s branch, which stops that run and checks the "
+        "new head"
+    )
+    wait = ""
+    if item_taken(gh, cfg, item):
+        minutes = cfg["autopilot"]["lost_after_minutes"]
+        wait = (
+            "wait, as an autopilot sweep lets the run go once the item's state has not "
+            f"changed for {minutes} minutes (`autopilot.lost_after_minutes`), then comment the "
+            "command again, or "
+        )
+    return autopilot.person(
+        wait + push,
+        f"NexKit starts nothing for `/nexkit {command}`: the item already holds {named}, "
+        "which has not started",
+    )
 
 
 # -- the document and the events -------------------------------------------------------

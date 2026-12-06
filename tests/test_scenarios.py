@@ -709,6 +709,21 @@ class Pipeline:
         self.test.assertEqual(state["auto_fixes"], len(ran) + waiting, f"#{pull}: {self.played}")
 
 
+def routed(gh, cfg, event):
+    """The run of a comment, as `nexkit route` makes it: `cli._take`, then `route` on what
+    it took. Returns the decision and the events that reached the engine."""
+    real, sent = host.step, []
+
+    def spy(state, one, found):
+        sent.append(one)
+        return real(state, one, found)
+
+    with mock.patch.object(host, "step", spy), contextlib.redirect_stdout(io.StringIO()):
+        taken = cli._take(gh, cfg, "issue_comment", event)
+        decision = route(gh, "issue_comment", event, cfg=cfg, taken=taken)
+    return decision, sent
+
+
 class ItemGroup:
     """One work item's concurrency group, as GitHub keeps it: one run runs and one waits, and a
     run queued while another waits replaces it, so its event is never answered by its own run.
@@ -4657,18 +4672,7 @@ class ScenarioTests(unittest.TestCase):
     # -- closed items ----------------------------------------------------------------------
 
     def routed(self, gh, cfg, event):
-        """The run of a comment, as `nexkit route` makes it: `cli._take`, then `route` on what
-        it took. Returns the decision and the events that reached the engine."""
-        real, sent = host.step, []
-
-        def spy(state, one, found):
-            sent.append(one)
-            return real(state, one, found)
-
-        with mock.patch.object(host, "step", spy), contextlib.redirect_stdout(io.StringIO()):
-            taken = cli._take(gh, cfg, "issue_comment", event)
-            decision = route(gh, "issue_comment", event, cfg=cfg, taken=taken)
-        return decision, sent
+        return routed(gh, cfg, event)
 
     def test_a_plan_command_on_a_closed_issue_is_refused_and_never_reaches_its_state(self):
         group = ItemGroup(self)
@@ -5348,6 +5352,91 @@ class LostAgentRunTest(unittest.TestCase):
 
     def overdue(self, pipe):
         return pipe.cfg["autopilot"]["lost_after_minutes"] + 1
+
+    def refused(self, pipe, text, *, pull=True):
+        """A writer's comment `text` on pull request 6 (or issue 5), routed as the run of the
+        comment is. Returns the decision."""
+        number = 6 if pull else 5
+        asked = pipe.gh.human_comment(number, text, login="olivia", at="2026-01-02T00:00:01Z")
+        issue = {"number": number, **({"pull_request": {}} if pull else {})}
+        event = {"action": "created", "issue": issue, "comment": asked}
+        return routed(pipe.gh, pipe.cfg, event)[0]
+
+    def test_a_fix_command_names_the_run_that_waits_and_the_sweep_for_an_item_autopilot_takes(self):
+        pipe = self.pipeline()
+        action = self.lost(pipe)
+        self.assertEqual(self.stored(pipe)["state"], "fixing")
+        decision = self.refused(pipe, "/nexkit fix Merge main")
+        self.assertEqual((decision["action"], decision["reply_to"]), ("none", 6))
+        reason = decision["reason"]
+        self.assertIn(action["id"], reason)
+        self.assertIn("fix", reason)
+        self.assertIn(action["changeVersion"][:7], reason)
+        self.assertIn("has not started", reason)
+        self.assertIn("autopilot.lost_after_minutes", reason)
+        self.assertNotIn("/nexkit plan", reason)
+        self.assertNotIn("/nexkit go", reason)
+
+    def test_a_fix_command_names_no_sweep_when_autopilot_does_not_take_the_item(self):
+        pipe = self.pipeline()
+        action = self.lost(pipe)
+        pipe.cfg["autopilot"]["enabled"] = False
+        decision = self.refused(pipe, "/nexkit fix Merge main")
+        self.assertEqual(decision["action"], "none")
+        reason = decision["reason"]
+        self.assertIn(action["id"], reason)
+        self.assertIn("push a commit", reason)
+        self.assertNotIn("lost_after_minutes", reason)
+        self.assertNotIn("/nexkit plan", reason)
+        self.assertNotIn("/nexkit go", reason)
+
+    def test_a_push_to_the_branch_stops_the_run_that_was_never_started(self):
+        pipe = self.pipeline()
+        self.lost(pipe)
+        new = pipe.head(6)
+        host.decide(pipe.gh, pipe.cfg, 5, host.head_observed(5, 6, new), pull=6, write=True)
+        self.assertEqual(self.fixes(pipe), [])
+        self.assertEqual(self.stored(pipe)["state"], "checking")
+
+    def test_a_started_run_is_named_as_running(self):
+        pipe = self.pipeline()
+        self.lost(pipe)
+        doc = self.stored(pipe)
+        [action] = [a for a in doc["pending"] if a["kind"] == "runAgent"]
+        action["started"] = True
+        with mock.patch.object(host, "stored", lambda *args: (None, doc)):
+            reason = host.command_refusal(pipe.gh, pipe.cfg, 5, "fix", pull=6)
+        self.assertIn(action["id"], reason)
+        self.assertIn("is running", reason)
+        self.assertNotIn("lost_after_minutes", reason)
+        self.assertNotIn("/nexkit plan", reason)
+
+    def test_a_refusal_with_nothing_pending_names_the_state(self):
+        pipe = self.pipeline()
+        reason = host.command_refusal(pipe.gh, pipe.cfg, 5, "fix", pull=6)
+        self.assertIn("while the item is 'ready'", reason)
+        self.assertIn("/nexkit fix <instructions>", reason)
+        self.assertNotIn("/nexkit plan", reason)
+        self.assertNotIn("/nexkit go", reason)
+
+    def test_an_engine_refusal_on_a_nexkit_pull_request_points_to_its_own_commands(self):
+        pipe = self.pipeline()
+        for text in ("/nexkit fix x", "/nexkit review"):
+            with mock.patch.object(host, "command", side_effect=host.Refused("no")):
+                decision = self.refused(pipe, text)
+            self.assertEqual(decision["action"], "none", text)
+            self.assertIn("/nexkit fix", decision["reason"], text)
+            self.assertNotIn("/nexkit plan", decision["reason"], text)
+            self.assertNotIn("/nexkit go", decision["reason"], text)
+
+    def test_an_engine_refusal_on_an_issue_with_a_nexkit_pull_request_names_the_pull_request(self):
+        pipe = self.pipeline()
+        with mock.patch.object(host, "command", side_effect=host.Refused("no")):
+            decision = self.refused(pipe, "/nexkit plan", pull=False)
+        self.assertEqual((decision["action"], decision["reply_to"]), ("none", 5))
+        self.assertIn("#6", decision["reason"])
+        self.assertNotIn("/nexkit plan", decision["reason"])
+        self.assertNotIn("/nexkit go", decision["reason"])
 
     def test_the_action_is_let_go_then_an_approval_merges_and_a_conflict_starts_one_round(self):
         pipe = self.pipeline()

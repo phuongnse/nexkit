@@ -2163,6 +2163,10 @@ def _assess(gh, cfg, issue, open_pulls, now=None, where=None, write=False):
             **({"auto": record["auto"]} if record.get("auto") else {}),
         }
         what = f"the {command} that autopilot started did not run"
+        if record.get("refused"):
+            # `route` refused it, which waiting does not change: it starts once more only.
+            what = f"autopilot started the {command}, and `route` refused it: {record['refused']}"
+            record = {**record, "once": True}
         return _again(gh, cfg, issue, record, now, what, fields, write=write)
     start = {"basis": current, "target": number, "note": "", "remember": {}}
     found = [(c, run) for c, run in run_comments(comments) if "command" in run]
@@ -2456,6 +2460,37 @@ def _save_record(gh, step, record, text, now=None):
     raise StateMoved(
         f"Other writes to the record of #{step['number']} came first {item_state.TRIES} times."
     )
+
+
+def note_refused(gh, number, run_id, reason):
+    """Store in autopilot's record on the issue that `number` names, or on the issue that the
+    NexKit pull request `number` belongs to, that `route` refused the command of the run
+    `run_id` with `reason`, so that the wait of the start again quotes it (`_assess`).
+    `route`'s own reply is a plain comment that autopilot may not read. It writes only when the
+    record names that run, keeps the record's other fields, and does nothing otherwise."""
+    found = gh.issue(number)
+    issue = number
+    if "pull_request" in found:
+        # A command on a pull request of NexKit's: its issue holds the record.
+        issue = issue_from_branch(gh.pull(number)["head"]["ref"])
+        if issue is None:
+            return
+    for _ in range(item_state.TRIES):
+        comment, record = find_record(gh.comments(issue))
+        match = RUN_ID.search(record.get("url") or "")
+        if not comment or not match or int(match.group(1)) != run_id:
+            return
+        if record.get("refused") == quoted(reason, 300):
+            return
+        # Read again just before the edit: a write that came since stays.
+        if find_record([gh.issue_comment(comment["id"])])[1] != record:
+            continue
+        body = comment["body"]
+        marker = RECORD_PATTERN.search(body)
+        stored = {**record, "refused": quoted(reason, 300)}
+        gh.update_comment(comment["id"], body[: marker.start()] + record_marker(stored))
+        return
+    raise StateMoved(f"Other writes to the record of #{issue} came first {item_state.TRIES} times.")
 
 
 def post_answers(gh, number, found, replan=False):

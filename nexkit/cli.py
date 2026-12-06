@@ -274,6 +274,10 @@ def _refused_dispatch(args, decision, inputs):
     if not run_id.isdigit() or not enabled("lost", cfg):
         return None
     found = {"action": "maintain", "task": "lost", "after": int(run_id)}
+    number = str(inputs.get("number") or "")
+    if number.isdigit():
+        # So that the task can store the refusal in autopilot's record of the command.
+        found["number"] = int(number)
     return {**found, "reason": decision["reason"]}, cfg
 
 

@@ -93,6 +93,18 @@ def jobs_in(stage):
     return [*jobs[: STAGES.index(stage)], {"name": f"nexkit / {stage}", "status": "in_progress"}]
 
 
+def ended_jobs(*names):
+    """The jobs of a run that ended, each of `names` successful but `report`, which failed."""
+    return [
+        {
+            "name": f"nexkit / {name}",
+            "status": "completed",
+            "conclusion": "failure" if name == "report" else "success",
+        }
+        for name in names
+    ]
+
+
 # More dispatches than this in one scenario is a loop. `step` runs count apart: each writing
 # issue gets one in every sweep.
 MAX_DISPATCHES = 60
@@ -407,11 +419,19 @@ class Pipeline:
         decision = skip_unaffected(self.gh, decision, self.cfg)
         if outcome == "refused":
             decision = {"action": "none", "reason": "refused"}
+        elif isinstance(outcome, dict) and outcome.get("refused"):
+            decision = {"action": "none", "reason": outcome["refused"]}
         if decision["action"] == "none":
             # `route` refused it. For a command NexKit started by itself, the run starts a
             # sweep that waits for it to end (`cli._refused_dispatch`).
             if auto_kinds(inputs.get("auto")) - {"false"}:
-                lost = {"action": "maintain", "task": "lost", "after": run_id}
+                lost = {
+                    "action": "maintain",
+                    "task": "lost",
+                    "after": run_id,
+                    "number": int(inputs["number"]),
+                    "reason": decision["reason"],
+                }
                 maintain(self.gh, lost, self.cfg, workflow="nexkit.yml", ref="main")
             self.gh.runs[run_id] = {"status": "completed"}
             self.played.append((inputs["command"], int(inputs["number"]), decision["reason"]))
@@ -431,11 +451,26 @@ class Pipeline:
             self.gh.runs[run_id] = {"status": "completed", "conclusion": "failure"}
             self.played.append((inputs["command"], int(inputs["number"]), "stall"))
             return
+        if outcome == "stall_after_agent":
+            # The agent job ran to its end and published nothing, then the run lost its report.
+            self.gh.jobs[run_id] = ended_jobs("agent")
+            autopilot.after_unreported(self.gh, self.cfg, "nexkit.yml", "main", run_id)
+            self.gh.runs[run_id] = {"status": "completed", "conclusion": "failure"}
+            self.played.append((inputs["command"], int(inputs["number"]), "unreported"))
+            return
         artifacts = Path(self.tmp.name) / str(run_id)
         needs = self.stages(decision, outcome, artifacts)
         if run_id in self.gh.cancelled:
             # NexKit stopped the run in its checks: no `report` or `finish` job runs.
             self.played.append((inputs["command"], decision["target"], "superseded"))
+            return
+        if outcome.get("unreported"):
+            # Every job up to the review succeeded, as the round published and stored its pull
+            # request, and then `report` failed: the run ended without a report.
+            self.gh.jobs[run_id] = ended_jobs("agent", "publish", "verify", "review", "report")
+            autopilot.after_unreported(self.gh, self.cfg, "nexkit.yml", "main", run_id)
+            self.gh.runs[run_id] = {"status": "completed", "conclusion": "failure"}
+            self.played.append((inputs["command"], int(inputs["number"]), "unreported"))
             return
         with contextlib.redirect_stdout(io.StringIO()):
             result = report(
@@ -2274,6 +2309,62 @@ class ScenarioTests(unittest.TestCase):
         pipe = Pipeline(self, config(), script)
         pipe.issue(5)
         self.assertEqual(pipe.play(), [("plan", 5), ("go", 5)])
+
+    def test_a_go_that_lost_only_its_report_after_its_pull_request_opened_reviews_it(self):
+        # The go published `#6`, checked and reviewed it, and then lost its report. `route`
+        # refuses a go on an issue whose pull request is open, so the start again is a review
+        # of the pull request, which merges it, and no person is mentioned.
+        goes = itertools.count()
+
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                return plan()
+            return {**done(), **({"unreported": True} if next(goes) < 1 else {})}
+
+        pipe = Pipeline(self, config(), script)
+        pipe.issue(5)
+        autopilot.request(pipe.gh, "nexkit.yml", "main")
+        pipe.drain()
+        self.assertEqual(
+            [(c, n, o) for c, n, o in pipe.played],
+            [("plan", 5, "planned"), ("go", 5, "unreported"), ("review", 6, "merged")],
+        )
+        self.assertEqual(pipe.gh.issues[5]["state"], "closed")
+        self.assertFalse(pipe.gh.comments_matching(5, "a person is needed"))
+        self.assertFalse(pipe.gh.comments_matching(6, "a person is needed"))
+        pipe.check(quiet=True)
+
+    def test_a_go_that_lost_its_report_before_any_pull_request_starts_once_more_only(self):
+        def script(pipe, inputs):
+            return plan() if inputs["command"] == "plan" else "stall_after_agent"
+
+        pipe = Pipeline(self, config(), script)
+        pipe.issue(5)
+        autopilot.request(pipe.gh, "nexkit.yml", "main")
+        pipe.drain()
+        self.assertEqual(
+            [(c, n, o) for c, n, o in pipe.played],
+            [("plan", 5, "planned"), ("go", 5, "unreported"), ("go", 5, "unreported")],
+        )
+        self.assertTrue(pipe.gh.comments_matching(5, "after autopilot started it once more"))
+        pipe.check(quiet=True)
+
+    def test_a_start_that_route_refused_twice_waits_with_the_refusal(self):
+        text = "Pull request #9 is already open for this issue."
+
+        def script(pipe, inputs):
+            return plan() if inputs["command"] == "plan" else {"refused": text}
+
+        pipe = Pipeline(self, config(), script)
+        pipe.issue(5)
+        autopilot.request(pipe.gh, "nexkit.yml", "main")
+        pipe.drain()
+        self.assertEqual([(c, n) for c, n, _ in pipe.played if c == "go"], [("go", 5), ("go", 5)])
+        [step] = [s for s in autopilot.preview(pipe.gh, pipe.cfg)[1] if s["number"] == 5]
+        self.assertEqual(step["state"], "waits")
+        self.assertIn(text, step["reason"])
+        self.assertNotIn("did not run", step["reason"])
+        pipe.check(quiet=True)
 
     def test_a_run_that_ends_without_a_report_moves_on_at_its_own_end(self):
         stalls = itertools.count()

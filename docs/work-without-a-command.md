@@ -108,12 +108,15 @@ A command that posted no run comment starts again when its workflow run ended wi
 
 It starts again with the same note: at once, then 30, 60 and 120 minutes after its last start. So an outage of GitHub Actions costs no person's time and no agent time. When the fifth start does not run either, the issue waits for a person, with a reason that names the outage. A sweep notices a refused or replaced command at once (see [What starts a sweep](#what-starts-a-sweep)).
 
+A command that `route` refused starts once more only. If that start is refused too, the issue waits for a person, and the reason quotes the refusal.
+
 ### Runs that never end
 
 A sweep reads the workflow run behind each run comment that still says running. When that run has ended, its `report` never wrote the outcome. The run's own `finish` job starts a sweep, so this is handled within minutes, and any later sweep handles it too. That sweep sends a `step` run, which marks the comment as ended without a report and sets the round's pending statuses to errors. The `maintain` job has `statuses: write` for this.
 
 A command that autopilot started, or an automatic round, starts again as the same kind of round, so a round after failing checks merges a base branch that moved first. If its agent or review job ran to its end, so that only the report was lost, it starts once more only, since these starts count toward no budget. A person's command waits for a person. So does a paused run that NexKit does not resume: when `usage_limit.resume` is `false`, when no reset is known, or when it was paused more than eight days ago.
 
+- A `/nexkit go` whose round opened its pull request starts `/nexkit review` on it instead, since `route` refuses a second go.
 - A `/nexkit go` that a collaborator's comment replaced with a plan before its run began is not started again. Autopilot starts `/nexkit plan`.
 - With autopilot off and `conflicts.auto_resolve` on, a sweep, the schedule or a push to the default branch ends such a comment too, when it is the latest round of a conflicting pull request. It then starts that pull request's conflict round.
 - A continued run, or a round that started the next one by itself, records the command it started. When that command's run has posted nothing after `autopilot.lost_after_minutes`, a sweep starts it once more. The issue waits for a person if that start does not run either.

@@ -897,7 +897,7 @@ def _decide(
                 **given,
             )
         except host.Refused as exc:
-            return _none(host.refused_reason(exc), number)
+            return _none(host.refused_reason(exc, None if person else number), number)
         if answer == "answered":
             return _none(EARLIER_RUN)
         if answer == "noChange":
@@ -919,7 +919,7 @@ def _decide(
                 "merge_base": merged,
             }
         if answer != PR_COMMANDS[command]:
-            return _none(_refusal(host, command), number)
+            return _none(_refusal(host, gh, cfg, item, command, None if person else number), number)
         decision = {
             "action": PR_COMMANDS[command],
             # GitHub keeps a pull request's text and comments as an issue's.
@@ -969,7 +969,9 @@ def _decide(
     branch = branch_for(number)
     action = ISSUE_COMMANDS[command]
     change = plan = None
-    existing = []
+    # An open NexKit pull request of the issue, which the engine's refusals name.
+    existing = gh.open_pulls(branch)
+    other = existing[0]["number"] if existing else None
     if source_id is not None and action in ("plan", "implement") and note:
         # A writer's note that picks the option that only closes the issue, among the questions
         # that the stored state waits for, closes it as not planned, and no agent runs.
@@ -986,11 +988,9 @@ def _decide(
                 taken=taken,
             )
         except host.Refused as exc:
-            return _none(host.refused_reason(exc), number)
+            return _none(host.refused_reason(exc, other), number)
         if closing is not None:
             return {"action": "maintain", "task": "close_answer", "issue": number, **closing}
-    if action in ("plan", "implement"):
-        existing = gh.open_pulls(branch)
     if action == "implement":
         if existing:
             change = {"id": str(existing[0]["number"]), "version": existing[0]["head"]["sha"]}
@@ -998,7 +998,7 @@ def _decide(
     try:
         answer = host.command(item=number, what=command, change=change, plan=plan, **given)
     except host.Refused as exc:
-        return _none(host.refused_reason(exc), number)
+        return _none(host.refused_reason(exc, other), number)
     if answer == "answered":
         return _none(EARLIER_RUN)
     if answer != action:
@@ -1009,7 +1009,7 @@ def _decide(
                 "or close it to start over.",
                 number,
             )
-        return _none(_refusal(host, command), number)
+        return _none(_refusal(host, gh, cfg, number, command, other), number)
     return {
         "action": action,
         "issue": number,
@@ -1023,9 +1023,10 @@ def _decide(
     }
 
 
-def _refusal(host, command):
-    """The reply to a command the engine refuses for a reason the host's replies do not cover."""
-    return host.refused_reason(f"it starts nothing for `/nexkit {command}`")
+def _refusal(host, gh, cfg, item, command, pull=None):
+    """The reply to a command the engine refuses for a reason the host's replies do not cover.
+    `pull` is the number of the item's open NexKit pull request, or None."""
+    return host.command_refusal(gh, cfg, item, command, pull)
 
 
 def with_profile(gh, decision, cfg):

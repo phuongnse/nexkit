@@ -3,6 +3,7 @@ import unittest
 from unittest import mock
 
 from nexkit import config, host, item_state
+from nexkit import route as route_module
 from nexkit.github import GitHubError
 from nexkit.host import Refused
 from nexkit.route import (
@@ -1502,7 +1503,7 @@ class EngineStartsTests(unittest.TestCase):
                 found = self.comment(6, f"/nexkit {command}", on_pull=True)
                 self.assertEqual(found["action"], "none")
                 self.assertIn("starts nothing for", found["reason"])
-                self.assertNotIn("generic_refusal", found)
+                self.assertNotIn(route_module._GENERIC, found)
 
     def test_the_engine_is_asked_what_the_person_asked(self):
         asked = []

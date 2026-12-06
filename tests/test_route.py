@@ -1398,6 +1398,57 @@ class EngineStartsTests(unittest.TestCase):
                 ready_round(self.gh, self.cfg)
                 self.assertEqual(ask()["action"], action)
 
+    def test_a_taken_command_and_an_own_one_for_the_same_stage_get_one_answer(self):
+        for command in ("review", "fix"):
+            with self.subTest(command):
+                ready_round(self.gh, self.cfg)
+                asked = self.gh.human_comment(6, f"/nexkit {command}")
+                event = host._event(
+                    "requested",
+                    5,
+                    None,
+                    f"comment-{asked['id']}",
+                    what=command,
+                    by=host._person("alice", "writer"),
+                    note="",
+                    plan=None,
+                )
+                read = item_state.read(self.gh, 5)
+                state, actions, _ = engine_step(read[1], event)
+                self.assertTrue(host.starts(actions))
+                self.assertTrue(item_state.write(self.gh, 5, state, read))
+                own = comment_event(6, f"/nexkit {command}", on_pull=True, comment_id=99)
+                found = route(
+                    self.gh,
+                    "issue_comment",
+                    own,
+                    cfg=self.cfg,
+                    taken=[(event, actions)],
+                )
+                self.assertEqual((found["action"], found["comment_id"]), (command, asked["id"]))
+                self.assertNotIn("also_reply", found)
+
+    def test_an_own_command_for_another_stage_keeps_its_reply_beside_a_taken_one(self):
+        ready_round(self.gh, self.cfg)
+        asked = self.gh.human_comment(6, "/nexkit review")
+        event = host._event(
+            "requested",
+            5,
+            None,
+            f"comment-{asked['id']}",
+            what="review",
+            by=host._person("alice", "writer"),
+            note="",
+            plan=None,
+        )
+        read = item_state.read(self.gh, 5)
+        state, actions, _ = engine_step(read[1], event)
+        self.assertTrue(item_state.write(self.gh, 5, state, read))
+        own = comment_event(6, "/nexkit fix", on_pull=True, comment_id=99)
+        found = route(self.gh, "issue_comment", own, cfg=self.cfg, taken=[(event, actions)])
+        self.assertEqual((found["action"], found["comment_id"]), ("review", asked["id"]))
+        self.assertEqual(found["also_reply"]["to"], 6)
+
     def test_an_engine_that_runs_nothing_gives_a_reply_and_no_start(self):
         for name, ask, _ in self.every_start():
             with self.subTest(name):

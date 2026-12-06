@@ -296,7 +296,9 @@ def _taken_start(gh, cfg, taken, decision, event_name, event):
     would have routed it, and the run that ran gives it 👀 and starts its stage. A writer's
     closing command that `take` stored as an answer whose actions hold a `close` counts too: its
     run carries out the close (`host.closing_command`). A reply that
-    `decision` had stays as `also_reply`."""
+    `decision` had stays as `also_reply`, except the engine's generic refusal of an own comment
+    that asks for the same stage on the same item (`_asks_the_same`): the round's comment
+    answers both."""
     from .host import starts
 
     own = _own_id(event_name, event)
@@ -314,10 +316,28 @@ def _taken_start(gh, cfg, taken, decision, event_name, event):
         if found is None or (closes and found.get("task") != "close_answer"):
             # A plain comment that closed the issue is a comment, which no command carries out.
             continue
-        if decision.get("reply_to"):
+        if decision.get("reply_to") and not _asks_the_same(event_name, event, decision, found):
             found["also_reply"] = {"to": decision["reply_to"], "reason": decision["reason"]}
         return found
     return decision
+
+
+def _asks_the_same(event_name, event, decision, found):
+    """Whether `decision` is the engine's generic refusal of the run's own comment, which asks
+    for the stage that `found` starts, on the same issue or pull request."""
+    if event_name != "issue_comment":
+        return False
+    from . import host
+
+    command, _ = parse_command((event.get("comment") or {}).get("body"))
+    on_pull = "pull_request" in event.get("issue", {})
+    asks = (PR_COMMANDS if on_pull else ISSUE_COMMANDS).get(command)
+    return (
+        asks is not None
+        and asks == found.get("action")
+        and found.get("target") == event["issue"]["number"]
+        and decision.get("reason") == _refusal(host, command)
+    )
 
 
 def _again(gh, cfg, taken, name, taken_event):

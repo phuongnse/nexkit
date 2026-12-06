@@ -118,6 +118,7 @@ A command whose run was replaced is answered by the run that ran. `nexkit route`
 
 - A command that an earlier run took starts nothing and gets no reply.
 - A command whose own run a newer run replaced starts its stage in the run that ran, when that run's own event starts nothing, and gets 👀 as in its own run.
+- When the run's own comment asks for the same stage on the same issue or pull request as the command it starts, the engine's refusal of that comment is not posted, since the round's comment answers both. Any other reply to the own comment is still posted.
 - A run whose own event starts a stage or a `maintain` task starts nothing else, so the person posts the other command again.
 
 ### Store the first state

@@ -1379,6 +1379,48 @@ class ScenarioTests(unittest.TestCase):
         self.assertFalse([a for a in state["pending"] if a["kind"] == "runChecks"])
         self.assertEqual(review_state(pipe.gh, new), "failure")
 
+    def test_a_second_review_comment_after_one_no_run_routed_starts_one_round_and_no_refusal(self):
+        accepted = "The change adds no exception to a check and loosens none"
+        undecided = done()
+        undecided["review"]["output"]["verdict"] = "request_changes"
+        undecided["review"]["output"]["checklist"] = [
+            {"number": 1, "answer": "not_met", "evidence": "scan.json:3", "item": accepted}
+            | {"person": True}
+        ]
+
+        def script(pipe, inputs):
+            return plan() if inputs["command"] == "plan" else undecided
+
+        checklist = [{"text": accepted, "person": True}]
+        pipe = Pipeline(self, config(review={"checklist": checklist}), script)
+        pipe.issue(5)
+        pipe.play()
+        self.assertEqual(item_state.read(pipe.gh, 5)[1]["state"], "ready")
+        pipe.head(6)
+        rounds = len([one for one in pipe.played if one[:2] == ("review", 6)])
+        # The run of the first comment ended before it routed anything. The second one is routed.
+        now = datetime.now(UTC)
+        first = pipe.gh.human_comment(
+            6, "/nexkit review", at=(now + timedelta(seconds=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        )
+        second = pipe.gh.human_comment(
+            6, "/nexkit review", at=(now + timedelta(seconds=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        )
+        event = {
+            "action": "created",
+            "issue": {"number": 6, "pull_request": {}},
+            "comment": second,
+        }
+        decision, _ = self.routed(pipe.gh, pipe.cfg, event)
+        self.assertEqual((decision["action"], decision["comment_id"]), ("review", first["id"]))
+        self.assertNotIn("also_reply", decision)
+        self.assertNotIn("reply_to", decision)
+        pipe.carry_out(decision)
+        self.assertEqual([one[:2] for one in pipe.played[-1:]], [("review", 6)])
+        self.assertEqual(len([one for one in pipe.played if one[:2] == ("review", 6)]) - rounds, 1)
+        self.assertEqual(pipe.gh.comments_matching(6, "refused to decide"), [])
+        self.assertEqual(pipe.gh.comments_matching(5, "refused to decide"), [])
+
     def test_a_base_branch_move_starts_no_round_on_a_persons_pull_request(self):
         pipe = Pipeline(self, config(), lambda pipe, inputs: done())
         pull = self.persons_pull_request(pipe)

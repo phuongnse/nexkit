@@ -1389,6 +1389,44 @@ class SweepTests(AutopilotCase):
         self.sweep(pilot())  # no limit
         self.assertEqual(self.started(), [("plan", 5), ("plan", 6), ("plan", 7)])
 
+    def test_a_start_waits_for_the_reset_while_fewer_calls_than_a_round_needs_are_left(self):
+        self.issue(5)
+        reset = datetime.now(UTC) + timedelta(minutes=20)
+        self.gh.rate = (autopilot.ROUND_CALLS, reset)
+        self.assertEqual(autopilot.preview(self.gh, self.cfg)[1][0]["state"], "start")
+        self.gh.rate = (autopilot.ROUND_CALLS - 1, reset)
+        [step] = autopilot.preview(self.gh, self.cfg)[1]
+        self.assertEqual((step["state"], step["person"]), ("waits", False))
+        self.assertIn(f"{reset:%H:%M} UTC", step["reason"])
+        self.assertFalse(autopilot.writes(self.cfg, step))
+        self.sweep()
+        self.assertEqual(self.started(), [])
+        self.assertEqual(self.gh.comments(5), [])
+
+    def test_a_rate_limit_that_cannot_be_read_leaves_the_start_as_it_was(self):
+        self.issue(5)
+        for failure in (GitHubError(503, "Down"), GitHubError(403, "API rate limit exceeded")):
+            with (
+                self.subTest(status=failure.status),
+                mock.patch.object(self.gh, "rate_limit", side_effect=failure),
+                contextlib.redirect_stderr(io.StringIO()) as err,
+            ):
+                [step] = autopilot.preview(self.gh, self.cfg)[1]
+            self.assertEqual(step["state"], "start")
+            self.assertIn("Could not read the calls left", err.getvalue())
+        with mock.patch.object(self.gh, "rate_limit", return_value=None):
+            self.assertEqual(autopilot.preview(self.gh, self.cfg)[1][0]["state"], "start")
+
+    def test_the_calls_left_are_read_only_when_something_starts(self):
+        self.issue(5)
+        self.planned(5)
+        self.run_comment(5, "go", outcome="ready")
+        self.gh.add_pull(10, 5)
+        self.went(5, 10)
+        with mock.patch.object(self.gh, "rate_limit") as read:
+            autopilot.preview(self.gh, self.cfg)
+        read.assert_not_called()
+
     def test_sub_issues_wait_only_for_the_issues_that_block_them(self):
         for number in (2, 3, 4, 5):
             self.issue(number)

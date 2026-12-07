@@ -27,6 +27,7 @@ import json
 import posixpath
 import re
 import string
+import sys
 import zipfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -86,6 +87,9 @@ from .usage import PAUSE_WINDOW, iso, parse_iso, shown
 # The dispatch that starts a sweep. Its `number` input is not a number, so `nexkit item`
 # names it `autopilot`, which gives every sweep the group `nexkit-autopilot`: one runs at a
 # time, and GitHub keeps only the latest waiting one, which sees everything the others would.
+# The calls of GitHub's API that the App needs for one round. A sweep starts no command while
+# the App has fewer left (`calls_wait`). An estimate, not a measurement.
+ROUND_CALLS = 500
 SWEEP = {"command": "autopilot", "number": "autopilot", "note": "", "auto": "false"}
 # The `auto` input of the commands autopilot starts.
 AUTO = "autopilot"
@@ -2544,6 +2548,37 @@ def nexkit_pulls(gh):
     return found
 
 
+def calls_wait(gh):
+    """When the App's calls of GitHub's API reset, as an aware UTC time, if fewer than
+    `ROUND_CALLS` are left; None when enough are left or the answer is unusable, which
+    prints one warning."""
+    try:
+        found = gh.rate_limit()
+    except GitHubError as exc:
+        found = None
+        print(f"Could not read the calls left of GitHub's API: {exc}", file=sys.stderr)
+    if found is None or found[0] >= ROUND_CALLS:
+        return None
+    return found[1]
+
+
+def _wait_for_calls(steps, reset):
+    """`steps` with each start replaced by a wait until `reset` that needs no person. A fresh
+    step, so nothing a start carried, such as `stale`, makes it write."""
+    reason = (
+        f"GitHub's API has fewer than {ROUND_CALLS} calls left for a round, "
+        f"so it starts after the reset at {reset:%H:%M} UTC"
+    )
+    waits = []
+    for one in steps:
+        if one["state"] != "start":
+            waits.append(one)
+            continue
+        extra = {"pull": one["pull"]} if one.get("pull") else {}
+        waits.append(_step(one, "waits", reason, person=False, **extra))
+    return waits
+
+
 def preview(gh, cfg):
     """(scope, one step per open issue in scope) for what a sweep would do now. The
     engine's sweep (`host.sweep`) orders the starts and keeps them within
@@ -2553,6 +2588,9 @@ def preview(gh, cfg):
         return where, []
     pulls = nexkit_pulls(gh)
     steps = [assess(gh, cfg, issue, pulls, where=where) for issue in where["issues"]]
+    # With too few calls left a round could spend its agent time and then not publish.
+    if any(step["state"] == "start" for step in steps) and (reset := calls_wait(gh)):
+        steps = _wait_for_calls(steps, reset)
     # An issue whose pull request autopilot carries on is in progress already, also while
     # the pull request waits for another issue. One that waits for a person leaves its
     # place to the others.

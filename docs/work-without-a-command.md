@@ -78,7 +78,7 @@ Autopilot starts the commands for the open issues in scope, one step at a time. 
 
 1. It finds the issues in scope, in the order that [Autopilot](autopilot.md#order-issues-and-steer-them-with-labels) gives.
 2. For each issue it reads the markers of NexKit's run comments, the latest plan, the *blocked by* relationships, the labels in `autopilot.labels` and whether it has sub-issues. From these alone it decides: start a command, leave it to a run or pull request that carries it on, or leave it to a person.
-3. It sends a `step` for each issue whose step writes, in order, while fewer than `autopilot.max_parallel` issues are in progress. A `step` run carries the step out in the issue's group, and records each start on the issue. The sweep writes none of these itself. A `bug` issue about the default branch that pull requests wait for starts even at the limit. The sweep then waits for those runs to end, within a limit (`END_POLL` and `END_TRIES` in `maintain.py`).
+3. It sends a `step` for each issue whose step writes, in order, while fewer than `autopilot.max_parallel` issues are in progress. A `step` run carries the step out in the issue's group, and records each start on the issue. The sweep writes none of these itself. A `bug` issue about the default branch that pull requests wait for starts even at the limit. It starts nothing while few API calls are left ([details](autopilot.md#calls-left-of-githubs-api)). The sweep then waits for those runs to end, within a limit (`END_POLL` and `END_TRIES` in `maintain.py`).
 4. With `conflicts.auto_resolve`, it starts the conflict round of each open NexKit pull request that conflicts with its base branch (see [Resolving conflicts](#resolving-conflicts)). With autopilot off, sweeps do only this step and the next.
 5. It deletes the branches of closed work (see [Branches of closed work](stages.md#branches-of-closed-work)).
 
@@ -106,7 +106,7 @@ The issue's record holds the command, the issue or pull request it runs on, and 
 
 A command that posted no run comment starts again when its workflow run ended without running it. That happens when `route` refused it, a newer run in its group replaced it, or GitHub created no job for it.
 
-It starts again with the same note: at once, then 30, 60 and 120 minutes after its last start. So an outage of GitHub Actions costs no person's time and no agent time. When the fifth start does not run either, the issue waits for a person, with a reason that names the outage. A sweep notices a refused or replaced command at once (see [What starts a sweep](#what-starts-a-sweep)).
+It starts again with the same note: at once, then 30, 60 and 120 minutes after its last start. An outage wastes nothing. When the fifth start does not run either, the issue waits for a person, with a reason that names the outage. A sweep notices a refused or replaced command at once (see [What starts a sweep](#what-starts-a-sweep)).
 
 A command that `route` refused starts once more only. If that start is refused too, the issue waits for a person, and the reason quotes the refusal.
 

@@ -90,7 +90,7 @@ Checks, autopilot, and merges and waits have their own pages: [Configuring check
 | `conflicts.max_rounds` | `3` | Those rounds per pull request, from 1 to 10, apart from `fix.max_auto_rounds`. A behind branch's updates have the same limit, counted apart. |
 | `usage_limit.resume` | `true` | Run the same command again after the usage limit resets. See [Usage limits](merges-and-waits.md#usage-limits). |
 | `usage_limit.retry_minutes` | `60` | When the reset time is unknown, try again after this many minutes, from 1 to 1440. |
-| `usage_limit.wait_minutes` | `330` | Wait for the reset when it is at most this many minutes away, from 0 to 330; `0` leaves it to the hourly schedule. |
+| `usage_limit.wait_minutes` | `330` | Wait for the reset when it is at most this many minutes away, from 0 to 330, also for the reset of the App's GitHub API calls; `0` leaves it to the hourly schedule. |
 | `retry.wait_minutes` | `[15, 30, 60]` | After a transient error, run the same command again after each wait in turn: at most 10 waits, each 0 to 330 minutes. See [Transient errors](merges-and-waits.md#transient-errors). |
 | `close_parent_issues` | `false` | Close a parent issue when its last open sub-issue closes, if one was completed. See [Parent issues](merges-and-waits.md#parent-issues). |
 | `autopilot.enabled` | `false` | Work through the open issues in scope without commands. See [Autopilot](autopilot.md#autopilot). |

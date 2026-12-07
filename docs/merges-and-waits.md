@@ -174,6 +174,8 @@ When the reset is at most `wait_minutes` away, which is 330 (five and a half hou
 
 The same settings apply to a run that GitHub's API rate limit stopped, when `report` left its record: it resumes at the limit's reset, or after `retry_minutes` when the record has no reset. [Failure handling](failure-handling.md#failure-handling) says how often one command waits so.
 
+The same settings apply to a sweep that holds back its starts because the App has too few GitHub API calls left: the waiting run waits for the reset and then starts a sweep ([Calls left of GitHub's API](autopilot.md#calls-left-of-githubs-api)).
+
 Resets further away, such as a weekly limit, wait for the hourly `schedule`. Once one comes within `wait_minutes`, the schedule starts the waiting run. `nexkit init` writes the schedule, and `nexkit doctor` warns when it is missing. GitHub runs scheduled workflows when it can, so a scheduled run can come hours late. A schedule run with nothing to resume runs only the workflow's `item` job and the pipeline's `route` and `maintain`. It takes well under a minute and runs no agent. To check less often, change the `cron` line, for example to `"23 */3 * * *"`.
 
 ## Transient errors

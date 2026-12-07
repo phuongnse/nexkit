@@ -284,7 +284,13 @@ class AutopilotCase(unittest.TestCase):
         return [
             (d["inputs"]["command"], int(d["inputs"]["number"]))
             for d in self.gh.dispatches
-            if d["inputs"]["command"] not in ("autopilot", "step")
+            if d["inputs"]["command"] not in ("autopilot", "step", "resume")
+        ]
+
+    def waiting(self):
+        """The note of each run that waits for paused commands that was dispatched so far."""
+        return [
+            d["inputs"]["note"] for d in self.gh.dispatches if d["inputs"]["command"] == "resume"
         ]
 
 
@@ -1399,9 +1405,57 @@ class SweepTests(AutopilotCase):
         self.assertEqual((step["state"], step["person"]), ("waits", False))
         self.assertIn(f"{reset:%H:%M} UTC", step["reason"])
         self.assertFalse(autopilot.writes(self.cfg, step))
+        self.assertEqual(step["calls"], iso(reset))
         self.sweep()
         self.assertEqual(self.started(), [])
         self.assertEqual(self.gh.comments(5), [])
+
+    def test_a_sweep_that_holds_back_its_starts_starts_the_run_that_waits_for_the_reset(self):
+        self.issue(5)
+        reset = (datetime.now(UTC) + timedelta(minutes=20)).replace(microsecond=0)
+        self.gh.rate = (autopilot.ROUND_CALLS - 1, reset)
+        lines = self.sweep()
+        self.assertEqual(self.waiting(), [f"calls {iso(reset)}"])
+        self.assertIn(
+            f"Started a run that waits for the calls to reset at {reset:%H:%M} UTC.", lines
+        )
+        self.assertEqual(self.gh.dispatches[0]["inputs"]["number"], "resume")
+
+    def test_a_sweep_starts_no_waiting_run_when_the_reset_is_not_waited_for(self):
+        self.issue(5)
+        reset = datetime.now(UTC) + timedelta(minutes=90)
+        self.gh.rate = (autopilot.ROUND_CALLS - 1, reset)
+        for name, limit in (
+            ("resume off", {"resume": False}),
+            ("too far", {"wait_minutes": 60}),
+            ("no wait", {"wait_minutes": 0}),
+        ):
+            with self.subTest(name):
+                cfg = make_config(autopilot={"enabled": True}, usage_limit=limit)
+                lines = self.sweep(cfg)
+                self.assertEqual(self.waiting(), [])
+                self.assertFalse([line for line in lines if "waits for the calls" in line])
+        # Within the reach, the same sweep starts it.
+        reach = make_config(autopilot={"enabled": True}, usage_limit={"wait_minutes": 120})
+        self.sweep(reach)
+        self.assertEqual(len(self.waiting()), 1)
+
+    def test_a_sweep_starts_no_waiting_run_when_enough_calls_are_left(self):
+        self.issue(5)
+        self.gh.rate = (autopilot.ROUND_CALLS, datetime.now(UTC) + timedelta(minutes=20))
+        self.sweep()
+        self.assertEqual(self.waiting(), [])
+        self.assertEqual(self.started(), [("plan", 5)])
+
+    def test_a_waiting_run_that_cannot_be_started_is_a_line_of_the_log(self):
+        self.issue(5)
+        self.gh.rate = (autopilot.ROUND_CALLS - 1, datetime.now(UTC) + timedelta(minutes=20))
+        self.gh.dispatch_errors["nexkit.yml"] = GitHubError(403, "API rate limit exceeded")
+        lines = self.sweep()
+        self.assertTrue(
+            [line for line in lines if line.startswith("Could not start the run that waits")]
+        )
+        self.assertEqual(self.gh.dispatches, [])
 
     def test_a_rate_limit_that_cannot_be_read_leaves_the_start_as_it_was(self):
         self.issue(5)

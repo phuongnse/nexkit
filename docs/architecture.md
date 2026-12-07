@@ -11,8 +11,10 @@ installs for NexKit, and the pipeline writes on GitHub only as the App.
 
 The package `nexkit/` holds everything NexKit runs, uses the Python standard library only and needs
 Python 3.12 or later, for the reasons in [D8](decisions/d8-standard-library-only.md).
-`bin/nexkit` runs every command, those a person runs and those of each pipeline job.
-`bin/nexkit-engine` runs the engine's calls as a program that reads JSON on standard input.
+`cli/nexkit` runs every command, those a person runs and those of each pipeline job.
+`cli/nexkit-engine` runs the engine's calls as a program that reads JSON on standard input. They
+are not in `bin/`, since the repository is also the plugin, and claude.ai refuses a plugin with
+files in its `bin/` folder.
 
 | Module | Purpose |
 |---|---|
@@ -75,9 +77,9 @@ they checked out, its history and the base branch.
 
 Each repository that uses NexKit runs one caller workflow, `nexkit/templates/workflow.yml`, which
 `nexkit init` installs as `.github/workflows/nexkit.yml`. Its `item` job names the work item that
-an event belongs to: an issue with its NexKit pull request, or a person's pull request. It checks
-out NexKit's code into `kit` and runs it with no App key and no checkout of the repository. It
-reads only numbers and branch names. Its
+an event belongs to: an issue with its NexKit pull request, or a person's pull request. Its one
+step, the action [`item`](../item/action.yml), runs NexKit's code from its own copy, with no App
+key and no checkout. It reads numbers and branch names. Its
 `nexkit` job calls [`pipeline.yml`](../.github/workflows/pipeline.yml), NexKit's reusable workflow,
 in a concurrency group of the item, so one run at a time works on each item, as [One run at a
 time](how-it-works.md#one-run-at-a-time) says.
@@ -180,7 +182,7 @@ out the engine's answers and tells people. [The engine](engine.md) describes the
 ```mermaid
 flowchart LR
     GitHub["GitHub host: nexkit/host.py, context.py"]
-    Program["Program: bin/nexkit-engine and its serve mode"]
+    Program["Program: cli/nexkit-engine and its serve mode"]
     Engine["Engine: nexkit/engine/"]
     Protocol["Protocol: nexkit/protocol/"]
     Runner["Runner: agent.run_action in nexkit/agent.py"]
@@ -212,7 +214,7 @@ event with the answers it must give, and checks the engine against them.
 The GitHub host runs only the program, for `step`, `sweep` and `prompt`, and does not call
 `describe`. Like any host, it imports none of the engine's code, as [the
 parts](engine.md#the-parts) says, and a test in `tests/test_engine.py` reads every module outside
-`nexkit/engine/`, and `bin/nexkit`, and fails on an import of the engine.
+`nexkit/engine/`, and `cli/nexkit`, and fails on an import of the engine.
 
 `host.step`, the sweep and
 the agent step's `prompt` each send one JSON request through `nexkit/program.py`, which runs

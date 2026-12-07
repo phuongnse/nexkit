@@ -343,7 +343,7 @@ Each job that writes mints its installation token in a step of its own, with [`a
 A person makes the upgrade in one pull request, as the workflow file and `.nexkit/` are protected:
 
 1. Read the notes and changelog of every release after the pinned one; each lists its upgrade steps.
-2. Pin the `uses:` ref, `nexkit_ref` and the `ref:` of the `item` job's checkout in the workflow file to the new tag.
+2. Pin the `uses:` refs of the `nexkit` and `item` jobs and `nexkit_ref` in the workflow file to the new tag. Before 7.2.0 the `item` job checked NexKit out and ran `kit/bin/nexkit item`; from 7.2.0 its only step is `uses: phuongnse/nexkit/item@<tag>`, as `nexkit init` writes it.
 3. Compare this page's tables and sections at the old and new ref, and set each new key or value the repository needs, such as its own CI workflow or artifact names.
 4. Check that the workflow file grants every permission the release asks for.
 5. Run `nexkit doctor` in the checkout of that pull request's branch, and fix every ✗ line. It runs the release the workflow now pins (see [Local commands](commands.md#local-commands)).

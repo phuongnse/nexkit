@@ -16,7 +16,7 @@ from unittest import mock
 from nexkit import __version__, cli, pin
 from nexkit.scaffold import KIT_REPOSITORY, WORKFLOW_PATH, workflow_text
 
-# A release's bin/nexkit: records how it ran, beside itself, and exits with 7.
+# A release's launcher: records how it ran, beside itself, and exits with 7.
 FAKE = textwrap.dedent(
     """\
     #!/usr/bin/env python3
@@ -51,6 +51,8 @@ class PinTests(unittest.TestCase):
         git(self.kit, "config", "user.name", "t")
         self.release("1.0.0")
         git(self.kit, "tag", "v1.0.0")
+        # From 7.2.0 the launcher is cli/nexkit: v1.0.0 runs the old one, main the new one.
+        git(self.kit, "mv", "bin", "cli")
         self.release("main 1")
         self.sources = {KIT_REPOSITORY: str(self.kit)}
         patches = [

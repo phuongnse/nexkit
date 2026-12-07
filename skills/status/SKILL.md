@@ -8,7 +8,7 @@ description: Show the state of NexKit work in the current GitHub repository - is
 This page is for a person or agent who asks what NexKit is doing, or why a run stopped. After it,
 you know each item's state and next action. Change nothing.
 
-The NexKit CLI ships with this plugin. Run it as `python3 <base directory of this skill>/../../bin/nexkit`
+The NexKit CLI ships with this plugin. Run it as `python3 <base directory of this skill>/../../cli/nexkit`
 (Python 3.12 or newer). Below, `nexkit` means that command.
 
 The plugin can differ from the repository's release. When

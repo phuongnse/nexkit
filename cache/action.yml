@@ -28,7 +28,7 @@ runs:
     - id: plan
       continue-on-error: true # such as on a branch from before .nexkit/config.json
       shell: bash
-      run: '"$NEXKIT_PYTHON" "$GITHUB_ACTION_PATH/../bin/nexkit" cache --save --repo "$NEXKIT_REPO" --base "$NEXKIT_BASE"'
+      run: '"$NEXKIT_PYTHON" "$GITHUB_ACTION_PATH/../cli/nexkit" cache --save --repo "$NEXKIT_REPO" --base "$NEXKIT_BASE"'
       env:
         NEXKIT_PYTHON: ${{ steps.python.outputs.python-path }}
         NEXKIT_REPO: ${{ inputs.repo }}

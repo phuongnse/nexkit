@@ -36,11 +36,15 @@ With `concurrency` at the top of the workflow, a plain comment's run joins the g
 
 ### "has no 'item' job for the concurrency group"
 
-In a workflow without the `item` job, a command on an issue and a round on its pull request wait in two queues, so they can run at once. Copy the `item` job, the `nexkit` job's `needs: item` and its concurrency group from the workflow `nexkit init` writes into `.github/workflows/nexkit.yml`, with all three refs at one tag. Do this only once the workflow pins a release that has `nexkit item`. With an older release the job fails and every run is skipped.
+In a workflow without the `item` job, a command on an issue and a round on its pull request wait in two queues, so they can run at once. Copy the `item` job, the `nexkit` job's `needs: item` and its concurrency group from the workflow `nexkit init` writes into `.github/workflows/nexkit.yml`, with every ref at one tag. Do this only once the workflow pins a release that has `nexkit item`. With an older release the job fails and every run is skipped.
 
-### "calls the pipeline at" with another `nexkit_ref` or item checkout
+### "calls the pipeline at" with another `nexkit_ref` or item ref
 
-Not all three refs were changed: the `uses:` ref, `nexkit_ref` and the `ref:` of the `item` job's checkout. The jobs check out NexKit's code at those refs, so they would run the code of another release than the pipeline. Set all three to the same tag.
+Not all refs were changed: the `uses:` ref of the `nexkit` job, `nexkit_ref`, and the `uses:` ref of the `item` job's action, or before 7.2.0 the `ref:` of its checkout. The jobs run NexKit's code at those refs, so they would run the code of another release than the pipeline. Set them all to the same tag.
+
+### "runs kit/bin/nexkit"
+
+The workflow pins NexKit 7.2.0 or later, but its `item` job is the one of an earlier release, which checks NexKit out and runs `kit/bin/nexkit item`. From 7.2.0 that file is `cli/nexkit`, outside the plugin's `bin/` folder, which claude.ai refuses. Make `uses: phuongnse/nexkit/item@<tag>` the job's only step, as `nexkit init` writes it.
 
 ### "does not give the pipeline"
 

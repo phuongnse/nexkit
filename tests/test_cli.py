@@ -548,30 +548,82 @@ class InitDoctorTests(unittest.TestCase):
     def test_doctor_reports_an_item_job_at_another_release(self):
         with contextlib.redirect_stdout(io.StringIO()):
             cli.main(
-                ["init", "--repo", str(self.root), "--check", "test=true", "--kit-ref", "v3.0.0"]
+                ["init", "--repo", str(self.root), "--check", "test=true", "--kit-ref", "v7.2.0"]
             )
         path = self.root / ".github/workflows/nexkit.yml"
         self.assertFalse(any("'item' job" in m for _, m in scaffold.doctor(self.root)))
         text = path.read_text()
-        path.write_text(
-            text.replace("ref: v3.0.0\n          path: kit", "ref: v2.9.0\n          path: kit")
-        )
+        self.assertIn("      - id: item\n        uses: phuongnse/nexkit/item@v7.2.0\n", text)
+        path.write_text(text.replace("/item@v7.2.0", "/item@v7.1.0"))
         problem = (
             False,
-            ".github/workflows/nexkit.yml calls the pipeline at v3.0.0, but its 'item' job "
-            "checks out v2.9.0, so it runs another release's code; check out the same tag",
+            ".github/workflows/nexkit.yml calls the pipeline at v7.2.0, but its 'item' job uses "
+            "the item action at v7.1.0, so it runs another release's code; use the same tag",
         )
         self.assertIn(problem, scaffold.doctor(self.root))
-        path.write_text(
-            text.replace("          ref: v3.0.0\n          path: kit\n", "          path: kit\n")
-        )
-        self.assertTrue(
-            any(
-                "'item' job checks out no ref" in m
-                for ok, m in scaffold.doctor(self.root)
-                if not ok
+
+    def test_doctor_reports_an_item_job_of_a_release_before_the_item_action(self):
+        """Before 7.2.0 the `item` job checked NexKit out and ran `kit/bin/nexkit`, which a
+        later release does not have."""
+        with contextlib.redirect_stdout(io.StringIO()):
+            cli.main(
+                ["init", "--repo", str(self.root), "--check", "test=true", "--kit-ref", "v7.1.0"]
             )
+        path = self.root / ".github/workflows/nexkit.yml"
+        old_steps = (
+            "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n"
+            "        with:\n"
+            "          repository: phuongnse/nexkit\n"
+            "          ref: {ref}\n"
+            "          path: kit\n"
+            "          persist-credentials: false\n"
+            "      - id: python\n"
+            "        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97\n"
+            "        with:\n"
+            '          python-version: "3.12"\n'
+            "          update-environment: false\n"
+            "      - id: item\n"
+            "        run: ${{{{ steps.python.outputs.python-path }}}} kit/bin/nexkit item\n"
+            "        env:\n"
+            "          GITHUB_TOKEN: ${{{{ github.token }}}}\n"
         )
+        action = "      - id: item\n        uses: phuongnse/nexkit/item@v7.1.0\n"
+        text = path.read_text()
+        self.assertIn(action, text)
+
+        def item_findings(workflow):
+            path.write_text(workflow)
+            return [m for ok, m in scaffold.doctor(self.root) if not ok and "'item' job" in m]
+
+        # A release before 7.2.0 runs its old item job well, at the same ref.
+        self.assertEqual([], item_findings(text.replace(action, old_steps.format(ref="v7.1.0"))))
+        self.assertEqual(
+            [
+                ".github/workflows/nexkit.yml calls the pipeline at v7.1.0, but its 'item' job "
+                "checks out v7.0.2, so it runs another release's code; check out the same tag"
+            ],
+            item_findings(text.replace(action, old_steps.format(ref="v7.0.2"))),
+        )
+        # At 7.2.0, or at a branch or commit, kit/bin/nexkit is gone.
+        for ref in ("v7.2.0", "main"):
+            with self.subTest(ref=ref):
+                upgraded = text.replace("@v7.1.0", f"@{ref}").replace(
+                    "nexkit_ref: v7.1.0", f"nexkit_ref: {ref}"
+                )
+                self.assertEqual(
+                    [
+                        f".github/workflows/nexkit.yml calls the pipeline at {ref}, but its "
+                        "'item' job runs kit/bin/nexkit, which NexKit 7.2.0 and later do not "
+                        f"have; make 'uses: phuongnse/nexkit/item@{ref}' its only step, as "
+                        "'nexkit init' writes it"
+                    ],
+                    item_findings(
+                        upgraded.replace(
+                            f"      - id: item\n        uses: phuongnse/nexkit/item@{ref}\n",
+                            old_steps.format(ref=ref),
+                        )
+                    ),
+                )
 
     def test_doctor_checks_the_permissions_the_pipeline_needs(self):
         with contextlib.redirect_stdout(io.StringIO()):
@@ -2244,7 +2296,10 @@ class SupportedVersionTests(unittest.TestCase):
         # The template is what `nexkit init` installs, so it must name the runner and Python.
         text = template.read_text()
         self.assertEqual(set(re.findall(r"runs-on: (\S+)", text)), {nexkit.RUNNER})
-        self.assertEqual(set(re.findall(r'python-version: "([^"]+)"', text)), {wanted_python})
+        # Its `item` job runs NexKit through the item action, which names the Python.
+        self.assertNotIn("python-version", text)
+        action = (ROOT / "item/action.yml").read_text()
+        self.assertEqual(set(re.findall(r'python-version: "([^"]+)"', action)), {wanted_python})
 
     def test_pyproject_declares_the_minimum_python(self):
         text = (ROOT / "pyproject.toml").read_text()
@@ -2435,7 +2490,7 @@ class WorkflowSafetyTests(unittest.TestCase):
         self.assertIn("fail-fast: false", verify)
         self.assertIn("timeout-minutes: ${{ matrix.timeout }}", verify)
         self.assertIn("ref: ${{ needs.publish.outputs.head || needs.route.outputs.head }}", verify)
-        self.assertIn('kit/bin/nexkit checks --repo repo --out out --group "$GROUP"', verify)
+        self.assertIn('kit/cli/nexkit checks --repo repo --out out --group "$GROUP"', verify)
         self.assertIn("GROUP: ${{ matrix.group }}", verify)
         # Without parallel checks, the one job is `verify`, and its artifact `nexkit-checks`.
         self.assertIn(
@@ -2453,7 +2508,7 @@ class WorkflowSafetyTests(unittest.TestCase):
         self.assertIn("persist-credentials: false", shards)
         self.assertNotIn("secrets", shards)
         self.assertIn("needs.route.outputs.count_shards == 'true'", shards)
-        self.assertIn("kit/bin/nexkit shards --repo repo", shards)
+        self.assertIn("kit/cli/nexkit shards --repo repo", shards)
         self.assertIn("count_shards: ${{ steps.route.outputs.count_shards }}", self.jobs["route"])
         # Every job after it reads the counts; verify runs on no guess when it failed.
         for name in ("verify", "combine", "report"):
@@ -2502,7 +2557,7 @@ class WorkflowSafetyTests(unittest.TestCase):
         )
         self.assertIn("always() && needs.verify.result != 'skipped'", combine)
         self.assertIn("pattern: nexkit-checks-*\n          path: parts\n", combine)
-        self.assertIn("kit/bin/nexkit combine-checks --parts parts --out out", combine)
+        self.assertIn("kit/cli/nexkit combine-checks --parts parts --out out", combine)
         # It reads the run's job times with the job's read-only token.
         self.assertIn("GITHUB_TOKEN: ${{ github.token }}", combine)
         self.assertIn("name: nexkit-checks\n", combine.split("actions/upload-artifact@", 1)[1])
@@ -2512,7 +2567,7 @@ class WorkflowSafetyTests(unittest.TestCase):
         runs = re.findall(r"^\s+run: (.*)$", combine, re.M)
         for run in runs:
             self.assertTrue(
-                run.startswith("${{ steps.python.outputs.python-path }} kit/bin/nexkit ")
+                run.startswith("${{ steps.python.outputs.python-path }} kit/cli/nexkit ")
             )
         # The review and report wait for it; the review only when it did not fail.
         self.assertIn("needs: [route, publish, shards, verify, combine]", self.calls["review"])
@@ -2636,7 +2691,7 @@ class WorkflowSafetyTests(unittest.TestCase):
         receiving = [(n, s) for n, s in steps if "NEXKIT_AGENT_SECRET" in s]
         self.assertEqual([n for n, _ in receiving], ["agent", "review"])
         for (job, step), needed in zip(receiving, ("agent_secrets", "review_secrets"), strict=True):
-            self.assertIn("kit/bin/nexkit agent ", step)
+            self.assertIn("kit/cli/nexkit agent ", step)
             self.assertIn("NEXKIT_AGENT_SECRETS: ${{ inputs.secret_names }}\n", step)
             slots = re.findall(
                 r"NEXKIT_AGENT_SECRET_(\d+): \$\{\{ secrets\.AGENT_SECRET_(\d+) \}\}", step
@@ -2654,7 +2709,7 @@ class WorkflowSafetyTests(unittest.TestCase):
 
     def test_agent_jobs_install_the_runtimes_with_nexkit(self):
         for name in ("agent", "review"):
-            self.assertIn("kit/bin/nexkit install-agents\n", self.jobs[name])
+            self.assertIn("kit/cli/nexkit install-agents\n", self.jobs[name])
             self.assertNotIn("curl ", self.jobs[name])
 
     def test_jobs_with_write_tokens_run_only_nexkit(self):
@@ -2663,7 +2718,7 @@ class WorkflowSafetyTests(unittest.TestCase):
             self.assertTrue(runs, name)
             for run in runs:
                 self.assertTrue(
-                    run.startswith("${{ steps.python.outputs.python-path }} kit/bin/nexkit "),
+                    run.startswith("${{ steps.python.outputs.python-path }} kit/cli/nexkit "),
                     f"{name}: {run}",
                 )
 
@@ -2741,7 +2796,7 @@ class WorkflowSafetyTests(unittest.TestCase):
         steps = review.split("\n      - ")
         [carry] = [step for step in steps if "name: Carry over the approved review" in step]
         self.assertIn("if: fromJSON(inputs.decision).carry_from\n", carry)
-        self.assertIn("kit/bin/nexkit carry --repo repo --out out", carry)
+        self.assertIn("kit/cli/nexkit carry --repo repo --out out", carry)
         self.assertNotIn("SECRET", carry)
         self.assertNotIn("GITHUB_TOKEN", carry)
         # Everything for the agent is skipped once the approval carried over.
@@ -2850,7 +2905,7 @@ class WorkflowSafetyTests(unittest.TestCase):
     def test_agent_and_verify_restore_caches_but_never_save(self):
         # Both jobs run code the agent wrote; a cache they saved would reach the base branch.
         uses = "uses: ./kit/.github/actions/restore-caches\n"
-        setup = {"agent": "kit/bin/nexkit agent --repo", "verify": "kit/bin/nexkit checks --repo"}
+        setup = {"agent": "kit/cli/nexkit agent --repo", "verify": "kit/cli/nexkit checks --repo"}
         for name, job in self.jobs.items():
             if name not in setup:
                 self.assertNotIn("restore-caches", job, name)
@@ -3248,7 +3303,8 @@ class WorkItemGroupTests(unittest.TestCase):
 
 
 class ItemJobTests(unittest.TestCase):
-    """The template's `item` job runs NexKit's code with a token that only reads."""
+    """The template's `item` job runs NexKit's item action with a token that only reads, and
+    the action runs NexKit's code from its own copy, so the job checks nothing out."""
 
     @classmethod
     def setUpClass(cls):
@@ -3256,6 +3312,7 @@ class ItemJobTests(unittest.TestCase):
         cls.item = jobs_of(text)["item"]
         cls.nexkit = jobs_of(text)["nexkit"]
         cls.route = jobs_of((ROOT / ".github/workflows/pipeline.yml").read_text())["route"]
+        cls.action = (ROOT / "item/action.yml").read_text()
 
     def test_it_holds_only_read_permissions_and_no_secrets(self):
         self.assertEqual(
@@ -3264,27 +3321,37 @@ class ItemJobTests(unittest.TestCase):
         )
         for text in ("secrets", "create-github-app-token", "private-key", "github_app", "write"):
             self.assertNotIn(text, self.item)
-        self.assertNotIn("persist-credentials: true", self.item)
-        self.assertIn("GITHUB_TOKEN: ${{ github.token }}", self.item)
+            self.assertNotIn(text, self.action)
+        # The action reads with the job's token unless the caller gives another.
+        self.assertIn("    default: ${{ github.token }}\n", self.action)
+        self.assertIn("GITHUB_TOKEN: ${{ inputs.token }}", self.action)
 
-    def test_it_checks_out_only_nexkits_code(self):
-        self.assertEqual(self.item.count("actions/checkout@"), 1)
-        self.assertEqual(self.item.count("path: kit"), 1)
-        self.assertIn("repository: acme/kit\n", self.item)
-        self.assertIn("ref: v1.0.0\n", self.item)
-        self.assertIn("persist-credentials: false", self.item)
-        self.assertNotIn("sparse-checkout", self.item)
-        self.assertIn("kit/bin/nexkit item", self.item)
+    def test_its_only_step_is_the_item_action_at_the_pipelines_ref(self):
+        steps = self.item.split("    steps:\n", 1)[1]
+        self.assertEqual(steps.strip(), "- id: item\n        uses: acme/kit/item@v1.0.0")
+        self.assertIn("      item: ${{ steps.item.outputs.item }}\n", self.item)
+        self.assertIn("    uses: acme/kit/.github/workflows/pipeline.yml@v1.0.0\n", self.nexkit)
+
+    def test_the_action_runs_the_launcher_beside_it_and_gives_the_item(self):
+        self.assertIn("  using: composite\n", self.action)
+        self.assertNotIn("actions/checkout@", self.action)
+        self.assertIn('"$NEXKIT_PYTHON" "$GITHUB_ACTION_PATH/../cli/nexkit" item', self.action)
+        self.assertIn("    value: ${{ steps.item.outputs.item }}\n", self.action)
 
     def test_its_actions_are_those_of_the_pipelines_route_job(self):
-        for action in ("actions/checkout@", "actions/setup-python@"):
-            pinned = re.search(rf"uses: {action}.*", self.route).group(0)
-            self.assertIn(pinned, self.item)
+        pinned = re.search(r"uses: actions/setup-python@.*", self.route).group(0)
+        self.assertIn(pinned, self.action)
 
     def test_the_job_that_calls_the_pipeline_waits_for_it_and_has_no_condition_of_its_own(self):
         self.assertIn("    needs: item\n", self.nexkit)
         self.assertNotIn("    if:", self.nexkit)
         self.assertIn("    if: >-\n", self.item)
+
+    def test_no_launcher_is_left_in_the_plugins_bin_folder(self):
+        # claude.ai refuses a plugin with files in its bin/ folder.
+        self.assertFalse((ROOT / "bin").exists())
+        self.assertTrue((ROOT / "cli" / "nexkit").is_file())
+        self.assertTrue((ROOT / "cli" / "nexkit-engine").is_file())
 
 
 class UpdateImageWorkflowTests(unittest.TestCase):

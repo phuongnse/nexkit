@@ -56,7 +56,7 @@ permissions:
 
 jobs:
   # Names the work item of the event, for the group below. Read only, with no App key and no
-  # checkout of this repository: it runs NexKit's code and reads numbers and branch names.
+  # checkout of this repository: NexKit's action reads numbers and branch names.
   item:
     if: >-
       contains(fromJSON('["workflow_dispatch","issues","milestone","push","schedule","workflow_run"]'), github.event_name) ||
@@ -73,21 +73,8 @@ jobs:
     outputs:
       item: ${{ steps.item.outputs.item }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: __KIT_REPO__
-          ref: __KIT_REF__
-          path: kit
-          persist-credentials: false
-      - id: python
-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
-        with:
-          python-version: "3.12"
-          update-environment: false
       - id: item
-        run: ${{ steps.python.outputs.python-path }} kit/bin/nexkit item
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
+        uses: __KIT_REPO__/item@__KIT_REF__
 
   nexkit:
     needs: item

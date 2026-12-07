@@ -12,7 +12,7 @@ NexKit adds one workflow (`.github/workflows/nexkit.yml`) and one config file
 `/nexkit review` also works on a person's own pull request.
 
 Run the NexKit CLI that ships with this plugin as
-`python3 <base directory of this skill>/../../bin/nexkit`. It needs Python 3.12 or newer and no
+`python3 <base directory of this skill>/../../cli/nexkit`. It needs Python 3.12 or newer and no
 packages. If the installed Python is older, ask the user to install that version or a newer one
 first. Below, `nexkit` means that command. Show the user what you will change before you change
 files or repository settings, and wait for confirmation.

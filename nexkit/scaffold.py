@@ -885,8 +885,33 @@ def _same_ref(workflow, ref):
             )
         )
     item = _item_job(workflow)
-    checked = re.search(r"^\s+ref:\s*['\"]?([^'\"\s]+)", item or "", re.M)
-    if item is not None and (checked.group(1) if checked else None) != ref:
+    if item is None:
+        return findings
+    action = re.search(r"^\s+(?:- )?uses:\s*['\"]?[^'\"\s@]+/item@([^'\"\s]+)", item, re.M)
+    if action:
+        if action.group(1) != ref:
+            findings.append(
+                (
+                    False,
+                    f"{WORKFLOW_PATH} calls the pipeline at {ref}, but its 'item' job uses the "
+                    f"item action at {action.group(1)}, so it runs another release's code; use "
+                    "the same tag",
+                )
+            )
+        return findings
+    if not _before_item_action(ref):
+        findings.append(
+            (
+                False,
+                f"{WORKFLOW_PATH} calls the pipeline at {ref}, but its 'item' job runs "
+                "kit/bin/nexkit, which NexKit 7.2.0 and later do not have; make "
+                f"'uses: {pipeline_ref(workflow)[0]}/item@{ref}' its only step, as "
+                "'nexkit init' writes it",
+            )
+        )
+        return findings
+    checked = re.search(r"^\s+ref:\s*['\"]?([^'\"\s]+)", item, re.M)
+    if (checked.group(1) if checked else None) != ref:
         found = f"checks out {checked.group(1)}" if checked else "checks out no ref"
         findings.append(
             (
@@ -896,6 +921,17 @@ def _same_ref(workflow, ref):
             )
         )
     return findings
+
+
+# The first release whose `item` job uses NexKit's item action, since its launcher left `bin/`.
+ITEM_ACTION = (7, 2, 0)
+
+
+def _before_item_action(ref):
+    """Whether `ref` is a release from before the item action, whose `item` job checks NexKit
+    out and runs `kit/bin/nexkit`. A branch or a commit is taken to be newer."""
+    version = _version(ref)
+    return version is not None and version < ITEM_ACTION
 
 
 def _version(ref):

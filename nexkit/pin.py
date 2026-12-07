@@ -160,20 +160,30 @@ def _remove(path):
     shutil.rmtree(path, onexc=writable)
 
 
+# Where a release keeps its launcher: `cli/nexkit`, or `bin/nexkit` before 7.2.0, when the
+# plugin's `bin/` folder held it.
+LAUNCHERS = (Path("cli") / "nexkit", Path("bin") / "nexkit")
+
+
+def launcher(folder):
+    """The launcher of the release checked out in `folder`, or None without one."""
+    return next((folder / path for path in LAUNCHERS if (folder / path).is_file()), None)
+
+
 def _fetch(repository, what, folder):
     """Check out `what` of `repository` into `folder`, which does not exist yet."""
     folder.mkdir(parents=True)
     _git("init", "-q", str(folder))
     _git("fetch", "-q", "--depth", "1", source(repository), what, cwd=folder)
     _git("-c", "advice.detachedHead=false", "checkout", "-q", "FETCH_HEAD", cwd=folder)
-    if not (folder / "bin" / "nexkit").is_file():
-        raise PinError("it has no bin/nexkit")
+    if launcher(folder) is None:
+        raise PinError("it has no cli/nexkit or bin/nexkit")
 
 
 def _cached(repository, what, folder):
     """`folder`, holding `what` of `repository`: fetched now unless it already does. A
     copy appears whole or not at all, also when runs fetch it at once."""
-    if (folder / "bin" / "nexkit").is_file():
+    if launcher(folder):
         return False
     folder.parent.mkdir(parents=True, exist_ok=True)
     partial = Path(tempfile.mkdtemp(prefix=".fetch-", dir=folder.parent))
@@ -181,13 +191,13 @@ def _cached(repository, what, folder):
         _fetch(repository, what, partial / "kit")
         if folder.exists():
             # A broken copy, or one another run just fetched.
-            if (folder / "bin" / "nexkit").is_file():
+            if launcher(folder):
                 return True
             _remove(folder)
         try:
             (partial / "kit").rename(folder)
         except OSError:
-            if not (folder / "bin" / "nexkit").is_file():
+            if not launcher(folder):
                 raise
     finally:
         _remove(partial)
@@ -242,7 +252,7 @@ def run(argv):
     )
     env = {**os.environ, OWN: "1"}
     try:
-        command = [sys.executable, str(folder / "bin" / "nexkit"), *argv]
+        command = [sys.executable, str(launcher(folder)), *argv]
         return subprocess.run(command, env=env).returncode
     except KeyboardInterrupt:
         return 130

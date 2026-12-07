@@ -6,7 +6,7 @@ This page is for a person with autopilot on whose issue does not move. After it,
 
 Start with `nexkit status`. Its *Autopilot* section gives each open issue in scope a `state` and a `reason`, and its *Needs a person* section lists the issues that wait for you. Then:
 
-1. Read the issue's `state` and `reason` under *Autopilot*. This page covers issues that autopilot does not start, parent issues, CI issues and runs that did not start. For any other `waits` reason, such as a changed comment of NexKit's, a question asked again or a failed plan, see [When NexKit waits for a person](needs-a-person.md#when-nexkit-waits-for-a-person).
+1. Read the issue's `state` and `reason` under *Autopilot*. This page covers issues that autopilot does not start, parent issues, CI issues and runs that did not start. For any other `waits` reason, such as a changed comment of NexKit's, a question asked again or a failed plan, see [When NexKit waits for a person](needs-a-person.md#when-nexkit-waits-for-a-person). For a stop of a plan, see [When a plan needs a person](needs-a-person-plans.md#when-a-plan-waits-for-a-person).
 2. Find the entry with the same reason, and do what it says.
 
 An issue that needs a person's answer is also on [When a person is needed](needs-a-person.md). To sweep again at once, run `gh workflow run nexkit.yml -f command=autopilot -f number=autopilot`. To move an issue on by one step, dispatch `step` as [Move an issue on by hand](autopilot.md#move-an-issue-on-by-hand) says. The full table of what autopilot does with each state is [What autopilot does with each issue](autopilot.md#what-autopilot-does-with-each-issue).

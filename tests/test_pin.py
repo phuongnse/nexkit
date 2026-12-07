@@ -44,15 +44,13 @@ class PinTests(unittest.TestCase):
         self.tmp = Path(tmp.name)
         # NexKit's repository, with a release tag and a branch.
         self.kit = self.tmp / "kit"
-        (self.kit / "bin").mkdir(parents=True)
-        (self.kit / "bin" / "nexkit").write_text(FAKE)
+        (self.kit / "cli").mkdir(parents=True)
+        (self.kit / "cli" / "nexkit").write_text(FAKE)
         git(self.kit, "init", "-q", "-b", "main")
         git(self.kit, "config", "user.email", "t@example.com")
         git(self.kit, "config", "user.name", "t")
         self.release("1.0.0")
         git(self.kit, "tag", "v1.0.0")
-        # From 7.2.0 the launcher is cli/nexkit: v1.0.0 runs the old one, main the new one.
-        git(self.kit, "mv", "bin", "cli")
         self.release("main 1")
         self.sources = {KIT_REPOSITORY: str(self.kit)}
         patches = [

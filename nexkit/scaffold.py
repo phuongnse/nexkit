@@ -41,34 +41,13 @@ WORKFLOW_RUN = (
 )
 
 
-# The `item` job's step from 7.2.0: NexKit's item action.
+# The `item` job's step: NexKit's item action, which names the work item.
 ITEM_STEP = "      - id: item\n        uses: __KIT_REPO__/item@__KIT_REF__\n"
-# Its steps before 7.2.0, which has no item action: a checkout of NexKit, and its launcher.
-OLD_ITEM_STEPS = """\
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: __KIT_REPO__
-          ref: __KIT_REF__
-          path: kit
-          persist-credentials: false
-      - id: python
-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
-        with:
-          python-version: "3.12"
-          update-environment: false
-      - id: item
-        run: ${{ steps.python.outputs.python-path }} kit/bin/nexkit item
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-"""
 
 
 def workflow_text(kit_repo, kit_ref, default_branch="main", after_names=()):
-    """The caller workflow at `kit_ref`. A release before 7.2.0 has no item action, so its
-    `item` job gets the steps that release ran."""
+    """The caller workflow at `kit_ref`."""
     template = resources.files("nexkit").joinpath("templates/workflow.yml").read_text()
-    if _before_item_action(kit_ref):
-        template = template.replace(ITEM_STEP, OLD_ITEM_STEPS)
     if after_names:
         names = ", ".join(json.dumps(name) for name in after_names)
         template = template.replace(WORKFLOW_RUN_COMMENT, WORKFLOW_RUN.format(names=names))
@@ -896,10 +875,9 @@ def _item_job(workflow):
 
 
 def _same_ref(workflow, ref):
-    """Findings: `nexkit_ref`, and the `item` job's item action or, before 7.2.0, its
-    checkout, name the ref the pipeline is called at. The jobs run NexKit's code at those
-    refs, so with another ref they run another release's code. Before 7.2.0 there is no item
-    action, and from 7.2.0 no `kit/bin/nexkit` for the old `item` job to run."""
+    """Findings: `nexkit_ref` and the `item` job's item action name the ref the pipeline is
+    called at. The jobs run NexKit's code at those refs, so with another ref they run another
+    release's code."""
     findings = []
     pinned = _input(workflow, "nexkit_ref")
     if pinned != ref:
@@ -915,60 +893,25 @@ def _same_ref(workflow, ref):
     if item is None:
         return findings
     action = re.search(r"^\s+(?:- )?uses:\s*['\"]?[^'\"\s@]+/item@([^'\"\s]+)", item, re.M)
-    if action:
-        if _before_item_action(action.group(1)):
-            findings.append(
-                (
-                    False,
-                    f"{WORKFLOW_PATH} calls the pipeline at {ref}, but its 'item' job uses the "
-                    f"item action at {action.group(1)}, which releases before 7.2.0 do not "
-                    "have, so every run is skipped; write the job as 'nexkit init' does for "
-                    "that release",
-                )
-            )
-        elif action.group(1) != ref:
-            findings.append(
-                (
-                    False,
-                    f"{WORKFLOW_PATH} calls the pipeline at {ref}, but its 'item' job uses the "
-                    f"item action at {action.group(1)}, so it runs another release's code; use "
-                    "the same tag",
-                )
-            )
-        return findings
-    if not _before_item_action(ref):
+    if not action:
         findings.append(
             (
                 False,
-                f"{WORKFLOW_PATH} calls the pipeline at {ref}, but its 'item' job runs "
-                "kit/bin/nexkit, which NexKit 7.2.0 and later do not have; make "
-                f"'uses: {pipeline_ref(workflow)[0]}/item@{ref}' its only step, as "
-                "'nexkit init' writes it",
+                f"{WORKFLOW_PATH} calls the pipeline at {ref}, but its 'item' job does not use "
+                f"NexKit's item action; make 'uses: {pipeline_ref(workflow)[0]}/item@{ref}' its "
+                "only step, as 'nexkit init' writes it",
             )
         )
-        return findings
-    checked = re.search(r"^\s+ref:\s*['\"]?([^'\"\s]+)", item, re.M)
-    if (checked.group(1) if checked else None) != ref:
-        found = f"checks out {checked.group(1)}" if checked else "checks out no ref"
+    elif action.group(1) != ref:
         findings.append(
             (
                 False,
-                f"{WORKFLOW_PATH} calls the pipeline at {ref}, but its 'item' job {found}, so "
-                "it runs another release's code; check out the same tag",
+                f"{WORKFLOW_PATH} calls the pipeline at {ref}, but its 'item' job uses the "
+                f"item action at {action.group(1)}, so it runs another release's code; use "
+                "the same tag",
             )
         )
     return findings
-
-
-# The first release whose `item` job uses NexKit's item action, since its launcher left `bin/`.
-ITEM_ACTION = (7, 2, 0)
-
-
-def _before_item_action(ref):
-    """Whether `ref` is a release from before the item action, whose `item` job checks NexKit
-    out and runs `kit/bin/nexkit`. A branch or a commit is taken to be newer."""
-    version = _version(ref)
-    return version is not None and version < ITEM_ACTION
 
 
 def _version(ref):

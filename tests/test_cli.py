@@ -3249,8 +3249,9 @@ class UpdateImageWorkflowTests(unittest.TestCase):
     def test_the_updates_run_every_week_with_the_least_permissions(self):
         """Both workflows that propose a pin run once a week, not after merges, since they check
         no behaviour; autopilot watches their runs, and they hold only what they need to push
-        and open a pull request. Each pull request they open carries `dependencies`, as
-        docs/delivery.md says of one that updates a pin."""
+        and open a pull request. Each pull request they open carries `dependencies` and takes
+        the *Releases and upkeep* milestone, as docs/delivery.md says of one that updates a
+        pin."""
         cfg = nexkit.config.load(ROOT)
         after = {
             entry["workflow"] if isinstance(entry, dict) else entry
@@ -3259,6 +3260,8 @@ class UpdateImageWorkflowTests(unittest.TestCase):
         cron = re.compile(r'^  schedule:\n    - cron: "\d+ \d+ \* \* [0-6]"\n  workflow_dispatch:$')
         nexkit_yml = (ROOT / ".github/workflows/nexkit.yml").read_text()
         watched = re.search(r"\n  workflow_run:.*\n    workflows: \[([^]\n]*)\]", nexkit_yml)
+        milestone = "Releases and upkeep"
+        self.assertIn(f"*{milestone}*", (ROOT / "docs/delivery.md").read_text())
         for file, name in (
             ("update-image.yml", "Update base image"),
             ("update-agents.yml", "Update agents"),
@@ -3293,6 +3296,7 @@ class UpdateImageWorkflowTests(unittest.TestCase):
                 self.assertTrue(creates)
                 for create in creates:
                     self.assertIn("--label dependencies", create)
+                    self.assertIn(f'--milestone "{milestone}"', create)
 
     def test_proposes_only_a_moved_digest_on_one_branch(self):
         propose, job = self.jobs["propose"], self.jobs["update"]

@@ -20,7 +20,7 @@ The installed `nexkit` is another release than the one the repository's workflow
 
 ### "cannot fetch NexKit"
 
-The pinned release could not be fetched: there is no network, or the `nexkit_ref` names no tag or branch. Fix the ref, or pass `--own-release` to run the installed release.
+The pinned release could not be fetched or has no launcher: there is no network, the `nexkit_ref` names no tag or branch, or it ends "it has no cli/nexkit" and names a release before 7.2.0, which kept its launcher in `bin/`. Fix the ref, move the pin to 7.2.0 or later (see [Upgrading from earlier releases](configuration.md#upgrading-from-earlier-releases)), or pass `--own-release` to run the installed release.
 
 ### "which is no release tag or branch"
 

@@ -3341,6 +3341,15 @@ class ItemJobTests(unittest.TestCase):
         pinned = re.search(r"uses: actions/setup-python@.*", self.route).group(0)
         self.assertIn(pinned, self.action)
 
+    def test_init_writes_the_item_action_at_any_release(self):
+        # Also at a release before 7.2.0, which had no item action: NexKit no longer writes
+        # the item job of such a release.
+        for ref in ("v7.1.1", "v7.3.0", "main"):
+            with self.subTest(ref=ref):
+                item = jobs_of(scaffold.workflow_text("acme/kit", ref))["item"]
+                steps = item.split("    steps:\n", 1)[1].rstrip("\n") + "\n"
+                self.assertEqual(f"      - id: item\n        uses: acme/kit/item@{ref}\n", steps)
+
     def test_the_job_that_calls_the_pipeline_waits_for_it_and_has_no_condition_of_its_own(self):
         self.assertIn("    needs: item\n", self.nexkit)
         self.assertNotIn("    if:", self.nexkit)

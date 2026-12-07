@@ -233,6 +233,18 @@ class PinTests(unittest.TestCase):
         self.assertIn("--own-release", err)
         self.assertEqual([], list((pin.cache_root() / KIT_REPOSITORY).iterdir()))
 
+    def test_a_release_before_7_2_0_with_its_launcher_in_bin_does_not_run(self):
+        git(self.kit, "mv", "cli", "bin")
+        self.release("old")
+        git(self.kit, "tag", "v7.1.0")
+        self.pin_to("v7.1.0")
+        code, err = self.main("status", "--repo", str(self.repo))
+        self.assertEqual(2, code)
+        self.assertIn("cannot fetch NexKit v7.1.0", err)
+        self.assertIn("it has no cli/nexkit", err)
+        self.assertIn("--own-release", err)
+        self.assertEqual([], self.runs())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -47,7 +47,7 @@ These commands run on your machine. Use them to set a repository up, check its s
 
 ### Which release a local command runs
 
-One installed `nexkit` serves every repository, whatever release each pins. `nexkit doctor` and
+One installed `nexkit` serves every repository that pins 7.2.0 or later. `nexkit doctor` and
 `nexkit status` judge a repository by the rules of the release that the checkout's
 `.github/workflows/nexkit.yml` pins in `nexkit_ref` (the checkout around the current directory, or
 `--repo`), so when that is another release they run it. They fetch it once from `phuongnse/nexkit`

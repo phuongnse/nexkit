@@ -3272,6 +3272,20 @@ class WorkItemGroupTests(unittest.TestCase):
                 self.assertFalse(output.exists())
 
 
+class PluginIconTests(unittest.TestCase):
+    def test_the_plugin_has_a_square_png_icon_the_directory_takes(self):
+        """The plugin directory takes a square PNG of 512 to 2048 px a side, under 2 MB, at
+        .claude-plugin/icon.png, and only once: the pinned Claude Code may not check it."""
+        icon = ROOT / ".claude-plugin" / "icon.png"
+        data = icon.read_bytes()
+        self.assertLess(len(data), 2 * 1024 * 1024)
+        self.assertEqual(data[:8], b"\x89PNG\r\n\x1a\n")
+        self.assertEqual(data[12:16], b"IHDR")
+        width, height = int.from_bytes(data[16:20]), int.from_bytes(data[20:24])
+        self.assertEqual(width, height)
+        self.assertTrue(512 <= width <= 2048, width)
+
+
 class ItemJobTests(unittest.TestCase):
     """The template's `item` job runs NexKit's code with a token that only reads."""
 

@@ -162,7 +162,7 @@ NexKit handles either case itself, as [a result that does not fit](agents-and-pr
 
 The issue is probably too large. Without autopilot, ask for a new plan and use its suggested split, or raise `timeout_minutes` for the `implement` stage. With [fallback agents](configuration.md#fallback-agents), each agent's run gets `timeout_minutes`, within one stage deadline for all of them.
 
-With autopilot on, an implement or fix agent that ran out of time leads to one new plan that asks for a split. A second time waits for you (see [limits on parts](work-without-a-command.md#limits-on-parts)). When a plan is too large and suggests no parts, see [a plan is too large again](needs-a-person.md#a-plan-is-too-large-again).
+With autopilot on, an implement or fix agent that ran out of time leads to one new plan that asks for a split. A second time waits for you (see [limits on parts](work-without-a-command.md#limits-on-parts)). When a plan is too large and suggests no parts, see [a plan is too large again](needs-a-person-plans.md#a-plan-is-too-large-again).
 
 ### Autopilot waits after a `/nexkit go` that was blocked or failed
 

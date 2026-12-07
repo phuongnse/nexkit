@@ -151,7 +151,7 @@ A blocked `/nexkit go` that recommends an option changing the issue's scope, nam
 
 ### Limits on parts
 
-A split has at most ten parts, as the plan prompt says, and autopilot never files one cut. A plan with more is planned once more, with a note that names both counts and asks for fewer, larger parts. A second such plan waits for a person. A plan that is too large but suggests no parts is planned once more, with a note that asks for parts that each fit one session. A second such plan waits too (see [A plan is too large again](needs-a-person.md#a-plan-is-too-large-again)).
+A split has at most ten parts, as the plan prompt says, and autopilot never files one cut. A plan with more is planned once more, with a note that names both counts and asks for fewer, larger parts. A second such plan waits for a person. A plan that is too large but suggests no parts is planned once more, with a note that asks for parts that each fit one session. A second such plan waits too (see [A plan is too large again](needs-a-person-plans.md#a-plan-is-too-large-again)).
 
 A part inherits the time-outs of the issues above it, found through GitHub's sub-issue parents. So when an issue above it already asked for a split, a part that runs out of time waits for a person, however deep it is. A part titled like its parent, or one that starts with the parent's title (ignoring case, spaces and trailing punctuation), is not created. Autopilot plans once more with a note that names those titles. A second such plan waits for a person.
 

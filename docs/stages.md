@@ -51,7 +51,9 @@ The record holds the same text, so the parts autopilot files are what the commen
 
 A plan for an issue that names CI runs gets the same [evidence of those runs](checks.md#evidence-from-ci-runs) as the implement round. So it starts from the cause the logs show.
 
-The plan prompt lists the protected paths. A plan whose change must modify them lists them in `protected`, and only paths that really are protected count. The comment then says that a person makes that change by hand, and autopilot starts no `/nexkit go` ([the plan's change is in protected paths](needs-a-person.md#the-plans-change-is-in-protected-paths)).
+The plan prompt lists the protected paths. A plan whose change must modify them lists them in `protected`, and only paths that really are protected count. The comment then says that a person makes that change by hand, and autopilot starts no `/nexkit go` ([the plan's change is in protected paths](needs-a-person-plans.md#the-plans-change-is-in-protected-paths)).
+
+When the other files can merge first without breaking anything, the plan marks the work too large instead. It splits off one part that holds only the protected change and what goes with it, such as its test. The other parts go on by themselves, and only that part waits for a person ([parts of a split](autopilot.md#parts-of-a-split)). When the change cannot be kept apart, the plan stays one issue and lists the paths. That is the case when the rest is useless without it, or when the issue already holds only the protected change.
 
 Each acceptance criterion is something the review can verify from what it sees: a test in the change, or a project check's result on the candidate commit. Steps that only the implementing agent can run, such as running a test several times, putting the cause back or a manual probe, go to the implementation notes.
 
@@ -92,7 +94,7 @@ Each prompt asks the agent to run the checks before it finishes. For a [slow che
 
 The agent must return `done` or `blocked`. A `blocked` result needs a non-empty `blocker`, unless it asks a question or, in a fix round, lists an open conflict. A result with neither does not fit, and NexKit treats it so: see [a result that does not fit](agents-and-profiles.md#a-result-that-does-not-fit). The run's comment shows the `blocker`, so a person reads why the agent stopped. A blocked or failed session publishes nothing.
 
-If the change must modify a protected path, the agent leaves that path unchanged and stops as `blocked`, with the paths in `protected`. Autopilot answers none of those questions, and a person decides. [The plan's change is in protected paths](needs-a-person.md#the-plans-change-is-in-protected-paths) says what the person does.
+If the change must modify a protected path, the agent leaves that path unchanged and stops as `blocked`, with the paths in `protected`. Autopilot answers none of those questions, and a person decides. [The plan's change is in protected paths](needs-a-person-plans.md#the-plans-change-is-in-protected-paths) says what the person does.
 
 When the failing checks of the last round kept [result files](checks.md#result-files-of-failing-checks), `route` puts the id of the run that recorded them in the decision. The fix round's `agent` job downloads that run's `nexkit-checks` artifact to a folder under `$RUNNER_TEMP`, outside the working tree. The prompt names that folder, and for each failing check its folder and the files and folders it kept. It asks the agent to read them before it runs anything.
 

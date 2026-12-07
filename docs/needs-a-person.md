@@ -2,7 +2,7 @@
 
 This page is for a person whom NexKit mentioned on an issue or pull request, or whom `nexkit status` lists under *Needs a person*. After it, you know what each stop means and what to do there.
 
-For an issue that autopilot leaves waiting, see [When autopilot waits](autopilot-waits.md). For failed setup, commands and runs, see [Troubleshooting](troubleshooting.md).
+For the stops of a plan, see [When a plan needs a person](needs-a-person-plans.md). For an issue that autopilot leaves waiting, see [When autopilot waits](autopilot-waits.md). For failed setup, commands and runs, see [Troubleshooting](troubleshooting.md).
 
 ## When NexKit waits for a person
 
@@ -122,38 +122,6 @@ The merge that the round needs, for a conflict in a protected path, is one NexKi
 NexKit already asked for one split plan, and a part inherits the time-outs of the issues above it (see [Parts of a split](autopilot.md#parts-of-a-split)). Do not split it again blindly. Read the plan, the run log and the result files in the round's `nexkit-checks` artifact. When they show why the round did not finish, comment `/nexkit plan <the cause, with the evidence, and the smallest change that removes it>`.
 
 When they show no cause, find it first, for example by running the slow check locally; then split the issue by hand with the `request` skill and comment `/nexkit split` on it, or comment a smaller plan. NexKit splits no issue again at the deepest level of parts that [Parts of a split](autopilot.md#parts-of-a-split) allows.
-
-### A plan is too large again
-
-Autopilot already planned once more after a plan that was too large. That plan suggested no parts, or parts titled like the issue, or more parts than a plan may suggest (see [Parts of a split](autopilot.md#parts-of-a-split)), and the second plan did the same. Or the issue is at the deepest level of parts that autopilot allows, where NexKit splits no further.
-
-Read the plan's *What changes* and implementation notes, which usually show the steps. Split the issue by hand into parts that each fit one session, with the [`request` skill](../skills/request/SKILL.md), or make it smaller and comment the change, which with autopilot plans it again.
-
-File each part as a sub-issue of the issue, then comment `/nexkit split` on the issue, with the parts' numbers or alone to take every sub-issue it has. NexKit then records the split and closes the issue once its parts are closed, as [Closing parent issues](work-without-a-command.md#closing-parent-issues) says.
-
-A part reads every issue above it, as NexKit's parts do, only when someone with write access files it, so link rather than copy the rules. At the deepest level, the scope was set levels above, so split it by hand or implement it yourself.
-
-### A diagnosis round stopped as `blocked`
-
-It found no cause in the evidence (see [Diagnosis rounds](failure-handling.md#diagnosis-rounds)). Do not pick a cause without evidence. Read what it found, the run log, the result files and the CI evidence that the round downloaded, which its *Collect issue context* log lists. When they show the cause, post `/nexkit fix <the cause, with the evidence>`. Otherwise answer its question, or find the cause first.
-
-### A round failed because of its plan
-
-When the run log or the result files show that the plan asked for the wrong thing, change the plan as [Changing a plan](stages.md#change-a-plan) says. For a `/nexkit go` that stopped, comment the change on the issue: with autopilot, the next sweep plans again with it; without, comment `/nexkit plan <what to change>`. On a pull request, post `/nexkit fix <what to change>`.
-
-### The plan's change is in protected paths
-
-NexKit rejects a change to a protected path (see [The change modifies protected paths](troubleshooting.md#the-change-modifies-protected-paths)). A plan whose change needs one says so under *Needs a hand-made change*, and autopilot starts no `/nexkit go` for it. A `/nexkit go` or fix round that finds the need stops as `blocked`, with the paths, and autopilot answers none of its questions.
-
-A person makes the change by hand, exactly as the plan says, in a pull request that closes the issue. That person runs the repository's checks before merging it, since NexKit's checks do not run on a pull request it did not open. If the plan also changes code outside the protected paths, make the protected part first, then comment `/nexkit plan`, so the plan covers only the rest.
-
-### The plan comment says triage failed
-
-The plan ran on the previous plan's profile, or on `default_profile` (see [Profiles](agents-and-profiles.md#profiles)). When that profile is wrong for the issue, comment `/nexkit plan Use the <profile> profile`.
-
-### The plan names a profile that no longer exists
-
-The round stopped before any job ran. Comment `/nexkit plan`, so that triage chooses a profile that exists, then post the command that stopped again. Read the new plan before you post `/nexkit go`, since it may differ.
 
 ### A usage-limit pause with an unknown reset time
 

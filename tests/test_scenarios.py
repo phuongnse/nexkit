@@ -32,7 +32,15 @@ from nexkit.github import GitHubError
 from nexkit.maintain import maintain, paused_runs, within_reach
 from nexkit.publish import issue_closed, publish_plan, store_round
 from nexkit.report import report
-from nexkit.route import auto_kinds, issue_from_branch, queue_item, route, skip_unaffected
+from nexkit.route import (
+    CALLS,
+    CALLS_PATTERN,
+    auto_kinds,
+    issue_from_branch,
+    queue_item,
+    route,
+    skip_unaffected,
+)
 from nexkit.state import (
     ACTIONS_BOT,
     PLAN_MARKER,
@@ -187,6 +195,8 @@ class Pipeline:
         self.runs = itertools.count(100)
         self.heads = itertools.count(1)
         self.played = []  # (command, number, outcome) for each run
+        # The commands that each run that waits for paused commands dispatched, in its order.
+        self.waits = []
         self.reviews = 0  # review agents that ran
         self.tmp = tempfile.TemporaryDirectory()
         test.addCleanup(self.tmp.cleanup)
@@ -388,18 +398,27 @@ class Pipeline:
         return maintain(self.gh, decision, self.cfg, workflow="nexkit.yml", ref="main")
 
     def waited(self, inputs):
-        """The run that waits for paused commands: time passes until the first one within
-        its reach comes due, then it starts what is due."""
+        """The run that waits for paused commands, and for the reset of the App's calls that a
+        sweep gave it: it routes first, as the run does once it has its group, then time
+        passes until the first of them comes due, then it starts what is due."""
         now = datetime.now(UTC)
+        decision = route(self.gh, "workflow_dispatch", {}, inputs)
         due = [
             at
             for _, _, run, at in paused_runs(self.gh, now, self.cfg)
             if within_reach(self.cfg, run, at, now)
         ]
+        calls = autopilot.parse_iso(decision.get("calls"))
+        if calls:
+            due.append(calls)
         if due and min(due) > now:
+            before = self.elapsed
             self.later(min(due) - now)
-        decision = route(self.gh, "workflow_dispatch", {}, inputs)
+            if calls:
+                decision["calls"] = autopilot.iso(calls - (self.elapsed - before))
+        before = len(self.gh.dispatches)
         maintain(self.gh, decision, self.cfg, workflow="nexkit.yml", ref="main")
+        self.waits.append([d["inputs"]["command"] for d in self.gh.dispatches[before:]])
 
     def run(self, dispatch):
         inputs, run_id = dispatch["inputs"], dispatch["run_id"]
@@ -689,6 +708,19 @@ class Pipeline:
                         autopilot.record_marker(record), comment["body"]
                     )
                 self.shift_state(comment, step)
+        # The waiting runs that are still to run: when the calls reset that their note names.
+        for dispatch in self.gh.dispatches[self.handled :]:
+            inputs = dispatch["inputs"]
+            found = CALLS_PATTERN.fullmatch(inputs.get("note") or "")
+            if inputs.get("command") == "resume" and found:
+                at = datetime.fromisoformat(found.group(1).replace("Z", "+00:00")) - step
+                inputs["note"] = CALLS.format(autopilot.iso(at))
+        if self.gh.rate:
+            left, reset = self.gh.rate
+            now = datetime.now(UTC)
+            # The reset gives the calls back.
+            reset -= step
+            self.gh.rate = (5000, now + timedelta(hours=1)) if reset <= now else (left, reset)
 
     @staticmethod
     def shift_state(comment, step):
@@ -2465,19 +2497,50 @@ class ScenarioTests(unittest.TestCase):
         reset = datetime.now(UTC) + timedelta(minutes=30)
         pipe.gh.rate = (autopilot.ROUND_CALLS - 1, reset)
         autopilot.request(pipe.gh, "nexkit.yml", "main")
+        # The sweep holds back its starts and starts the run that waits for the reset, which
+        # starts the next sweep: no request of a `schedule` run, nor any other, comes between.
         pipe.drain()
-        # Nothing started, and nothing was written: the sweep sent no step.
-        self.assertEqual(pipe.played, [])
-        self.assertEqual(pipe.gh.comments(5), [])
-        self.assertEqual([d["inputs"]["command"] for d in pipe.gh.dispatches], ["autopilot"])
-        _, [one] = autopilot.preview(pipe.gh, pipe.cfg)
-        self.assertEqual((one["state"], one["person"]), ("waits", False))
-        self.assertIn(f"{reset:%H:%M} UTC", one["reason"])
-        self.assertFalse(autopilot.writes(pipe.cfg, one))
-        # After the reset the App has its calls again, and the next sweep starts the plan.
-        pipe.gh.rate = (5000, reset + timedelta(hours=1))
-        self.assertEqual(pipe.play()[0], ("plan", 5))
+        commands = [d["inputs"]["command"] for d in pipe.gh.dispatches]
+        self.assertEqual(commands[:3], ["autopilot", "resume", "autopilot"])
+        self.assertEqual(pipe.gh.dispatches[1]["inputs"]["number"], "resume")
+        self.assertRegex(pipe.gh.dispatches[1]["inputs"]["note"], r"calls \d{4}-\d\d-\d\dT")
+        self.assertEqual(pipe.waits, [["autopilot"]])
+        self.assertEqual([(c, n) for c, n, _ in pipe.played][:1], [("plan", 5)])
         self.assertEqual(pipe.gh.issues[5]["state"], "closed")
+        # Nothing was written for the wait itself: the first comment came after the reset.
+        self.assertGreaterEqual(pipe.elapsed, timedelta(minutes=30))
+        pipe.check(quiet=True)
+
+    def test_two_sweeps_that_hold_back_before_the_same_reset_start_one_sweep_after_it(self):
+        def script(pipe, inputs):
+            return plan() if inputs["command"] == "plan" else done()
+
+        pipe = Pipeline(self, config(), script)
+        pipe.issue(5)
+        reset = datetime.now(UTC) + timedelta(minutes=30)
+        pipe.gh.rate = (autopilot.ROUND_CALLS - 1, reset)
+        routed = []
+        real = route
+
+        def seen(gh, event_name, event, inputs=None, **kwargs):
+            decision = real(gh, event_name, event, inputs, **kwargs)
+            if (inputs or {}).get("command") == "resume":
+                routed.append(decision)
+            return decision
+
+        with mock.patch(f"{__name__}.route", seen):
+            pipe.sweep()
+            pipe.sweep()
+            pipe.drain()
+        commands = [d["inputs"]["command"] for d in pipe.gh.dispatches]
+        self.assertEqual(commands.count("resume"), 2)
+        # The first run waits for the reset. The second starts after it, so it neither waits
+        # nor starts a sweep.
+        self.assertEqual(["calls" in decision for decision in routed], [True, False])
+        self.assertEqual(pipe.waits, [["autopilot"], []])
+        self.assertEqual([(c, n) for c, n, _ in pipe.played][:1], [("plan", 5)])
+        self.assertEqual([c for c, n, _ in pipe.played if (c, n) == ("plan", 5)], ["plan"])
+        pipe.check(quiet=True)
 
     def test_a_persons_command_runs_while_no_calls_are_left(self):
         pipe = Pipeline(self, config(), lambda pipe, inputs: plan())

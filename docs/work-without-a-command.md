@@ -78,7 +78,7 @@ Autopilot starts the commands for the open issues in scope, one step at a time. 
 
 1. It finds the issues in scope, in the order that [Autopilot](autopilot.md#order-issues-and-steer-them-with-labels) gives.
 2. For each issue it reads the markers of NexKit's run comments, the latest plan, the *blocked by* relationships, the labels in `autopilot.labels` and whether it has sub-issues. From these alone it decides: start a command, leave it to a run or pull request that carries it on, or leave it to a person.
-3. It sends a `step` for each issue whose step writes, in order, while fewer than `autopilot.max_parallel` issues are in progress. A `step` run carries the step out in the issue's group, and records each start on the issue. The sweep writes none of these itself. A `bug` issue about the default branch that pull requests wait for starts even at the limit. It starts nothing while few API calls are left ([details](autopilot.md#calls-left-of-githubs-api)). The sweep then waits for those runs to end, within a limit (`END_POLL` and `END_TRIES` in `maintain.py`).
+3. It sends a `step` for each issue whose step writes, in order, while fewer than `autopilot.max_parallel` issues are in progress. A `step` run carries it out in the issue's group and records each start. The sweep writes none itself. A `bug` issue about the default branch that pull requests wait for starts even at the limit. It starts nothing while few API calls are left ([details](autopilot.md#calls-left-of-githubs-api)). The sweep then waits for those runs to end, within a limit (`END_POLL` and `END_TRIES` in `maintain.py`).
 4. With `conflicts.auto_resolve`, it starts the conflict round of each open NexKit pull request that conflicts with its base branch (see [Resolving conflicts](#resolving-conflicts)). With autopilot off, sweeps do only this step and the next.
 5. It deletes the branches of closed work (see [Branches of closed work](stages.md#branches-of-closed-work)).
 
@@ -87,12 +87,10 @@ Autopilot starts the commands for the open issues in scope, one step at a time. 
 A sweep starts at each of these:
 
 - The end of every NexKit run, except one that waits for a usage limit or waits to run again after a transient error. A run that started the next automatic round itself starts none, while no finished run on the default branch needs one (see [CI on the default branch](ci-on-the-default-branch.md)). A run whose `report` did not finish starts one from its `finish` job. A run whose `route` refused a command NexKit started itself starts one from its `maintain` job. Both wait for the run to end.
-- A closed issue, whether a person or NexKit closed it. An issue that opens or is reopened. An issue that gets a milestone. A closed milestone: for the milestone scope, the issue comes into scope, or the next milestone becomes the scope.
+- A closed issue, whether a person or NexKit closed it. An issue that opens, is reopened or gets a milestone. A closed milestone: for the milestone scope, the issue comes into scope, or the next milestone becomes the scope.
 - An issue that gets or loses a label, and a writer's `/nexkit trust` on an issue, whose `maintain` run starts one.
 - A finished run on the default branch of a workflow in `merge.after_workflows` or `autopilot.watch_workflows`, through a `workflow_run` trigger, when it failed or was run again, or passed while a `bug` issue about its workflow is open (see [When a finished run is noticed](autopilot.md#when-a-finished-run-is-noticed)).
 - The hourly schedule, which catches anything the others missed.
-
-No sweep waits for new work: with nothing to start, a sweep ends.
 
 ### Step runs
 
@@ -108,7 +106,7 @@ A command that posted no run comment starts again when its workflow run ended wi
 
 It starts again with the same note: at once, then 30, 60 and 120 minutes after its last start. An outage wastes nothing. When the fifth start does not run either, the issue waits for a person, with a reason that names the outage. A sweep notices a refused or replaced command at once (see [What starts a sweep](#what-starts-a-sweep)).
 
-A command that `route` refused starts once more only. If that start is refused too, the issue waits for a person, and the reason quotes the refusal.
+A command that `route` refused starts once more. If that start is refused too, the issue waits for a person, with the refusal quoted.
 
 ### Runs that never end
 
@@ -198,17 +196,17 @@ When an agent stops because its account hit a usage limit that resets, in any st
 
 Without one left, the run is paused, not failed, until the earliest reset of the agents that stopped. The next run starts on the stage's own agent again, so a fallback runs only while the agent is at its limit.
 
-Each runtime says whether it reports usage limits, and recognises them from its CLI's own message. `claude-code` does. Claude subscriptions have session and weekly limits. A fallback uses the same runtime as its agent, so a runtime that does not report limits cannot have them.
+Each runtime says whether it reports usage limits, from its CLI's own message. `claude-code` does. Claude subscriptions have session and weekly limits. A fallback uses the same runtime as its agent, so a runtime that does not report limits cannot have them.
 
 ### Resuming after the reset
 
 After the reset, NexKit starts the same command again, once, with the same note. When the reset is at most `usage_limit.wait_minutes` away, the paused run starts a `resume` run that waits for it, in the `nexkit-resume` group. That run writes nothing on the issue. It sends a `step` into each due command's own group, which starts the command.
 
-Its job may run for the longer of `usage_limit.wait_minutes` and the longest `retry.wait_minutes`, plus 15 minutes, which is why `wait_minutes` is at most 330: a GitHub-hosted job ends after six hours. It runs no agent and no repository code. It looks for due commands every ten minutes, and resumes runs that pause meanwhile. It also sends the steps for commands that wait after a transient error. Resets further away wait for the hourly `schedule`. The settings are in [Usage limits](merges-and-waits.md#usage-limits).
+Its job may run for the longer of `usage_limit.wait_minutes` and the longest `retry.wait_minutes`, plus 15 minutes. That is why `wait_minutes` is at most 330: a GitHub-hosted job ends after six hours. It runs no agent and no repository code. It looks every ten minutes for due commands, also those that wait after a transient error, and for runs that pause meanwhile. Resets further away wait for the hourly `schedule`. The settings are in [Usage limits](merges-and-waits.md#usage-limits).
 
 When NexKit cannot read the reset time from the message, it tries again after `usage_limit.retry_minutes`, and says so. If that run stops at the limit again, it waits for a person. So a limit that does not reset cannot start a run again and again.
 
-A run that GitHub's rate limit stopped resumes the same way, after its reset.
+A run that GitHub's rate limit stopped resumes the same way, after its reset. The run also waits for the reset of the App's API calls when a sweep gave it one, and then starts a sweep ([Calls left](autopilot.md#calls-left-of-githubs-api)). A run that starts after that reset does neither.
 
 A review that stopped after its round published a commit resumes as `/nexkit review`, since the commit is already there. A resumed round shows `(resumed)` and does not count toward `fix.max_auto_rounds`. If it hits the limit again, it pauses again.
 
@@ -218,4 +216,4 @@ The run's comment shows ⏸️, the CLI's message with the reset time, and when 
 
 Once the command runs again, the comment shows ⏭️ `continued` instead of ⏸️. It says how: resumed in a new run (linked), or replaced by a later command. A new command on the same issue or pull request replaces the paused one, which is then not resumed. When `/nexkit go` paused at its pull request's review, the issue's comment shows ⏭️ once a round starts on the pull request.
 
-The paused run's comment holds the command, its note and the resume time in its hidden marker. That is all the state there is. The waiting run and the schedule look at run comments edited in the last eight days, and run no agent.
+The paused run's comment holds the command, its note and the resume time in its hidden marker. That is all the state there is. The waiting run and the schedule look at run comments edited in the last eight days.

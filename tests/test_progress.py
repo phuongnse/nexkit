@@ -13,8 +13,10 @@ from unittest import mock
 from nexkit import host, item_state, progress
 from nexkit.github import GitHub, GitHubError
 from nexkit.maintain import (
+    CALLS,
     WAIT_INPUTS,
     _give_back,
+    calls_reset,
     check_paused,
     enabled,
     longest_reach,
@@ -908,6 +910,123 @@ class PausedRunTests(unittest.TestCase):
         cfg = make_config(usage_limit={"wait_minutes": 60})
         self.assertEqual(resume_due(self.gh, cfg, "nexkit.yml", "main", now), [])
         self.assertFalse(self.gh.dispatches)
+
+    def test_a_waiting_run_given_a_calls_reset_waits_for_it_with_reads_only(self):
+        clock = [datetime(2026, 10, 11, 4, 0, tzinfo=UTC)]
+        slept = []
+
+        def sleep(seconds):
+            slept.append(seconds)
+            clock[0] += timedelta(seconds=seconds)
+
+        reset = datetime(2026, 10, 11, 4, 25, tzinfo=UTC)
+        wait_for_paused(self.gh, make_config(), now=lambda tz: clock[0], sleep=sleep, calls=reset)
+        self.assertEqual(slept, [600, 600, 300])
+        self.assertEqual(clock[0], reset)
+        # The App's token comes after this wait, so it writes nothing.
+        self.assertFalse(self.gh.dispatches)
+        # A reset that has passed is nothing to wait for.
+        later = mock.Mock()
+        wait_for_paused(self.gh, make_config(), now=lambda tz: clock[0], sleep=later, calls=reset)
+        later.assert_not_called()
+
+    def test_a_calls_reset_after_a_paused_command_ends_the_wait_at_the_command(self):
+        clock = [datetime(2026, 10, 11, 4, 0, tzinfo=UTC)]
+
+        def sleep(seconds):
+            clock[0] += timedelta(seconds=seconds)
+
+        self.paused(5, 1)  # due at 04:40
+        reset = datetime(2026, 10, 11, 4, 55, tzinfo=UTC)
+        wait_for_paused(self.gh, make_config(), now=lambda tz: clock[0], sleep=sleep, calls=reset)
+        self.assertEqual(clock[0], datetime(2026, 10, 11, 4, 40, tzinfo=UTC))
+
+    def test_after_the_calls_reset_the_waiting_run_starts_a_sweep(self):
+        cfg = make_config(autopilot={"enabled": True})
+        now = datetime(2026, 10, 11, 4, 30, tzinfo=UTC)
+        reset = now - timedelta(seconds=1)
+        self.assertEqual(
+            resume_due(self.gh, cfg, "nexkit.yml", "main", now, calls=reset),
+            ["Started an autopilot sweep."],
+        )
+        self.assertEqual([d["inputs"]["command"] for d in self.gh.dispatches], ["autopilot"])
+        # With `usage_limit.resume` off, a sweep never asked for this wait.
+        self.gh.dispatches.clear()
+        off = make_config(autopilot={"enabled": True}, usage_limit={"resume": False})
+        self.assertEqual(resume_due(self.gh, off, "nexkit.yml", "main", now, calls=reset), [])
+        self.assertFalse(self.gh.dispatches)
+
+    def test_a_paused_command_due_before_the_calls_reset_carries_the_reset_to_the_next_wait(self):
+        cfg = make_config(autopilot={"enabled": True})
+        self.paused(5, 1)  # due at 04:40
+        now = datetime(2026, 10, 11, 4, 41, tzinfo=UTC)
+        reset = datetime(2026, 10, 11, 5, 10, tzinfo=UTC)
+        lines = resume_due(self.gh, cfg, "nexkit.yml", "main", now, calls=reset)
+        self.assertEqual(
+            lines,
+            [
+                "Sent a resume step to #5: /nexkit plan is due.",
+                "Started a run that waits for the next paused command and the reset of the calls.",
+            ],
+        )
+        inputs = [d["inputs"] for d in self.gh.dispatches]
+        self.assertEqual([i["command"] for i in inputs], ["step", "resume"])
+        self.assertEqual(inputs[1], {**WAIT_INPUTS, "note": "calls 2026-10-11T05:10:00Z"})
+
+    def test_a_calls_reset_ahead_starts_one_wait_also_when_a_paused_command_is_upcoming(self):
+        cfg = make_config(autopilot={"enabled": True})
+        self.paused(5, 1, at="2026-10-11T05:00:00Z")
+        now = datetime(2026, 10, 11, 4, 30, tzinfo=UTC)
+        reset = datetime(2026, 10, 11, 4, 50, tzinfo=UTC)
+        resume_due(self.gh, cfg, "nexkit.yml", "main", now, calls=reset)
+        [wait] = [d["inputs"] for d in self.gh.dispatches]
+        self.assertEqual(wait["note"], "calls 2026-10-11T04:50:00Z")
+
+    def test_a_calls_reset_beyond_the_reach_is_not_carried_on(self):
+        cfg = make_config(autopilot={"enabled": True}, usage_limit={"wait_minutes": 60})
+        now = datetime(2026, 10, 11, 4, 0, tzinfo=UTC)
+        reset = now + timedelta(minutes=61)
+        self.assertEqual(resume_due(self.gh, cfg, "nexkit.yml", "main", now, calls=reset), [])
+        self.assertFalse(self.gh.dispatches)
+
+    def test_the_resume_task_hands_the_decisions_calls_reset_to_the_run(self):
+        cfg = make_config(autopilot={"enabled": True})
+        reset = datetime.now(UTC) - timedelta(seconds=5)
+        calls = reset.strftime("%Y-%m-%dT%H:%M:%SZ")
+        decision = {"action": "maintain", "task": "resume", "calls": calls}
+        maintain(self.gh, decision, cfg, workflow="nexkit.yml", ref="main")
+        self.assertEqual([d["inputs"]["command"] for d in self.gh.dispatches], ["autopilot"])
+
+    def test_only_the_exact_note_with_a_reset_in_reach_is_a_calls_reset(self):
+        cfg = make_config()
+        now = datetime(2026, 10, 11, 4, 0, tzinfo=UTC)
+        ahead = CALLS.format("2026-10-11T04:20:00Z")
+        self.assertEqual(calls_reset(ahead, cfg, now), datetime(2026, 10, 11, 4, 20, tzinfo=UTC))
+        self.assertEqual(calls_reset(f" {ahead}\n", cfg, now), calls_reset(ahead, cfg, now))
+        for note in (
+            "",
+            "calls",
+            "calls 2026-10-11 04:20:00",
+            "calls 2026-10-11T04:20:00+00:00",
+            "calls 2026-10-11T04:20:00Z later",
+            "calls  2026-10-11T04:20:00Z",
+            "call 2026-10-11T04:20:00Z",
+            "calls 2026-13-11T04:20:00Z",
+            "after run 5",
+        ):
+            with self.subTest(note=note):
+                self.assertIsNone(calls_reset(note, cfg, now))
+        # A reset that passed is none, unless `past` asks for a due one.
+        passed = CALLS.format("2026-10-11T03:59:00Z")
+        self.assertIsNone(calls_reset(passed, cfg, now))
+        self.assertIsNotNone(calls_reset(passed, cfg, now, past=True))
+        # Too far ahead, and with `usage_limit.resume` or the reach off.
+        self.assertIsNone(calls_reset(CALLS.format("2026-10-11T09:31:00Z"), cfg, now))
+        off = make_config(usage_limit={"resume": False})
+        self.assertIsNone(calls_reset(ahead, off, now))
+        self.assertIsNone(calls_reset(passed, off, now, past=True))
+        none = make_config(usage_limit={"wait_minutes": 0})
+        self.assertIsNone(calls_reset(ahead, none, now))
 
     def test_a_run_again_after_a_transient_error_starts_when_its_wait_has_passed(self):
         now = datetime(2026, 10, 11, 5, 0, tzinfo=UTC)

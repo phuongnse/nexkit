@@ -24,6 +24,8 @@ from .github import GitHubError
 from .route import (
     APPROVAL,
     BRANCH_PREFIX,
+    CALLS,
+    CALLS_PATTERN,
     PART_ENDED,
     RESUMED,
     RUN_ID,
@@ -679,10 +681,31 @@ def _engine_resumes(gh, cfg, run, number, now, comment, lines, inputs):
         return False
 
 
-def start_waiting(gh, workflow, ref):
+def start_waiting(gh, workflow, ref, calls=None):
     """Dispatch the run that waits for paused commands to come due. A second one waits
-    behind the first in its concurrency group and finds little or nothing left to do."""
-    gh.dispatch(workflow, ref, WAIT_INPUTS)
+    behind the first in its concurrency group and finds little or nothing left to do. With
+    `calls`, the time the App's GitHub API calls reset, it also waits for that time and then
+    starts a sweep: its note carries the time, so nothing is kept outside the run."""
+    if calls is None:
+        gh.dispatch(workflow, ref, WAIT_INPUTS)
+    else:
+        gh.dispatch(workflow, ref, {**WAIT_INPUTS, "note": CALLS.format(iso(calls))})
+
+
+def calls_reset(text, cfg, now, past=False):
+    """The time in the note `text` of a `resume` dispatch, `calls <UTC time>`, that the run
+    waits for: when `usage_limit.resume` is on and it is ahead of `now` by at most the `reach`
+    of `usage_limit.wait_minutes`. With `past`, a time that has passed counts too, as one that
+    is due. None for anything else, so a note that does not match the exact form, or names a
+    time too far ahead, makes the run wait for nothing and start no sweep."""
+    found = CALLS_PATTERN.fullmatch(str(text or "").strip())
+    at = parse_iso(found.group(1)) if found else None
+    if at is None or not cfg["usage_limit"]["resume"]:
+        return None
+    if at <= now:
+        return at if past else None
+    minutes = reach(cfg)
+    return at if minutes and at <= now + timedelta(minutes=minutes) else None
 
 
 def within_reach(cfg, run, at, now):
@@ -692,11 +715,12 @@ def within_reach(cfg, run, at, now):
     return at <= now or (bool(minutes) and at <= now + timedelta(minutes=minutes))
 
 
-def wait_for_paused(gh, cfg, now=datetime.now, sleep=time.sleep):
-    """Wait until a paused command comes due, for up to the longest `reach`. It only reads,
-    with the job's own token: the App's token lasts an hour, and this can last hours, so
-    the job mints that token after it. Looks again every `POLL`, so a run that pauses
-    meanwhile counts too. Returns at once when nothing comes due within its reach.
+def wait_for_paused(gh, cfg, now=datetime.now, sleep=time.sleep, calls=None):
+    """Wait until a paused command comes due, or until `calls`, the time the App's GitHub API
+    calls reset, for up to the longest `reach`. It only reads, with the job's own token: the
+    App's token lasts an hour, and this can last hours, so the job mints that token after it.
+    Looks again every `POLL`, so a run that pauses meanwhile counts too. Returns at once when
+    nothing comes due within its reach, and `calls` is None or has passed.
 
     A command that was already due when this run started does not count: the run that
     started this one sent its step, and that step may wait in the item's queue for hours.
@@ -713,6 +737,8 @@ def wait_for_paused(gh, cfg, now=datetime.now, sleep=time.sleep):
             ),
             default=None,
         )
+        if calls and calls > started:
+            upcoming = min(upcoming or calls, calls)
         if upcoming is None or upcoming <= current or upcoming > deadline:
             return
         if current >= deadline:
@@ -720,15 +746,28 @@ def wait_for_paused(gh, cfg, now=datetime.now, sleep=time.sleep):
         sleep(max(0.0, min((upcoming - current).total_seconds(), POLL.total_seconds())))
 
 
-def resume_due(gh, cfg, workflow, ref, now=None):
+def resume_due(gh, cfg, workflow, ref, now=None, calls=None):
     """Send a step for what came due (`resume_paused`). When another resume comes within its
     `reach`, this starts the next wait; one due later is left to a scheduled check, which
-    starts a wait when it comes within reach."""
+    starts a wait when it comes within reach.
+
+    `calls` is the time the App's GitHub API calls reset, which a sweep gave the run. Once it
+    has passed, this starts a sweep, which starts what the calls held back. While it is still
+    ahead, as when a paused command came due first, the next wait carries it on. Only one
+    run is started, also when a paused command is upcoming too."""
     now = now or datetime.now(UTC)
     lines, upcoming = resume_paused(gh, workflow, ref, now, cfg)
-    if upcoming is not None:
-        start_waiting(gh, workflow, ref)
-        lines.append("Started a run that waits for the next paused command.")
+    ahead = None
+    if calls is not None and calls > now:
+        ahead = calls if calls_reset(CALLS.format(iso(calls)), cfg, now) else None
+    elif calls is not None and cfg["usage_limit"]["resume"]:
+        lines += autopilot.request_safely(gh, cfg, workflow, ref)
+    if upcoming is not None or ahead is not None:
+        start_waiting(gh, workflow, ref, calls=ahead)
+        lines.append(
+            "Started a run that waits for the next paused command"
+            + (" and the reset of the calls." if ahead is not None else ".")
+        )
     return lines
 
 
@@ -1601,7 +1640,8 @@ def maintain(gh, decision, cfg, *, workflow="", ref="", alerts=None):
             cfg=cfg,
         )
     if task == "resume":
-        return resume_due(gh, cfg, workflow, ref)
+        calls = decision.get("calls")
+        return resume_due(gh, cfg, workflow, ref, calls=parse_iso(calls) if calls else None)
     if task == "resumed":
         return resume_one(gh, cfg, decision["number"], decision["comment"], workflow, ref)
     if task == "schedule":

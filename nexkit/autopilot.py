@@ -2575,7 +2575,7 @@ def _wait_for_calls(steps, reset):
             waits.append(one)
             continue
         extra = {"pull": one["pull"]} if one.get("pull") else {}
-        waits.append(_step(one, "waits", reason, person=False, **extra))
+        waits.append(_step(one, "waits", reason, person=False, calls=iso(reset), **extra))
     return waits
 
 
@@ -4574,6 +4574,30 @@ def send_step(gh, step, workflow, ref, sent):
     return f"Sent a step to #{number}: {step['state']}: {step.get('reason', '')}."
 
 
+def wait_for_reset(gh, cfg, steps, workflow, ref, now=None):
+    """Lines for the job log. When `steps` hold back a start for lack of calls (`calls_wait`),
+    starts the run that waits for the reset and then starts a sweep, so the start does not wait
+    for the hourly schedule. It does so only with `usage_limit.resume` on and a reset within the
+    reach of `usage_limit.wait_minutes`; a later reset is left to the schedule. Several sweeps
+    before one reset start several such runs, and each that starts after the reset does
+    nothing. It reads and writes nothing else, which costs the calls that are scarce."""
+    # `maintain` imports this module.
+    from .maintain import reach, start_waiting
+
+    reset = parse_iso(next((one["calls"] for one in steps if one.get("calls")), None))
+    if reset is None or not cfg["usage_limit"]["resume"]:
+        return []
+    now = now or datetime.now(UTC)
+    minutes = reach(cfg)
+    if not minutes or reset > now + timedelta(minutes=minutes):
+        return []
+    try:
+        start_waiting(gh, workflow, ref, calls=reset)
+    except GitHubError as exc:
+        return [f"Could not start the run that waits for the calls to reset: {exc}"]
+    return [f"Started a run that waits for the calls to reset at {reset:%H:%M} UTC."]
+
+
 def sweep(gh, cfg, workflow, ref, closed=None, busy=None, alerts=None, sent=None):
     """Send the step of each issue in scope whose step writes: a start, split, close or merge,
     a run to show as ended, a person to mention. A sweep carries out none of
@@ -4592,6 +4616,7 @@ def sweep(gh, cfg, workflow, ref, closed=None, busy=None, alerts=None, sent=None
     lines += check_dependabot(gh, alerts, cfg, ref)
     lines += label_own(gh)
     where, steps = preview(gh, cfg)
+    lines += wait_for_reset(gh, cfg, steps, workflow, ref)
     for step in steps:
         if step["state"] in ("start", "merge", "close"):
             busy.update(n for n in (step.get("target"), step.get("pull")) if n)

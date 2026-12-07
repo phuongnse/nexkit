@@ -109,7 +109,7 @@ Other comments do not wait in an item's queue. GitHub keeps one waiting run per 
 |---|---|---|
 | `nexkit-<item>` | commands, *Request changes* reviews, `step` dispatches and the short run for a closed issue | yes |
 | `nexkit-autopilot` | sweeps, and the issue and milestone events that bring issues into scope | no |
-| `nexkit-resume` | the run that waits for paused commands | no |
+| `nexkit-resume` | the run that waits for paused commands, and for the reset of the App's API calls | no |
 | `nexkit-approved-<pr>` | an approval of a pull request | no |
 | One group per other event | the schedule, a push, a finished workflow run and the like | no |
 

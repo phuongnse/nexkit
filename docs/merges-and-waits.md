@@ -172,6 +172,8 @@ When an agent hits its usage limit, NexKit moves the stage to one of the agent's
 
 When the reset is at most `wait_minutes` away, which is 330 (five and a half hours) by default, NexKit starts a run that waits for it. The command resumes within ten minutes of the reset. That run uses no agent and no repository code, but it holds a runner while it waits. The runner is free on public repositories and billed on private ones. Set `wait_minutes` lower, or to 0, to spend fewer minutes. At 0, the hourly schedule resumes the command.
 
+The same settings apply to a run that GitHub's API rate limit stopped, when `report` left its record: it resumes at the limit's reset, or after `retry_minutes` when the record has no reset. [Failure handling](failure-handling.md#failure-handling) says how often one command waits so.
+
 Resets further away, such as a weekly limit, wait for the hourly `schedule`. Once one comes within `wait_minutes`, the schedule starts the waiting run. `nexkit init` writes the schedule, and `nexkit doctor` warns when it is missing. GitHub runs scheduled workflows when it can, so a scheduled run can come hours late. A schedule run with nothing to resume runs only the workflow's `item` job and the pipeline's `route` and `maintain`. It takes well under a minute and runs no agent. To check less often, change the `cron` line, for example to `"23 */3 * * *"`.
 
 ## Transient errors

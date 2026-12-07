@@ -135,7 +135,7 @@ This section says what NexKit stores and where.
 
 All state is on GitHub. NexKit stores the plan comment (with profiles, a hidden record of its profile on the line after its marker), one NexKit comment per run, the commit statuses, one comment per round, the pull request's state comment, the item's `### NexKit state` comment, and, with autopilot, one record comment per issue it worked on.
 
-Two Actions artifacts hold more state, and either can expire: the `nexkit-checks` artifact of the run that the pull request's state comment names, which a fix round reads for its result files, and, with `parallel_checks`, the `nexkit-checks-<job>` artifacts of a stopped round. A run that finds one expired leaves that detail out and carries on. Run comments only show runs.
+Three Actions artifacts hold more state, and each can expire: the `nexkit-rate-limit` artifact of a run whose `report` a GitHub rate limit stopped, which a sweep reads, the `nexkit-checks` artifact of the run that the pull request's state comment names, which a fix round reads for its result files, and, with `parallel_checks`, the `nexkit-checks-<job>` artifacts of a stopped round. A run that finds one expired leaves that detail out and carries on. Run comments only show runs.
 
 The pull request's state comment, edited in place, says how many automatic fix rounds were used. It holds a hidden JSON record of the latest feedback: the run that holds its checks' result files, and the checks that failed the same way before and after the last fix round.
 
@@ -181,7 +181,7 @@ A person meets these outcomes in run comments and in `nexkit status --json`. [Wh
 | `ci_waiting` | The checks fail as the default branch does, and its bug issue is open. No fix round starts until the default branch passes. |
 | `retry` | A transient error stopped the run, and the command started again at once. |
 | `retry_waiting` | A transient error stopped the run, and the command waits for the next of `retry.wait_minutes`. See [Transient errors](merges-and-waits.md#transient-errors). |
-| `paused` | The agent hit its usage limit. The command runs again after the reset, unless `usage_limit.resume` is `false`. See [Usage limits](merges-and-waits.md#usage-limits). |
+| `paused` | The agent hit its usage limit, or GitHub's rate limit stopped the run's report. The command runs again after the reset, unless `usage_limit.resume` is `false`. See [Usage limits](merges-and-waits.md#usage-limits). |
 | `lost` | An automatic run ended without a report. With autopilot, NexKit starts the command again, and a person decides once the starts are used up. See [Failure handling](failure-handling.md#failure-handling). |
 | `needs_merge` | NexKit writes it on no round. A round whose comment holds it counts against neither `fix.max_auto_rounds` nor `conflicts.max_rounds`. |
 | `conflicting` | The round's commit conflicts with the base branch, and `conflicts.max_rounds` are used up, so no conflict round starts. |

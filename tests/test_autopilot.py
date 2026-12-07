@@ -1105,6 +1105,124 @@ class SweepTests(AutopilotCase):
         self.assertEqual((step["state"], step["person"]), ("waits", True))
         self.assertIn("after autopilot started it once more", step["reason"])
 
+    def limited_review(self, now, reset, status="running", **fields):
+        """A review run of pull request 6 that ended without a report while a GitHub rate limit
+        stopped it, with its record as the `report` job left it: a run that a person started, as
+        `fields` do not say it is automatic. Returns its comment."""
+        comment = self.run_comment(6, "review", status=status, round=2, trigger="review", **fields)
+        run = self.runs
+        self.gh.runs[run] = {"status": "completed", "run_attempt": 1}
+        started = iso(now - timedelta(minutes=1))
+        self.gh.jobs[run] = [
+            {"name": "nexkit / agent / agent", "conclusion": "success"},
+            {"name": "nexkit / report", "conclusion": "failure", "started_at": started},
+        ]
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w") as archive:
+            archive.writestr("limit.json", json.dumps({"reset": reset and iso(reset)}))
+        artifact = {
+            "id": 900 + run,
+            "name": "nexkit-rate-limit",
+            "expired": False,
+            "size_in_bytes": len(data.getvalue()),
+            "created_at": iso(now - timedelta(seconds=30)),
+        }
+        self.gh.run_artifact_list[run] = [artifact]
+        self.gh.zips[artifact["id"]] = data.getvalue()
+        return comment
+
+    def test_a_persons_review_that_a_rate_limit_stopped_pauses_as_theirs_and_mentions_no_one(self):
+        self.issue(5)
+        self.planned(5)
+        self.run_comment(5, "go", outcome="ready")
+        self.gh.add_pull(6, 5)
+        self.reviewing(5, 6)
+        now = datetime.now(UTC)
+        reset = now + timedelta(minutes=30)
+        comment = self.limited_review(now, reset)
+        comment["created_at"] = iso(now)
+        step = autopilot.assess(self.gh, self.cfg, self.gh.issues[5], {5: 6}, now=now, write=True)
+        self.assertEqual((step["state"], step["limited"]), ("active", True))
+        self.assertEqual(
+            step["pause"],
+            {
+                "command": "review",
+                "number": 6,
+                "note": "",
+                "auto": "resume",
+                "at": iso(reset),
+            },
+        )
+        before = len(self.gh.issue_comments[5]) + len(self.gh.issue_comments[6])
+        self.assertEqual(autopilot.carry_out(self.gh, self.cfg, step, "nexkit.yml", "main"), [])
+        # The comment shows the pause in place; nothing else is written.
+        self.assertEqual(before, len(self.gh.issue_comments[5]) + len(self.gh.issue_comments[6]))
+        [shown] = [c for c in self.gh.run_comments(6) if c["id"] == comment["id"]]
+        self.assertEqual((shown["run"]["status"], shown["run"]["limited"]), ("paused", True))
+        self.assertEqual(shown["run"]["resume"]["at"], iso(reset))
+        self.assertIn("⏸️ GitHub's API rate limit stopped this run's report", shown["body"])
+        # Only the run that waits for the reset starts, and not the review itself.
+        self.assertEqual([d["inputs"]["command"] for d in self.gh.dispatches], ["resume"])
+        # A sweep that follows sees a run that waits, and starts nothing.
+        again = autopilot.assess(self.gh, self.cfg, self.gh.issues[5], {5: 6}, now=now)
+        self.assertEqual(again["state"], "active")
+        self.assertNotIn("pause", again)
+
+    def test_a_rate_limit_without_a_reset_waits_retry_minutes(self):
+        self.issue(5)
+        self.planned(5)
+        self.run_comment(5, "go", outcome="ready")
+        self.gh.add_pull(6, 5)
+        self.reviewing(5, 6)
+        now = datetime.now(UTC)
+        self.limited_review(now, None)
+        step = autopilot.assess(self.gh, self.cfg, self.gh.issues[5], {5: 6}, now=now, write=True)
+        due = now + timedelta(minutes=self.cfg["usage_limit"]["retry_minutes"])
+        self.assertEqual(step["pause"]["at"], iso(due))
+        self.assertTrue(step["reset_unknown"])
+
+    def test_a_third_run_in_a_row_that_a_rate_limit_stopped_is_a_lost_run(self):
+        self.issue(5)
+        self.planned(5)
+        self.run_comment(5, "go", outcome="ready")
+        self.gh.add_pull(6, 5)
+        self.reviewing(5, 6)
+        now = datetime.now(UTC)
+        for number, command in ((5, "go"), (6, "review")):
+            comment = self.run_comment(number, command, status="continued", limited=True)
+            comment["created_at"] = iso(now - timedelta(minutes=10))
+        self.limited_review(now, now + timedelta(minutes=30))
+        step = autopilot.assess(self.gh, self.cfg, self.gh.issues[5], {5: 6}, now=now, write=True)
+        self.assertNotIn("pause", step)
+        self.assertNotIn("limited", step)
+
+    def test_limited_runs_in_a_row_stop_at_a_run_without_the_mark_and_at_one_too_old(self):
+        self.issue(5)
+        self.gh.add_pull(6, 5)
+        now = datetime.now(UTC)
+        issue = self.gh.issues[5]
+
+        def post(number, minutes, **fields):
+            comment = self.run_comment(number, "review", status="continued", **fields)
+            comment["created_at"] = iso(now - timedelta(minutes=minutes))
+            return comment
+
+        # From the newest: two limited runs, one that was not, and an older limited one.
+        post(5, 400, limited=True)
+        post(6, 40, limited=True)
+        post(6, 30)
+        post(5, 20, limited=True)
+        post(6, 10, limited=True)
+        current = self.run_comment(6, "review", status="running")
+        # The issue's and the pull request's runs count together, and the run without the mark
+        # ends the count.
+        self.assertEqual(autopilot._limited_in_a_row(self.gh, issue, 6, current, now), 2)
+        # A pull request that is not the target is not read.
+        self.assertEqual(autopilot._limited_in_a_row(self.gh, issue, 5, current, now), 1)
+        # A run older than `LOST` ends it too.
+        self.gh.issue_comments[6][-2]["created_at"] = iso(now - autopilot.LOST - timedelta(hours=1))
+        self.assertEqual(autopilot._limited_in_a_row(self.gh, issue, 6, current, now), 1)
+
     def test_a_reportless_run_again_after_a_transient_error_starts_as_that_run_again(self):
         # Its number stays, so it gets only the waits of `retry.wait_minutes` left.
         self.issue(5)

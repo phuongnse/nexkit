@@ -4280,7 +4280,18 @@ def _published_pull(gh, doc, pending):
 
 
 def lost_again(
-    gh, cfg, issue, record, now, what, fields, extra=None, person=False, label=None, write=False
+    gh,
+    cfg,
+    issue,
+    record,
+    now,
+    what,
+    fields,
+    extra=None,
+    person=False,
+    label=None,
+    write=False,
+    limit=None,
 ):
     """The step for a command whose run GitHub never started, or that ended without a report
     (`autopilot._again`, `_reportless`, `_handed_on`), as the engine decides it, or None for a
@@ -4315,6 +4326,16 @@ def lost_again(
     `lost-<n>-<count>` and
     `lost-tick-<n>-<count>`, so that the sweep's preview and the step run send the same ones.
 
+    With `limit`, an aware time, a GitHub rate limit stopped the run's report and resets then
+    (`autopilot._rate_limit`). The `actionLost` then carries `limit`, so the engine waits for
+    the reset, counting no loss and keeping a person's command theirs, and its tick follows
+    once that wait ends (`lost-limit-<n>-<reset>` and `lost-limit-tick-<n>-<reset>`: a limit
+    leaves the count as it was, so the usual ids would match a later loss that the engine then
+    ignores). A wait still to come gives the step `pause`, which `autopilot.pause_limited`
+    shows as a paused run that resumes at the reset, and a wait that ended starts the command
+    at once. A person's `/nexkit go` that published its pull request goes on as a review as
+    well, since its start again is no longer left to them. A stored state with no pending run
+    to lose ignores `limit` and decides as above.
     The host gives the engine the waits of this loss (`lostWaits`): all of autopilot's, only the
     first for a start that may run only once more (the record's `once`), none for a person's
     command, so that both wait for a person. The agent's tokens are not sent."""
@@ -4333,7 +4354,9 @@ def lost_again(
     if doc is None:
         raise Refused("The item has no state to decide on.")
     pending = _pending_of(doc, stage)
-    published = _published_pull(gh, doc, pending) if command == "go" and not person else None
+    published = None
+    if command == "go" and (limit or not person):
+        published = _published_pull(gh, doc, pending)
     if published is not None:
         # The go's round published its pull request and only its report was lost: `route`
         # refuses a `/nexkit go` on an issue whose pull request is open, so the lost round goes
@@ -4342,6 +4365,9 @@ def lost_again(
         command, stage, pull, shown = "review", "review", published, "`/nexkit review`"
         fields = {**fields, "command": command, "target": pull}
         pending = _pending_of(doc, stage)
+    if pending is None:
+        # A rate limit stopped a run that the stored state does not hold: nothing to wait for.
+        limit = None
     waits = [int(wait.total_seconds() // 60) for wait in autopilot.AGAIN]
     waits = [] if person else waits[:1] if record.get("once") else waits
     found = {**policies(cfg), "lostWaits": waits}
@@ -4416,16 +4442,23 @@ def lost_again(
                     )
                 ]
             version = head if updated else (asked or pending or {}).get("changeVersion")
+            if limit:
+                reset = usage.iso(limit)
+                lost_id, name = f"lost-limit-{number}-{reset}", f"lost-limit-tick-{number}-{reset}"
+                found_limit = {"limit": {"reset": reset}}
+            else:
+                lost_id, name = f"lost-{number}-{count}", f"lost-tick-{number}-{count}"
+                found_limit = {}
             lost = _event(
                 "actionLost",
                 number,
                 at,
-                f"lost-{number}-{count}",
+                lost_id,
                 changeVersion=version,
                 tokens=None,
                 seconds=None,
+                **found_limit,
             )
-            name = f"lost-tick-{number}-{count}"
             tick = _event("tick", number, usage.iso(now), name, wait="w1.1")
             held = [] if (state or {}).get("hold") else _hold_events(number, label)
             sent[:] = [0, [*held, *updated, lost, tick]]
@@ -4457,7 +4490,8 @@ def lost_again(
                 a["kind"] == "wait" and autopilot.parse_iso(a["until"]) <= now for a in acts
             )
 
-        kept = decide_all(gh, cfg, number, row, action=names, wait="time", until=due, **options)
+        kind = "usageLimit" if limit else "time"
+        kept = decide_all(gh, cfg, number, row, action=names, wait=kind, until=due, **options)
     elif wait is not None and again.get("lost"):
         tries = again["lost"] - 1
         if autopilot.parse_iso(wait["until"]) > now:
@@ -4477,19 +4511,28 @@ def lost_again(
         for one in actions
         if one["kind"] == "wait" and autopilot.parse_iso(one["until"]) > now
     ]
+    if late and limit:
+        return _limit_waits(issue, fields, person, shown, late[0], extra)
     if late:
         return _lost_waits(issue, shown, what, late[0], extra)
     if any(one["kind"] in ("runAgent", "runChecks") for one in actions):
-        again = state["again"]
+        again = state.get("again") or {}
         # The record's `once` carries on to the start that the engine asked for, whatever the
         # engine kept: it learns that an agent ran only from tokens, which the host never sends.
         once = again.get("once") or record.get("once")
         remember = {
             **fields.get("remember", {}),
-            "tries": again["lost"],
+            "tries": again.get("lost", 0),
             **({"once": True} if once else {}),
         }
         reason = f"{what}, so autopilot starts {shown} {'again' if tries else 'once more'}"
+        if limit:
+            # A limit counts no loss, so it leaves the tries as they were.
+            reason = f"GitHub's rate limit stopped the run's report, so autopilot starts {shown}"
+            extra = {**extra, "limited": True}
+            if person:
+                # A person's command runs again as theirs, as after a usage limit.
+                fields = {**fields, "auto": "resume"}
         return autopilot._step(issue, "start", reason, **{**fields, "remember": remember}, **extra)
     return _lost_attention(issue, actions, tries, what, shown, record, *rest)
 
@@ -4526,6 +4569,26 @@ def _lost_attention(issue, actions, tries, what, shown, record, extra, person, l
     if label:
         return autopilot._step(issue, "held", autopilot.held_reason(label), running=False)
     raise Refused(f"The engine answers {sorted(kinds)} after a lost run, which it cannot do.")
+
+
+def _limit_waits(issue, fields, person, shown, due, extra):
+    """The step of a command that a GitHub rate limit stopped, whose wait ends at `due`, which is
+    after the sweep's time: its run shows as paused, with the record that resumes `fields`'
+    command then (`autopilot.pause_limited`). It is automatic unless `person`."""
+    kinds = [k for k in str(fields.get("auto") or "").split(",") if k]
+    kinds += [autopilot.AUTO] if not person and not kinds else []
+    kinds += ["resume"]
+    pause = {
+        "command": fields["command"],
+        "number": fields["target"],
+        "note": fields.get("note") or "",
+        "auto": ",".join(kinds),
+        "at": usage.iso(due),
+    }
+    reason = (
+        f"GitHub's rate limit stopped the run's report; {shown} runs again after {due:%H:%M} UTC"
+    )
+    return autopilot._step(issue, "active", reason, pause=pause, limited=True, **extra)
 
 
 def _lost_waits(issue, shown, what, due, extra):

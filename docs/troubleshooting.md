@@ -20,7 +20,7 @@ The installed `nexkit` is another release than the one the repository's workflow
 
 ### "cannot fetch NexKit"
 
-The pinned release could not be fetched: there is no network, or the `nexkit_ref` names no tag or branch. Fix the ref, or pass `--own-release` to run the installed release.
+The pinned release could not be fetched or has no launcher: there is no network, the `nexkit_ref` names no tag or branch, or it ends "it has no cli/nexkit" and names a release before 7.2.0, which kept its launcher in `bin/`. Fix the ref, move the pin to 7.2.0 or later (see [Upgrading from earlier releases](configuration.md#upgrading-from-earlier-releases)), or pass `--own-release` to run the installed release.
 
 ### "which is no release tag or branch"
 
@@ -40,11 +40,11 @@ In a workflow without the `item` job, a command on an issue and a round on its p
 
 ### "calls the pipeline at" with another `nexkit_ref` or item ref
 
-Not all refs were changed: the `uses:` ref of the `nexkit` job, `nexkit_ref`, and the `uses:` ref of the `item` job's action, or before 7.2.0 the `ref:` of its checkout. The jobs run NexKit's code at those refs, so they would run the code of another release than the pipeline. Set them all to the same tag.
+Not all refs were changed: the `uses:` ref of the `nexkit` job, `nexkit_ref`, and the `uses:` ref of the `item` job's action. The jobs run NexKit's code at those refs, so they would run the code of another release than the pipeline. Set them all to the same tag.
 
-### "runs kit/bin/nexkit"
+### "does not use NexKit's item action"
 
-The workflow pins NexKit 7.2.0 or later, but its `item` job is the one of an earlier release, which checks NexKit out and runs `kit/bin/nexkit item`. From 7.2.0 that file is `cli/nexkit`, outside the plugin's `bin/` folder, which claude.ai refuses. Make `uses: phuongnse/nexkit/item@<tag>` the job's only step, as `nexkit init` writes it.
+The `item` job names the work item with steps of its own, such as the job of a release before 7.2.0, which checked NexKit out and ran it. Make `uses: phuongnse/nexkit/item@<tag>` the job's only step, as `nexkit init` writes it.
 
 ### "does not give the pipeline"
 

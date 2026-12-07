@@ -160,14 +160,14 @@ def _remove(path):
     shutil.rmtree(path, onexc=writable)
 
 
-# Where a release keeps its launcher: `cli/nexkit`, or `bin/nexkit` before 7.2.0, when the
-# plugin's `bin/` folder held it.
-LAUNCHERS = (Path("cli") / "nexkit", Path("bin") / "nexkit")
+# Where a release keeps its launcher.
+LAUNCHER = Path("cli") / "nexkit"
 
 
 def launcher(folder):
     """The launcher of the release checked out in `folder`, or None without one."""
-    return next((folder / path for path in LAUNCHERS if (folder / path).is_file()), None)
+    path = folder / LAUNCHER
+    return path if path.is_file() else None
 
 
 def _fetch(repository, what, folder):
@@ -177,7 +177,7 @@ def _fetch(repository, what, folder):
     _git("fetch", "-q", "--depth", "1", source(repository), what, cwd=folder)
     _git("-c", "advice.detachedHead=false", "checkout", "-q", "FETCH_HEAD", cwd=folder)
     if launcher(folder) is None:
-        raise PinError("it has no cli/nexkit or bin/nexkit")
+        raise PinError("it has no cli/nexkit")
 
 
 def _cached(repository, what, folder):

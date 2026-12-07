@@ -44,15 +44,13 @@ class PinTests(unittest.TestCase):
         self.tmp = Path(tmp.name)
         # NexKit's repository, with a release tag and a branch.
         self.kit = self.tmp / "kit"
-        (self.kit / "bin").mkdir(parents=True)
-        (self.kit / "bin" / "nexkit").write_text(FAKE)
+        (self.kit / "cli").mkdir(parents=True)
+        (self.kit / "cli" / "nexkit").write_text(FAKE)
         git(self.kit, "init", "-q", "-b", "main")
         git(self.kit, "config", "user.email", "t@example.com")
         git(self.kit, "config", "user.name", "t")
         self.release("1.0.0")
         git(self.kit, "tag", "v1.0.0")
-        # From 7.2.0 the launcher is cli/nexkit: v1.0.0 runs the old one, main the new one.
-        git(self.kit, "mv", "bin", "cli")
         self.release("main 1")
         self.sources = {KIT_REPOSITORY: str(self.kit)}
         patches = [
@@ -234,6 +232,18 @@ class PinTests(unittest.TestCase):
         self.assertIn("cannot fetch NexKit v9.9.9", err)
         self.assertIn("--own-release", err)
         self.assertEqual([], list((pin.cache_root() / KIT_REPOSITORY).iterdir()))
+
+    def test_a_release_before_7_2_0_with_its_launcher_in_bin_does_not_run(self):
+        git(self.kit, "mv", "cli", "bin")
+        self.release("old")
+        git(self.kit, "tag", "v7.1.0")
+        self.pin_to("v7.1.0")
+        code, err = self.main("status", "--repo", str(self.repo))
+        self.assertEqual(2, code)
+        self.assertIn("cannot fetch NexKit v7.1.0", err)
+        self.assertIn("it has no cli/nexkit", err)
+        self.assertIn("--own-release", err)
+        self.assertEqual([], self.runs())
 
 
 if __name__ == "__main__":

@@ -644,6 +644,39 @@ class ConditionalTests(unittest.TestCase):
             " core: 4999 left, resets 14:02 UTC.",
         )
 
+    def test_the_rate_limit_reads_the_core_calls_left_and_its_reset(self):
+        gh = GitHub(repository="acme/app", token="t")
+        answer = {
+            "resources": {
+                "core": {"remaining": 120, "reset": 1796565720},
+                "graphql": {"remaining": 1},
+            },
+            "rate": {"remaining": 7, "reset": 1},
+        }
+        with self.run_with(Answer(answer)):
+            left, reset = gh.rate_limit()
+        self.assertEqual(left, 120)
+        self.assertEqual(reset, datetime.fromtimestamp(1796565720, UTC))
+        self.assertEqual(self.sent[0].full_url, "https://api.github.com/rate_limit")
+        # Without `resources`, the top-level `rate` is the core limit.
+        with self.run_with(Answer({"rate": {"remaining": 0, "reset": 1796565720}})):
+            self.assertEqual(gh.rate_limit()[0], 0)
+
+    def test_the_rate_limit_gives_none_for_an_answer_it_cannot_read(self):
+        gh = GitHub(repository="acme/app", token="t")
+        for answer in (
+            [],
+            {},
+            {"resources": {"core": {"remaining": "12", "reset": 1796565720}}},
+            {"resources": {"core": {"remaining": 12, "reset": "soon"}}},
+            {"resources": {"core": {"remaining": True, "reset": 1796565720}}},
+            {"resources": {"core": {"remaining": -1, "reset": 1796565720}}},
+            {"resources": {"core": {"remaining": 12, "reset": 10**30}}},
+            {"resources": {"core": "many"}},
+        ):
+            with self.subTest(answer=answer), self.run_with(Answer(answer)):
+                self.assertIsNone(gh.rate_limit())
+
     def test_the_limits_of_each_resource_are_kept_apart_and_only_digits_count(self):
         usage = Usage()
         usage.record({"x-ratelimit-remaining": "10", "x-ratelimit-reset": "0"})

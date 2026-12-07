@@ -207,6 +207,8 @@ class Recorded:
             if item is None:
                 raise GitHubError(404, "Not Found")
             return self.issue_path(item, match.group(2) or "", paged)
+        if rest == "/rate_limit":
+            return {"resources": {"core": {"remaining": 5000, "reset": 1_796_565_720}}}
         raise AssertionError(f"no answer for {method} {path}")
 
     def list_issues(self, params):
@@ -426,7 +428,7 @@ class RecordedGitHub(GitHub):
         self.repo = repo
         self.log = []
 
-    def request(self, method, path, body=None, params=None):
+    def request(self, method, path, body=None, params=None, waits=None):
         path = path.removeprefix(API)
         self.log.append((method, path, json.dumps(params or {}, sort_keys=True)))
         return self.repo.answer(method, path, body, params or {})

@@ -31,7 +31,7 @@ milestone holds, and the labels of the rest, are in
 | --- | --- | --- |
 | [Agents and runtimes](https://github.com/phuongnse/nexkit/milestone/14) | Profiles that choose models for each issue; agents as a runtime and a provider, with fallbacks; usage limits; runs again after transient stops | Reopened: runs that GitHub's API rate limit stops |
 | [Releases and upkeep](https://github.com/phuongnse/nexkit/milestone/17) | Release pull requests, runtime pin updates, docs sweeps, the docs audit, decisions, delivery rules, the review checklist, NexKit's own `.nexkit/config.json` and maintenance skills, and NexKit's own tests and CI: every change to how NexKit is built and kept that no other row names | Always open |
-| [Autopilot](https://github.com/phuongnse/nexkit/milestone/13) | Autopilot through every open issue: sweeps, priority, waves and holds, answers and splits, lost runs, and what waits for a person | Reopened: GitHub reads that spend fewer calls of the rate limit |
+| [Autopilot](https://github.com/phuongnse/nexkit/milestone/13) | Autopilot through every open issue: sweeps, priority, waves and holds, answers and splits, lost runs, and what waits for a person | Reopened: GitHub reads that spend fewer calls of the rate limit, and no starts while few calls are left |
 
 ## Later
 

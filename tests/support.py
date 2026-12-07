@@ -311,6 +311,8 @@ class FakeGitHub:
         self.run_artifact_list = {}  # run id -> its artifacts
         self.zips = {}  # artifact id -> its zip, as bytes
         self.calls = []  # ("attempt" or "jobs", run id, attempt) for each attempt read
+        # (calls left, reset) of the App's core rate limit; None: plenty, as nothing set it
+        self.rate = None
         self.reruns = []
         self.branches = {}
         self.required = set()  # names of the checks that pull requests must pass
@@ -628,6 +630,9 @@ class FakeGitHub:
 
     def open_issues(self):
         return [i for i in self.issues.values() if i["state"] == "open"]
+
+    def rate_limit(self):
+        return self.rate
 
     def list_pulls(self, state="open", limit=1000):
         return [p for p in self.pulls.values() if state == "all" or p["state"] == state]

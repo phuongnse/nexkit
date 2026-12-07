@@ -120,6 +120,12 @@ Autopilot skips a person's approval of the plan, so the issue text drives an imp
 
 - **`max_parallel`.** An issue counts while a run on it is running or paused, while its pull request is open and needs nobody, and while a command that autopilot started has not run yet. An issue that waits for a person does not count. A bug issue for a CI failure that pull requests wait for, and each of its parts, starts even at the limit, since only it ends their wait. With `null`, every ready issue starts at once.
 
+### Calls left of GitHub's API
+
+Before a sweep starts a command, it reads how many API calls the App has left, which costs no call. With fewer than `ROUND_CALLS` in `nexkit/autopilot.py`, it starts nothing, so no round spends agent time and then cannot publish. Each issue it would have started waits for no person and counts toward no budget, and its reason gives the reset time in UTC.
+
+The first sweep after the reset starts the command. A person's command, a resumed run and the rounds that a run starts itself are not checked. `nexkit status` reads the calls left of the token it runs with, so it shows this wait only when that token is short, such as the App's.
+
 ### Let autopilot answer questions
 
 `answer` decides whether autopilot answers questions itself. The default, `never`, leaves every question to a person.

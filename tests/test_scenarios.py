@@ -2456,6 +2456,44 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(played[4], ("review", 6, "merged"))
         pipe.check(quiet=True)
 
+    def test_a_sweep_starts_no_command_while_few_calls_are_left_and_starts_it_after_the_reset(self):
+        def script(pipe, inputs):
+            return plan() if inputs["command"] == "plan" else done()
+
+        pipe = Pipeline(self, config(), script)
+        pipe.issue(5)
+        reset = datetime.now(UTC) + timedelta(minutes=30)
+        pipe.gh.rate = (autopilot.ROUND_CALLS - 1, reset)
+        autopilot.request(pipe.gh, "nexkit.yml", "main")
+        pipe.drain()
+        # Nothing started, and nothing was written: the sweep sent no step.
+        self.assertEqual(pipe.played, [])
+        self.assertEqual(pipe.gh.comments(5), [])
+        self.assertEqual([d["inputs"]["command"] for d in pipe.gh.dispatches], ["autopilot"])
+        _, [one] = autopilot.preview(pipe.gh, pipe.cfg)
+        self.assertEqual((one["state"], one["person"]), ("waits", False))
+        self.assertIn(f"{reset:%H:%M} UTC", one["reason"])
+        self.assertFalse(autopilot.writes(pipe.cfg, one))
+        # After the reset the App has its calls again, and the next sweep starts the plan.
+        pipe.gh.rate = (5000, reset + timedelta(hours=1))
+        self.assertEqual(pipe.play()[0], ("plan", 5))
+        self.assertEqual(pipe.gh.issues[5]["state"], "closed")
+
+    def test_a_persons_command_runs_while_no_calls_are_left(self):
+        pipe = Pipeline(self, config(), lambda pipe, inputs: plan())
+        pipe.issue(5)
+        pipe.gh.rate = (0, datetime.now(UTC) + timedelta(minutes=30))
+        asked = pipe.gh.human_comment(5, "/nexkit plan", login="olivia", at="2026-01-02T00:00:02Z")
+        event = {"action": "created", "issue": {"number": 5}, "comment": asked}
+        decision, _ = self.routed(pipe.gh, pipe.cfg, event)
+        self.assertEqual(decision["action"], "plan")
+        # The run of the command, as the dispatch of a person's command starts it.
+        pipe.gh.dispatch("nexkit.yml", "main", {"command": "plan", "number": "5", "auto": "false"})
+        pipe.gh.dispatches[-1]["run_id"] = 99
+        pipe.gh.runs[99] = {"status": "queued"}
+        pipe.drain()
+        self.assertEqual([(c, n) for c, n, _ in pipe.played], [("plan", 5)])
+
     def test_a_run_without_a_report_and_a_record_is_a_lost_run_not_a_pause(self):
         pipe, _ = self.rate_limited_go(["no record"])
         self.assertEqual(

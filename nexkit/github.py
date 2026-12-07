@@ -468,6 +468,27 @@ class GitHub:
     def can_write(self, user):
         return self.role(user) in WRITE_ROLES
 
+    def rate_limit(self):
+        """(calls left, reset as an aware UTC time) of the `core` rate limit of this token,
+        read with `GET /rate_limit`, which costs no call; None when the answer holds no whole
+        numbers for them. A `GitHubError` is raised as it is."""
+        data = self.request("GET", "/rate_limit", waits=())
+        if not isinstance(data, dict):
+            return None
+        resources = data.get("resources")
+        core = resources.get("core") if isinstance(resources, dict) else None
+        core = core if isinstance(core, dict) else data.get("rate")
+        if not isinstance(core, dict):
+            return None
+        left, reset = core.get("remaining"), core.get("reset")
+        for number in (left, reset):
+            if isinstance(number, bool) or not isinstance(number, int) or number < 0:
+                return None
+        try:
+            return left, datetime.fromtimestamp(reset, UTC)
+        except (OverflowError, OSError, ValueError):
+            return None
+
     # -- issues and comments -------------------------------------------------------
 
     def issue(self, number):

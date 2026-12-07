@@ -42,9 +42,10 @@ caller's `item` job now uses NexKit's action: see *Upgrade*. The protocol is 1.3
 - `cli/nexkit` and `cli/nexkit-engine` replace `bin/nexkit` and `bin/nexkit-engine`, since
   claude.ai refuses a plugin with files in its `bin/` folder (#1349, #1350). A caller's `item` job runs
   NexKit's new action, `uses: phuongnse/nexkit/item@<tag>`, and checks NexKit out no more, so it
-  names no path inside NexKit. `nexkit doctor` reports an `item` job that still runs
-  `kit/bin/nexkit`, and `nexkit status` and `doctor` still run a pinned release from before the
-  move. The engine's image runs `/opt/nexkit/cli/nexkit-engine`, with the same entrypoint.
+  names no path inside NexKit. `nexkit doctor` reports an `item` job that does not use the item
+  action. `nexkit status` and `doctor` run only a pinned release from 7.2.0, so with an older pin
+  they stop and name `--own-release` (#1353, #1354). The engine's image runs
+  `/opt/nexkit/cli/nexkit-engine`, with the same entrypoint.
 - The plugin has its icon (#1346, #1348).
 - The protocol is 1.3, with two optional fields: `notRun` in the result of `runAgent`, for a run
   the host found never started (1.2), and `limit` in `actionLost`, for agent work or checks that a
@@ -60,8 +61,9 @@ caller's `item` job now uses NexKit's action: see *Upgrade*. The protocol is 1.3
 
 - In `.github/workflows/nexkit.yml`, replace the steps of the `item` job with one step,
   `- id: item` and `uses: phuongnse/nexkit/item@v7.2.0`, as `nexkit init` writes it. The job's
-  checkout of NexKit and its Python go. `nexkit doctor` reports an `item` job that still runs
-  `kit/bin/nexkit`.
+  checkout of NexKit and its Python go. `nexkit doctor` reports an `item` job that does not use
+  the item action. Until the pin moves, `nexkit status` and `doctor` of 7.2.0 run only with
+  `--own-release`.
 - A script or skill of your own that runs `bin/nexkit` or `bin/nexkit-engine` from a clone of
   NexKit runs `cli/nexkit` or `cli/nexkit-engine`.
 

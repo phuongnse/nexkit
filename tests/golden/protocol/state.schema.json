@@ -404,7 +404,7 @@
       "additionalProperties": false
     },
     "again": {
-      "$comment": "How often work ran again in this round. `transient` counts the runs again after a transient stop, until a request or a new plan, implement or fix run starts afresh. `lost` counts the starts again of an agent run or checks that the host lost, until a request or work of any kind finishes, and `once` is true when a lost run had spent tokens, so that it starts only once more. `person` is true while a person's run waits after a usage limit or a transient stop, so that it runs again as the person's. Left out while nothing counts.",
+      "$comment": "How often work ran again in this round. `transient` counts the runs again after a transient stop, until a request or a new plan, implement or fix run starts afresh. `lost` counts the starts again of an agent run or checks that the host lost, until a request or work of any kind finishes, and `once` is true when a lost run had spent tokens, so that it starts only once more. `person` is true while a person's run waits after a usage limit, a limit that stopped lost work or a transient stop, so that it runs again as the person's. Left out while nothing counts.",
       "type": "object",
       "properties": {
         "transient": {

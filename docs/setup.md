@@ -25,7 +25,7 @@ that NexKit acts as, writes the two NexKit files, helps you add the secret and r
 ## Set up by hand
 
 ```sh
-pipx install git+https://github.com/phuongnse/nexkit@v7.1.1   # or run cli/nexkit from a clone
+pipx install git+https://github.com/phuongnse/nexkit@v7.2.0   # or run cli/nexkit from a clone
 cd your-repository
 nexkit init --check "test=npm test" --check "lint=npm run lint" --setup "npm ci"
                                          # opens your browser to create the GitHub App, then

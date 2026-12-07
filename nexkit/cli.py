@@ -847,18 +847,27 @@ def cmd_publish(args):
 
 
 def cmd_report(args):
+    from .autopilot import record_rate_limit
+    from .github import GitHubError
     from .report import report
 
-    gh = _gh()
-    outcome = report(
-        gh,
-        _decision(),
-        _config(),
-        json.loads(os.environ.get("NEXKIT_NEEDS") or "{}"),
-        args.artifacts,
-        workflow_ref=os.environ.get("GITHUB_WORKFLOW_REF", ""),
-        default_branch=os.environ.get("NEXKIT_DEFAULT_BRANCH") or gh.default_branch(),
-    )
+    try:
+        gh = _gh()
+        outcome = report(
+            gh,
+            _decision(),
+            _config(),
+            json.loads(os.environ.get("NEXKIT_NEEDS") or "{}"),
+            args.artifacts,
+            workflow_ref=os.environ.get("GITHUB_WORKFLOW_REF", ""),
+            default_branch=os.environ.get("NEXKIT_DEFAULT_BRANCH") or gh.default_branch(),
+        )
+    except GitHubError as exc:
+        # The job still fails; the record, which the job uploads, tells a later sweep when
+        # the limit resets (`autopilot._rate_limit`).
+        if exc.rate_limited:
+            record_rate_limit(exc)
+        raise
     print(json.dumps(outcome, indent=2))
     return 0
 

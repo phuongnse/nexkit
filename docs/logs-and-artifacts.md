@@ -109,13 +109,14 @@ review's verdict. The run summary has no Tokens column when its stage has no cou
 
 ## Download an artifact
 
-Artifacts are kept 14 days. Each stage that runs uploads its artifact, even when it fails. Download
-one with `gh run download <id> -n <name>`. What each holds:
+The stages' artifacts are kept 14 days. Each stage that runs uploads its artifact, even when it
+fails. Download one with `gh run download <id> -n <name>`. What each holds:
 
 | Artifact | Contains |
 |---|---|
 | `nexkit-agent`, `nexkit-review` | `prompt.md` (the exact prompt), `context.json`, `texts/` (each prompt text [shortened or left out](agents-and-profiles.md#agents), and each failing check's whole kept output), `result.json`, `run.json` (the [runner's](engine-hosts.md#runners) result, built from the redacted `result.json`), `changes.patch` (implement and fix), and with `transcript` on: `transcript.jsonl` (the CLI's event stream, with thinking) and `transcript.md` (the conversation in order, without thinking, with tool calls shortened as in the log). A plan with profiles adds `triage/` with the triage call's `prompt.md` and transcripts; its result is in the plan's `result.json`, and the runner's in `triage/run.json`. A fallback agent's transcripts are in `agent-<name>/` (for triage, `triage/agent-<name>/`). |
 | `nexkit-checks` | `checks.json`: each check's command, exit code, the last 12,000 characters of its output (`output`) and the first 20 lines before them that report a failure (`failure_lines`, when there are any). `results/<check>/`: the files that each failing check names in [`results`](checks.md#result-files-of-failing-checks), text files redacted, at most 50 MB per round; with [`parallel_checks`](checks.md#parallel-checks), at most the larger of each job's even share of 50 MB and 25 MB per job. The next fix round's `agent` job downloads this artifact. With [`parallel_checks`](checks.md#parallel-checks), each check job uploads its own part as `nexkit-checks-<job>`, with `checked.json`, the commit it checked, and `combine` joins them into this one. |
+| `nexkit-rate-limit` | `limit.json`: `{"reset": ...}`, when the GitHub rate limit that stopped `report` resets, or `null` when GitHub's answer did not say. `report` uploads it only when it fails, and it is kept 2 days. |
 
 `report` downloads only the artifacts of stages that ran, so each command reads:
 

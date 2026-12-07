@@ -7,13 +7,14 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
 import nexkit
 import nexkit.config
 from nexkit import app, cli, host, item_state, maintain, route, scaffold
-from nexkit.github import GitHub
+from nexkit.github import GitHub, GitHubError
 from nexkit.globs import branch_matches
 from nexkit.runtimes import DECLARED_SECRETS, RUNTIMES, SECRET_SLOTS
 from nexkit.state import (
@@ -1747,6 +1748,43 @@ class PipelineCommandTests(unittest.TestCase):
         self.assertEqual(cfg["retry"]["wait_minutes"], [15, 30, 60])
         work.assert_not_called()
 
+    def run_report_failing(self, error):
+        """`nexkit report` in a fresh working directory, its report failing with `error`:
+        the error it raised, and that directory."""
+        work = self.root / "work"
+        work.mkdir()
+        env = {"NEXKIT_DEFAULT_BRANCH": "main", "NEXKIT_NEEDS": "{}"}
+        with (
+            contextlib.chdir(work),
+            mock.patch.dict(os.environ, env),
+            mock.patch.object(cli, "_decision", return_value={}),
+            mock.patch.object(cli, "_config", return_value={}),
+            mock.patch("nexkit.report.report", side_effect=error),
+            self.assertRaises(GitHubError) as raised,
+        ):
+            cli.main(["report", "--artifacts", "artifacts"])
+        return raised.exception, work
+
+    def test_a_rate_limit_that_stops_report_leaves_its_reset(self):
+        reset = datetime(2026, 12, 6, 13, 0, 7, tzinfo=UTC)
+        error = GitHubError(403, "API rate limit exceeded for installation ID 1", reset=reset)
+        raised, work = self.run_report_failing(error)
+        self.assertIs(raised, error)  # the job still fails
+        record = json.loads((work / "nexkit-rate-limit" / "limit.json").read_text())
+        self.assertEqual(record, {"reset": "2026-12-06T13:00:07Z"})
+
+    def test_a_rate_limit_without_a_reset_leaves_a_null_one(self):
+        self.run_report_failing(GitHubError(429, "Too Many Requests"))
+        record = json.loads((self.root / "work/nexkit-rate-limit/limit.json").read_text())
+        self.assertEqual(record, {"reset": None})
+
+    def test_another_error_of_report_leaves_no_record(self):
+        for error in (GitHubError(404, "Not Found"), GitHubError(502, "Bad Gateway")):
+            with self.subTest(status=error.status):
+                self.run_report_failing(error)
+                self.assertFalse((self.root / "work/nexkit-rate-limit").exists())
+                shutil.rmtree(self.root / "work")
+
     def test_route_replies_with_configuration_errors(self):
         (self.root / "repo/.nexkit/config.json").write_text('{"model": 1}')
         event = {
@@ -2732,6 +2770,19 @@ class WorkflowSafetyTests(unittest.TestCase):
         self.assertNotIn("pattern:", self.jobs["report"])
         for name in ("nexkit-agent", "nexkit-checks", "nexkit-review"):
             self.assertIn(f"name: {name}\n          path: artifacts/{name}\n", self.jobs["report"])
+
+    def test_report_uploads_the_record_of_a_rate_limit_only_when_it_failed(self):
+        steps = self.jobs["report"].split("\n      - ")
+        names = [i for i, step in enumerate(steps) if "name: Report\n" in step]
+        uploads = [i for i, step in enumerate(steps) if "actions/upload-artifact@" in step]
+        self.assertEqual(len(uploads), 1)
+        self.assertEqual(uploads, [names[0] + 1])
+        upload = steps[uploads[0]]
+        self.assertIn("\n        if: failure()", upload)
+        self.assertIn("name: nexkit-rate-limit\n          path: nexkit-rate-limit\n", upload)
+        self.assertIn("if-no-files-found: ignore", upload)
+        self.assertIn("retention-days: 2", upload)
+        self.assertNotIn("token", upload)
 
     def test_report_downloads_only_artifacts_of_stages_that_ran(self):
         # A download of an artifact that cannot exist adds an error annotation to every run.

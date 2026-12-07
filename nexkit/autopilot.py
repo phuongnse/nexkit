@@ -22,11 +22,14 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import io
 import json
 import posixpath
 import re
 import string
+import zipfile
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 from . import item_state
 from .checks import same_test, test_name
@@ -1394,6 +1397,27 @@ def _stalled(gh, issue, comment, run, record, start, target, now, cfg=None, writ
 
 # The jobs of a run whose agent session spends agent time.
 AGENT_JOBS = {"agent", "review"}
+# The artifact, and the folder `report` writes it from, that holds the reset of a GitHub
+# rate limit that stopped `report`.
+RATE_LIMIT = "nexkit-rate-limit"
+# The record in it: {"reset": "<ISO time>" | null}.
+RATE_LIMIT_FILE = "limit.json"
+# The latest reset a record may give, after its artifact was created: GitHub's primary
+# limit resets each hour, and a record is outside data.
+RATE_LIMIT_CAP = timedelta(minutes=65)
+# The largest artifact zip, and the largest record in it, that a sweep reads.
+RATE_LIMIT_SIZE = 64_000
+RATE_LIMIT_RECORD_SIZE = 4096
+
+
+def record_rate_limit(error, root="."):
+    """Write the record of a GitHub rate limit that stopped `report` (a `GitHubError` with
+    `rate_limited`): its reset, or null when GitHub's answer gave none. The job's next step
+    uploads it as the artifact `RATE_LIMIT`, which `_rate_limit` reads. Prints nothing."""
+    folder = Path(root) / RATE_LIMIT
+    folder.mkdir(parents=True, exist_ok=True)
+    reset = iso(error.reset) if error.reset else None
+    (folder / RATE_LIMIT_FILE).write_text(json.dumps({"reset": reset}) + "\n")
 
 
 def _agent_ran(gh, run):
@@ -1412,6 +1436,61 @@ def _agent_ran(gh, run):
         and job.get("conclusion") == "success"
         for job in jobs
     )
+
+
+def _rate_limit(gh, run):
+    """(True, reset or None) when a GitHub rate limit stopped the `report` job of the
+    workflow run of a run comment, from the record that job uploaded, else (False, None).
+    For a sweep, which then waits for the reset instead of counting a lost run.
+
+    The record is outside data, so it counts only from the run's latest attempt, when its
+    `report` job failed and the artifact was created after that job started: the agent and
+    review jobs, which run repository code, all end before `report` starts, so none of them
+    can have made it. A reset later than `RATE_LIMIT_CAP` after the artifact was created
+    counts as that. Anything that cannot be read is no record, and the run is a lost run."""
+    match = RUN_ID.search(run.get("url") or "")
+    if not match:
+        return False, None
+    run_id = int(match.group(1))
+    try:
+        found = gh.workflow_run(run_id)
+        jobs = gh.attempt_jobs(run_id, found.get("run_attempt") or 1)
+        reports = [job for job in jobs if str(job.get("name") or "").split(" / ")[-1] == "report"]
+        started = parse_iso(reports[0].get("started_at")) if len(reports) == 1 else None
+        if started is None or reports[0].get("conclusion") != "failure":
+            return False, None
+        records = [
+            (created, artifact)
+            for artifact in gh.run_artifacts(run_id)
+            if artifact.get("name") == RATE_LIMIT
+            and not artifact.get("expired")
+            and isinstance(artifact.get("size_in_bytes"), int)
+            and artifact["size_in_bytes"] <= RATE_LIMIT_SIZE
+            and (created := parse_iso(artifact.get("created_at"))) is not None
+            and created >= started
+        ]
+        if not records:
+            return False, None
+        created, artifact = max(records, key=lambda pair: pair[0])
+        data = gh.artifact_zip(artifact["id"], RATE_LIMIT_SIZE)
+        if len(data) > RATE_LIMIT_SIZE:
+            return False, None
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            info = archive.getinfo(RATE_LIMIT_FILE)
+            if info.file_size > RATE_LIMIT_RECORD_SIZE:
+                return False, None
+            record = json.loads(archive.read(info))
+    except (GitHubError, KeyError, zipfile.BadZipFile, ValueError, OSError):
+        # UnicodeDecodeError is a ValueError.
+        return False, None
+    if not isinstance(record, dict) or "reset" not in record:
+        return False, None
+    if record["reset"] is None:
+        return True, None
+    reset = parse_iso(record["reset"]) if isinstance(record["reset"], str) else None
+    if reset is None:
+        return False, None
+    return True, min(reset, created + RATE_LIMIT_CAP)
 
 
 def _reportless(gh, cfg, issue, comment, run, record, start, target, now, stale=False, write=False):

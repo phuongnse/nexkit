@@ -478,6 +478,14 @@ jobs:
           NEXKIT_SHARDS: ${{ needs.shards.outputs.shards }}
           NEXKIT_NEEDS: ${{ toJSON(needs) }}
           NEXKIT_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      # Makes no GitHub API call, so the rate limit that stopped report cannot stop it too.
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: failure() # a GitHub rate limit that stopped report: its reset, for a later sweep
+        with:
+          name: nexkit-rate-limit
+          path: nexkit-rate-limit
+          if-no-files-found: ignore # report failed for another reason
+          retention-days: 2
 
   maintain:
     needs: route

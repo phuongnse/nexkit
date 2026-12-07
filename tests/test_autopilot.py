@@ -25,6 +25,7 @@ from nexkit.route import route
 from nexkit.state import ACTIONS_BOT, PLAN_MARKER, render_run
 from nexkit.status import collect, render
 from nexkit.textutil import TEXT_LIMIT
+from nexkit.usage import iso
 from tests.answers import NOT_ANSWERS, STEPS, _before, _calls
 from tests.support import (
     BOT_LOGIN,
@@ -5069,6 +5070,113 @@ class ChangedCommentTests(AutopilotCase):
         comment["editors"] = [BOT_LOGIN]
         step = autopilot.assess(self.gh, self.cfg, self.gh.issues[5], {5: 6})
         self.assertNotIn(autopilot.CHANGED_ENTRY, step["reason"])
+
+
+class RateLimitRecordTests(unittest.TestCase):
+    """`_rate_limit` reads the record of a GitHub rate limit that stopped a run's `report`,
+    and trusts it only from that job, after it started."""
+
+    RUN = 77
+    STARTED = datetime(2026, 12, 6, 12, 2, tzinfo=UTC)
+    CREATED = datetime(2026, 12, 6, 12, 3, tzinfo=UTC)
+
+    def setUp(self):
+        self.gh = FakeGitHub()
+        self.gh.runs[self.RUN] = {"id": self.RUN, "run_attempt": 2}
+        self.report_job("failure")
+        self.run = {"url": f"https://github.com/o/r/actions/runs/{self.RUN}"}
+
+    def report_job(self, conclusion, started=STARTED):
+        report = {"name": "nexkit / report", "conclusion": conclusion}
+        report["started_at"] = started and iso(started)
+        agent = {"name": "nexkit / agent", "conclusion": "success"}
+        self.gh.jobs[(self.RUN, 2)] = [{**agent, "started_at": "2026-12-06T11:00:00Z"}, report]
+
+    def artifact(self, data, created=CREATED, artifact_id=900, **fields):
+        if not isinstance(data, bytes):
+            data = self.zip_of("limit.json", json.dumps(data))
+        artifact = {
+            "id": artifact_id,
+            "name": "nexkit-rate-limit",
+            "expired": False,
+            "size_in_bytes": len(data),
+            "created_at": iso(created),
+            **fields,
+        }
+        self.gh.run_artifact_list.setdefault(self.RUN, []).append(artifact)
+        self.gh.zips[artifact_id] = data
+
+    def test_a_valid_record_gives_its_reset(self):
+        self.artifact({"reset": "2026-12-06T12:30:00Z"})
+        reset = datetime(2026, 12, 6, 12, 30, tzinfo=UTC)
+        self.assertEqual(autopilot._rate_limit(self.gh, self.run), (True, reset))
+
+    def test_the_newest_record_counts(self):
+        self.artifact({"reset": "2026-12-06T12:30:00Z"})
+        later = self.CREATED + timedelta(minutes=5)
+        self.artifact({"reset": "2026-12-06T12:40:00Z"}, created=later, artifact_id=901)
+        reset = datetime(2026, 12, 6, 12, 40, tzinfo=UTC)
+        self.assertEqual(autopilot._rate_limit(self.gh, self.run), (True, reset))
+
+    def test_a_far_reset_counts_as_65_minutes_after_the_record(self):
+        self.artifact({"reset": "2026-12-06T15:03:00Z"})
+        capped = self.CREATED + timedelta(minutes=65)
+        self.assertEqual(autopilot._rate_limit(self.gh, self.run), (True, capped))
+
+    def test_a_null_reset_is_a_rate_limit_at_an_unknown_time(self):
+        self.artifact({"reset": None})
+        self.assertEqual(autopilot._rate_limit(self.gh, self.run), (True, None))
+
+    def test_records_it_cannot_trust_are_none(self):
+        valid = {"reset": "2026-12-06T12:30:00Z"}
+        cases = {
+            "made before report started": lambda: self.artifact(
+                valid, created=self.STARTED - timedelta(seconds=1)
+            ),
+            "report passed": lambda: (self.report_job("success"), self.artifact(valid)),
+            "report never started": lambda: (
+                self.report_job("failure", started=None),
+                self.artifact(valid),
+            ),
+            "no artifact": lambda: None,
+            "another artifact": lambda: self.artifact(valid, name="nexkit-agent"),
+            "expired": lambda: self.artifact(valid, expired=True),
+            "too large": lambda: self.artifact(valid, size_in_bytes=64_001),
+            "not a zip": lambda: self.artifact(b"not a zip"),
+            "not JSON": lambda: self.artifact(self.zip_of("limit.json", b"{reset")),
+            "no limit.json": lambda: self.artifact(self.zip_of("other.json", b"{}")),
+            "not a dict": lambda: self.artifact(["2026-12-06T12:30:00Z"]),
+            "no reset": lambda: self.artifact({"at": "2026-12-06T12:30:00Z"}),
+            "a reset that is not a time": lambda: self.artifact({"reset": 1765022400}),
+            "a time in another form": lambda: self.artifact({"reset": "2026-12-06 12:30"}),
+        }
+        for name, arrange in cases.items():
+            with self.subTest(name):
+                self.setUp()
+                arrange()
+                self.assertEqual(autopilot._rate_limit(self.gh, self.run), (False, None))
+
+    def zip_of(self, name, data):
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            archive.writestr(name, data)
+        return buffer.getvalue()
+
+    def test_a_run_it_cannot_read_has_no_record(self):
+        self.artifact({"reset": "2026-12-06T12:30:00Z"})
+        self.assertEqual(autopilot._rate_limit(self.gh, {"url": "elsewhere"}), (False, None))
+        del self.gh.runs[self.RUN]  # GitHub answers 404
+        self.assertEqual(autopilot._rate_limit(self.gh, self.run), (False, None))
+
+    def test_report_writes_what_a_sweep_reads(self):
+        reset = datetime(2026, 12, 6, 12, 30, tzinfo=UTC)
+        with tempfile.TemporaryDirectory() as root:
+            autopilot.record_rate_limit(GitHubError(403, "API rate limit exceeded", reset), root)
+            buffer = io.BytesIO()
+            with zipfile.ZipFile(buffer, "w") as archive:
+                archive.write(Path(root) / "nexkit-rate-limit" / "limit.json", "limit.json")
+        self.artifact(buffer.getvalue())
+        self.assertEqual(autopilot._rate_limit(self.gh, self.run), (True, reset))
 
 
 class TrustedWorkflowTests(unittest.TestCase):

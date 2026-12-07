@@ -188,14 +188,14 @@ class GitHubError(RuntimeError):
         self.status = status
         # When a rate limit resets, if GitHub's answer says so (see `_reset`).
         self.reset = reset
+        # GitHub's primary or secondary rate limit refused the call, as a 429 or a 403 that
+        # names it; any other 403 is a refusal.
+        self.rate_limited = status == 429 or (
+            status == 403 and "rate limit" in str(message).lower()
+        )
         # A server error, a rate limit, or a connection that failed (status 0): another try
         # a little later may pass. A refusal, such as a missing permission, is not.
-        self.transient = (
-            status == 0
-            or status >= 500
-            or status == 429
-            or (status == 403 and "rate limit" in str(message).lower())
-        )
+        self.transient = status == 0 or status >= 500 or self.rate_limited
 
 
 def alerts_off(text):

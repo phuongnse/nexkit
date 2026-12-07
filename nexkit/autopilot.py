@@ -1444,10 +1444,13 @@ def _rate_limit(gh, run):
     For a sweep, which then waits for the reset instead of counting a lost run.
 
     The record is outside data, so it counts only from the run's latest attempt, when its
-    `report` job failed and the artifact was created after that job started: the agent and
-    review jobs, which run repository code, all end before `report` starts, so none of them
-    can have made it. A reset later than `RATE_LIMIT_CAP` after the artifact was created
-    counts as that. Anything that cannot be read is no record, and the run is a lost run."""
+    `report` job failed and the artifact was created after that job started: every job that
+    runs repository code or an agent, `agent`, the `verify` jobs and `review`, ends before
+    `report` starts, since `report` needs them all. That code may still keep the job's
+    credential for artifacts and upload a record later, so a record must buy no more than a
+    bounded wait: its caller limits how often one command waits for it. A reset later than
+    `RATE_LIMIT_CAP` after the artifact was created counts as that. Anything that cannot be
+    read is no record, and the run is a lost run."""
     match = RUN_ID.search(run.get("url") or "")
     if not match:
         return False, None

@@ -468,6 +468,8 @@ class Pipeline:
             # Every job up to the review succeeded, as the round published and stored its pull
             # request, and then `report` failed: the run ended without a report.
             self.gh.jobs[run_id] = ended_jobs("agent", "publish", "verify", "review", "report")
+            if "rate_limit" in outcome:
+                self.rate_limited(run_id, outcome["rate_limit"])
             autopilot.after_unreported(self.gh, self.cfg, "nexkit.yml", "main", run_id)
             self.gh.runs[run_id] = {"status": "completed", "conclusion": "failure"}
             self.played.append((inputs["command"], int(inputs["number"]), "unreported"))
@@ -484,6 +486,32 @@ class Pipeline:
             )
         self.gh.runs[run_id] = {"status": "completed"}
         self.played.append((inputs["command"], decision["target"], result["outcome"]))
+
+    def rate_limited(self, run_id, reset):
+        """GitHub's rate limit stopped the run's `report`, which left its record: the job
+        started now, and the artifact was created a second after, with the reset `reset` after
+        now, or null for None. `later` moves neither, so a sweep reads the record before time
+        moves."""
+        now = datetime.now(UTC)
+        for job in self.gh.jobs[run_id]:
+            if job["name"] == "nexkit / report":
+                job["started_at"] = autopilot.iso(now)
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w") as archive:
+            # A real clock gives each limit its own reset, and the engine ignores the event of
+            # a reset that it has seen, so each record is a second later than the one before.
+            at = now + (reset or timedelta(0)) + timedelta(seconds=len(self.gh.run_artifact_list))
+            record = {"reset": None if reset is None else autopilot.iso(at)}
+            archive.writestr("limit.json", json.dumps(record))
+        artifact = {
+            "id": 9000 + run_id,
+            "name": "nexkit-rate-limit",
+            "expired": False,
+            "size_in_bytes": len(data.getvalue()),
+            "created_at": autopilot.iso(now + timedelta(seconds=1)),
+        }
+        self.gh.run_artifact_list.setdefault(run_id, []).append(artifact)
+        self.gh.zips[artifact["id"]] = data.getvalue()
 
     def carry_out(self, decision):
         """The run of a command that a person's comment started, which `route` decided
@@ -2332,6 +2360,128 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(pipe.gh.issues[5]["state"], "closed")
         self.assertFalse(pipe.gh.comments_matching(5, "a person is needed"))
         self.assertFalse(pipe.gh.comments_matching(6, "a person is needed"))
+        # No record of a rate limit: a lost run, as it always was.
+        for number in (5, 6):
+            self.assertFalse([c for c in pipe.gh.run_comments(number) if c["run"].get("limited")])
+        pipe.check(quiet=True)
+
+    @staticmethod
+    def lost_count(pipe):
+        again = (item_state.read(pipe.gh, 5)[1] or {}).get("again") or {}
+        return again.get("lost", 0)
+
+    def rate_limited_go(self, limits, config_=None, **kw):
+        """A pipeline whose go, and then the reviews in turn, end without a report as each of
+        `limits` says (`Pipeline.rate_limited`: None for a null reset, a time to wait, or
+        "no record" for a run that left none); a run past them reports. Returns the pipeline and
+        what `again.lost` was whenever a run began."""
+        losses, runs = [], itertools.count()
+
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                return plan()
+            losses.append(self.lost_count(pipe))
+            limit = limits[n] if (n := next(runs)) < len(limits) else "ok"
+            if limit == "ok":
+                return done()
+            if limit == "no record":
+                return {**done(), "unreported": True}
+            return {**done(), "unreported": True, "rate_limit": limit}
+
+        pipe = Pipeline(self, config_ or config(**kw), script)
+        pipe.issue(5)
+        autopilot.request(pipe.gh, "nexkit.yml", "main")
+        pipe.drain()
+        return pipe, losses
+
+    def test_a_go_whose_report_a_rate_limit_stopped_pauses_and_reviews_after_the_reset(self):
+        pipe, losses = self.rate_limited_go([timedelta(minutes=30)])
+        self.assertEqual(
+            [(c, n, o) for c, n, o in pipe.played],
+            [("plan", 5, "planned"), ("go", 5, "unreported"), ("review", 6, "merged")],
+        )
+        self.assertEqual(pipe.gh.issues[5]["state"], "closed")
+        [paused] = pipe.gh.comments_matching(5, "GitHub's API rate limit stopped this run's report")
+        self.assertIn("⏸️", paused["body"])
+        self.assertIn("`/nexkit review` on #6", paused["body"])
+        [go] = [c for c in pipe.gh.run_comments(5) if c["run"].get("command") == "go"]
+        self.assertTrue(go["run"]["limited"])
+        self.assertEqual(go["run"]["status"], "continued")
+        self.assertIn("after GitHub's rate limit", go["body"])
+        self.assertEqual(go["run"]["next"]["command"], "review")
+        self.assertFalse(pipe.gh.comments_matching(5, "a person is needed"))
+        self.assertFalse(pipe.gh.comments_matching(6, "a person is needed"))
+        for number in (5, 6):
+            mentions = [c for c in pipe.gh.comments(number) if "@olivia" in c["body"]]
+            # Only the notice of the finished milestone mentions anyone.
+            self.assertTrue(all("autopilot-done" in c["body"] for c in mentions))
+        self.assertEqual(set(losses), {0})
+        self.assertEqual(self.lost_count(pipe), 0)
+        pipe.check(quiet=True)
+
+    def test_a_rate_limit_with_no_reset_resumes_after_the_retry_minutes(self):
+        pipe, _ = self.rate_limited_go([None])
+        self.assertEqual(
+            [(c, n, o) for c, n, o in pipe.played],
+            [("plan", 5, "planned"), ("go", 5, "unreported"), ("review", 6, "merged")],
+        )
+        [paused] = pipe.gh.comments_matching(5, "NexKit could not read when it resets")
+        self.assertIn("⏸️", paused["body"])
+        # The pipeline moved on by the 60 minutes of `usage_limit.retry_minutes`, not earlier.
+        self.assertGreaterEqual(pipe.elapsed, timedelta(minutes=60))
+        self.assertLess(pipe.elapsed, timedelta(minutes=70))
+        self.assertEqual(self.lost_count(pipe), 0)
+        pipe.check(quiet=True)
+
+    def test_a_third_rate_limited_run_in_a_row_is_a_lost_run(self):
+        limit = timedelta(minutes=30)
+        pipe, losses = self.rate_limited_go([limit, limit, limit])
+        played = [(c, n, o) for c, n, o in pipe.played]
+        self.assertEqual(
+            played[:4],
+            [
+                ("plan", 5, "planned"),
+                ("go", 5, "unreported"),
+                ("review", 6, "unreported"),
+                ("review", 6, "unreported"),
+            ],
+        )
+        # The go and the first review waited for the limit; the second review is a lost run.
+        limited = [c for n in (5, 6) for c in pipe.gh.run_comments(n) if c["run"].get("limited")]
+        self.assertEqual(len(limited), 2)
+        [lost] = [c for c in pipe.gh.run_comments(6) if c["run"].get("outcome") == "lost"]
+        self.assertNotIn("limited", lost["run"])
+        # No wait counted a loss, and the third run's loss did, as the run that follows began.
+        self.assertEqual(losses, [0, 0, 0, 1])
+        self.assertEqual(played[4], ("review", 6, "merged"))
+        pipe.check(quiet=True)
+
+    def test_a_run_without_a_report_and_a_record_is_a_lost_run_not_a_pause(self):
+        pipe, _ = self.rate_limited_go(["no record"])
+        self.assertEqual(
+            [(c, n, o) for c, n, o in pipe.played],
+            [("plan", 5, "planned"), ("go", 5, "unreported"), ("review", 6, "merged")],
+        )
+        self.assertFalse(pipe.gh.comments_matching(5, "rate limit"))
+        for number in (5, 6):
+            self.assertFalse([c for c in pipe.gh.run_comments(number) if c["run"].get("limited")])
+        [go] = [c for c in pipe.gh.run_comments(5) if c["run"].get("command") == "go"]
+        self.assertEqual(go["run"]["outcome"], "lost")
+        pipe.check(quiet=True)
+
+    def test_a_record_is_ignored_while_usage_limit_resume_is_off(self):
+        cfg = config(usage_limit={"resume": False})
+        pipe, _ = self.rate_limited_go([timedelta(minutes=30)], config_=cfg)
+        self.assertEqual(
+            [(c, n, o) for c, n, o in pipe.played],
+            [("plan", 5, "planned"), ("go", 5, "unreported"), ("review", 6, "merged")],
+        )
+        self.assertFalse(pipe.gh.comments_matching(5, "rate limit"))
+        for number in (5, 6):
+            self.assertFalse([c for c in pipe.gh.run_comments(number) if c["run"].get("limited")])
+            self.assertFalse(
+                [c for c in pipe.gh.run_comments(number) if c["run"].get("status") == "paused"]
+            )
         pipe.check(quiet=True)
 
     def test_a_go_that_lost_its_report_before_any_pull_request_starts_once_more_only(self):

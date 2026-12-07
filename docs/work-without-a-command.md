@@ -112,7 +112,7 @@ A command that `route` refused starts once more only. If that start is refused t
 
 ### Runs that never end
 
-A sweep reads the workflow run behind each run comment that still says running. When that run has ended, its `report` never wrote the outcome. The run's own `finish` job starts a sweep, so this is handled within minutes, and any later sweep handles it too. That sweep sends a `step` run, which marks the comment as ended without a report and sets the round's pending statuses to errors. The `maintain` job has `statuses: write` for this.
+A sweep reads the workflow run behind each run comment that still says running. When that run has ended, its `report` never wrote the outcome. The run's `finish` job starts a sweep, so this is handled within minutes. That sweep sends a `step` run, which marks the comment as ended without a report and sets the round's pending statuses to errors.
 
 A command that autopilot started, or an automatic round, starts again as the same kind of round, so a round after failing checks merges a base branch that moved first. If its agent or review job ran to its end, so that only the report was lost, it starts once more only, since these starts count toward no budget. A person's command waits for a person. So does a paused run that NexKit does not resume: when `usage_limit.resume` is `false`, when no reset is known, or when it was paused more than eight days ago.
 
@@ -121,6 +121,7 @@ A command that autopilot started, or an automatic round, starts again as the sam
 - With autopilot off and `conflicts.auto_resolve` on, a sweep, the schedule or a push to the default branch ends such a comment too, when it is the latest round of a conflicting pull request. It then starts that pull request's conflict round.
 - A continued run, or a round that started the next one by itself, records the command it started. When that command's run has posted nothing after `autopilot.lost_after_minutes`, a sweep starts it once more. The issue waits for a person if that start does not run either.
 - A round whose comment records no command it started waits for a person after six hours.
+- A run that GitHub's rate limit stopped is paused, not lost: see [Failure handling](failure-handling.md#failure-handling).
 
 ### People stay in charge
 
@@ -201,11 +202,13 @@ Each runtime says whether it reports usage limits, and recognises them from its 
 
 ### Resuming after the reset
 
-After the reset, NexKit starts the same command again, once, with the same note. When the reset is at most `usage_limit.wait_minutes` away, the paused run starts a `resume` run that waits for it, in the `nexkit-resume` group, so it never holds up a command. That run writes nothing on the issue. It sends a `step` into each due command's own group, which starts the command.
+After the reset, NexKit starts the same command again, once, with the same note. When the reset is at most `usage_limit.wait_minutes` away, the paused run starts a `resume` run that waits for it, in the `nexkit-resume` group. That run writes nothing on the issue. It sends a `step` into each due command's own group, which starts the command.
 
-Its job may run for the longer of `usage_limit.wait_minutes` and the longest `retry.wait_minutes`, plus 15 minutes, which is why `wait_minutes` is at most 330: a GitHub-hosted job ends after six hours. It runs no agent and no repository code. It looks for due commands every ten minutes, and resumes runs that pause meanwhile. It also sends the steps for commands that wait after a transient error (see [Failure handling](failure-handling.md#failure-handling)). Resets further away wait for the hourly `schedule`. The settings are in [Usage limits](merges-and-waits.md#usage-limits).
+Its job may run for the longer of `usage_limit.wait_minutes` and the longest `retry.wait_minutes`, plus 15 minutes, which is why `wait_minutes` is at most 330: a GitHub-hosted job ends after six hours. It runs no agent and no repository code. It looks for due commands every ten minutes, and resumes runs that pause meanwhile. It also sends the steps for commands that wait after a transient error. Resets further away wait for the hourly `schedule`. The settings are in [Usage limits](merges-and-waits.md#usage-limits).
 
 When NexKit cannot read the reset time from the message, it tries again after `usage_limit.retry_minutes`, and says so. If that run stops at the limit again, it waits for a person. So a limit that does not reset cannot start a run again and again.
+
+A run that GitHub's rate limit stopped resumes the same way, after its reset.
 
 A review that stopped after its round published a commit resumes as `/nexkit review`, since the commit is already there. A resumed round shows `(resumed)` and does not count toward `fix.max_auto_rounds`. If it hits the limit again, it pauses again.
 

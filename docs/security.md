@@ -69,6 +69,9 @@ its token allow, so what the job holds decides the damage.
   agent's code cannot read a credential. Its read-only token reaches only the fetch of the base
   branch's history, which runs before setup and leaves the token in no file or later step.
   They also get none of the step files through their environment, which stops accidental writes only.
+- **A rate-limit record is outside data.** Code in `verify` may upload one after the `report` job
+  ran, so a record buys at most two bounded waits in a row. [Failure
+  handling](failure-handling.md#failure-handling) says which.
 - **The checks and `setup` come from the default branch's configuration.** A change to them counts
   from its merge on, so a pull request cannot widen its own checks.
 

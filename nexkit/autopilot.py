@@ -102,6 +102,9 @@ ACTIVE = {RUNNING, PAUSED, CONTINUED}
 # lost sooner: once its own run ended, or after `autopilot.lost_after_minutes` when that run
 # cannot be read.
 LOST = timedelta(hours=6)
+# How many times in a row one command waits for a GitHub rate limit's record within `LOST`; the
+# next one is a lost run (`_limited_in_a_row`).
+MAX_LIMITED = 2
 # What the comment of a run that ended without a report says once a sweep finds it.
 REPORTLESS = "the run ended without a report"
 # How long after the last start autopilot starts a command again whose run GitHub never
@@ -1355,7 +1358,9 @@ def _tries(record):
     return 1 if record.get("retried") else 0
 
 
-def _again(gh, cfg, issue, record, now, what, fields, extra=None, person=False, write=False):
+def _again(
+    gh, cfg, issue, record, now, what, fields, extra=None, person=False, write=False, limit=None
+):
     """The step for a command whose run GitHub never started, or that ended without a
     report (`what` says which): start it again, as `fields` says, `AGAIN[n]` after the
     last start, for its n-th time; wait meanwhile, with the run on its way as far as
@@ -1366,11 +1371,14 @@ def _again(gh, cfg, issue, record, now, what, fields, extra=None, person=False, 
     the command is a person's, which waits for them. The engine decides each of these
     (`host.lost_again`) on the item's stored state, which counts the losses, and with `write`,
     which only the step run of the item's group passes, stores its answer. `record` only says
-    whether the start may run once more."""
+    whether the start may run once more. With `limit`, the time a GitHub rate limit that stopped
+    the run's report resets, the engine waits for it and counts no loss (`host.lost_again`)."""
     from .host import Refused, lost_again, refused_reason
 
     try:
-        return lost_again(gh, cfg, issue, record, now, what, fields, extra, person, write=write)
+        return lost_again(
+            gh, cfg, issue, record, now, what, fields, extra, person, write=write, limit=limit
+        )
     except Refused as exc:
         return _step(issue, "waits", refused_reason(exc), **(extra or {}))
 
@@ -1496,6 +1504,48 @@ def _rate_limit(gh, run):
     return True, min(reset, created + RATE_LIMIT_CAP)
 
 
+def _limit_of(gh, cfg, issue, comment, run, target, now):
+    """(the time a GitHub rate limit that stopped the report of `run` resets, whether the record
+    gave it) or None: with
+    `usage_limit.resume` off, with no valid record (`_rate_limit`), or when the command waited
+    for a rate limit twice in a row already (`_limited_in_a_row`), the run is a lost run. A
+    record with no reset gives the time `usage_limit.retry_minutes` from `now`."""
+    if cfg is None or not cfg["usage_limit"]["resume"]:
+        return None
+    if _limited_in_a_row(gh, issue, target, comment, now) >= MAX_LIMITED:
+        return None
+    found, reset = _rate_limit(gh, run)
+    if not found:
+        return None
+    if reset:
+        return reset, True
+    return now + timedelta(minutes=cfg["usage_limit"]["retry_minutes"]), False
+
+
+def _limited_in_a_row(gh, issue, target, comment, now):
+    """How many runs in a row, the newest first, a GitHub rate limit stopped and NexKit paused or
+    started again (`limited` in their run comments), among the run comments of the issue and its
+    pull request `target`, other than `comment`, within `LOST`. It stops at the first run that
+    was not so, and at one older than `LOST`. Only the App writes run comments, so repository
+    code cannot raise or lower it."""
+    numbers = {issue["number"], target}
+    found = []
+    for number in numbers:
+        found += [
+            ((at, other["id"]), run)
+            for other, run in run_comments(gh.comments(number))
+            if other["id"] != comment["id"]
+            and (at := parse_iso(other.get("created_at"))) is not None
+        ]
+    count = 0
+    # Comment ids only grow, so they order two comments that were created in the same second.
+    for (at, _), run in sorted(found, key=lambda pair: pair[0], reverse=True):
+        if not run.get("limited") or now - at > LOST:
+            break
+        count += 1
+    return count
+
+
 def _reportless(gh, cfg, issue, comment, run, record, start, target, now, stale=False, write=False):
     """The step for a run that ended without a report: it starts again when NexKit started
     it by itself, later each time (see `_again`), or once more only when its agent ran,
@@ -1503,20 +1553,39 @@ def _reportless(gh, cfg, issue, comment, run, record, start, target, now, stale=
     count from the last start of the same command within `LOST`, so an earlier outage
     leaves none behind. With `stale`, its comment still says running, and the step shows
     it as ended. Without, it shows so already, and a person's command gives None: what
-    follows a failed run."""
+    follows a failed run. A stale run that a GitHub rate limit stopped (`_limit_of`) is
+    paused until the reset instead, as a person's command too, and counts as no lost run."""
     command = run.get("command") or ("fix" if run_action(run) == "fix" else "review")
     extra = {"stale": {"number": target, "comment": comment["id"]}} if stale else {}
     automatic = _automatic(run)
     at = parse_iso(record.get("at"))
     same = (record.get("command"), record.get("target")) == (command, target)
     record = record if same and at is not None and now - at <= LOST else {}
-    if automatic and _agent_ran(gh, run):
-        record = {**record, "once": True}
     fields = {**start, "target": target, "command": command}
     auto = _auto_input(run)
     if auto:
         # The same kind of round: one after failing checks merges the base branch first.
         fields["auto"] = auto
+    found = _limit_of(gh, cfg, issue, comment, run, target, now) if stale else None
+    if found:
+        limit, known = found
+        # A GitHub rate limit stopped its report: the engine waits for the reset, which counts
+        # no lost try and no budget, so what ran before is of no matter.
+        return _again(
+            gh,
+            cfg,
+            issue,
+            record,
+            now,
+            REPORTLESS,
+            fields,
+            {**extra, **({} if known else {"reset_unknown": True})},
+            person=not automatic,
+            write=write,
+            limit=limit,
+        )
+    if automatic and _agent_ran(gh, run):
+        record = {**record, "once": True}
     return _again(
         gh, cfg, issue, record, now, REPORTLESS, fields, extra, person=not automatic, write=write
     )
@@ -1578,12 +1647,63 @@ def settle(gh, step):
             continue
         run.update(status=FAILURE, outcome="lost", attention=REPORTLESS)
         line = "The run ended without a report. Its job log has what happened."
+        if step.get("limited"):
+            # The record of a rate limit is not a loss: the command starts again at once.
+            run["limited"] = True
+            line = (
+                "GitHub's API rate limit stopped this run's report, and it has reset. NexKit "
+                "starts the command again."
+            )
         gh.update_comment(comment["id"], with_run(comment["body"], run, line))
         if run.get("head"):
             for context in STATUS_CONTEXTS:
                 gh.set_status(
                     run["head"], context, "error", "The NexKit round did not finish", run.get("url")
                 )
+
+
+def pause_limited(gh, cfg, step, workflow, ref, now=None):
+    """Show the run of a stale step that a GitHub rate limit stopped as paused until the reset,
+    which `step["pause"]` holds as a resume record: the sweep of the waiting run, or the hourly
+    one, starts the command then as after a usage limit (`maintain.resume_one`). Its statuses
+    stay pending. It counts as no lost run, and mentions no one. Starts the run that waits for
+    the reset when it is near."""
+    # `maintain` imports this module.
+    from .maintain import reach, start_waiting
+
+    now = now or datetime.now(UTC)
+    stale, pause = step["stale"], step["pause"]
+    for comment, run in run_comments(gh.comments(stale["number"])):
+        if comment["id"] != stale["comment"] or run.get("status") != RUNNING:
+            continue
+        run.update(status=PAUSED, outcome="paused", limited=True, resume=pause)
+        number = int(pause["number"])
+        on = "" if number == stale["number"] else f" on #{number}"
+        again = f"`/nexkit {pause['command']}`{on} again"
+        if step.get("reset_unknown"):
+            when = f"NexKit could not read when it resets, so it runs {again} after"
+        else:
+            when = f"NexKit runs {again} after it resets, at"
+        line = f"⏸️ GitHub's API rate limit stopped this run's report. {when} {shown(pause['at'])}."
+        gh.update_comment(comment["id"], with_run(comment["body"], run, line))
+        if run.get("head"):
+            for context in STATUS_CONTEXTS:
+                gh.set_status(
+                    run["head"],
+                    context,
+                    "pending",
+                    f"Paused at GitHub's rate limit; resumes after {shown(pause['at'])}",
+                    run.get("url"),
+                )
+        break
+    at = parse_iso(pause["at"])
+    minutes = reach(cfg)
+    if at and minutes and at <= now + timedelta(minutes=minutes):
+        try:
+            start_waiting(gh, workflow, ref)
+        except GitHubError as exc:
+            return f"Could not start the run that waits for the reset: {exc}"
+    return None
 
 
 def _conflict_wait(gh, cfg, pull, rounds, details=None):
@@ -4360,6 +4480,9 @@ def carry_out(gh, cfg, step, workflow, ref):
     if state == "active" and step.get("stale"):
         # A run that ended without a report, which starts again later.
         try:
+            if step.get("pause"):
+                line = pause_limited(gh, cfg, step, workflow, ref)
+                return [line] if line else []
             settle(gh, step)
         except GitHubError as exc:
             return [f"Could not show the run on #{step['number']} as ended: {exc}"]

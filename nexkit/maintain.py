@@ -649,7 +649,8 @@ def _resume(gh, cfg, comment, number, run, now, workflow, ref):
             f"{resume['retry']} after a transient error."
         )
     else:
-        note = f"Resumed `/nexkit {inputs['command']}`{target} in {link} after the usage limit."
+        limit = "GitHub's rate limit" if run.get("limited") else "the usage limit"
+        note = f"Resumed `/nexkit {inputs['command']}`{target} in {link} after {limit}."
     gh.update_comment(comment["id"], with_run(comment["body"], run, note))
     lines.append(f"Resumed /nexkit {inputs['command']} on #{inputs['number']}.")
     return lines

@@ -92,8 +92,8 @@ def notes(version, text):
     tag = f"v{version}"
     changes, steps = upgrade_steps(entry(text, version))
     refs = (
-        f"In `{WORKFLOW_PATH}`, change the `uses:` ref, `nexkit_ref` and the `ref:` of the "
-        f"`item` job's checkout to `{tag}`. "
+        f"In `{WORKFLOW_PATH}`, change each ref of NexKit to `{tag}`: the `uses:` refs of the "
+        f"`nexkit` and `item` jobs, and `nexkit_ref`. "
         f"Or run `nexkit init --force --kit-ref {tag}` and restore your config."
     )
     items = [[refs], *steps, ["Run `nexkit doctor`."]]

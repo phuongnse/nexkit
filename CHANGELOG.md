@@ -1,5 +1,72 @@
 # Changelog
 
+## 7.2.0
+
+NexKit copes with GitHub's API rate limit, which an App's installation shares between every
+repository it serves: it spends fewer calls, pauses a run that the limit stopped and starts it again
+after the reset, and starts no automatic work while few calls are left. An agent run that never
+started no longer leaves an item stuck. NexKit's launchers leave the plugin's `bin/` folder, so a
+caller's `item` job now uses NexKit's action: see *Upgrade*. The protocol is 1.3.
+
+- GitHub reads send each answer's ETag back with `If-None-Match` for the life of one command, and
+  an unchanged answer, a `304`, costs no call (#1327). Each pipeline command ends its log with the
+  calls it spent and what the installation has left.
+- A rate-limit error carries the limit's reset. A call whose limit resets within two minutes waits
+  for it and tries once more, and one with a farther reset fails at once, instead of short tries
+  that cannot pass (#1331).
+- When a rate limit stops a run's `report` job, the job leaves the reset in the artifact
+  `nexkit-rate-limit` (#1333). A sweep then pauses the run instead of counting it as lost: its
+  comment shows ⏸️, and the same command starts again after the reset, with no lost try, no budget
+  and no mention (#1334). One command waits this way at most twice in a row within six hours. See
+  [Failure handling](docs/failure-handling.md#failure-handling).
+- A sweep reads the App's calls left before it starts a command, and with too few it starts
+  nothing, so no round spends agent time that it then cannot publish or report (#1329). Each issue
+  waits for the reset without a person, and a sweep runs again soon after the reset, not at the
+  next hourly schedule, which GitHub often runs late (#1343). See
+  [Calls left of GitHub's API](docs/autopilot.md#calls-left-of-githubs-api).
+- When only the report of an automatic `/nexkit go` was lost after its pull request opened,
+  autopilot starts `/nexkit review` on that pull request (#1326). Before, it started `/nexkit go`
+  again, which was refused, and the issue waited for a person.
+- An agent run that the item's state holds but no run carries out no longer keeps the item
+  waiting (#1297, #1298). A sweep lets it go after `autopilot.lost_after_minutes`: when the last
+  review passed the head, the item goes back to `ready`, and otherwise a person is asked once. See
+  [A stored agent run that never started](docs/work-without-a-command.md#a-stored-agent-run-that-never-started).
+- A writer's command that the engine starts nothing for on a NexKit pull request gets a reply that
+  names the pending run, and never points to `/nexkit plan` or `/nexkit go` (#1315). A run that
+  starts a writer's earlier command no longer also posts the engine's refusal of the same command
+  (#1316), and `route` no longer fails when a run's own command asks for the stage an earlier one
+  starts (#1323, #1324).
+- A plan whose change needs a protected path, and other files that can merge first, splits the
+  protected change into its own part (#1344). The other parts go on by themselves, and only that
+  part waits for a person to make it by hand. Before, the whole issue waited.
+- `cli/nexkit` and `cli/nexkit-engine` replace `bin/nexkit` and `bin/nexkit-engine`, since
+  claude.ai refuses a plugin with files in its `bin/` folder (#1349, #1350). A caller's `item` job runs
+  NexKit's new action, `uses: phuongnse/nexkit/item@<tag>`, and checks NexKit out no more, so it
+  names no path inside NexKit. `nexkit doctor` reports an `item` job that does not use the item
+  action. `nexkit status` and `doctor` run only a pinned release from 7.2.0, so with an older pin
+  they stop and name `--own-release` (#1353, #1354). The engine's image runs
+  `/opt/nexkit/cli/nexkit-engine`, with the same entrypoint.
+- The plugin has its icon (#1346, #1348).
+- The protocol is 1.3, with two optional fields: `notRun` in the result of `runAgent`, for a run
+  the host found never started (1.2), and `limit` in `actionLost`, for agent work or checks that a
+  limit stopped (1.3) (#1297, #1332). A host of 1.1 sends neither and sees no change. See
+  [Versions](docs/engine.md#versions).
+- Pages that said what the code does not do now match it: who reviews a change and what `actors`
+  decides (docs/engine-hosts.md), which token reads a comment's edit history (docs/security.md),
+  a ruleset that leaves squash out (docs/merges-and-waits.md), when autopilot plans again (D15),
+  and the optional result fields (docs/agents-and-profiles.md) (#1301, #1302, #1306, #1307, #1308,
+  #1309).
+
+### Upgrade
+
+- In `.github/workflows/nexkit.yml`, replace the steps of the `item` job with one step,
+  `- id: item` and `uses: phuongnse/nexkit/item@v7.2.0`, as `nexkit init` writes it. The job's
+  checkout of NexKit and its Python go. `nexkit doctor` reports an `item` job that does not use
+  the item action. Until the pin moves, `nexkit status` and `doctor` of 7.2.0 run only with
+  `--own-release`.
+- A script or skill of your own that runs `bin/nexkit` or `bin/nexkit-engine` from a clone of
+  NexKit runs `cli/nexkit` or `cli/nexkit-engine`.
+
 ## 7.1.1
 
 Fixes for conflict rounds, found while NexKit 7.1.0 ran on other repositories.

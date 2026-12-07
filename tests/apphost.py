@@ -87,7 +87,7 @@ HOLD = "hold"
 def serve():
     """A `nexkit-engine serve` process on a free port of this machine; yields its port."""
     process = subprocess.Popen(
-        [sys.executable, str(ROOT / "bin" / "nexkit-engine"), "serve", "--port", "0"],
+        [sys.executable, str(ROOT / "cli" / "nexkit-engine"), "serve", "--port", "0"],
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
         text=True,

@@ -119,7 +119,7 @@ class SweepCallTests(unittest.TestCase):
         request = json.loads((EXAMPLES / "sweep.json").read_text(encoding="utf-8"))
         text = json.dumps({key: value for key, value in request.items() if key != "call"})
         done = subprocess.run(
-            [sys.executable, str(ROOT / "bin" / "nexkit-engine"), "sweep"],
+            [sys.executable, str(ROOT / "cli" / "nexkit-engine"), "sweep"],
             input=text,
             capture_output=True,
             text=True,

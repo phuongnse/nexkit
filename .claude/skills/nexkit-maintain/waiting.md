@@ -13,7 +13,7 @@ one list in four groups.
 3. **Issues that a hold stops.** Read the labels of `autopilot.labels` in `.nexkit/config.json`
    that are marked as holds, and list the open issues of each
    (`gh issue list --state open --label <label>`).
-4. **Runs that wait for a person.** Run `bin/nexkit status --json` from the checkout and report
+4. **Runs that wait for a person.** Run `cli/nexkit status --json` from the checkout and report
    its `needs_person` items with their reasons. Report too each issue of its `autopilot` list whose
    state is `held` or `waits`, with its reason. The [status skill](../../../skills/status/SKILL.md)
    says what each state means.

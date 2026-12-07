@@ -1,0 +1,29 @@
+# Name the work item of the event, for the concurrency group of the caller's `nexkit` job:
+# `uses: phuongnse/nexkit/item@<ref>`, the only step of the caller's `item` job, at the ref the
+# job calls the pipeline at. It runs NexKit's code from this action's own copy of NexKit, so
+# the caller checks out nothing and names no path inside NexKit. It reads the event with the
+# token it is given and changes nothing.
+name: NexKit work item
+description: Name the work item of this event, an issue and its NexKit pull request or a pull request
+inputs:
+  token:
+    description: A token that reads the repository's issues and pull requests
+    default: ${{ github.token }}
+outputs:
+  item:
+    description: The work item, or empty for an event of no work item
+    value: ${{ steps.item.outputs.item }}
+runs:
+  using: composite
+  steps:
+    - id: python
+      uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      with:
+        python-version: "3.12"
+        update-environment: false # the job runs no other command
+    - id: item
+      shell: bash
+      run: '"$NEXKIT_PYTHON" "$GITHUB_ACTION_PATH/../cli/nexkit" item'
+      env:
+        NEXKIT_PYTHON: ${{ steps.python.outputs.python-path }}
+        GITHUB_TOKEN: ${{ inputs.token }}

@@ -36,7 +36,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install the pinned Claude Code
-        run: python bin/nexkit install-agents --runtime claude-code
+        run: python cli/nexkit install-agents --runtime claude-code
       - id: links
         name: List the broken links of open issues
         # A failure leaves every link as it is, and the pages are still read.

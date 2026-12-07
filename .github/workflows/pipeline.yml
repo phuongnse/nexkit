@@ -112,7 +112,7 @@ jobs:
           persist-credentials: false
       # Which secrets hold the App's id and key: no earlier job read the configuration.
       - id: app
-        run: ${{ steps.python.outputs.python-path }} kit/bin/nexkit app --repo repo
+        run: ${{ steps.python.outputs.python-path }} kit/cli/nexkit app --repo repo
       # Acknowledge the command, link the run, set pending statuses.
       - id: token
         uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
@@ -125,9 +125,9 @@ jobs:
           permission-pull-requests: write # reactions and the status comment on pull requests
           permission-statuses: write # pending statuses while a round runs
       - if: failure() && steps.token.outcome == 'failure'
-        run: ${{ steps.python.outputs.python-path }} kit/bin/nexkit app --no-token
+        run: ${{ steps.python.outputs.python-path }} kit/cli/nexkit app --no-token
       - id: route
-        run: ${{ steps.python.outputs.python-path }} kit/bin/nexkit route --repo repo
+        run: ${{ steps.python.outputs.python-path }} kit/cli/nexkit route --repo repo
         env:
           GITHUB_TOKEN: ${{ steps.token.outputs.token }}
           NEXKIT_APP_SLUG: ${{ steps.token.outputs.app-slug }}
@@ -213,7 +213,7 @@ jobs:
           name: nexkit-agent
           path: artifacts
       - id: publish
-        run: ${{ steps.python.outputs.python-path }} kit/bin/nexkit publish --repo repo --artifacts artifacts
+        run: ${{ steps.python.outputs.python-path }} kit/cli/nexkit publish --repo repo --artifacts artifacts
         env:
           GITHUB_TOKEN: ${{ steps.token.outputs.token }}
           NEXKIT_DECISION: ${{ needs.route.outputs.decision }}
@@ -263,7 +263,7 @@ jobs:
           token: ${{ github.token }}
       - id: shards
         name: Count the shards
-        run: ${{ steps.python.outputs.python-path }} kit/bin/nexkit shards --repo repo
+        run: ${{ steps.python.outputs.python-path }} kit/cli/nexkit shards --repo repo
         env:
           NEXKIT_DECISION: ${{ needs.route.outputs.decision }}
           NEXKIT_CONFIG: ${{ needs.route.outputs.config }}
@@ -324,7 +324,7 @@ jobs:
           config: ${{ needs.route.outputs.config }}
           repo: repo
       - name: Run setup and checks
-        run: ${{ steps.python.outputs.python-path }} kit/bin/nexkit checks --repo repo --out out --group "$GROUP"
+        run: ${{ steps.python.outputs.python-path }} kit/cli/nexkit checks --repo repo --out out --group "$GROUP"
         env:
           NEXKIT_DECISION: ${{ needs.route.outputs.decision }}
           NEXKIT_CONFIG: ${{ needs.route.outputs.config }}
@@ -367,7 +367,7 @@ jobs:
           pattern: nexkit-checks-*
           path: parts
       - name: Combine check results
-        run: ${{ steps.python.outputs.python-path }} kit/bin/nexkit combine-checks --parts parts --out out
+        run: ${{ steps.python.outputs.python-path }} kit/cli/nexkit combine-checks --parts parts --out out
         env:
           GITHUB_TOKEN: ${{ github.token }}
           NEXKIT_DECISION: ${{ needs.route.outputs.decision }}
@@ -470,7 +470,7 @@ jobs:
           permission-statuses: write
           permission-workflows: write # a merge may change workflow files
       - name: Report
-        run: ${{ steps.python.outputs.python-path }} kit/bin/nexkit report --artifacts artifacts
+        run: ${{ steps.python.outputs.python-path }} kit/cli/nexkit report --artifacts artifacts
         env:
           GITHUB_TOKEN: ${{ steps.token.outputs.token }}
           NEXKIT_DECISION: ${{ needs.route.outputs.decision }}
@@ -513,7 +513,7 @@ jobs:
       # With the job's read-only token: this can last hours, and the App's token one.
       - name: Wait for paused commands
         if: fromJSON(needs.route.outputs.decision).task == 'resume'
-        run: ${{ steps.python.outputs.python-path }} kit/bin/nexkit maintain --wait
+        run: ${{ steps.python.outputs.python-path }} kit/cli/nexkit maintain --wait
         env:
           GITHUB_TOKEN: ${{ github.token }}
           NEXKIT_CONFIG: ${{ needs.route.outputs.config }}
@@ -541,7 +541,7 @@ jobs:
           private-key: ${{ secrets[fromJSON(needs.route.outputs.config).github_app.private_key_secret] }}
           permission-vulnerability-alerts: read # autopilot.dependabot
       - name: Maintain
-        run: ${{ steps.python.outputs.python-path }} kit/bin/nexkit maintain
+        run: ${{ steps.python.outputs.python-path }} kit/cli/nexkit maintain
         env:
           GITHUB_TOKEN: ${{ steps.token.outputs.token }}
           NEXKIT_ALERTS_TOKEN: ${{ steps.alerts.outputs.token }}
@@ -581,7 +581,7 @@ jobs:
           private-key: ${{ secrets[fromJSON(needs.route.outputs.config).github_app.private_key_secret] }}
           permission-actions: write # start the sweep
       - name: Finish
-        run: ${{ steps.python.outputs.python-path }} kit/bin/nexkit finish
+        run: ${{ steps.python.outputs.python-path }} kit/cli/nexkit finish
         env:
           GITHUB_TOKEN: ${{ steps.token.outputs.token }}
           NEXKIT_CONFIG: ${{ needs.route.outputs.config }}

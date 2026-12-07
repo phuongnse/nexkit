@@ -101,7 +101,7 @@ jobs:
       - name: Carry over the approved review
         id: carry
         if: fromJSON(inputs.decision).carry_from
-        run: ${{ steps.python.outputs.python-path }} kit/bin/nexkit carry --repo repo --out out
+        run: ${{ steps.python.outputs.python-path }} kit/cli/nexkit carry --repo repo --out out
         env:
           NEXKIT_DECISION: ${{ inputs.decision }}
       # None when route skipped every check: the review reads them from the decision.
@@ -113,7 +113,7 @@ jobs:
       # The pinned version of each runtime the configuration uses (nexkit/__init__.py).
       - name: Install agents
         if: steps.carry.outputs.carried != 'true'
-        run: ${{ steps.python.outputs.python-path }} kit/bin/nexkit install-agents
+        run: ${{ steps.python.outputs.python-path }} kit/cli/nexkit install-agents
         env:
           NEXKIT_CONFIG: ${{ inputs.config }}
           NEXKIT_SHARDS: ${{ inputs.shards }}
@@ -125,7 +125,7 @@ jobs:
       - name: Collect issue context
         if: steps.carry.outputs.carried != 'true'
         run: >-
-          ${{ steps.python.outputs.python-path }} kit/bin/nexkit context --out out --pr "$PR"
+          ${{ steps.python.outputs.python-path }} kit/cli/nexkit context --out out --pr "$PR"
           --stage review --fix-result agent/result.json
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -135,7 +135,7 @@ jobs:
           PR: ${{ inputs.pr }}
       - name: Run agent review
         if: steps.carry.outputs.carried != 'true'
-        run: ${{ steps.python.outputs.python-path }} kit/bin/nexkit agent --stage review --repo repo --out out --checks checks/checks.json
+        run: ${{ steps.python.outputs.python-path }} kit/cli/nexkit agent --stage review --repo repo --out out --checks checks/checks.json
         env:
           NEXKIT_DECISION: ${{ inputs.decision }}
           NEXKIT_CONFIG: ${{ inputs.config }}

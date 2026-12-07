@@ -99,7 +99,7 @@ jobs:
           repo: repo
       # The pinned version of each runtime the configuration uses (nexkit/__init__.py).
       - name: Install agents
-        run: ${{ steps.python.outputs.python-path }} kit/bin/nexkit install-agents
+        run: ${{ steps.python.outputs.python-path }} kit/cli/nexkit install-agents
         env:
           NEXKIT_CONFIG: ${{ inputs.config }}
       # A fix round after failing checks that kept result files (checks[].results): the
@@ -115,14 +115,14 @@ jobs:
           github-token: ${{ github.token }}
       - name: Collect issue context
         run: >-
-          ${{ steps.python.outputs.python-path }} kit/bin/nexkit context --out out
+          ${{ steps.python.outputs.python-path }} kit/cli/nexkit context --out out
           --results "$RUNNER_TEMP/nexkit-checks" --evidence "$RUNNER_TEMP/nexkit-evidence"
         env:
           GITHUB_TOKEN: ${{ github.token }}
           NEXKIT_DECISION: ${{ inputs.decision }}
           NEXKIT_CONFIG: ${{ inputs.config }}
       - name: Run agent
-        run: ${{ steps.python.outputs.python-path }} kit/bin/nexkit agent --repo repo --out out
+        run: ${{ steps.python.outputs.python-path }} kit/cli/nexkit agent --repo repo --out out
         env:
           NEXKIT_DECISION: ${{ inputs.decision }}
           NEXKIT_CONFIG: ${{ inputs.config }}

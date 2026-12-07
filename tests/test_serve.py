@@ -27,7 +27,7 @@ ROOT = Path(__file__).resolve().parent.parent
 def server():
     """A `nexkit-engine serve` process on a free port of this machine; yields its port."""
     process = subprocess.Popen(
-        [sys.executable, str(ROOT / "bin" / "nexkit-engine"), "serve", "--port", "0"],
+        [sys.executable, str(ROOT / "cli" / "nexkit-engine"), "serve", "--port", "0"],
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
         text=True,
@@ -122,7 +122,7 @@ class ServeTest(unittest.TestCase):
                 self.assertEqual(status, 400 if code else 200, text[:200])
 
     def test_the_program_and_the_server_read_the_same_bytes_alike(self):
-        program = [sys.executable, str(ROOT / "bin" / "nexkit-engine"), "step"]
+        program = [sys.executable, str(ROOT / "cli" / "nexkit-engine"), "step"]
         first = json.dumps(next(every_request())).encode()
         with server() as port:
             for data in [first, *RAW]:
@@ -165,7 +165,7 @@ class ServeTest(unittest.TestCase):
                     return data
             raise AssertionError(depth)
 
-        program = [sys.executable, str(ROOT / "bin" / "nexkit-engine"), "step"]
+        program = [sys.executable, str(ROOT / "cli" / "nexkit-engine"), "step"]
         bound = engine.MAX_DEPTH
         cases = {
             under_a_pending_action(bound): False,
@@ -308,8 +308,8 @@ class ImageTest(unittest.TestCase):
         text = (ROOT / "Dockerfile").read_text()
         entry = json.loads(re.search(r"^ENTRYPOINT (.+)$", text, re.M).group(1))
         serve_args = ["serve", "--host", "0.0.0.0", "--port", str(serve.PORT)]
-        self.assertEqual(entry, ["python", "/opt/nexkit/bin/nexkit-engine", *serve_args])
-        self.assertIn("COPY bin/nexkit-engine /opt/nexkit/bin/\n", text)
+        self.assertEqual(entry, ["python", "/opt/nexkit/cli/nexkit-engine", *serve_args])
+        self.assertIn("COPY cli/nexkit-engine /opt/nexkit/cli/\n", text)
         self.assertIn("COPY nexkit /opt/nexkit/nexkit\n", text)
         # The base comes only from the pin, and the build fetches and installs nothing.
         self.assertIn("ARG PYTHON_IMAGE\nFROM ${PYTHON_IMAGE}\n", text)

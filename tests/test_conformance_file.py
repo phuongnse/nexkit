@@ -22,7 +22,7 @@ conformance = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(conformance)
 
 REFUSAL = "a-replace-result-that-observes-another-change-is-refused"
-PROGRAM = f"{shlex.quote(sys.executable)} {shlex.quote(str(ROOT / 'bin' / 'nexkit-engine'))}"
+PROGRAM = f"{shlex.quote(sys.executable)} {shlex.quote(str(ROOT / 'cli' / 'nexkit-engine'))}"
 
 
 def expected_names():

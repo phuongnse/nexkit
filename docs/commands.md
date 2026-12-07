@@ -64,4 +64,4 @@ nothing unless you name it in `NEXKIT_KIT_REPOSITORY=OWNER/REPO`: otherwise clon
 running `nexkit status` would run whatever code it points at.
 
 To try your working copy's `status` or `doctor` in a repository that pins another ref, such
-as `main`, pass `--own-release`: otherwise `bin/nexkit` runs the pinned release.
+as `main`, pass `--own-release`: otherwise `cli/nexkit` runs the pinned release.

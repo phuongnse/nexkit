@@ -22,7 +22,7 @@ runs:
   steps:
     - id: plan
       shell: bash
-      run: '"$NEXKIT_PYTHON" "$GITHUB_ACTION_PATH/../../../bin/nexkit" cache --repo "$NEXKIT_REPO"'
+      run: '"$NEXKIT_PYTHON" "$GITHUB_ACTION_PATH/../../../cli/nexkit" cache --repo "$NEXKIT_REPO"'
       env:
         NEXKIT_PYTHON: ${{ inputs.python }}
         NEXKIT_CONFIG: ${{ inputs.config }}
@@ -92,7 +92,7 @@ runs:
         key: ${{ steps.plan.outputs.prefix8 }}${{ hashFiles(steps.plan.outputs.files8) }}
         restore-keys: ${{ steps.plan.outputs.prefix8 }}
     - shell: bash
-      run: '"$NEXKIT_PYTHON" "$GITHUB_ACTION_PATH/../../../bin/nexkit" cache --report'
+      run: '"$NEXKIT_PYTHON" "$GITHUB_ACTION_PATH/../../../cli/nexkit" cache --report'
       env:
         NEXKIT_PYTHON: ${{ inputs.python }}
         NEXKIT_CONFIG: ${{ inputs.config }}

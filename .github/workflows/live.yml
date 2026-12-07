@@ -30,7 +30,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install the pinned Claude Code
-        run: python bin/nexkit install-agents --runtime claude-code
+        run: python cli/nexkit install-agents --runtime claude-code
       - name: Validate plugin
         run: claude plugin validate --strict .
 
@@ -123,7 +123,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install the pinned Claude Code
-        run: python bin/nexkit install-agents --runtime claude-code
+        run: python cli/nexkit install-agents --runtime claude-code
       - name: Smoke test
         run: |
           if [ -z "$CLAUDE_CODE_OAUTH_TOKEN" ]; then

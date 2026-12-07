@@ -241,9 +241,9 @@ class ProgramTest(unittest.TestCase):
         self.assertEqual(first[0], 0)
         self.assertEqual(first[1]["state"]["state"], "new")
 
-    def test_the_program_in_bin_reads_standard_input(self):
+    def test_the_program_in_cli_reads_standard_input(self):
         done = subprocess.run(
-            [sys.executable, str(ROOT / "bin" / "nexkit-engine"), "step"],
+            [sys.executable, str(ROOT / "cli" / "nexkit-engine"), "step"],
             input=json.dumps(request()),
             capture_output=True,
             text=True,
@@ -758,13 +758,13 @@ def engine_imports(module, source):
 
 
 def host_modules():
-    """(module name, source) of each module outside the engine, and of `bin/nexkit`."""
+    """(module name, source) of each module outside the engine, and of `cli/nexkit`."""
     for path in sorted((ROOT / "nexkit").rglob("*.py")):
         rel = path.relative_to(ROOT).with_suffix("")
         if rel.parts[1] == "engine":
             continue
         yield ".".join(rel.parts).removesuffix(".__init__"), path.read_text()
-    yield "bin.nexkit", (ROOT / "bin" / "nexkit").read_text()
+    yield "cli.nexkit", (ROOT / "cli" / "nexkit").read_text()
 
 
 class ImportsOutsideTheEngineTest(unittest.TestCase):
@@ -775,7 +775,7 @@ class ImportsOutsideTheEngineTest(unittest.TestCase):
             with self.subTest(module=module):
                 found = engine_imports(module, source)
                 self.assertFalse(found, f"{module} imports {sorted(found)}")
-        self.assertLessEqual({"nexkit.host", "nexkit.agent", "nexkit.context", "bin.nexkit"}, read)
+        self.assertLessEqual({"nexkit.host", "nexkit.agent", "nexkit.context", "cli.nexkit"}, read)
 
     def test_an_import_of_the_engine_fails_the_test(self):
         for module, source in (
@@ -785,8 +785,8 @@ class ImportsOutsideTheEngineTest(unittest.TestCase):
             ("nexkit.runtimes.claude_code", "from ..engine import prompt"),
             ("nexkit.runtimes.claude_code", "from .. import engine"),
             ("nexkit.autopilot", "def f():\n    from .engine import sweep\n"),
-            ("bin.nexkit", "import nexkit.engine"),
-            ("bin.nexkit", "from nexkit.engine.cli import main"),
+            ("cli.nexkit", "import nexkit.engine"),
+            ("cli.nexkit", "from nexkit.engine.cli import main"),
             ("nexkit.agent", "from nexkit import engine"),
         ):
             with self.subTest(module=module, source=source):
@@ -797,7 +797,7 @@ class ImportsOutsideTheEngineTest(unittest.TestCase):
             ("nexkit.agent", "from . import program as engine_program"),
             ("nexkit.agent", "from .host import sweep as engine_sweep"),
             ("nexkit.agent", "from .protocol import stages"),
-            ("bin.nexkit", "from nexkit.cli import main"),
+            ("cli.nexkit", "from nexkit.cli import main"),
         ):
             with self.subTest(module=module, source=source):
                 self.assertFalse(engine_imports(module, f"{source}\n"))

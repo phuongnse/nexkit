@@ -824,7 +824,7 @@ class PromptProgramTests(unittest.TestCase):
         out = io.StringIO()
         self.assertEqual(cli.main(["prompt"], io.BytesIO(text.encode()), out), 0)
         done = subprocess.run(
-            [sys.executable, str(ROOT / "bin" / "nexkit-engine"), "prompt"],
+            [sys.executable, str(ROOT / "cli" / "nexkit-engine"), "prompt"],
             input=text,
             capture_output=True,
             text=True,

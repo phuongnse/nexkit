@@ -18,7 +18,7 @@ python3 scripts/smoke.py [--program PATH]  # real Claude Code: docs/testing.md#t
 
 ## Layout
 
-The code lives in the package `nexkit/`, which each job runs through `bin/nexkit` (standard
+The code lives in the package `nexkit/`, which each job runs through `cli/nexkit` (standard
 library only, [D8](docs/decisions/d8-standard-library-only.md), Python 3.12+). The reusable
 workflow `.github/workflows/pipeline.yml` and the other workflows call it, and the plugin
 (`.claude-plugin/`, `skills/`) sets up repositories. [Architecture](docs/architecture.md)

@@ -750,7 +750,7 @@ class CodeReferencesTests(unittest.TestCase):
         files = [
             *sorted((ROOT / "nexkit").rglob("*.py")),
             *sorted((ROOT / "scripts").glob("*.py")),
-            *sorted((ROOT / "bin").iterdir()),
+            *sorted((ROOT / "cli").iterdir()),
             *sorted((ROOT / "tests").rglob("*.py")),
         ]
         for path in files:

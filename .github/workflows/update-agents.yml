@@ -104,7 +104,8 @@ jobs:
                 -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
                 commit -qam "Support $runtime $version"
             git push --force origin "$branch"
-            gh pr create --head "$branch" --label dependencies --title "Support $runtime $version" --body \
+            gh pr create --head "$branch" --label dependencies --milestone "Releases and upkeep" \
+              --title "Support $runtime $version" --body \
               "$runtime $version is the newest stable version. live.yml runs the live smoke test with it on this branch. Comment \`/nexkit review\` to run NexKit's checks, which \`main\` requires, and merge when both are green, then release."
             # Pull requests opened with the Actions token start no workflow: dispatch the
             # smoke test. NexKit's checks run when a writer comments `/nexkit review`.

@@ -103,7 +103,7 @@ jobs:
               commit -qam "Build the engine's image on $IMAGE"
           git push --force origin "$BRANCH"
           if [ -z "$open" ]; then
-            gh pr create --head "$BRANCH" --label dependencies \
+            gh pr create --head "$BRANCH" --label dependencies --milestone "Releases and upkeep" \
               --title "Build the engine's image on the current digest of ${IMAGE%@*}" --body \
               "${IMAGE%@*} now names $IMAGE. This changes only \`PYTHON_IMAGE\`. The image's build and check (release.yml) run on this branch. Comment \`/nexkit review\` to run NexKit's checks, which \`main\` requires, and merge when both are green."
           fi

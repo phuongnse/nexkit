@@ -548,68 +548,72 @@ class InitDoctorTests(unittest.TestCase):
     def test_doctor_reports_an_item_job_at_another_release(self):
         with contextlib.redirect_stdout(io.StringIO()):
             cli.main(
-                ["init", "--repo", str(self.root), "--check", "test=true", "--kit-ref", "v7.2.0"]
+                ["init", "--repo", str(self.root), "--check", "test=true", "--kit-ref", "v7.3.0"]
             )
         path = self.root / ".github/workflows/nexkit.yml"
         self.assertFalse(any("'item' job" in m for _, m in scaffold.doctor(self.root)))
         text = path.read_text()
-        self.assertIn("      - id: item\n        uses: phuongnse/nexkit/item@v7.2.0\n", text)
-        path.write_text(text.replace("/item@v7.2.0", "/item@v7.1.0"))
+        self.assertIn("      - id: item\n        uses: phuongnse/nexkit/item@v7.3.0\n", text)
+        path.write_text(text.replace("/item@v7.3.0", "/item@v7.2.0"))
         problem = (
             False,
-            ".github/workflows/nexkit.yml calls the pipeline at v7.2.0, but its 'item' job uses "
-            "the item action at v7.1.0, so it runs another release's code; use the same tag",
+            ".github/workflows/nexkit.yml calls the pipeline at v7.3.0, but its 'item' job uses "
+            "the item action at v7.2.0, so it runs another release's code; use the same tag",
         )
         self.assertIn(problem, scaffold.doctor(self.root))
 
     def test_doctor_reports_an_item_job_of_a_release_before_the_item_action(self):
-        """Before 7.2.0 the `item` job checked NexKit out and ran `kit/bin/nexkit`, which a
-        later release does not have."""
+        """Before 7.2.0 the `item` job checked NexKit out and ran `kit/bin/nexkit`: there is
+        no item action, and a later release has no `kit/bin/nexkit`."""
         with contextlib.redirect_stdout(io.StringIO()):
             cli.main(
                 ["init", "--repo", str(self.root), "--check", "test=true", "--kit-ref", "v7.1.0"]
             )
         path = self.root / ".github/workflows/nexkit.yml"
-        old_steps = (
-            "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n"
-            "        with:\n"
-            "          repository: phuongnse/nexkit\n"
-            "          ref: {ref}\n"
-            "          path: kit\n"
-            "          persist-credentials: false\n"
-            "      - id: python\n"
-            "        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97\n"
-            "        with:\n"
-            '          python-version: "3.12"\n'
-            "          update-environment: false\n"
-            "      - id: item\n"
-            "        run: ${{{{ steps.python.outputs.python-path }}}} kit/bin/nexkit item\n"
-            "        env:\n"
-            "          GITHUB_TOKEN: ${{{{ github.token }}}}\n"
-        )
-        action = "      - id: item\n        uses: phuongnse/nexkit/item@v7.1.0\n"
         text = path.read_text()
-        self.assertIn(action, text)
+        old_steps = scaffold.OLD_ITEM_STEPS.replace("__KIT_REPO__", "phuongnse/nexkit")
+        # init writes the steps of that release, which doctor passes.
+        self.assertIn(old_steps.replace("__KIT_REF__", "v7.1.0"), text)
+        self.assertNotIn("/item@", text)
 
         def item_findings(workflow):
             path.write_text(workflow)
             return [m for ok, m in scaffold.doctor(self.root) if not ok and "'item' job" in m]
 
-        # A release before 7.2.0 runs its old item job well, at the same ref.
-        self.assertEqual([], item_findings(text.replace(action, old_steps.format(ref="v7.1.0"))))
+        self.assertEqual([], item_findings(text))
         self.assertEqual(
             [
                 ".github/workflows/nexkit.yml calls the pipeline at v7.1.0, but its 'item' job "
                 "checks out v7.0.2, so it runs another release's code; check out the same tag"
             ],
-            item_findings(text.replace(action, old_steps.format(ref="v7.0.2"))),
+            item_findings(text.replace("          ref: v7.1.0\n", "          ref: v7.0.2\n")),
+        )
+        self.assertEqual(
+            [
+                ".github/workflows/nexkit.yml calls the pipeline at v7.1.0, but its 'item' job "
+                "checks out no ref, so it runs another release's code; check out the same tag"
+            ],
+            item_findings(text.replace("          ref: v7.1.0\n", "")),
+        )
+        # That release has no item action.
+        action = scaffold.ITEM_STEP.replace("__KIT_REPO__", "phuongnse/nexkit")
+        self.assertEqual(
+            [
+                ".github/workflows/nexkit.yml calls the pipeline at v7.1.0, but its 'item' job "
+                "uses the item action at v7.1.0, which releases before 7.2.0 do not have, so "
+                "every run is skipped; write the job as 'nexkit init' does for that release"
+            ],
+            item_findings(
+                text.replace(
+                    old_steps.replace("__KIT_REF__", "v7.1.0"),
+                    action.replace("__KIT_REF__", "v7.1.0"),
+                )
+            ),
         )
         # At 7.2.0, or at a branch or commit, kit/bin/nexkit is gone.
         for ref in ("v7.2.0", "main"):
             with self.subTest(ref=ref):
-                upgraded = text.replace("@v7.1.0", f"@{ref}").replace(
-                    "nexkit_ref: v7.1.0", f"nexkit_ref: {ref}"
-                )
+                upgraded = text.replace("v7.1.0", ref)
                 self.assertEqual(
                     [
                         f".github/workflows/nexkit.yml calls the pipeline at {ref}, but its "
@@ -617,12 +621,7 @@ class InitDoctorTests(unittest.TestCase):
                         f"have; make 'uses: phuongnse/nexkit/item@{ref}' its only step, as "
                         "'nexkit init' writes it"
                     ],
-                    item_findings(
-                        upgraded.replace(
-                            f"      - id: item\n        uses: phuongnse/nexkit/item@{ref}\n",
-                            old_steps.format(ref=ref),
-                        )
-                    ),
+                    item_findings(upgraded),
                 )
 
     def test_doctor_checks_the_permissions_the_pipeline_needs(self):
@@ -3322,7 +3321,7 @@ class ItemJobTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        text = scaffold.workflow_text("acme/kit", "v1.0.0")
+        text = scaffold.workflow_text("acme/kit", "v7.2.0")
         cls.item = jobs_of(text)["item"]
         cls.nexkit = jobs_of(text)["nexkit"]
         cls.route = jobs_of((ROOT / ".github/workflows/pipeline.yml").read_text())["route"]
@@ -3342,9 +3341,9 @@ class ItemJobTests(unittest.TestCase):
 
     def test_its_only_step_is_the_item_action_at_the_pipelines_ref(self):
         steps = self.item.split("    steps:\n", 1)[1]
-        self.assertEqual(steps.strip(), "- id: item\n        uses: acme/kit/item@v1.0.0")
+        self.assertEqual(steps.strip(), "- id: item\n        uses: acme/kit/item@v7.2.0")
         self.assertIn("      item: ${{ steps.item.outputs.item }}\n", self.item)
-        self.assertIn("    uses: acme/kit/.github/workflows/pipeline.yml@v1.0.0\n", self.nexkit)
+        self.assertIn("    uses: acme/kit/.github/workflows/pipeline.yml@v7.2.0\n", self.nexkit)
 
     def test_the_action_runs_the_launcher_beside_it_and_gives_the_item(self):
         self.assertIn("  using: composite\n", self.action)
@@ -3355,6 +3354,18 @@ class ItemJobTests(unittest.TestCase):
     def test_its_actions_are_those_of_the_pipelines_route_job(self):
         pinned = re.search(r"uses: actions/setup-python@.*", self.route).group(0)
         self.assertIn(pinned, self.action)
+        # So are those of the steps init writes for a release before the item action.
+        for action in ("actions/checkout@", "actions/setup-python@"):
+            pinned = re.search(rf"uses: {action}.*", self.route).group(0)
+            self.assertIn(pinned, scaffold.OLD_ITEM_STEPS)
+
+    def test_a_release_before_the_item_action_gets_the_steps_it_ran(self):
+        for ref in ("v7.1.1", "v6.0.0"):
+            with self.subTest(ref=ref):
+                item = jobs_of(scaffold.workflow_text("acme/kit", ref))["item"]
+                self.assertNotIn("/item@", item)
+                self.assertIn("          repository: acme/kit\n          ref: " + ref, item)
+                self.assertIn("kit/bin/nexkit item", item)
 
     def test_the_job_that_calls_the_pipeline_waits_for_it_and_has_no_condition_of_its_own(self):
         self.assertIn("    needs: item\n", self.nexkit)

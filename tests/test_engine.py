@@ -241,7 +241,7 @@ class ProgramTest(unittest.TestCase):
         self.assertEqual(first[0], 0)
         self.assertEqual(first[1]["state"]["state"], "new")
 
-    def test_the_program_in_bin_reads_standard_input(self):
+    def test_the_program_in_cli_reads_standard_input(self):
         done = subprocess.run(
             [sys.executable, str(ROOT / "cli" / "nexkit-engine"), "step"],
             input=json.dumps(request()),

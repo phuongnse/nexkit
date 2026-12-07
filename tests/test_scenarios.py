@@ -735,8 +735,10 @@ class Pipeline:
             if quiet:
                 # Or it waits for an issue that waits for a person, who hears about that one.
                 awaited = {int(n) for n in re.findall(r"#(\d+)", step["reason"])}
-                # A parent waits for its sub-issues, one of which may wait for a person.
-                awaited |= {part["number"] for part in self.gh.sub_issues(step["number"])}
+                # A parent that waits for its sub-issues awaits each, one of which may wait
+                # for a person. Another issue that has sub-issues does not wait for them.
+                if step["reason"] == "a parent issue: autopilot works on its sub-issues":
+                    awaited |= {part["number"] for part in self.gh.sub_issues(step["number"])}
                 # A label that holds an issue is a person's own choice.
                 self.test.assertTrue(
                     step["state"] == "held"

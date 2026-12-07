@@ -93,7 +93,8 @@ RUN_LABELS = {RUNNING: "running", PAUSED: "paused", CONTINUED: "continued"}
 TROUBLESHOOTING = "https://github.com/phuongnse/nexkit/blob/main/docs/troubleshooting.md"
 # Where the docs say what a person does at each stop.
 NEEDS_A_PERSON = "https://github.com/phuongnse/nexkit/blob/main/docs/needs-a-person.md"
-PROTECTED_ENTRY = f"{NEEDS_A_PERSON}#the-plans-change-is-in-protected-paths"
+PLAN_STOPS = "https://github.com/phuongnse/nexkit/blob/main/docs/needs-a-person-plans.md"
+PROTECTED_ENTRY = f"{PLAN_STOPS}#the-plans-change-is-in-protected-paths"
 MAX_QUESTIONS = 10
 
 

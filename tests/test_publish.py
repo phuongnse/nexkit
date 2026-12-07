@@ -704,7 +704,7 @@ class PublishTests(unittest.TestCase):
     def test_a_plan_in_protected_paths_says_a_person_makes_the_change(self):
         body = render_plan({**PLAN, "protected_paths": [".github/workflows/ci.yml"]})
         self.assertIn("### Needs a hand-made change\n\nThe change modifies protected paths", body)
-        self.assertIn("docs/needs-a-person.md#the-plans-change-is-in-protected-paths", body)
+        self.assertIn("docs/needs-a-person-plans.md#the-plans-change-is-in-protected-paths", body)
         self.assertIn("A person makes the change in protected paths by hand", body)
         self.assertEqual(
             plan_data(self.posted(body))["protected_paths"], [".github/workflows/ci.yml"]

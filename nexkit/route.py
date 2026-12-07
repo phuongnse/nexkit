@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import posixpath
 import re
+from datetime import UTC, datetime
 
 from . import config as configuration
 from .github import GitHubError
@@ -25,6 +26,7 @@ from .state import (
     verified_head,
 )
 from .textutil import MAX_PARTS
+from .usage import parse_iso
 
 BRANCH_PREFIX = "nexkit/issue-"
 COMMAND = re.compile(r"^\s*/nexkit\s+([a-z]+)\b[ \t]*(.*)$", re.DOTALL)
@@ -194,6 +196,10 @@ PART_ENDED_PATTERN = re.compile(r"part (\d+)")
 # The note of a sweep that waits for a workflow run to end first, and how route reads it.
 AFTER_RUN = "after run {}"
 AFTER_RUN_PATTERN = re.compile(r"after run (\d+)")
+# The note of the run that waits for paused commands when a sweep holds back its starts for
+# lack of GitHub API calls, and how route reads it: when the calls reset, as a UTC time.
+CALLS = "calls {}"
+CALLS_PATTERN = re.compile(r"calls (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)")
 # Issue events after which an issue may have come into autopilot's scope, or a label of
 # `autopilot.priority` or `autopilot.labels` may have changed what it does.
 AUTOPILOT_EVENTS = ("opened", "reopened", "milestoned", "labeled", "unlabeled")
@@ -485,8 +491,15 @@ def _route(gh, event_name, event, inputs, cfg, taken, problem=None):
         command = (inputs.get("command") or "").strip()
         number = str(inputs.get("number") or "").strip()
         if command == "resume":
-            # NexKit's own run that waits for commands paused at the usage limit.
-            return {"action": "maintain", "task": "resume"}
+            # NexKit's own run that waits for commands paused at the usage limit. A sweep that
+            # held back its starts for lack of calls gave it the reset in its note. Route runs
+            # once the run has its group, so a run that starts after the reset gets none.
+            decision = {"action": "maintain", "task": "resume"}
+            calls = CALLS_PATTERN.fullmatch(str(inputs.get("note") or "").strip())
+            reset = parse_iso(calls.group(1)) if calls else None
+            if reset and reset > datetime.now(UTC):
+                decision["calls"] = calls.group(1)
+            return decision
         if command == AUTOPILOT:
             # A sweep over the issues in scope. Its note names the issue whose closing
             # started it, or the run whose report did not finish, if any.

@@ -11,6 +11,7 @@ import json
 import os
 import sys
 import uuid
+from datetime import UTC, datetime
 from pathlib import Path
 
 import nexkit
@@ -874,12 +875,18 @@ def cmd_report(args):
 
 def cmd_maintain(args):
     from .github import GitHub
-    from .maintain import maintain, wait_for_paused
+    from .maintain import calls_reset, maintain, wait_for_paused
     from .report import workflow_file
 
     gh = _gh()
     if args.wait:
-        wait_for_paused(gh, _config())
+        cfg = _config()
+        # The note of the dispatch, where a sweep that held back its starts for lack of calls
+        # put the reset. The reusable workflow's event is the caller's dispatch.
+        path = os.environ.get("GITHUB_EVENT_PATH")
+        event = json.loads(Path(path).read_text()) if path else {}
+        note = str((event.get("inputs") or {}).get("note") or "")
+        wait_for_paused(gh, cfg, calls=calls_reset(note, cfg, datetime.now(UTC)))
         return 0
     # Apart from the job's token: an App without the permission gets no such token.
     token = os.environ.get("NEXKIT_ALERTS_TOKEN")

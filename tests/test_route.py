@@ -1,5 +1,6 @@
 import json
 import unittest
+from datetime import UTC, datetime, timedelta
 from unittest import mock
 
 from nexkit import config, host, item_state
@@ -1045,6 +1046,29 @@ class RouteTests(unittest.TestCase):
             cfg=self.cfg,
         )
         self.assertEqual(wait, {"action": "maintain", "task": "resume"})
+
+    def test_a_resume_dispatch_keeps_a_calls_reset_that_is_still_ahead(self):
+        reset = (datetime.now(UTC) + timedelta(minutes=20)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        inputs = {"command": "resume", "number": "resume", "note": f"calls {reset}"}
+        decision = route(self.gh, "workflow_dispatch", {}, inputs, cfg=self.cfg)
+        self.assertEqual(decision, {"action": "maintain", "task": "resume", "calls": reset})
+
+    def test_a_resume_dispatch_drops_a_calls_reset_that_has_passed_or_does_not_match(self):
+        passed = (datetime.now(UTC) - timedelta(seconds=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        ahead = (datetime.now(UTC) + timedelta(minutes=20)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        for note in (
+            f"calls {passed}",
+            f"calls {ahead} now",
+            f"calls  {ahead}",
+            f"Calls {ahead}",
+            ahead,
+            "calls 2026-13-40T99:00:00Z",
+            "calls",
+        ):
+            with self.subTest(note=note):
+                inputs = {"command": "resume", "number": "resume", "note": note}
+                decision = route(self.gh, "workflow_dispatch", {}, inputs, cfg=self.cfg)
+                self.assertEqual(decision, {"action": "maintain", "task": "resume"})
 
     def test_a_pull_request_that_changes_nothing_goes_to_maintain(self):
         self.gh.add_pull(9, 5, head_sha="c" * 40)

@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
@@ -1793,11 +1793,36 @@ class PipelineCommandTests(unittest.TestCase):
             mock.patch.object(maintain, "wait_for_paused") as wait,
             mock.patch.object(maintain, "maintain") as work,
         ):
+            os.environ.pop("GITHUB_EVENT_PATH", None)
             self.assertEqual(cli.main(["maintain", "--wait"]), 0)
         [(gh, cfg)] = [call.args for call in wait.call_args_list]
         self.assertIs(gh, self.gh)
         self.assertEqual(cfg["retry"]["wait_minutes"], [15, 30, 60])
+        self.assertIsNone(wait.call_args.kwargs["calls"])
         work.assert_not_called()
+
+    def test_the_wait_reads_the_calls_reset_from_the_note_of_the_dispatch(self):
+        reset = (datetime.now(UTC) + timedelta(minutes=20)).replace(microsecond=0)
+        cases = (
+            (f"calls {reset:%Y-%m-%dT%H:%M:%SZ}", reset),
+            ("calls soon", None),
+            (f"calls {reset:%Y-%m-%dT%H:%M:%SZ} x", None),
+            ("", None),
+        )
+        for note, expected in cases:
+            with self.subTest(note=note), tempfile.TemporaryDirectory() as tmp:
+                event = Path(tmp, "event.json")
+                event.write_text(json.dumps({"inputs": {"command": "resume", "note": note}}))
+                env = {
+                    "NEXKIT_CONFIG": json.dumps({"agents": CLAUDE, "github_app": APP}),
+                    "GITHUB_EVENT_PATH": str(event),
+                }
+                with (
+                    mock.patch.dict(os.environ, env),
+                    mock.patch.object(maintain, "wait_for_paused") as wait,
+                ):
+                    self.assertEqual(cli.main(["maintain", "--wait"]), 0)
+                self.assertEqual(wait.call_args.kwargs["calls"], expected)
 
     def run_report_failing(self, error):
         """`nexkit report` in a fresh working directory, its report failing with `error`:

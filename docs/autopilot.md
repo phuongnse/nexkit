@@ -126,7 +126,7 @@ Before a sweep starts a command, it reads how many API calls the App has left, w
 
 With `usage_limit.resume` on and the reset at most `usage_limit.wait_minutes` away, the sweep starts the `resume` run that [waits for paused commands](work-without-a-command.md#resuming-after-the-reset), and gives it the reset time. That run waits for the reset, without spending any of the App's calls, and then starts a sweep, which starts the command. Only one such run waits for a reset: a run that starts after its reset does nothing.
 
-Otherwise the first sweep after the reset starts the command, which is usually the hourly `schedule`. A person's command, a resumed run and the rounds that a run starts itself are not checked. `nexkit status` reads the calls left of the token it runs with, so it shows this wait only when that token is short, such as the App's.
+With `usage_limit.resume` off, or a reset further away than `usage_limit.wait_minutes`, the first sweep after the reset starts the command, which is usually the hourly `schedule`. A person's command, a resumed run and the rounds that a run starts itself are not checked. `nexkit status` reads the calls left of the token it runs with, so it shows this wait only when that token is short, such as the App's.
 
 ### Let autopilot answer questions
 

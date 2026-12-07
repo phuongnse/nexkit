@@ -92,6 +92,8 @@ A sweep starts at each of these:
 - A finished run on the default branch of a workflow in `merge.after_workflows` or `autopilot.watch_workflows`, through a `workflow_run` trigger, when it failed or was run again, or passed while a `bug` issue about its workflow is open (see [When a finished run is noticed](autopilot.md#when-a-finished-run-is-noticed)).
 - The hourly schedule, which catches anything the others missed.
 
+No sweep waits for new work: with nothing to start, a sweep ends.
+
 ### Step runs
 
 A `workflow_dispatch` with the command `step` and an issue's number carries out that issue's step, which a sweep sends it. The run waits in the issue's group, behind its commands and its pull request's rounds. It changes nothing when the issue is closed, out of scope or has no step to take. It applies no `autopilot.max_parallel`, which only a sweep that sees every issue can keep.
@@ -200,13 +202,13 @@ Each runtime says whether it reports usage limits, from its CLI's own message. `
 
 ### Resuming after the reset
 
-After the reset, NexKit starts the same command again, once, with the same note. When the reset is at most `usage_limit.wait_minutes` away, the paused run starts a `resume` run that waits for it, in the `nexkit-resume` group. That run writes nothing on the issue. It sends a `step` into each due command's own group, which starts the command.
+After the reset, NexKit starts the same command again, once, with the same note. When the reset is at most `usage_limit.wait_minutes` away, the paused run starts a `resume` run that waits for it, in the `nexkit-resume` group. That run writes nothing on the issue. It sends each due command a `step` in its own group.
 
-Its job may run for the longer of `usage_limit.wait_minutes` and the longest `retry.wait_minutes`, plus 15 minutes. That is why `wait_minutes` is at most 330: a GitHub-hosted job ends after six hours. It runs no agent and no repository code. It looks every ten minutes for due commands, also those that wait after a transient error, and for runs that pause meanwhile. Resets further away wait for the hourly `schedule`. The settings are in [Usage limits](merges-and-waits.md#usage-limits).
+Its job may run for the longer of `usage_limit.wait_minutes` and the longest `retry.wait_minutes`, plus 15 minutes. So `wait_minutes` is at most 330: a GitHub-hosted job ends after six hours. It runs no agent and no repository code. It looks every ten minutes for due commands, also those that wait after a transient error, and for runs that pause meanwhile. Resets further away wait for the hourly `schedule`. The settings are in [Usage limits](merges-and-waits.md#usage-limits).
 
-When NexKit cannot read the reset time from the message, it tries again after `usage_limit.retry_minutes`, and says so. If that run stops at the limit again, it waits for a person. So a limit that does not reset cannot start a run again and again.
+When NexKit cannot read the reset time, it tries again after `usage_limit.retry_minutes`, and says so. If that run stops at the limit again, it waits for a person. A limit that never resets cannot restart a run again and again.
 
-A run that GitHub's rate limit stopped resumes the same way, after its reset. The run also waits for the reset of the App's API calls when a sweep gave it one, and then starts a sweep ([Calls left](autopilot.md#calls-left-of-githubs-api)). A run that starts after that reset does neither.
+A run that GitHub's rate limit stopped resumes the same way, after its reset. The run also waits for a reset of the App's API calls that a sweep gave it, then starts a sweep ([Calls left](autopilot.md#calls-left-of-githubs-api)). A run that starts after that reset does neither.
 
 A review that stopped after its round published a commit resumes as `/nexkit review`, since the commit is already there. A resumed round shows `(resumed)` and does not count toward `fix.max_auto_rounds`. If it hits the limit again, it pauses again.
 

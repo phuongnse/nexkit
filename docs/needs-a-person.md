@@ -145,7 +145,7 @@ When the run log or the result files show that the plan asked for the wrong thin
 
 NexKit rejects a change to a protected path (see [The change modifies protected paths](troubleshooting.md#the-change-modifies-protected-paths)). A plan whose change needs one says so under *Needs a hand-made change*, and autopilot starts no `/nexkit go` for it. A `/nexkit go` or fix round that finds the need stops as `blocked`, with the paths, and autopilot answers none of its questions.
 
-A person makes the change by hand, exactly as the plan says, in a pull request that closes the issue. That person runs the repository's checks before merging it, since NexKit's checks do not run on a pull request it did not open. If the plan also changes code outside the protected paths, make the protected part first, then comment `/nexkit plan`, so the plan covers only the rest.
+A person makes the change by hand, exactly as the plan says, in a pull request that closes the issue. That person runs the repository's checks before merging it, since NexKit's checks do not run on a pull request it did not open. A plan usually puts the protected change in its own part, so only that part waits. If it did not, make the protected part first, then comment `/nexkit plan`.
 
 ### The plan comment says triage failed
 

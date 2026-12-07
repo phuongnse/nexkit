@@ -91,6 +91,16 @@ so a person makes such a change by hand. Plan a change outside them when one sol
 issue as well. When the change must modify a protected path, list it in
 `protected`.
 
+When the change also modifies other files, and those can merge first without breaking
+anything, keep the protected piece apart, so the rest goes on without a person. Set
+`too_large` and split the work: the parts that need no protected path, and one
+part that holds only the protected change and what must go with it, such as its test. That
+part's body says that a person makes it by hand, and no other part names it in
+`depends_on`. Leave `protected` empty in this plan: that part lists the paths
+when it is planned. Keep one issue, with the paths in `protected`, when the
+protected change cannot be kept apart: when the rest is useless or breaks without it, or
+when this issue already holds only the protected change and what must go with it.
+
 ## When no change is needed
 
 Return a finding in `no_change`, instead of planning a change, only when the evidence
@@ -158,9 +168,10 @@ change.
     when no option does. NexKit closes the issue when a person picks that option, so
     offer closing only that way: one option that closes the issue and does nothing else.
     Never offer closing together with another step, which NexKit cannot carry out.
-- `too_large`: true when the work cannot be finished and tested well in one session, and
-  also when the note answers a blocked round with an option that splits the issue or does
-  other work first: that work and the rest of this issue are then the parts in `split`.
+- `too_large`: true when the work cannot be finished and tested well in one session, when a
+  protected change can be kept apart, as *Protected paths* says, and also when the
+  note answers a blocked round with an option that splits the issue or does other work
+  first: that work and the rest of this issue are then the parts in `split`.
 - `split`: when `too_large` is true, smaller issues that can each be done in one session,
   in order, at most 10 of them, or an empty list when `too_large` is false. NexKit
   files no part of a split with more parts than that, so when the work needs more, make

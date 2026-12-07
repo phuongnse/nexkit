@@ -735,6 +735,8 @@ class Pipeline:
             if quiet:
                 # Or it waits for an issue that waits for a person, who hears about that one.
                 awaited = {int(n) for n in re.findall(r"#(\d+)", step["reason"])}
+                # A parent waits for its sub-issues, one of which may wait for a person.
+                awaited |= {part["number"] for part in self.gh.sub_issues(step["number"])}
                 # A label that holds an issue is a person's own choice.
                 self.test.assertTrue(
                     step["state"] == "held"
@@ -3716,6 +3718,46 @@ class ScenarioTests(unittest.TestCase):
         self.assertIn(
             "make the change in the protected paths (`.github/workflows/ci.yml`)", mention["body"]
         )
+
+    def test_a_split_keeps_a_protected_change_in_its_own_part_and_the_rest_merges(self):
+        code = "Write the rate-limit record"
+        protected = "Upload the rate-limit record in the report job"
+        parts = [
+            {"title": code, "body": "Code.", "depends_on": []},
+            {"title": protected, "body": "A person adds the step by hand.", "depends_on": []},
+        ]
+        path = ".github/workflows/pipeline.yml"
+
+        def script(pipe, inputs):
+            number = int(inputs["number"])
+            if inputs["command"] != "plan":
+                return done()
+            if number == 5:
+                return plan(too_large=True, split=parts)
+            if pipe.gh.issues[number]["title"] == protected:
+                return plan(protected_paths=[path])
+            return plan()
+
+        pipe = Pipeline(self, config(), script)
+        pipe.issue(5)
+        played = pipe.play()
+        numbers = {pipe.gh.issues[i["number"]]["title"]: i["number"] for i in pipe.gh.sub_issues(5)}
+        first, second = numbers[code], numbers[protected]
+        self.assertIn(("plan", 5), played)
+        self.assertIn(("plan", first), played)
+        self.assertIn(("go", first), played)
+        self.assertIn(("plan", second), played)
+        self.assertNotIn(("go", second), played)
+        self.assertEqual(pipe.gh.issues[first]["state"], "closed")
+        self.assertEqual(pipe.gh.issues[second]["state"], "open")
+        self.assertEqual(pipe.gh.issues[5]["state"], "open")
+        [plan_comment] = pipe.gh.comments_matching(second, "### Needs a hand-made change")
+        self.assertIn(path, plan_comment["body"])
+        [mention] = pipe.gh.comments_matching(second, "@olivia a person is needed")
+        self.assertIn(f"make the change in the protected paths (`{path}`)", mention["body"])
+        self.assertFalse(pipe.gh.comments_matching(5, "a person is needed"))
+        self.assertFalse(pipe.gh.comments_matching(first, "a person is needed"))
+        self.assertFalse(pipe.gh.comments_matching(5, "### Needs a hand-made change"))
 
     def test_a_blocked_round_whose_change_is_in_protected_paths_gets_no_answer(self):
         # The round recommends that a person make the workflow change by hand.

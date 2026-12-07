@@ -53,6 +53,8 @@ A plan for an issue that names CI runs gets the same [evidence of those runs](ch
 
 The plan prompt lists the protected paths. A plan whose change must modify them lists them in `protected`, and only paths that really are protected count. The comment then says that a person makes that change by hand, and autopilot starts no `/nexkit go` ([the plan's change is in protected paths](needs-a-person.md#the-plans-change-is-in-protected-paths)).
 
+When the other files can merge first without breaking anything, the plan marks the work too large instead. It splits off one part that holds only the protected change and what goes with it, such as its test. The other parts go on by themselves, and only that part waits for a person ([parts of a split](autopilot.md#parts-of-a-split)). When the change cannot be kept apart, the plan stays one issue and lists the paths. That is the case when the rest is useless without it, or when the issue already holds only the protected change.
+
 Each acceptance criterion is something the review can verify from what it sees: a test in the change, or a project check's result on the candidate commit. Steps that only the implementing agent can run, such as running a test several times, putting the cause back or a manual probe, go to the implementation notes.
 
 For a failure that happens only at times, the plan prefers a test that reproduces the cause on every run, such as one that forces the delay or the race. Repeated passes do not show that the cause is gone. A behaviour that no test or check can show is named under the risks, so a person knows to confirm it.

@@ -49,7 +49,6 @@ from .state import (
     read_state,
     render_run,
     run_comments,
-    with_run,
 )
 from .usage import PAUSE_WINDOW, iso, parse_iso
 
@@ -517,7 +516,7 @@ def on_base_round(gh, cfg, decision, workflow, ref):
             run["attention"] = ON_BASE_FAILED
         if commit:
             run["on_base"] = commit
-        gh.update_comment(comment["id"], with_run(comment["body"], run, text))
+        progress.edit_run(gh, pr, comment, run, text)
     lines = [f"#{pr}: {outcome}."]
     if outcome == "already_on_base":
         # Issues it blocked may start now, and the scope may be done.
@@ -653,7 +652,7 @@ def _resume(gh, cfg, comment, number, run, now, workflow, ref):
     else:
         limit = "GitHub's rate limit" if run.get("limited") else "the usage limit"
         note = f"Resumed `/nexkit {inputs['command']}`{target} in {link} after {limit}."
-    gh.update_comment(comment["id"], with_run(comment["body"], run, note))
+    progress.edit_run(gh, number, comment, run, note)
     lines.append(f"Resumed /nexkit {inputs['command']} on #{inputs['number']}.")
     return lines
 
@@ -676,7 +675,7 @@ def _engine_resumes(gh, cfg, run, number, now, comment, lines, inputs):
         run.pop("resume", None)
         run.update(status=FAILURE, attention=host.refused_reason(error))
         note = f"NexKit did not run `/nexkit {inputs['command']}` again: {error}"
-        gh.update_comment(comment["id"], with_run(comment["body"], run, note))
+        progress.edit_run(gh, number, comment, run, note)
         lines.append(f"Did not resume /nexkit {inputs['command']} on #{number}: {error}")
         return False
 
@@ -946,7 +945,7 @@ def start_conflict_round(
         row.update(conflicts_started=sha, next=inputs)
     elif comment.get("id"):
         latest.update(conflicts_started=sha, next=inputs)
-        gh.update_comment(comment["id"], with_run(comment["body"], latest))
+        progress.edit_run(gh, number, comment, latest)
     return f"Started an automatic round on #{number} to merge `{base}`."
 
 
@@ -1190,7 +1189,9 @@ def stop_superseded(gh, pull, base, conflicting, strict, workflow, ref, max_roun
         issue_run.update({key: run[key] for key in ("status", "outcome")})
         if failed:
             issue_run["attention"] = STOP_FAILED_REASON
-        gh.update_comment(comment["id"], render_run(issue_run, f"Pull request #{number}: {text}"))
+        progress.save_run(
+            gh, where, comment["id"], render_run(issue_run, f"Pull request #{number}: {text}")
+        )
     return f"#{number}: {text}"
 
 
@@ -1423,7 +1424,7 @@ def answer_split(gh, cfg, decision):
 APPROVABLE = ("merge_refused", "ready", autopilot.PULL_CLOSED)
 
 
-def accept_decided(gh, comment, run, actor):
+def accept_decided(gh, pr, comment, run, actor):
     """Accept the checklist items that a person decides, which the review of the round
     `run` found not met, with a writer's approval of its head: `nexkit/review` turns green
     there, and the round's comment says who accepted them."""
@@ -1438,7 +1439,7 @@ def accept_decided(gh, comment, run, actor):
     )
     run["decided_by"] = actor
     line = f"@{actor} approved `{run['head'][:7]}`, which accepts the {count} a person decides."
-    gh.update_comment(comment["id"], with_run(comment["body"], run, line))
+    progress.edit_run(gh, pr, comment, run, line)
 
 
 def _unapprovable(gh, decision):
@@ -1549,7 +1550,7 @@ def merge_approved(gh, cfg, decision, workflow, ref):
     if answer == "accept":
         # With `merge.auto` off, a person merges it now.
         run["attention"] = READY
-        accept_decided(gh, comment, run, actor)
+        accept_decided(gh, pr, comment, run, actor)
         return [f"#{pr}: @{actor} accepted the checklist items a person decides."]
     if implementing(gh, issue):
         return [f"#{pr}: the implement round on #{issue} still runs; it merges by itself."]
@@ -1557,7 +1558,7 @@ def merge_approved(gh, cfg, decision, workflow, ref):
     if label:
         return [f"#{pr}: #{issue} is on hold (`{label}`), so NexKit does not merge it."]
     if run.get("decide"):
-        accept_decided(gh, comment, run, actor)
+        accept_decided(gh, pr, comment, run, actor)
     base = (gh.pull(pr).get("base") or {}).get("ref") or ref
     intro = f"@{actor} approved the pull request."
     step = {"pull": pr, "number": issue, "round_comment": comment["id"], "base": base}

@@ -70,6 +70,10 @@ This section says what a run writes on its issue or pull request. GitHub cannot 
 
 Each run gets its own comment, which `route` posts and `report` edits with the outcome. Earlier runs keep their final state. `maintain` may later show ⏭️ `continued`, or mark a run that ended without a report as `lost`.
 
+A run report longer than GitHub keeps in one comment (65,536 characters) is not cut. The run comment keeps its heading, its status link and its hidden marker, and a line says how many comments follow. The App posts the rest in more comments, each starting with "Run report, part k of n" and linking the run comment.
+
+Later edits of the run, such as its outcome, ⏭️ `continued` or a resume, rewrite those comments, so a run never has two sets. A part that a shorter report no longer needs says so and stays, for a longer report to reuse. A break inside a section or code block closes it at the end of one part and opens it again in the next. A report that fits in one comment looks as it always did.
+
 | When | Command on an issue (`plan`, `go`) | Round on a pull request (`fix`, `review`, automatic, *Request changes*) |
 |---|---|---|
 | Start (`route`) | 👀 on the command comment. A new NexKit comment names the command and shows ⏳ with a link to the run. | 👀 on the command comment. A new NexKit comment shows the round number, its trigger and ⏳ with a link to the run. `nexkit/checks` and `nexkit/review` turn `pending` on the current commit, linking to the run. |
@@ -133,7 +137,7 @@ A pull request runs one NexKit round at a time. Its rounds share the item's queu
 - A conflict round also waits for any other round of the pull request. If the base branch moved meanwhile, the sweep at the end of that round starts it, unless the round failed, which a person decides ([Resolving conflicts](work-without-a-command.md#resolving-conflicts)). A round in its checks that can no longer lead to a merge is stopped at once ([Stopping a round in its checks](work-without-a-command.md#stopping-a-round-in-its-checks)).
 - A run whose workflow ended without a report is shown as ended by the next sweep, and then counts as failed. Until then the stored state holds it, and the conflict round waits. With autopilot off, a person decides. With autopilot, the command starts again first.
 
-A hidden marker in each run comment holds the run's URL, so `report` edits the comment its own run started. If that comment was deleted, `report` posts a new one.
+A hidden marker in each run comment holds the run's URL, so `report` edits the comment its own run started. If that comment was deleted, `report` posts a new one. When the run comment continues in more comments, they start with a hidden marker that names it, and nothing reads state from them.
 
 ## Decide what to trust
 

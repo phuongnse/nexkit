@@ -84,6 +84,11 @@ The reason names what did not run. After several starts it adds that GitHub crea
 
 Read the dispatched run in the Actions tab, or the reply on the issue or pull request, for why it did not run. Causes include a refusal by `route`, a run cancelled in the queue, or [an outage](https://www.githubstatus.com). Once the cause is gone, post the command yourself, once.
 
+When the run that did not start continued another run or round, and nothing records what autopilot started, the state still holds that run as not started. `route` then refuses the command, and no sweep lets the run go. The reason says what to do first:
+
+- For an issue: "read the workflow run in the Actions tab for why, delete the `### NexKit state` comment of the issue, then post the command once more".
+- For a pull request: "read the workflow run in the Actions tab for why, push a commit to pull request #N's branch, then comment `/nexkit review`".
+
 ### A run kept ending without a report
 
 A sweep marked the run as ended without a report and started it again, as [Runs that never end](work-without-a-command.md#runs-that-never-end) says, and each run ended the same way. Or it was a person's command, which NexKit never starts again. Read the workflow runs for why they ended, such as cancelled runs, lost runners or jobs that GitHub never created. Check [githubstatus.com](https://www.githubstatus.com) for an outage of GitHub Actions. Once Actions works again, post the same command once more. When it ends without a report again, find the cause in the Actions run before you try again.

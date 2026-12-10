@@ -1137,6 +1137,17 @@ REPEATED = person(
 # Why an issue waits after its pull request's round stopped without a report, or after the
 # run it continues or the round it started next did not run.
 LOST_DO = "read the workflow run in the Actions tab for why, then post the command once more"
+# The same for a run that continues another and has no record of what it started (`next`): the
+# stored state still holds that run as not started, and `route` refuses its command until the
+# state lets it go, which only these steps do.
+UNSTARTED_DO = (
+    "read the workflow run in the Actions tab for why, delete the `### NexKit state` comment "
+    "of the issue, then post the command once more"
+)
+UNSTARTED_PULL_DO = (
+    "read the workflow run in the Actions tab for why, push a commit to pull request "
+    "#{pull}'s branch, then comment `/nexkit review`"
+)
 OUTAGE_DO = (
     "check githubstatus.com for an outage of GitHub Actions, and the dispatched runs for "
     "why {command} did not run, then post it yourself once Actions works again"
@@ -1428,7 +1439,8 @@ def _stalled(gh, issue, comment, run, record, start, target, now, cfg=None, writ
         return _step(issue, "waits", reason) if reason else None
     if status == CONTINUED:
         what = "the run that continues it"
-        return _handed_on(gh, issue, comment, run, start, now, cfg, what, write)
+        pull = target if target != issue["number"] else None
+        return _handed_on(gh, issue, comment, run, start, now, cfg, what, write, pull)
     if status != RUNNING or not _ended(gh, run):
         return None
     return _reportless(
@@ -1624,25 +1636,28 @@ def _reportless(gh, cfg, issue, comment, run, record, start, target, now, stale=
     )
 
 
-def _handed_on(gh, issue, comment, run, start, now, cfg, what, write=False):
+def _handed_on(gh, issue, comment, run, start, now, cfg, what, write=False, pull=None):
     """The step for a run that handed the work on to a run it started, when that run has
     not started: a continued run, or a round that started the next one by itself. One
     that recorded what it started (`next`) starts it once more after
     `autopilot.lost_after_minutes`, and waits for a person when that one does not start
-    either; without the record, it waits for a person after `LOST`. None while the run
-    may still be on its way."""
+    either; without the record, it waits for a person after `LOST`, with the step that lets
+    the stored run go, since nothing else does (`UNSTARTED_DO`, or `UNSTARTED_PULL_DO` with
+    the number `pull` of the pull request that the round is in). None while the run may still
+    be on its way."""
     at = parse_iso(comment.get("updated_at") or comment.get("created_at"))
     found = run.get("next") if isinstance(run.get("next"), dict) else None
     wait = timedelta(minutes=cfg["autopilot"]["lost_after_minutes"]) if cfg and found else LOST
     if at is None or now - at <= wait:
         return None
+    do = UNSTARTED_PULL_DO.format(pull=pull) if pull else UNSTARTED_DO
     if not found:
         why = f"{what} did not start within six hours"
-        return _step(issue, "waits", person(LOST_DO, why))
+        return _step(issue, "waits", person(do, why))
     command = str(found.get("command") or "")
     number = str(found.get("number") or "")
     if not command or not number.isdigit():
-        return _step(issue, "waits", person(LOST_DO, f"{what} did not start"))
+        return _step(issue, "waits", person(do, f"{what} did not start"))
     auto = [kind for kind in str(found.get("auto") or "").split(",") if kind]
     auto += [AUTO] if AUTO not in auto else []
     fields = {
@@ -1881,7 +1896,7 @@ def _pull_step(
         return stalled or _step(issue, "active", reason)
     if latest.get("outcome") in CHAINED:
         what = f"the round that pull request #{pull} started next"
-        lost = _handed_on(gh, issue, comment, latest, start, now, cfg, what, write)
+        lost = _handed_on(gh, issue, comment, latest, start, now, cfg, what, write, pull)
         return lost or _step(issue, "active", f"pull request #{pull} has a round on its way")
     if latest.get("unrun"):
         # A stored run that never started was let go, and the item waits for a person.

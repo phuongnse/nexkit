@@ -954,6 +954,35 @@ class PublishTests(unittest.TestCase):
         self.gh.issue_comments[5] = plans[1:3]
         self.assertIsNone(latest_plan(self.gh.comments(5)))
 
+    def test_a_plan_whose_comments_were_saved_with_crlf_after_a_ticked_box_reads_the_same(self):
+        self.post_long_plan()
+        plans = self.gh.comments(5)
+        expected = latest_plan(plans)
+        for comment in plans:
+            comment["body"] = comment["body"].replace("\n", "\r\n")
+        # Ticking a box is no change to the record: GitHub keeps the editor, not an editor.
+        plans[0]["editors"] = [BOT_LOGIN]
+        plan = latest_plan(plans)
+        self.assertIsNotNone(plan)
+        self.assertEqual(plan["id"], expected["id"])
+        self.assertEqual(plan["body"], expected["body"])
+        self.assertEqual(plan_text(plan), plan_text(expected))
+        for left in ("nexkit:split", "Plan, part", "nexkit:plan-part", "\r"):
+            self.assertNotIn(left, plan_text(plan))
+        self.assertEqual(plan_data(plan), plan_data(expected))
+
+    def test_a_plan_that_would_need_too_many_comments_stops(self):
+        from unittest import mock
+
+        output = self.long_plan()
+        with mock.patch("nexkit.publish.MAX_COMMENTS", 2):
+            with self.assertRaisesRegex(PublishError, "more than 2 comments"):
+                plan_comments(output)
+            with self.assertRaises(PublishError):
+                post_plan(self.gh, 5, output)
+        self.assertEqual(self.gh.comments(5), [])
+        self.assertEqual(len(plan_comments(output)[1]), 2)
+
     def test_a_continuation_counts_only_where_the_app_wrote_it_at_the_start(self):
         short = self.gh.comment(5, render_plan(PLAN))
         self.post_long_plan()

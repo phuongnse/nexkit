@@ -17,7 +17,7 @@ see the change before it ran.
 - A person's own pull request may change them. `/nexkit review` on such a pull request runs the
   checks and the review. It never pushes, starts a round or merges.
 
-The detail is in [Decide what to trust](../how-it-works.md#decide-what-to-trust) and
+The detail is in [Decide what to trust](../decide-what-to-trust.md#decide-what-to-trust) and
 [Reviewing your own pull requests](../own-pull-requests.md#reviewing-your-own-pull-requests).
 
 ## Consequences

@@ -207,7 +207,7 @@ def _plan_part(comment):
     counts only at the start: agent text cannot be there."""
     if not by_bot(comment):
         return None
-    body = comment.get("body") or ""
+    body = (comment.get("body") or "").replace("\r\n", "\n")
     match = PLAN_PART.match(body)
     if not match:
         return None
@@ -226,8 +226,9 @@ def joined_plan(comments, first):
     plan: the comments of `comments` that continue it joined in its place, so every reader of
     a plan reads one text. `first` itself when the plan has one comment. None when the
     plan is incomplete: a continuation is missing, or someone other than NexKit's App
-    changed one (see `bot_record`), as when someone changed `first`."""
-    body = first.get("body") or ""
+    changed one (see `bot_record`), as when someone changed `first`. Line endings count as
+    `\\n`: ticking a checkbox can save a comment with `\\r\\n`, which leaves it NexKit's record."""
+    body = (first.get("body") or "").replace("\r\n", "\n")
     count = (plan_data(first) or {}).get("comments")
     if type(count) is not int or count < 2:
         return first

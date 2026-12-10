@@ -45,6 +45,7 @@ from .route import (
     SPLIT,
     STEP,
     TRUST,
+    comment_command_line,
     issue_from_branch,
     parse_command,
     retry_kind,
@@ -578,7 +579,8 @@ def stated_split(gh, number, subs):
     """(parts, problem) of the split that a writer stated on issue `number` with `/nexkit
     split`, whose sub-issues are `subs`: the latest such comment by someone who can write now,
     filtered as `vouch` does, and read again at each part's end. The comment itself is the
-    record, and only issue numbers are read from it. With no such comment it gives ([], ""); a
+    record, and only the issue numbers on the command's own line are read from it, never the
+    lines below it. With no such comment it gives ([], ""); a
     latest comment that is not valid gives ([], problem), and an earlier one never takes its
     place, so a wrong statement only keeps the parent open."""
     for comment in reversed(gh.comments(number)):
@@ -586,9 +588,10 @@ def stated_split(gh, number, subs):
         login = user.get("login") or ""
         if not login or user.get("type") == "Bot" or by_bot(comment):
             continue
-        if parse_command(comment.get("body"))[0] != SPLIT or not gh.can_write(login):
+        command, line, _ = comment_command_line(comment.get("body"))
+        if command != SPLIT or not gh.can_write(login):
             continue
-        numbers, problem = split_numbers(parse_command(comment.get("body"))[1])
+        numbers, problem = split_numbers(line)
         if problem:
             return [], problem
         return split_parts(gh, subs, numbers)

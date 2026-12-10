@@ -25,7 +25,7 @@ from .state import (
     setup_fingerprint,
     verified_head,
 )
-from .textutil import MAX_PARTS
+from .textutil import MAX_PARTS, followed, shown
 from .usage import parse_iso
 
 BRANCH_PREFIX = "nexkit/issue-"
@@ -245,6 +245,18 @@ def parse_command(body):
     return match.group(1), match.group(2).strip()
 
 
+def comment_command_line(body):
+    """(command, line, below) of a comment whose first line is a /nexkit command: the text after
+    the command on its own line, stripped, and the text of the lines below it, stripped. Unlike
+    `parse_command`'s note, the line never holds a later line, even when the command has none."""
+    match = COMMAND.match(body or "")
+    if not match:
+        return None, "", ""
+    rest = match.group(2).replace("\r\n", "\n").replace("\r", "\n")
+    line, _, below = rest.partition("\n")
+    return match.group(1), line.strip(), below.strip()
+
+
 # Why a run starts nothing for a command that an earlier run of the item already took.
 EARLIER_RUN = "An earlier run of this item already took this command"
 
@@ -399,7 +411,7 @@ def _route(gh, event_name, event, inputs, cfg, taken, problem=None):
         if command == TRUST and not on_pull:
             decision = _trust(event["issue"], note)
         elif command == SPLIT and not on_pull:
-            decision = _split(event["issue"], note)
+            decision = _split(event["issue"], event["comment"]["body"])
         else:
             decision = _decide(
                 gh,
@@ -685,29 +697,51 @@ def _approval_step(gh, issue, pr, review_id):
 
 def _trust(issue, note):
     """A writer's `/nexkit trust` on `issue`: the `maintain` job answers it and starts a
-    sweep, which reads the comment. With a note it vouches for nothing, since words after
-    the command can say the opposite."""
+    sweep, which reads the comment. With a note, on the command's line or below it, it vouches
+    for nothing, since words after the command can say the opposite, and the reply shows that
+    text whole and inert."""
     number = issue["number"]
     if issue.get("state", "open") != "open":
         return _none("The issue is closed", number)
     if note:
-        reason = "`/nexkit trust` takes no note. Comment it alone once you read the issue."
+        reason = followed(
+            "NexKit vouched for nothing: text after `/nexkit trust` keeps the comment from "
+            "counting, since it could say the opposite. The text was: " + shown(note),
+            "Comment `/nexkit trust` alone, with nothing after it, once you have read the issue.",
+        )
         return _none(reason, number)
     return {"action": "maintain", "task": "trust", "issue": number, "reply_to": number}
 
 
+def _issue_number(token):
+    """The issue number that `token` writes, as `#12` or `12`, or None when it is not one."""
+    digits = token[1:] if token.startswith("#") else token
+    if not (digits.isascii() and digits.isdigit()) or int(digits) < 1:
+        return None
+    return int(digits)
+
+
+def not_number(line):
+    """The first word of `line`, a split's command line, that is not an issue number
+    (`split_numbers` refuses it), or None."""
+    for token in re.split(r"[\s,]+", line or ""):
+        if token and _issue_number(token) is None:
+            return token
+    return None
+
+
 def split_numbers(note):
-    """(numbers, problem) of the note of a `/nexkit split`: the issue numbers it lists, as
-    `#12` or `12`, separated by spaces or commas, in order. An empty note gives ([], ""), which
-    names every sub-issue. Any other text, a repeated number or more than `MAX_PARTS` gives
-    ([], problem). The problem quotes nothing of the note."""
+    """(numbers, problem) of the command line of a `/nexkit split`: the issue numbers it lists,
+    as `#12` or `12`, separated by spaces or commas, in order. An empty line gives ([], ""),
+    which names every sub-issue. Any other text, a repeated number or more than `MAX_PARTS`
+    gives ([], problem). The problem quotes nothing of the line."""
     tokens = [token for token in re.split(r"[\s,]+", note or "") if token]
     numbers = []
     for token in tokens:
-        digits = token[1:] if token.startswith("#") else token
-        if not (digits.isascii() and digits.isdigit()) or int(digits) < 1:
+        found = _issue_number(token)
+        if found is None:
             return [], "the comment holds more than issue numbers"
-        numbers.append(int(digits))
+        numbers.append(found)
     if len(set(numbers)) != len(numbers):
         return [], "an issue is named twice"
     if len(numbers) > MAX_PARTS:
@@ -715,22 +749,37 @@ def split_numbers(note):
     return numbers, ""
 
 
-def _split(issue, note):
-    """A writer's `/nexkit split` on `issue`: the `maintain` job checks its numbers against the
-    issue's sub-issues, answers it and stores the split once a named part has closed."""
+def _split(issue, body):
+    """A writer's `/nexkit split` on `issue`, whose comment is `body`: the `maintain` job checks
+    its numbers against the issue's sub-issues, answers it and stores the split once a named
+    part has closed. Only the numbers on the command's own line count; the lines below it are
+    a free comment, which the decision notes as `below`. A word on the line that is not an
+    issue number is refused, and the reply shows the first one inert."""
     number = issue["number"]
     if issue.get("state", "open") != "open":
         return _none("The issue is closed", number)
-    numbers, problem = split_numbers(note)
+    _, line, below = comment_command_line(body)
+    word = not_number(line)
+    if word is not None:
+        reason = followed(
+            f"NexKit stored nothing: {shown(word)} is not an issue number.",
+            "Put only issue numbers on the command's line, such as `/nexkit split #12 #13`. "
+            "NexKit does not read the lines below it.",
+        )
+        return _none(reason, number)
+    numbers, problem = split_numbers(line)
     if problem:
         return _none(f"NexKit stored nothing: {problem}. {USAGE}", number)
-    return {
+    decision = {
         "action": "maintain",
         "task": "split",
         "issue": number,
         "parts": numbers,
         "reply_to": number,
     }
+    if below:
+        decision["below"] = True
+    return decision
 
 
 def _conflicts_tried(gh, decision):

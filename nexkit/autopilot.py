@@ -1089,7 +1089,8 @@ def person(do, why):
 # person when it was to merge it (`pull_closed`).
 PULL_CLOSED = "pull_closed"
 REOPENED = (
-    "approve the pull request, which NexKit then merges, or comment `/nexkit review` on it",
+    "push a new commit to the pull request's branch, even an empty one, then comment "
+    "`/nexkit review` on it",
     "it was closed when its round was to merge it, and reopening it starts nothing by itself",
 )
 
@@ -2119,8 +2120,9 @@ def _merge_step(gh, cfg, issue, pull, comment, run, start, now, write=False):
         return _step(issue, "waits", refused_reason(error))
     if waited == "waits":
         do = (
-            "find out from their runs why the checks neither passed nor failed, start them "
-            f"again, and comment `/nexkit review` on #{pull} once they can pass"
+            "find out from their runs why the checks neither passed nor failed, remove the "
+            f"cause, push a new commit to the branch of #{pull}, even an empty one, and "
+            "comment `/nexkit review` on it"
         )
         why = f"the required checks of pull request #{pull} have not passed for six hours"
         return _step(issue, "waits", person(do, why))

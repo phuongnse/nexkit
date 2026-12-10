@@ -1,8 +1,9 @@
-"""Each wait of autopilot on whether to take an issue, on what follows a plan, and for a run that
-did not start, did not report or was not resumed, names a step that ends it. The test finds the
-waits from the code (`reasons.found`), checks them against its cases both ways, and follows the
-step of each case on the fake GitHub: a `/nexkit` command through `route`, or the change that the
-wait asks a person to make. A case fails when the step meets the same wait again.
+"""Each wait of autopilot names a step that ends it. The test finds the waits from the code
+(`reasons.found`): every `person(` call and every `*_DO` step of nexkit/autopilot.py, and the waits
+that `nexkit/host.py` builds for autopilot (`HOST_WAITS`). It checks them against its cases both
+ways, and follows the step of each case on the fake GitHub: a `/nexkit` command through `route`,
+or the change that the wait asks a person to make. A case fails when the step meets the same wait
+again.
 """
 
 import itertools
@@ -20,32 +21,10 @@ from tests.test_route import ready_round
 
 PULL = 6
 
-# The functions whose waits this test covers, and the module-level calls of `person` that it
-# covers by the constant's name. They hold the waits of an issue's gate, of a plan's outcome and
-# of runs that did not start, did not report, or were not resumed. A later part of this work
-# replaces both with all of autopilot.py.
-SCOPE = {
-    ("autopilot", "waits_for"),
-    ("autopilot", "_no_milestone"),
-    ("autopilot", "_parent_step"),
-    ("autopilot", "_assess"),
-    ("autopilot", "_issue_outcome"),
-    ("autopilot", "_not_resumed"),
-    ("autopilot", "_retry_overdue"),
-    ("autopilot", "_handed_on"),
-    ("autopilot", "_unrun"),
-    ("host", "_lost_attention"),
-    ("autopilot", "failed_reason"),
-    ("autopilot", "protected_reason"),
-    ("autopilot", "split_refused"),
-    ("host", "_PlanView.waits"),
-}
-MODULE_KEYS = {
-    ("autopilot", "UNTRUSTED_REASON"),
-    ("autopilot", "REPEATED"),
-    ("autopilot", "CLOSE_UNFOUNDED"),
-    ("autopilot", "QUESTIONS_REASON"),
-}
+# The functions of `nexkit/host.py` whose waits this test covers besides all of autopilot.py: the
+# waits that the host builds for autopilot. The others of host.py stay with the tests of the
+# engine's refusals.
+HOST_WAITS = {"_PlanView.waits", "vouched", "stopped", "_lost_attention"}
 
 # The action that `route` decides for each command that a step names.
 STARTS = {
@@ -57,25 +36,40 @@ STARTS = {
     "review": "review",
 }
 
-# The steps of the waits that this test reaches, each of which a case must give.
-STEPS = (
-    autopilot.TRUST_DO,
-    autopilot.UNFILED_DO,
-    autopilot.CHANGED_DO,
-    autopilot.CHANGED_PULL_DO,
-    autopilot.SPLIT_DO,
-    autopilot.DEPTH_DO,
-    autopilot.TIMED_OUT_DO,
-    autopilot.LOST_DO,
-    autopilot.OUTAGE_DO,
-    autopilot.UNSTARTED_DO,
-    autopilot.UNSTARTED_PULL_DO,
-)
-
 # The wait of each site, as (module, function, key, n): n counts the calls with that key in the
 # function, from 1. Each name is a method that sets up one cause, and the options are the ways
 # its step can end it. Each option is followed on a new setup of the cause.
 CASES = {
+    ("autopilot", "_conflict_wait", "do", 1): [
+        ("conflict_unresolved", ("fix",)),
+    ],
+    ("autopilot", "_conflict_wait", "do", 2): [
+        ("conflict_rounds_used", ("fix",)),
+    ],
+    ("autopilot", "_pull_outcome", "*REOPENED", 1): [
+        ("reopened", ("push a commit, then review",)),
+    ],
+    ("autopilot", "_pull_outcome", "<expr>", 1): [
+        ("round_failed", ("post its command",)),
+    ],
+    ("autopilot", "_released", "do", 1): [
+        ("released_used_up", ("fix",)),
+    ],
+    ("autopilot", "_ci_step", "do", 1): [
+        ("base_wait_used_up", ("fix",)),
+    ],
+    ("autopilot", "_merge_step", "do", 1): [
+        ("checks_stuck", ("review",)),
+    ],
+    ("autopilot", "REPLAN_IN_PULL", "REPLAN_IN_PULL_DO", 1): [
+        ("replan_in_pull", ("plan",)),
+    ],
+    ("host", "stopped", "<expr>", 1): [
+        ("stopped_failed", ("plan",)),
+    ],
+    ("host", "vouched", "do", 1): [
+        ("vouched_used_up", ("fix",)),
+    ],
     ("autopilot", "waits_for", "do", 1): [
         ("blocked_outside", ("close it", "give it the milestone", "remove the mark")),
     ],
@@ -174,18 +168,33 @@ CASES = {
 def sites(found):
     """The keys of the `person` waits of `found` (`reasons.found()`) that this test covers, as
     (module, function, key, n), where n counts the calls with the same key within a function,
-    from 1, in line order."""
+    from 1, in line order: each wait of autopilot, and those of the host functions `HOST_WAITS`."""
     keys, counts = [], {}
     for module, function, kind, key, _ in sorted(found, key=lambda site: site[4]):
         if kind != "person":
             continue
-        module_wait = (module, function) in MODULE_KEYS
-        if (module, function) not in SCOPE and not module_wait:
+        if module != "autopilot" and not (module == "host" and function in HOST_WAITS):
             continue
         place = (module, function, key)
         counts[place] = counts.get(place, 0) + 1
         keys.append((*place, counts[place]))
     return keys
+
+
+def steps_of(found):
+    """The text of each `*_DO` step of nexkit/autopilot.py in `found` (`reasons.found()`)."""
+    return [
+        getattr(autopilot, key)
+        for module, _, kind, key, _ in found
+        if kind == "do" and module == "autopilot"
+    ]
+
+
+def uncovered(steps, given):
+    """The steps, cut at their first `{` as the wait that formats them gives it, that no wait of
+    `given` holds."""
+    cut = [step.split("{")[0].strip().rstrip(".") for step in steps]
+    return [text for text in cut if not any(text in reason for reason in given)]
 
 
 def unmatched(waits, cases):
@@ -226,6 +235,42 @@ class CoverageTests(unittest.TestCase):
             unmatched(waits, cases),
             ([("autopilot", "waits_for", "do", 2)], [("autopilot", "_no_milestone", "<expr>", 1)]),
         )
+
+    def test_the_scope_takes_each_wait_of_autopilot_and_only_the_named_waits_of_host(self):
+        sources = {
+            "host": (
+                "from . import autopilot\n"
+                "class Refused(Exception): pass\n"
+                "def vouched(): autopilot.person('a', 'b')\n"
+                "def other(): autopilot.person('c', 'd')\n"
+            ),
+            "autopilot": (
+                "def person(do, why): return do\n"
+                "def _new_wait(do): person(do, 'x')\n"
+                "REASON = person('y', 'z')\n"
+            ),
+        }
+        # A new wait of any autopilot function is in scope, and `other` of host is not.
+        self.assertEqual(
+            sites(reasons.found(sources)),
+            [
+                ("autopilot", "_new_wait", "do", 1),
+                ("autopilot", "REASON", "<expr>", 1),
+                ("host", "vouched", "<expr>", 1),
+            ],
+        )
+
+    def test_the_step_check_reads_the_steps_from_the_code_and_reports_one_no_wait_holds(self):
+        found = reasons.found()
+        steps = steps_of(found)
+        self.assertIn(autopilot.REPLAN_IN_PULL_DO, steps)
+        names = {key for module, _, kind, key, _ in found if kind == "do" and module == "autopilot"}
+        self.assertEqual(len(steps), len(names))
+        self.assertEqual(
+            uncovered(["do this {x}, now.", "do that."], ["Why: do that. And why."]),
+            ["do this"],
+        )
+        self.assertEqual(uncovered(["do this {x}"], ["do this 3, then"]), [])
 
     def test_the_finder_reports_the_four_waits_of_the_plan_view(self):
         found = [
@@ -896,6 +941,230 @@ class WaitCases(test_autopilot.AnswerAndSplitCase):
             self.follow(step["reason"], only="plan", number=6),
         )
 
+    # -- the waits on an open pull request ---------------------------------------------
+
+    def approved_pull(self, **settings):
+        """A pipeline in which issue 5 was planned and implemented, and its pull request 6 was
+        reviewed and approved, with the merge left to a person: its round left no attention."""
+
+        def script(pipe, inputs):
+            return test_scenarios.plan() if inputs["command"] == "plan" else test_scenarios.done()
+
+        settings = {"merge": {"auto": False}, **settings}
+        pipe = self.use(test_scenarios.Pipeline(self, self.pilot_config(**settings), script))
+        pipe.issue(5)
+        pipe.play()
+        self.gh, self.cfg = pipe.gh, pipe.cfg
+        return pipe
+
+    @staticmethod
+    def pilot_config(**settings):
+        """As `test_scenarios.config`, with the settings of `conflicts` and `fix` given."""
+        merge = {"auto": True, **settings.pop("merge", {})}
+        conflicts = {"auto_resolve": True, **settings.pop("conflicts", {})}
+        return make_config(
+            autopilot={"enabled": True, "answer": "recommended"},
+            merge=merge,
+            conflicts=conflicts,
+            notify=["olivia"],
+            **settings,
+        )
+
+    def drop_attention(self, pipe):
+        comment, run = list(test_scenarios.run_comments(pipe.gh.comments(6)))[-1]
+        run.pop("attention", None)
+        pipe.gh.update_comment(comment["id"], test_scenarios.with_run(comment["body"], run))
+
+    def conflict_wait(self, pipe, rounds=0):
+        """Autopilot's step for issue 5 once its pull request conflicts with its base branch
+        after `rounds` automatic conflict rounds. The round's own wait for the merge is dropped, as
+        `unrun_waits_for_an_approval` drops it, so that the conflict is what the item waits for."""
+        self.drop_attention(pipe)
+        for number in range(rounds):
+            row = {"round": number + 9, "trigger": "fix (auto, conflicts)", "url": f"c{number}"}
+            pipe.gh.comment(6, render_run({**row, "status": "success", "conflicts": True}))
+        pipe.gh.pulls[6]["mergeable"] = False
+        return autopilot._assess(pipe.gh, pipe.cfg, pipe.gh.issue(5), {5: 6}, where=self.where())
+
+    def conflict_unresolved(self, option):
+        pipe = self.approved_pull(conflicts={"auto_resolve": False})
+        step = self.conflict_wait(pipe)
+        do = "comment `/nexkit fix` on pull request #6, with any rule the conflict needs"
+        self.assertEqual(step["state"], "waits", step)
+        return step["reason"], do, self.follow(step["reason"], only="fix", pull=6)
+
+    def conflict_rounds_used(self, option):
+        pipe = self.approved_pull(conflicts={"max_rounds": 1})
+        step = self.conflict_wait(pipe, rounds=1)
+        do = "comment `/nexkit fix` on pull request #6, with any rule the conflict needs"
+        self.assertEqual(step["state"], "waits", step)
+        return step["reason"], do, self.follow(step["reason"], only="fix", pull=6)
+
+    def reopened(self, option):
+        """A pull request closed when its round was to merge it, then reopened."""
+
+        def close(pipe, pull):
+            # A person closes the pull request while its round checks and reviews it.
+            pipe.gh.pulls[pull]["state"] = "closed"
+
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                return test_scenarios.plan()
+            return {**test_scenarios.done(), "meanwhile": close}
+
+        pipe = self.use(
+            test_scenarios.Pipeline(self, self.pilot_config(merge={"auto": True}), script)
+        )
+        pipe.issue(5)
+        pipe.play()
+        pipe.gh.pulls[6]["state"] = "open"
+        pipe.play()
+        step = autopilot._assess(pipe.gh, pipe.cfg, pipe.gh.issue(5), {5: 6}, where=self.where())
+        do = autopilot.REOPENED[0]
+        # The step pushes a commit to the pull request's branch, then posts the command: the
+        # engine still waits to accept the change, and it starts a review only for a new commit.
+        pipe.head(6)
+        followed = reasons.follow(pipe.gh, pipe.cfg, 5, step["reason"], 6, only="review")
+        return step["reason"], do, followed
+
+    def round_failed(self, option):
+        """A fix round whose review did not complete, with no wait of its own recorded, so that
+        the wait names the round's command, `/nexkit fix`."""
+
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                return test_scenarios.plan()
+            if inputs["command"] == "go":
+                return test_scenarios.done(checks=False)
+            tokens = test_scenarios.TOKENS
+            review = {"status": "error", "error": "Claude stopped.", "tokens": tokens}
+            return {**test_scenarios.done(), "review": review}
+
+        pipe = self.use(test_scenarios.Pipeline(self, self.pilot_config(), script))
+        pipe.issue(5)
+        pipe.play()
+        self.assertEqual(pipe.played[-1], ("fix", 6, "review_failed"))
+        self.drop_attention(pipe)
+        step = autopilot._assess(pipe.gh, pipe.cfg, pipe.gh.issue(5), {5: 6}, where=self.where())
+        do = "read the last round's comment on #6 for why, then post its command again"
+        return step["reason"], do, self.posted("fix", pull=6)
+
+    # The helpers of `WaitEndTest` that leave a round that waits for a hold label or for the base
+    # branch's failure, as the engine leaves it.
+    waiting = test_host.WaitEndTest.waiting
+    store_waiting = test_host.WaitEndTest.store_waiting
+    held = test_host.WaitEndTest.held
+    lowered = test_host.WaitEndTest.lowered
+    HOLD = test_host.WaitEndTest.HOLD
+    step = test_host.HostCase.step
+
+    def released_used_up(self, option):
+        """A fix round that a hold label held back, once the label is gone, with
+        `fix.max_auto_rounds` lowered to the rounds used."""
+        self.fresh()
+        self.stores_steps = False
+        self.cfg = self.lowered(self.held(2, outcome="held", held_back="fix"))
+        step = self.step(5)
+        do = "comment `/nexkit fix` on pull request #6 for what still fails"
+        self.assertEqual(step["state"], "waits", step)
+        return step["reason"], do, self.follow(step["reason"], only="fix", pull=6)
+
+    def base_wait_used_up(self, option):
+        """A round that waited for a bug issue about the base branch, which closed, with no
+        automatic fix round left."""
+        self.fresh()
+        self.stores_steps = False
+        wait = {"bug": 77, "workflow": "ci.yml", "branch": "main", "run": 50}
+        self.waiting(0, outcome="ci_waiting", ci_wait=wait)
+        self.cfg = test_host.pilot_with(fix={"max_auto_rounds": 0})
+        with mock.patch.object(autopilot, "ci_wait_over", return_value="#77 is closed"):
+            step = self.step(5)
+            do = "comment `/nexkit fix` on pull request #6 for its failing checks"
+            self.assertEqual(step["state"], "waits", step)
+            followed = self.follow(step["reason"], only="fix", pull=6)
+        return step["reason"], do, followed
+
+    def checks_stuck(self, option):
+        """An approved round whose merge waits for a required check that neither passes nor
+        fails, seen seven hours later. The setup is that of `MergeRefusalTests`, run on an
+        instance of its own."""
+        from tests import test_conflicts
+
+        setup = test_conflicts.MergeRefusalTests("waiting_merge")
+        setup.setUp()
+        self.addCleanup(setup.doCleanups)
+        self.addCleanup(setup.tearDown)
+        setup.waiting_merge()
+        self.gh, self.cfg = setup.gh, setup.cfg
+        later = datetime.now(UTC) + timedelta(hours=7)
+        step = autopilot._assess(self.gh, self.cfg, self.gh.issue(5), {5: 6}, now=later)
+        do = (
+            "find out from their runs why the checks neither passed nor failed, remove the cause, "
+            "push a new commit to the branch of #6, even an empty one, and comment "
+            "`/nexkit review` on it"
+        )
+        self.assertEqual(step["state"], "waits", step)
+        # The step pushes a commit to the pull request's branch, then posts the command: the
+        # engine starts a review only for a commit that it has not checked.
+        self.gh.pulls[6]["head"]["sha"] = "d" * 40
+        followed = reasons.follow(self.gh, self.cfg, 5, step["reason"], 6, only="review", now=later)
+        return step["reason"], do, followed
+
+    # The helpers of `StoppedTest` that leave a fix round of a pull request that stopped as
+    # blocked, with its state stored while the round ran.
+    planned_run = test_host.StoppedTest.planned_run
+    fix_on_its_way = test_host.StoppedTest.fix_on_its_way
+    fix_stopped = test_host.StoppedTest.fix_stopped
+
+    def stopped_fix(self, asked, **fields):
+        """Issue 5's pull request 6, whose fix round stopped as blocked with the questions `asked`
+        and the round's fields `fields`, and autopilot's step for the issue, which answers the
+        questions that it recommends."""
+        self.fresh()
+        self.stores_steps = False
+        self.cfg = test_autopilot.pilot(answer="recommended")
+        self.fix_stopped(5, 6, asked, self.cfg, **fields)
+        # The sweep stores the engine's answer to the stop, which a command then needs.
+        autopilot._assess(self.gh, self.cfg, self.gh.issue(5), {5: 6}, write=True)
+        return autopilot._assess(self.gh, self.cfg, self.gh.issue(5), {5: 6})
+
+    def replan_in_pull(self, option):
+        replans = {**test_host.ASKED, "closes": 0, "recommended": 2, "replans": [2]}
+        step = self.stopped_fix([replans])
+        self.assertEqual(step["reason"], autopilot.REPLAN_IN_PULL)
+        do = autopilot.REPLAN_IN_PULL_DO
+        return step["reason"], do, self.follow(step["reason"], only=option, pull=6)
+
+    def stopped_failed(self, option):
+        """A fix round that stopped as blocked with a question that autopilot does not answer, and
+        no wait of its own recorded: the engine waits for answers, which `/nexkit fix` is refused
+        in, so the wait names `/nexkit plan`."""
+        step = self.stopped_fix([{**test_host.ASKED, "recommended": 0}])
+        do = "read the last round's comment on #6 for why, then comment `/nexkit plan <changes>`"
+        return step["reason"], do, self.follow(step["reason"], only="plan", pull=6)
+
+    # The helpers of `VouchedTest` that leave a pull request whose fix round an untrusted edit
+    # stopped, and a writer's newer vouch.
+    AFTER = test_host.VouchedTest.AFTER
+    stopped_round = test_host.VouchedTest.stopped_round
+    host_vouched = test_host.VouchedTest.vouched
+
+    def vouched_used_up(self, option):
+        """A writer vouched again for an issue whose pull request's round an untrusted edit
+        stopped, with no automatic fix round left."""
+        self.fresh()
+        self.stores_steps = False
+        self.cfg = test_autopilot.pilot()
+        issue, comment, run, _ = self.stopped_round()
+        # The item's run took the vouch, and the engine's state now waits for a person.
+        self.host_vouched(issue, comment, run, pull=9, write=True)
+        used = {"reason": "roundsUsedUp", "text": "No round is left.", "ref": None}
+        test_host.restate(self.gh, 5, pending=[], attention=used)
+        step = self.host_vouched(issue, comment, run, pull=9, write=True)
+        do = "comment `/nexkit fix` on pull request #9 for what still fails"
+        self.assertEqual(step["state"], "waits", step)
+        return step["reason"], do, self.follow(step["reason"], only="fix", pull=9)
+
     # -- the check ---------------------------------------------------------------------
 
     def test_each_step_of_each_wait_ends_it(self):
@@ -905,11 +1174,8 @@ class WaitCases(test_autopilot.AnswerAndSplitCase):
                 for option in options:
                     with self.subTest(wait=key, case=name, option=option):
                         given.append(self.follow_option(name, option))
-        # Each step of the waits that a case reaches is the text of at least one case's wait.
-        for step in STEPS:
-            text = step.split("{")[0].strip().rstrip(".")
-            with self.subTest(step=text):
-                self.assertTrue(any(text in reason for reason in given), "no case gives it")
+        # Each `*_DO` step of autopilot.py is the text of at least one case's wait.
+        self.assertEqual(uncovered(steps_of(reasons.found()), given), [], "no case gives it")
 
     def follow_option(self, name, option):
         """Follow the step of a case for `option`, and give the case's wait."""

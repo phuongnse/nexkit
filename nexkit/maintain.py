@@ -1414,7 +1414,8 @@ def answer_split(gh, cfg, decision):
 # The outcomes of a round after which a person's approval may let the merge through: one
 # that GitHub refused, and a ready one that NexKit left to a person, such as for criteria
 # the review could not verify, which the approval confirms.
-# `pull_closed`: a pull request reopened after its round found it closed at the merge.
+# `pull_closed`: a pull request reopened after its round found it closed at the merge, which an
+# approval merges only while the engine still holds the item as waiting for that merge.
 APPROVABLE = ("merge_refused", "ready", autopilot.PULL_CLOSED)
 
 
@@ -1521,9 +1522,10 @@ def merge_approved(gh, cfg, decision, workflow, ref):
     """Merge a NexKit pull request that a writer approved, in the issue's queue (the `step`
     that `send_approval` sent), as the engine answers (`host.approved`), whose answer it stores
     in the item's state, as the item's group is the one writer of it: its latest round ended
-    as `merge_refused`, `ready`, or `pull_closed` before it was reopened, on the head that its
-    checks and review passed, with the guards of every merge (see `report.merge_pull`): a
-    head that moved since gets a review instead. A round on its way, any other outcome, or, for
+    as `merge_refused`, `ready`, or `pull_closed` before it was reopened (while the item still
+    waits for its merge), on the head that its checks and review passed, with the guards of
+    every merge (see `report.merge_pull`): a head that moved since gets a review instead. A
+    round on its way, any other outcome, or, for
     a `ready` round, an approval of another commit than its head starts nothing, and neither
     does `merge.auto` off for a round with nothing a person decides. A label that holds its
     issue keeps the merge back, which the host reads after the engine answered a merge. A round

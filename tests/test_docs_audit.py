@@ -23,6 +23,8 @@ spec.loader.exec_module(audit)
 
 REPO = "https://github.com/acme/nexkit"
 KINDS_HEADER = "| Kind | What it is |"
+DELIVERY = ROOT / "docs" / "delivery.md"
+KIND_LABELS_HEADER = "| Kind label | What it means |"
 
 
 def finding(page="docs/a.md", kind="wrong", statement="It says X.", line=3, **extra):
@@ -150,6 +152,33 @@ class PlanTests(unittest.TestCase):
         )
         self.assertEqual(issues[0]["body"].splitlines()[-1], "<!-- docs-audit milestone 18 -->")
         self.assertIn(f"]({REPO}/milestone/18) is closed on GitHub, but x.", issues[0]["body"])
+
+    def test_each_issue_carries_kind_labels_from_the_delivery_table(self):
+        rows = table(DELIVERY, KIND_LABELS_HEADER)
+        kinds = {name for row in rows for name in re.findall(r"`([\w-]+)`", row[0])}
+        self.assertTrue(kinds, "docs/delivery.md's kind table names no kind label")
+        milestone = {"number": 18, "title": "Foundation", "state": "closed", "row": "x"}
+        milestone.update(page="docs/roadmap.md", line=1)
+        findings = [
+            finding("docs/a.md", "unbuilt", "Says the sweep waits."),
+            finding("docs/b.md", "untested-list", "Lists the statuses."),
+            *(finding(f"docs/{kind}.md", kind) for kind in audit.DOCS_KINDS),
+        ]
+        issues, left = audit.plan(findings, [], "1", REPO, milestones=[milestone])
+        self.assertEqual(left, [])
+        self.assertEqual(len(issues), 1 + len(findings))
+        for issue in issues:
+            with self.subTest(title=issue["title"]):
+                labels = issue["labels"]
+                self.assertIn(audit.LABEL, labels)
+                kind_labels = set(labels) - {audit.LABEL}
+                self.assertTrue(kind_labels, "the issue carries no label of its kind")
+                self.assertTrue(
+                    kind_labels <= kinds,
+                    f"{sorted(kind_labels - kinds)} is not a kind label of docs/delivery.md",
+                )
+                if issue["title"].startswith("A test compares the list"):
+                    self.assertEqual(kind_labels, {"documentation"})
 
     def test_the_agents_text_mentions_nobody_and_forges_no_marker(self):
         hostile = finding(

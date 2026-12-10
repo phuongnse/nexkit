@@ -997,6 +997,20 @@ def _decide(
     # An open NexKit pull request of the issue, which the engine's refusals name.
     existing = gh.open_pulls(branch)
     other = existing[0]["number"] if existing else None
+    fresh = False
+    name = host.event_id("comment", source_id) if source_id is not None else None
+    if (
+        asked
+        and action in ("plan", "implement")
+        and not existing
+        and not any(event["id"] == name for event, _ in taken or [])
+    ):
+        # A writer's command goes on past a state that someone else changed: it is set aside
+        # and the item's first state is stored again, as deleting the comment does.
+        try:
+            fresh = host.set_aside_state(gh, cfg, number, by, command)
+        except host.Refused as exc:
+            return _none(host.refused_reason(exc, other), number)
     if source_id is not None and action in ("plan", "implement") and note:
         # A writer's note that picks the option that only closes the issue, among the questions
         # that the stored state waits for, closes it as not planned, and no agent runs.
@@ -1016,20 +1030,6 @@ def _decide(
             return _none(host.refused_reason(exc, other), number)
         if closing is not None:
             return {"action": "maintain", "task": "close_answer", "issue": number, **closing}
-    fresh = False
-    name = host.event_id("comment", source_id) if source_id is not None else None
-    if (
-        asked
-        and action in ("plan", "implement")
-        and not existing
-        and not any(event["id"] == name for event, _ in taken or [])
-    ):
-        # A writer's command goes on past a state that someone else changed: it is set aside
-        # and the item's first state is stored again, as deleting the comment does.
-        try:
-            fresh = host.set_aside_state(gh, cfg, number, by, command)
-        except host.Refused as exc:
-            return _none(host.refused_reason(exc, other), number)
     if action == "implement":
         if existing:
             change = {"id": str(existing[0]["number"]), "version": existing[0]["head"]["sha"]}

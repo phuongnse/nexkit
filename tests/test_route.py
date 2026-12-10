@@ -456,9 +456,10 @@ class ChangedCommentCommandTests(unittest.TestCase):
     def change(comment):
         comment["editors"] = [BOT_LOGIN, "mallory"]
 
-    def ask(self, gh, command, login="olivia"):
-        asked = gh.human_comment(5, f"/nexkit {command}", login=login)
-        event = comment_event(5, f"/nexkit {command}", login=login, comment_id=asked["id"])
+    def ask(self, gh, command, login="olivia", note=""):
+        text = f"/nexkit {command} {note}".strip()
+        asked = gh.human_comment(5, text, login=login)
+        event = comment_event(5, text, login=login, comment_id=asked["id"])
         return route(gh, "issue_comment", event, cfg=self.cfg)
 
     def test_a_changed_state_comment_is_set_aside_by_plan_and_by_go(self):
@@ -475,6 +476,19 @@ class ChangedCommentCommandTests(unittest.TestCase):
                 self.assertTrue(old["body"].startswith(item_state.SET_ASIDE_HEADING))
                 self.assertNotIn("<!-- nexkit:", old["body"])
                 self.assertIn("mallory", autopilot.changed_comment(gh.comments(5)))
+
+    def test_a_command_with_a_note_is_set_aside_too(self):
+        # Plan replies ask for `/nexkit plan` with changes: the note must not make the changed
+        # state comment a refusal before the set-aside.
+        for command, action in (("plan", "plan"), ("go", "implement")):
+            with self.subTest(command=command):
+                gh, old, _ = self.issue()
+                self.change(old)
+                decision = self.ask(gh, command, note="Also handle None")
+                self.assertEqual(decision["action"], action)
+                self.assertEqual(decision["note"], "Also handle None")
+                self.assertGreater(item_state.read(gh, 5)[0]["id"], old["id"])
+                self.assertTrue(old["body"].startswith(item_state.SET_ASIDE_HEADING))
 
     def test_a_changed_plan_comment_is_set_aside_by_go_and_left_alone_by_plan(self):
         gh, old, plan = self.issue()

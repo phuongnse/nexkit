@@ -3745,8 +3745,10 @@ def title_forms(function):
             isinstance(value, ast.Call)
             and isinstance(value.func, ast.Name)
             and value.func.id == "_fit"
-            and len(value.args) == 1
+            and len(value.args) == 2
             and isinstance(value.args[0], ast.JoinedStr)
+            and isinstance(value.args[1], ast.Name)
+            and value.args[1].id == "whole"
         ):
             raise AssertionError(
                 f"{function.__name__} returns a title the test cannot read at {node.lineno}"

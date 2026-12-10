@@ -222,6 +222,7 @@ CI_NEW_ISSUES = 5
 # GitHub's longest issue title. A CI failure's title keeps its whole name and is cut, at a
 # word boundary, only past this.
 CI_TITLE = 256
+CI_TITLE_CUT = " (cut: the issue's first line holds it whole)"
 # A test reporter's annotation title names a test by its path of describe blocks, such as
 # "OrderHistory > pages through more than twenty orders"; the last segment is the test.
 CI_TEST_SEGMENT = re.compile(r" (?:›|>) ")
@@ -3502,36 +3503,50 @@ def _test_subject(title, path, place):
     return {"kind": "place", "name": place, "subject": subject}
 
 
-def ci_title(failure, branch):
+def ci_title(failure, branch, whole=False):
     """The title of a flaky failure's issue: what fails, where, and how often."""
     if failure["kind"] == "start":
-        return _fit(f"{failure['subject']} does not start at times on {branch}")
+        return _fit(f"{failure['subject']} does not start at times on {branch}", whole)
     if failure["kind"] == "run":
-        return _fit(f"{failure['subject']} on {branch}")
-    return _fit(f"{failure['subject']} fails at times on {branch}")
+        return _fit(f"{failure['subject']} on {branch}", whole)
+    return _fit(f"{failure['subject']} fails at times on {branch}", whole)
 
 
-def red_title(workflow, failures, branch):
+def red_title(workflow, failures, branch, whole=False):
     """The title of a red branch's bug issue, from the failures of its latest attempt."""
     failures = list({failure["key"]: failure for failure in failures}.values())
     if len(failures) == 1:
         [failure] = failures
         verb = "does not start" if failure["kind"] == "start" else "fails"
-        return _fit(f"{failure['subject']} {verb} on {branch}")
+        return _fit(f"{failure['subject']} {verb} on {branch}", whole)
     kinds = {failure["kind"] for failure in failures}
     if len(failures) > CI_TITLE_FAILURES or len(kinds) > 1 or kinds & {"place", "start"}:
-        return _fit(f"{workflow} fails in {len(failures)} ways on {branch}")
+        return _fit(f"{workflow} fails in {len(failures)} ways on {branch}", whole)
     names = [_quoted(failure["name"]) for failure in failures]
     listed = f"{', '.join(names[:-1])} and {names[-1]}"
-    return _fit(f"{kinds.pop().capitalize()}s {listed} in {workflow} fail on {branch}")
+    return _fit(f"{kinds.pop().capitalize()}s {listed} in {workflow} fail on {branch}", whole)
 
 
-def _fit(title):
-    """`title` as it is, or cut at the last word boundary within GitHub's limit."""
-    if len(title) <= CI_TITLE:
+def _fit(title, whole=False):
+    """`title` as it is, or cut at the last word boundary to end, with a note that says so,
+    within GitHub's limit. With `whole`, never cut."""
+    if whole or len(title) <= CI_TITLE:
         return title
-    cut = title[: CI_TITLE + 1].rsplit(" ", 1)[0]
-    return cut if cut else title[:CI_TITLE]
+    room = CI_TITLE - len(CI_TITLE_CUT)
+    cut = title[: room + 1].rsplit(" ", 1)[0] or title[:room]
+    return cut[:room].rstrip() + CI_TITLE_CUT
+
+
+def _title_lead(title, whole):
+    """The lines that open the body of an issue whose `title` was cut: the `whole` title,
+    quoted so that it mentions nobody and opens no marker. Nothing when it fits."""
+    if title == whole:
+        return ""
+    quoted = textutil.shown(whole)
+    if quoted.startswith("\n"):
+        # A fence must start a line, so a block never follows the colon on its line.
+        return "The whole title:" + quoted.rstrip() + "\n\n"
+    return f"The whole title: {quoted}\n\n"
 
 
 def _key(*parts):
@@ -3763,7 +3778,8 @@ def _record_flaky(gh, cfg, where, workflow, branch, known, failure, text):
         f"records follow as comments.{earlier}"
     )
     marker = f"{CI_FLAKY_PREFIX}{workflow} {key}{f' {test_key}' if test_key else ''} -->"
-    body = f"{marker}\n{people}{intro}\n\n{text}"
+    lead = _title_lead(title, ci_title(failure, branch, whole=True))
+    body = f"{marker}\n{lead}{people}{intro}\n\n{text}"
     labels = ["bug", FLAKY_LABEL]
     issue = known["open"][key] = gh.create_issue(title, body, where.get("milestone"), labels)
     if test_key:
@@ -3924,11 +3940,12 @@ def _report_failure(gh, cfg, where, workflow, branch, known, run):
         line = f"`{workflow}` fails again; commented on #{issue['number']}."
     else:
         people = "".join(f"@{login} " for login in cfg["notify"])
-        start = f"{CI_BUG_PREFIX}{workflow} -->\n{people}"
-        text = _failure_text(gh, workflow, run, branch, known, TEXT_LIMIT - len(start))
-        body = f"{start}{text}"
         failures = _attempt_failures(gh, workflow, run, run.get("run_attempt") or 1, known)
         title = red_title(workflow, failures, branch)
+        lead = _title_lead(title, red_title(workflow, failures, branch, whole=True))
+        start = f"{CI_BUG_PREFIX}{workflow} -->\n{lead}{people}"
+        text = _failure_text(gh, workflow, run, branch, known, TEXT_LIMIT - len(start))
+        body = f"{start}{text}"
         labels = ["bug", CI_LABEL]
         issue = known["bug"] = gh.create_issue(title, body, where.get("milestone"), labels)
         line = f"{title}; opened #{issue['number']}."
@@ -4311,12 +4328,13 @@ def _alert_line(alert):
     return line + (f", patched in `{patched}`" if patched else ", no patched version yet")
 
 
-def _advisory_title(ghsa, found):
+def _advisory_title(ghsa, found, whole=False):
     """The title: prompts hold it outside their untrusted text, so it holds no words of the
     advisory, only what names the packages and the advisory."""
     names = list(dict.fromkeys(_inert(_package(alert)) for alert in found["alerts"]))
     packages = ", ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
-    return _fit(f"Dependabot: {packages} ({ghsa}, {_inert(found['advisory'].get('severity'))})")
+    severity = _inert(found["advisory"].get("severity"))
+    return _fit(f"Dependabot: {packages} ({ghsa}, {severity})", whole)
 
 
 def _open_advisory(gh, cfg, ghsa, found, earlier):
@@ -4329,14 +4347,16 @@ def _open_advisory(gh, cfg, ghsa, found, earlier):
     cve = _inert(advisory.get("cve_id"))
     named = f"[{ghsa}](https://github.com/advisories/{ghsa})" + (f", {cve}" if cve else "")
     closed = f"\n\n#{earlier['number']}, now closed, was about it too." if earlier else ""
+    title = _advisory_title(ghsa, found)
+    lead = _title_lead(title, _advisory_title(ghsa, found, whole=True))
     body = (
-        f"{DEPENDABOT_PREFIX}{ghsa} {numbers} -->\n{people}Dependabot reports {named} "
+        f"{DEPENDABOT_PREFIX}{ghsa} {numbers} -->\n{lead}{people}Dependabot reports {named} "
         f"({_inert(advisory.get('severity'))}): `{_inert(advisory.get('summary'))}`\n\n"
         + "\n".join(_alert_line(alert) for alert in alerts)
         + "\n\nUpdate each package to a patched version. For a package without one, ask a "
         f"person how to go on.{closed}"
     )
-    return gh.create_issue(_advisory_title(ghsa, found), body, None, ["bug", DEPENDABOT_LABEL])
+    return gh.create_issue(title, body, None, ["bug", DEPENDABOT_LABEL])
 
 
 def _still_open(gh, cfg, ghsa, issue, now):

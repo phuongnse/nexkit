@@ -12,10 +12,11 @@ from pathlib import Path
 from unittest import mock
 
 from nexkit import autopilot, cli, host, item_state, progress
-from nexkit.github import GitHubError
+from nexkit.github import GitHubError, run_url
 from nexkit.maintain import WAIT_INPUTS
 from nexkit.progress import trigger
 from nexkit.report import (
+    STATUS_CUT,
     after_merge,
     apply_criteria,
     criterion_status,
@@ -28,6 +29,7 @@ from nexkit.report import (
     review_comments,
     review_failure,
     shortened_line,
+    status_text,
     workflow_file,
 )
 from nexkit.route import route
@@ -481,8 +483,9 @@ class PersonsPullRequestTests(ReportCase):
         error = "Configuration keys were renamed: " + "; ".join(["'a' is now 'b'"] * 20)
         self.report_person(config_error=error)
         checks = [s for s in self.gh.statuses if s["context"] == "nexkit/checks"][-1]
-        self.assertEqual(len(checks["description"]), 140)
-        self.assertTrue(checks["description"].endswith("…"))
+        self.assertLessEqual(len(checks["description"]), 140)
+        self.assertTrue(checks["description"].endswith(STATUS_CUT))
+        self.assertNotIn("…", checks["description"])
         self.assertIn(error, self.gh.run_comments(6)[-1]["body"])
 
     def test_a_long_configuration_error_is_shown_whole_in_the_round_comment(self):
@@ -2273,6 +2276,24 @@ class ReportTests(ReportCase):
             status.startswith("AI review did not complete: Claude stopped (error_during")
         )
         self.assertLessEqual(len(status), 140)
+
+    def test_a_review_that_stopped_with_a_long_error_says_the_run_holds_it_whole(self):
+        error = "Claude stopped: " + "the endpoint refused the request and said why. " * 9
+        self.candidate(review={"status": "error", "error": error[:400]})
+        self.run_report()
+        [status] = [s for s in self.gh.statuses if s["context"] == "nexkit/review"]
+        self.assertLessEqual(len(status["description"]), 140)
+        self.assertTrue(status["description"].endswith(STATUS_CUT))
+        self.assertNotIn("…", status["description"])
+        self.assertEqual(status["target_url"], run_url())
+
+    def test_a_status_text_that_fits_is_left_as_it_is(self):
+        text = "a" * 140
+        self.assertEqual(status_text(text), text)
+        cut = status_text("word " * 40)
+        self.assertLessEqual(len(cut), 140)
+        self.assertTrue(cut.endswith("word" + STATUS_CUT))
+        self.assertEqual(len(status_text("x" * 300)), 140)
 
     def test_a_review_that_timed_out_can_be_tried_again(self):
         self.candidate(

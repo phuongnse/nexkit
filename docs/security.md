@@ -98,7 +98,10 @@ hold:
   A changed
   comment's markers count for nothing, and autopilot leaves the issue and its pull request to a
   person (see [A comment of NexKit was changed by someone
-  else](needs-a-person.md#a-comment-of-nexkit-was-changed-by-someone-else)). NexKit reads the edit
+  else](needs-a-person.md#a-comment-of-nexkit-was-changed-by-someone-else)). Only a writer's
+  `/nexkit plan` or `/nexkit go` goes on, and it uses only the shape of a changed comment, never
+  its records: it sets the changed state comment aside, or the one that stands before a changed
+  plan comment. NexKit reads the edit
   history only of the comments of bots that were edited, which needs only the read access every
   job's token has.
 - **It stands where NexKit writes it.** A record, such as the state of a pull request, a run's or

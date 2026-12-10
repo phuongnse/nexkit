@@ -12,16 +12,16 @@ counts only on that line, in the comment that the state marker counts in, and on
 host's own `apply` moves it: another writer's write keeps it. A caller whose every try is
 refused leaves its event at its source, past the cursor, for the next run to take.
 
-Every writer of one item's state runs in one concurrency group keyed by the work item, an
-issue's commands and its pull request's rounds alike, so the check below only catches what
-that misses. A person who may write to the repository can edit the App's comment, and it
-still has the App as its author: a state comment that someone else changed counts for nothing,
-and `find` raises `Edited` for it, so that nothing posts a second state comment over it and
-the item waits for a person. A state comment of the App whose document the current schema
-refuses, at any schema version, or that does not decode, stops the item the same way: `find`
-raises `StateError` for it, and no host builds the item's state again over it. Every other
-marker counts only in a comment that `state.bot_record` accepts, as
-docs/security.md#comments-and-markers says.
+Every writer of one item's state runs in one concurrency group keyed by the work item, an issue's
+commands and its pull request's rounds alike, so the check below only catches what that misses. A
+person who may write to the repository can edit the App's comment, and it still has the App as its
+author: a state comment that someone else changed counts for nothing, and `find` raises `Edited` for
+it, so that nothing posts a second state comment over it and the item waits for a person. Only a
+writer's `/nexkit plan` or `/nexkit go` goes on: it sets the comment aside (`set_aside`) and stores
+the item's first state again. A state comment of the App whose document the current schema refuses,
+at any schema version, or that does not decode, stops the item the same way: `find` raises
+`StateError` for it, and no host builds the item's state again over it. Every other marker counts
+only in a comment that `state.bot_record` accepts, as docs/security.md#comments-and-markers says.
 """
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ import time
 
 from . import protocol
 from .protocol.size import STATE_LIMIT, decoded, encoded, size
-from .state import TEXT_LIMIT, bot_record, by_bot, changed_by
+from .state import TEXT_LIMIT, bot_record, by_bot, changed_by, inert_markers
 
 PREFIX = "<!-- nexkit:item-state "
 # Only the marker that ends the comment.
@@ -54,6 +54,9 @@ TRIES = 4
 BACKOFF = (1, 2, 4)
 # What a state comment that lost a race to be the first says once it holds no marker.
 LOST_TEXT = "### NexKit state\n\nAnother write stored this work item's first state first."
+# The heading of a state comment that a writer's command set aside, in place of its text. It is
+# not `### NexKit state`, and the text holds no marker, so no reader takes it for a state comment.
+SET_ASIDE_HEADING = "### Set-aside NexKit state"
 
 
 class StateError(ValueError):
@@ -193,6 +196,23 @@ def write(gh, number, state, read, since=None):
     if first is not None and first["id"] != posted["id"]:
         gh.update_comment(posted["id"], LOST_TEXT)
         return False
+    return True
+
+
+def set_aside(gh, comment, why, stored=None):
+    """Replace the text of the App's state comment `comment` with `SET_ASIDE_HEADING` and
+    `why`, so that it holds no marker and `find` passes over it, and answer whether it did. The
+    comment is read again by its id first, as `write` does: a state comment that someone
+    changed (`stored` None) is set aside only while it still looks like one (`_edited`), and an
+    unchanged one (`stored`, its document) only while it still holds that document. The edit
+    history of the comment keeps the text it had. `why` passes through `inert_markers`."""
+    fresh = gh.issue_comment(comment["id"])
+    if stored is None:
+        if not _edited(fresh):
+            return False
+    elif _document(fresh) != stored:
+        return False
+    gh.update_comment(comment["id"], f"{SET_ASIDE_HEADING}\n\n{inert_markers(why)}")
     return True
 
 

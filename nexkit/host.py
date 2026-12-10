@@ -445,11 +445,12 @@ anything, and the engine is not asked, as do `lost_again`, `resumes`, `plan_carr
 `plan_waits_for` raise it too when the engine takes the plan's result for nothing, since no plan run
 of the item waits for it. An item with no state comment stores nothing here, since only
 `store_created` posts the first one, and one whose state comment someone other than the App changed
-is refused (`autopilot.changed_comment`). `pending_id` names the action of the outbox that a result
-answers. A merge that waits for required checks keeps the time of its first wait in the stored
-document across the sweeps' previews. `accept_answer` sends the events that the host read before the
-merge's result, such as a head that moved, and then the result, as one row, stored as a single
-write: the result names the `accept` that was pending before the row, which a head that moved
+is refused (`autopilot.changed_comment`), except for a writer's `/nexkit plan` or `/nexkit go`,
+which `set_aside_state` lets set it aside first. `pending_id` names the action of the outbox that a
+result answers. A merge that waits for required checks keeps the time of its first wait in the
+stored document across the sweeps' previews. `accept_answer` sends the events that the host read
+before the merge's result, such as a head that moved, and then the result, as one row, stored as a
+single write: the result names the `accept` that was pending before the row, which a head that moved
 cancels in the engine, and the engine then ignores it.
 
 No module outside `nexkit/engine/` writes on GitHub without an answer of the engine before it:
@@ -472,8 +473,10 @@ from .report import TOO_LARGE
 from .schema import filled
 from .state import (
     MAX_PARTS,
+    PLAN_MARKER,
     asked_last,
     by_bot,
+    changed_by,
     closing_answer,
     closing_option,
     latest_plan,
@@ -985,7 +988,7 @@ def store_created(gh, cfg, number, now=None):
     cursor, so that `take` answers what came after the comment. A closed item stores nothing: it
     has nothing to carry on, and every closed issue starts a run in its group. A state comment
     that someone other than the App changed is not absent: it raises `Refused` and nothing is
-    stored."""
+    stored, until `set_aside_state` has set it aside."""
     try:
         _, doc = item_state.read(gh, number)
     except item_state.Edited as edited:
@@ -998,6 +1001,60 @@ def store_created(gh, cfg, number, now=None):
         return item_state.write(gh, number, state, (None, None))
     except item_state.Edited as edited:
         raise _edited(edited) from None
+
+
+def _newest_changed_plan(comments, state_comment):
+    """The newest plan comment of the App among `comments` that someone else changed, when it
+    was posted after `state_comment` and no unchanged plan came after it, or None. It goes by
+    the comment's shape only: it never reads the markers of a changed comment."""
+    plans = [c for c in comments if by_bot(c) and (c.get("body") or "").startswith(PLAN_MARKER)]
+    newest = max(plans, key=lambda c: c["id"], default=None)
+    if newest and changed_by(newest) and newest["id"] > state_comment["id"]:
+        return newest
+    return None
+
+
+def set_aside_state(gh, cfg, number, by, what):
+    """Set aside what stops a writer's `/nexkit plan` or `/nexkit go` (`what`) on issue `number`,
+    by `by`, and store the item's first state again (`store_created`), as deleting the state
+    comment does; answer whether it stored one. It sets aside the state comment that someone other
+    than the App changed, for either command, and, for `go` only, the state comment that stands
+    before a plan comment of the App that someone else changed after it was stored: the engine
+    holds that plan by its run, and the host cannot link the run to the changed comment. The
+    comment's text becomes a note that holds no marker (`item_state.set_aside`), so it counts for
+    nothing, and `autopilot.changed_comment` still names it: autopilot waits for a person until
+    someone deletes the changed comment.
+
+    It answers False, and changes nothing, when no such comment exists, which includes a state
+    comment set aside before, whose new state is newer than the changed plan. The caller does not
+    ask while the issue has an open NexKit pull request, where a fresh state would store a fix
+    round that nothing runs. It raises `Refused` as `store_created` does, and for a state comment
+    that cannot be read."""
+    try:
+        comment, doc = item_state.read(gh, number)
+    except item_state.Edited as edited:
+        target, stored, changed = edited.comment, None, edited.comment
+        kind = "state comment"
+    except (item_state.StateError, GitHubError):
+        return False
+    else:
+        target, stored = comment, doc
+        changed = _newest_changed_plan(gh.comments(number), comment) if what == "go" else None
+        kind = "plan comment"
+        if doc is None or changed is None:
+            return False
+    who = [f"`{login}`" if login else "someone GitHub cannot name" for login in changed_by(changed)]
+    asker = f"`{by}`" if by else "A writer"
+    why = (
+        f"{', '.join(who)} changed the {kind} {changed.get('html_url') or changed['id']}, so "
+        f"NexKit no longer reads its records. {asker}'s `/nexkit {what}` set the item's state "
+        "aside, and NexKit stored it again from the first state in a newer comment. The edit "
+        "history of this comment keeps the text it had. Autopilot waits for a person until the "
+        "changed comment is deleted."
+    )
+    if not item_state.set_aside(gh, target, why, stored):
+        return False
+    return store_created(gh, cfg, number)
 
 
 def created_state(gh, cfg, number, now=None):
@@ -1288,7 +1345,8 @@ def stored(gh, cfg, number):
     in it, or (None, document) with the first state that `created_state` builds in memory when
     it has none, and (None, None) when the engine refuses that state, the comment holds a
     document that cannot be read or that the schema refuses, or GitHub cannot be read. Nothing
-    is stored. Raises `Refused` when someone other than the App changed the comment."""
+    is stored. Raises `Refused` when someone other than the App changed the comment, which a
+    writer's `/nexkit plan` or `/nexkit go` sets aside first (`set_aside_state`)."""
     try:
         comment, doc = item_state.read(gh, number)
     except item_state.Edited as edited:

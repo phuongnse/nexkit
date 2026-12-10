@@ -140,7 +140,7 @@ on that first state, and nothing is stored when the engine refuses it.
 
 ### Refuse a state comment that cannot be trusted
 
-A state comment of the App whose document the current schema refuses, or that someone other than the App changed, counts for nothing. The run stores and takes nothing for the item, warns and goes on, and the item waits for a person. Deleting the comment has the next run store the first state again.
+A state comment of the App whose document the current schema refuses, or that someone other than the App changed, counts for nothing. The run stores and takes nothing for the item, warns and goes on, and the item waits for a person. Deleting the comment has the next run store the first state again. With no open NexKit pull request, a writer's `/nexkit plan` or `/nexkit go` instead replaces its text with a note that holds no marker, and stores the first state again. `/nexkit go` does so for a changed plan too, and names no plan. Autopilot waits.
 
 ### Store a decision
 

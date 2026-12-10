@@ -2679,7 +2679,6 @@ VALUES = (
         "stages.md",
         f"at most `autopilot.max_parts` parts, {WORD_PARTS} by default",
     ),
-    ("stages.md", f"cut to {publish.PLAN_FLOOR} characters"),
     ("base-branch.md", f"more than {checks.FAILED_TESTS_LIMIT} failing tests"),
     ("stages.md", f"deletes up to {NUMBERS[maintain.STALE_BRANCHES]}"),
     ("configuration.md", f"At most {config.MAX_CACHES} entries"),

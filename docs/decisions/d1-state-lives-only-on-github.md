@@ -20,7 +20,7 @@ of its own to hold that state.
   stale copy cannot replace a newer one. These are the pipeline's state comment, autopilot's
   record comment and each work item's state document.
 
-The detail is in [How it works: State](../how-it-works.md#state) and
+The detail is in [What NexKit stores: State](../state.md#state) and
 [Architecture: State](../architecture.md#state).
 
 ## Consequences

@@ -1,0 +1,83 @@
+# What NexKit stores
+
+This page is for people who read a run's comments, markers or `nexkit status --json`. After it, you know what NexKit keeps on GitHub, what each comment and artifact holds, and what NexKit does when a record cannot be read.
+
+## State
+
+This section says what NexKit stores and where.
+
+All state is on GitHub. NexKit stores the plan comment (with profiles, a hidden record of its profile on the line after its marker), one NexKit comment per run, the commit statuses, one comment per round, the pull request's state comment, the item's `### NexKit state` comment, and, with autopilot, one record comment per issue it worked on.
+
+Three Actions artifacts hold more state, and each can expire: the `nexkit-rate-limit` artifact of a run whose `report` a GitHub rate limit stopped, which a sweep reads, the `nexkit-checks` artifact of the run that the pull request's state comment names, which a fix round reads for its result files, and, with `parallel_checks`, the `nexkit-checks-<job>` artifacts of a stopped round. A run that finds one expired leaves that detail out and carries on. Run comments only show runs.
+
+The pull request's state comment, edited in place, says how many automatic fix rounds were used. It holds a hidden JSON record of the latest feedback: the run that holds its checks' result files, and the checks that failed the same way before and after the last fix round.
+
+It also holds the `bug` issue that the pull request waits for, the last completed review (its commit and up to 30 of its findings: past 30, the blocking ones first, then the others in the reviewer's order, with how many were left out), and the recent fix rounds (summary, cause, note, the checks that still failed with their failure signatures and, after a merge, the files that had conflicts).
+
+Recorded text is clipped, and only the last five fix rounds are kept. A passed check keeps its name, command and exit code, not its output, which no prompt reads.
+
+The pull request's state comment always fits GitHub's 65,536 characters.
+
+When the record would not, NexKit first leaves out any passed check's output, then shortens, in this order and each to the most that fits, the failing checks' outputs (keeping their end, down to 2,000 characters each, with the lines that report a failure from what it cut joining their failure lines), the findings other than blocking ones (keeping their start, down to 300 characters), the failure lines to nothing, the outputs to nothing, the blocking findings (keeping their start, down to 300 characters), the other findings to nothing, the blocking findings to nothing, and last the fix rounds.
+
+Each failing check's failure signature is recorded first, so a shortened output still compares as before, and the fix prompt says that NexKit kept less of the output.
+
+With autopilot, each issue it worked on has one record comment, edited in place, that names the command it started last. A pull request whose state comment is in an older format keeps that comment, and NexKit posts a new one in the current format and reads that one from then on.
+
+On each open issue, and on each person's pull request that gets a non-approving review or a `/nexkit` command, the App keeps one `### NexKit state` comment with the engine's state document and its revision. [The GitHub host's page](github-host.md#take-and-store-events-one-at-a-time) says how runs store and take it, and [D18](decisions/d18-every-change-to-the-state-document-raises-its-schema-version.md) governs a change to the document.
+
+An item's state comment that the current schema refuses, or cannot be read, stops the item: its runs store and take nothing and warn, and the item waits for a person. An item's state comment that someone other than the App changed counts for nothing, and the item waits for a person ([troubleshooting](needs-a-person.md#a-comment-of-nexkit-was-changed-by-someone-else)). Deleting the item's state comment has the next run store the first state again. A writer's `/nexkit plan` or `/nexkit go` can store it again without deleting it, and autopilot still waits.
+
+A writer edits the pull request's state comment, and autopilot's record comment, only while it still holds what the writer read ([D1](decisions/d1-state-lives-only-on-github.md)). When another write came first, the writer applies its own changes to the newer state and tries again, a few times: for the count of automatic fix rounds it adds its own difference, and for any other field it changed, its value wins. After the last try it fails and changes nothing. The check narrows the race without closing it, since GitHub has no compare-and-set.
+
+Run and round comments skip this check, so a write between a run's read and its edit can be lost. The item's state comment follows another rule: it is written only as the next revision of the one its writer read, and a stale write is refused ([Write the state comment](github-host.md#write-the-state-comment)).
+
+Each run comment's hidden marker is machine-readable. It holds the command or round, its trigger, its status (running, success, failure, paused or continued) and its outcome, the agents of each stage, the reason a person is needed, the resume record of a paused run, and each `merge.after_workflows` run that an automatic merge started.
+
+A round's marker holds its commit, whether its checks passed and which passed on that commit, each with a digest of its `run` command, and a digest of its `setup` commands. A conflict round's marker holds `conflicts` and the `base_sha` it started for. A plan's record holds `too_large` when the plan says the work does not fit one agent session. A review that carried an earlier approval over is marked `carried`.
+
+`nexkit status` reads these markers, not the text people read, and NexKit reads a marker only where [Comments and markers](security.md#comments-and-markers) says. The markers can change between releases, so read them through `nexkit status --json`, whose `attention` field gives the reason an item needs a person.
+
+The latest commit whose checks passed becomes the next round's `NEXKIT_VERIFIED_SHA`. For each check, the latest commit on which it passed, with its current command and `setup`, becomes its `NEXKIT_CHECK_VERIFIED_SHA` ([Skipping work that a change cannot affect](checks.md#skipping-work-that-a-change-cannot-affect)). In an automatic review, `route` compares the round's commit with that commit to skip the checks a change cannot affect.
+
+A person meets these outcomes in run comments and in `nexkit status --json`. [What a mention says](needs-a-person.md#what-a-mention-says) says what to do about each one that needs a person.
+
+| Outcome | Meaning |
+|---|---|
+| `planned` | The plan is posted, and the issue waits for its approval, its answers or a hand-made change. |
+| `ready` | Checks and the AI review passed. A person decides what follows. |
+| `merged` | NexKit merged the pull request after checks and review passed. |
+| `auto_fix` | Checks or the review found something, and an automatic fix round started, up to `fix.max_auto_rounds`. |
+| `conflict_fix` | The pull request conflicts with its base branch, and a round to resolve it started. |
+| `up_to_date` | Git merges the base branch cleanly and GitHub does not report a conflict, so the round had nothing to do. The pull request goes back to where its checks and review left it: ready, merged when `merge.auto` is on, or reviewed again on the same commit when they were of another commit or did not pass. The round counts no automatic fix round. |
+| `held` | A label holds the issue, so the round waits. A sweep starts it once no label holds the issue. |
+| `ci_waiting` | The checks fail as the default branch does, and its bug issue is open. No fix round starts until the default branch passes. |
+| `retry` | A transient error stopped the run, and the command started again at once. |
+| `retry_waiting` | A transient error stopped the run, and the command waits for the next of `retry.wait_minutes`. See [Transient errors](merges-and-waits.md#transient-errors). |
+| `paused` | The agent hit its usage limit, or GitHub's rate limit stopped the run's report. The command runs again after the reset, unless `usage_limit.resume` is `false`. See [Usage limits](merges-and-waits.md#usage-limits). |
+| `lost` | An automatic run ended without a report. With autopilot, NexKit starts the command again, and a person decides once the starts are used up. See [Failure handling](failure-handling.md#failure-handling). |
+| `needs_merge` | NexKit writes it on no round. A round whose comment holds it counts against neither `fix.max_auto_rounds` nor `conflicts.max_rounds`. |
+| `conflicting` | The round's commit conflicts with the base branch, and `conflicts.max_rounds` are used up, so no conflict round starts. |
+| `branch_updated` | GitHub refused the merge because the branch was behind its base. NexKit merged the base branch in and started `/nexkit review`. |
+| `head_moved` | GitHub refused the merge because the branch moved after the round checked it. NexKit started `/nexkit review` on the new head. If GitHub says it moved but the pull request still shows the checked head, or NexKit cannot read the head, it is `merge_refused`. |
+| `superseded` | The base branch moved so that the round's checks cannot lead to a merge. NexKit stopped the round and started the next one. See [Stopping a round in its checks](work-without-a-command.md#stopping-a-round-in-its-checks). |
+| `stop_failed` | NexKit stopped the round in its checks, but the next round could not start. A person starts it. |
+| `merge_waiting` | The automatic merge waits for required checks. See [Failure handling](failure-handling.md#failure-handling). |
+| `recheck_failed` | The checks failed again after a fix round named a cause outside the code. See [Failing checks the base branch fixed](base-branch.md#failing-checks-the-base-branch-fixed). |
+| `already_on_base` | The base branch already holds the change, so NexKit closed the pull request and its issue as completed, without merging. See [A pull request brought up to date that changes nothing](base-branch.md#a-pull-request-brought-up-to-date-that-changes-nothing). |
+| `issue_closed` | The issue closed while its plan or `/nexkit go` ran, so NexKit published nothing. |
+| `merge_issue_closed` | The pull request is approved, but its issue is closed, so NexKit did not merge it. A person merges or closes it. |
+| `pull_closed` | A person merged or closed the approved pull request first, so NexKit did not merge it. Nobody is mentioned. Reopened, it waits for a person's approval or `/nexkit review`. |
+| `agent_untrusted` | Someone without write access edited a vouched issue, so the round ran no agent. A new `/nexkit trust` starts it again. It counts against `fix.max_auto_rounds`, and with none left the pull request waits for a person. It never counts against `conflicts.max_rounds`. See [Vouching for an issue](autopilot.md#vouching-for-an-issue). |
+| `merge_untrusted` | The same edit stopped a merge. A new `/nexkit trust` starts `/nexkit review`, which merges as usual. |
+| `person_reviewed` | `/nexkit review` checked a person's pull request and changed nothing on it. See [A person's pull request](stages.md#a-persons-pull-request). |
+| `no_change` | An implement round found that no change is needed, so the issue closes with its finding, at once or through autopilot's answer. A plan's finding closes it through autopilot. |
+| `agent_blocked` | The agent asked questions, or said in `blocker` why it stopped. A person answers the questions, or reads the reason and answers with a command. |
+| `agent_error` | The run stopped on an error. Agent errors never retry by themselves, so a person posts the command again. |
+| `agent_failed` | The agent job ended without a result. A person posts the command again. |
+| `publish_failed` | NexKit could not publish the agent's result. |
+| `review_failed` | The AI review did not complete. A person posts `/nexkit review` again. |
+| `needs_human` | Checks or the AI review still need attention, and no automatic fix round remains. |
+| `merge_refused` | GitHub refused the automatic merge. A person decides how to unblock it. |
+| `retry_failed` | A transient error stopped the run again after every wait of `retry.wait_minutes`. |
+| `close_failed`, `on_base_failed` | GitHub refused NexKit's close, or the engine refused to decide the end, though no change is needed or the base branch already holds it. A person closes the issue, or the pull request and its issue. |

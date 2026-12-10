@@ -2157,6 +2157,31 @@ class ArchitectureTests(unittest.TestCase):
                 f"docs/architecture.md has no row for nexkit/{name}",
             )
 
+    def test_each_folder_row_names_each_module_of_its_folder_and_no_other(self):
+        compared = 0
+        for row in table(ARCH, MODULES_HEADER):
+            match = re.fullmatch(r"`(\w+)/`", row[0])
+            if match is None:
+                continue
+            folder = match.group(1)
+            listed = set(re.findall(r"`(\w+\.py)`", row[1])) - {"__init__.py"}
+            if not listed:
+                continue
+            compared += 1
+            files = {p.name for p in (ROOT / "nexkit" / folder).glob("*.py")} - {"__init__.py"}
+            for name in sorted(files - listed):
+                with self.subTest(module=f"{folder}/{name}"):
+                    self.fail(
+                        f"docs/architecture.md's {folder}/ row does not name nexkit/{folder}/{name}"
+                    )
+            for name in sorted(listed - files):
+                with self.subTest(module=f"{folder}/{name}"):
+                    self.fail(
+                        f"docs/architecture.md's {folder}/ row names {name}, "
+                        f"which nexkit/{folder}/ does not hold"
+                    )
+        self.assertGreater(compared, 0, "docs/architecture.md names no module in a folder row")
+
     def test_the_engine_row_names_each_module_of_the_engine_and_no_other(self):
         row = next((r for r in table(ARCH, MODULES_HEADER) if r[0] == "`engine/`"), None)
         self.assertIsNotNone(row, "docs/architecture.md has no row for nexkit/engine/")

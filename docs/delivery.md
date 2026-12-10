@@ -74,7 +74,7 @@ Each kind label means:
 | `bug` | A fix of what a released NexKit already has |
 | `refactor` | One concern moved to one shared mechanism, which keeps its behaviour |
 | `process` | A change to how NexKit is built that no other row names |
-| `documentation` | A change to the docs that no other row names |
+| `documentation` | A change to the docs, or a test that keeps a doc's list equal to the code, that no other row names |
 
 The labels of NexKit's issues and of the docs audit's issues are in the table above.
 

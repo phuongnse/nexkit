@@ -1,0 +1,124 @@
+{
+  "policies": {
+    "lostWaits": [
+      0,
+      30
+    ]
+  },
+  "steps": [
+    {
+      "event": {
+        "kind": "created"
+      },
+      "state": "new",
+      "changed": true,
+      "actions": []
+    },
+    {
+      "event": {
+        "kind": "requested",
+        "what": "plan"
+      },
+      "state": "planning",
+      "changed": true,
+      "actions": [
+        "runAgent"
+      ]
+    },
+    {
+      "event": {
+        "kind": "actionFinished",
+        "action": "runAgent",
+        "result": "@agent:plan"
+      },
+      "state": "awaitingApproval",
+      "changed": true,
+      "actions": [
+        "show",
+        "needPerson"
+      ]
+    },
+    {
+      "event": {
+        "kind": "planApproved"
+      },
+      "state": "working",
+      "changed": true,
+      "actions": [
+        "cancel",
+        "runAgent"
+      ],
+      "expect": {
+        "pending.-1.by": "person"
+      }
+    },
+    {
+      "event": {
+        "kind": "actionLost",
+        "action": "runAgent",
+        "startAgain": true
+      },
+      "state": "working",
+      "changed": true,
+      "actions": [
+        "runAgent"
+      ],
+      "expect": {
+        "again.lost": 1,
+        "pending.-1.by": "person",
+        "rounds.started": 1,
+        "plan.approved": true
+      }
+    },
+    {
+      "event": {
+        "kind": "actionLost",
+        "action": "runAgent",
+        "startAgain": true
+      },
+      "state": "working",
+      "changed": true,
+      "actions": [
+        "wait"
+      ],
+      "expect": {
+        "again.lost": 2,
+        "again.person": true,
+        "waits.0.for": "time",
+        "plan.approved": true
+      }
+    },
+    {
+      "event": {
+        "kind": "tick",
+        "wait": "w6.1"
+      },
+      "state": "working",
+      "changed": true,
+      "actions": [
+        "runAgent"
+      ],
+      "expect": {
+        "waits": [],
+        "pending.-1.by": "person",
+        "plan.approved": true
+      }
+    },
+    {
+      "event": {
+        "kind": "actionLost",
+        "action": "runAgent",
+        "startAgain": true
+      },
+      "state": "failed",
+      "changed": true,
+      "actions": [
+        "cancel",
+        "needPerson"
+      ],
+      "expect": {
+        "attention.reason": "outage"
+      }
+    }
+  ]
+}

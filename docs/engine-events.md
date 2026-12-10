@@ -13,7 +13,7 @@ This section lists the events a host sends the engine, and when. A person's role
 | `requested` | A person or the sweep asks for something: `plan`, `planFromScratch`, `go`, `fix`, `review`, `retry`, `trust` or `start`, with a note, and the item's title and depth again when the host gives them. A `fix` with no person behind it and automatic true is the host's own round, which the engine counts, as [Rounds and their count](engine-states.md#rounds-and-their-count) says. A `trust` is taken as [Stops and limits](engine-states.md#stops-and-limits) and [Hosts](engine-hosts.md#hosts) say |
 | `planApproved`, `answered`, `changesRequested`, `changeApproved`, `dropRequested` | A person decides: the plan, its questions, the change, a person-only checklist item or criterion on the change's version, or the end |
 | `actionFinished` | An action ended, with its id, the change version and its result |
-| `actionLost` | An action the host started never reported, with any tokens it is known to have used and, for agent work or checks that a limit stopped, the limit's reset (`limit`, protocol 1.3) |
+| `actionLost` | An action the host started never reported, with any tokens it is known to have used and, for agent work or checks that a limit stopped, the limit's reset (`limit`, protocol 1.3), and `startAgain` to let a person's lost agent work or checks start again under `lostWaits` (protocol 1.4) |
 | `actionStarted` | The run of a pending agent run or checks began, naming the action |
 | `changeObserved` | The host read the change: its version, and whether it conflicts, was merged, became empty or, when it says so, is behind its base or acceptable |
 | `stopped` | The host stops the item, with the outcome |

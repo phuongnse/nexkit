@@ -106,7 +106,7 @@ class Again:
             and self.runs_here(action)
         ):
             self.lost_at_limit(action, event["limit"]["reset"])
-        elif self.restarts(action):
+        elif self.restarts(action, event):
             self.lost(action, event)
         else:
             self.move("failed")
@@ -119,11 +119,13 @@ class Again:
             return RUNS.get(action["stage"]) == self.state
         return action["kind"] == "runChecks" and self.state == "checking"
 
-    def restarts(self, action):
-        """Whether lost work starts again: an agent run or checks that the engine started by
-        itself, in the state that runs them. A person's work waits for a person, and a lost
-        publish, replace, update, accept or parts creation fails, as it writes."""
-        return action.get("by") != "person" and self.runs_here(action)
+    def restarts(self, action, event):
+        """Whether lost work starts again: an agent run or checks of the item's current state
+        that the engine started by itself. A person's work waits for a person, unless the host
+        sends `startAgain` (protocol 1.4). A lost publish, replace, update, accept or parts
+        creation fails, as it writes."""
+        waits = action.get("by") == "person" and not event.get("startAgain")
+        return self.runs_here(action) and not waits
 
     def lost_at_limit(self, action, reset):
         """Lost work that a limit stopped (protocol 1.3) waits for its reset, as after a usage
@@ -136,7 +138,8 @@ class Again:
 
     def lost(self, action, event):
         """Lost work starts again after each wait of `lostWaits` in turn, a wait of 0 at once,
-        counting nothing again, and a person decides after the last. A run
+        counting nothing again, and a person decides after the last. A person's work, which the
+        host's `startAgain` lets start again, stays the person's. A run
         whose agent spent tokens ran, so it starts only once more. A hold keeps
         the start back until `released`."""
         waits = self.p["lostWaits"]
@@ -156,6 +159,9 @@ class Again:
         again["lost"] = count + 1
         if once:
             again["once"] = True
+        if action.get("by") == "person":
+            # The host asked for it to start again: it is still the person's, so it runs as theirs.
+            again["person"] = True
         if waits[count] == 0:
             self.resume()
             return

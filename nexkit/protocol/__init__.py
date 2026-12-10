@@ -25,7 +25,7 @@ VERSION = 1
 LIMIT = 20
 # The protocol's minor version: the one place it lives. Each field added after 1.0
 # carries `"x-since": "1.<minor>"`, and `describe` reports it.
-MINOR = 3
+MINOR = 4
 ROOT = Path(__file__).parent / f"v{VERSION}"
 # The JSON Schema dialect of every file, and the URI each file's `$id` starts with.
 DIALECT = "https://json-schema.org/draft/2020-12/schema"

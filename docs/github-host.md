@@ -58,7 +58,7 @@ The GitHub host sets each policy and its own settings as follows. The first colu
 | Conflicts (`conflicts`, `conflictRounds`) | `person`; `resolve` with `conflicts.auto_resolve`, at most `conflicts.max_rounds` |
 | Budgets (`budgets`) | Each stage's `stages.*.timeout_minutes` as its seconds |
 | Retries (`retryWaits`) | `retry.wait_minutes` |
-| Lost work (`lostWaits`) | None; on an issue that autopilot takes, the waits of `autopilot.AGAIN`, given at each loss: only the first for a start that may run only once more, none for a person's command |
+| Lost work (`lostWaits`) | None; on an issue that autopilot takes, the waits of `autopilot.AGAIN`, given at each loss: only the first for a start that may run only once more, none for a person's command, since the GitHub host never sends `startAgain` |
 | Agents (`agents`) | `agent`, `model`, `effort` and `stages`, with the profile triage chose; plan null when there are profiles |
 | Splits (`splits`, `splitParts`, `splitDepth`) | Off; on for an issue that autopilot takes, at most `MAX_PARTS` parts (`nexkit/textutil.py`) and `autopilot.MAX_DEPTH` levels |
 | A parent's end (`parentEnd`) | `whenPartAccepted` with `close_parent_issues`, else `person`: the engine's default differs from GitHub's, where `close_parent_issues` is off by default |

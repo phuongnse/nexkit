@@ -70,7 +70,8 @@ INVARIANTS = {
     "starts afresh with a request and with a new plan, implement or fix run",
     "lost": "a lost agent run or checks that the engine started by itself start again after each "
     "wait of `lostWaits` in turn, counting nothing, once more only when the agent ran, and a "
-    "person's work and what is past the last wait wait for a person; a hold keeps the start "
+    "person's work (unless the host's event says `startAgain`, when it starts again as the "
+    "person's) and what is past the last wait wait for a person; a hold keeps the start "
     "back; the count starts afresh when work finishes; one that a limit stopped (its event "
     "carries the limit's reset) waits for the reset instead, counting no loss and no round, and "
     "the same work starts at its tick",
@@ -604,6 +605,9 @@ class Walker:
             # that the walks that never lose work this way draw what they drew before.
             if random.Random(f"{state['revision']}{lost['id']}").random() < 0.2:
                 event["limit"] = {"reset": "2026-11-25T04:40:00Z"}
+            # The host lets work start again (protocol 1.4). A stream of its own again.
+            if random.Random(f"again{state['revision']}{lost['id']}").random() < 0.3:
+                event["startAgain"] = True
             return event
         if kind == "tick":
             timed = [w for w in state["waits"] if w["until"] is not None]
@@ -685,9 +689,10 @@ class Walker:
         if event.get("limit") and runs_here:
             self.limit_check(gone, state, new, event, actions, memory, info)
             return
-        if gone.get("by") == "person" or not runs_here or count >= limit:
+        person = gone.get("by") == "person" and not event.get("startAgain")
+        if person or not runs_here or count >= limit:
             if new["state"] != "failed" or (new["attention"] or {}).get("reason") != "outage":
-                why = "a person's" if gone.get("by") == "person" else "a past-the-last"
+                why = "a person's" if person else "a past-the-last"
                 flag("lost", f"{why} lost run does not wait for a person", info)
             return
         if (new["observed"] or {}).get("conflicts"):
@@ -705,6 +710,10 @@ class Walker:
         if rounds["started"] != old["started"] or rounds["counted"] != old["counted"]:
             flag("lost", "a lost run that starts again counted", info)
         starts = [a for a in actions if a["kind"] in ("runAgent", "runChecks")]
+        if starts and starts[0].get("by") != gone.get("by"):
+            flag("lost", "a lost run that starts again is not its first one's own", info)
+        if gone.get("by") == "person" and waits[count] != 0 and not (after.get("person")):
+            flag("lost", "a person's lost run that waits does not stay the person's", info)
         if waits[count] == 0:
             free = not (state["hold"] or state["attention"])
             free = free and not [w for w in state["waits"] if w["for"] != "blocker"]

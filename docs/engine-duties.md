@@ -108,7 +108,14 @@ The protocol is built for delivery at least once, in any order a host's queues g
 
   Work that a person started, and the rest of that round, which carries `by: "person"` on its
   actions, waits for a person at once when lost, and so does a run of a person's that waits after a
-  usage limit or a transient stop, unless the event carries a limit's reset (below).
+  usage limit or a transient stop, unless the event carries a limit's reset (below) or `startAgain`.
+
+  A host may send `startAgain: true` on `actionLost` (protocol 1.4) when it wants a person's lost
+  agent run or lost checks of the state that runs them to start again. They start again as the same
+  round after each wait of `lostWaits`, as the engine's own lost work does, and stay the person's:
+  the action carries `by: "person"` again, a person's fix round stays not automatic and the approved
+  plan stays approved. A person decides after the last wait (`outage`). The flag changes nothing for
+  other lost actions, which fail as before, and a `limit` on the event takes precedence.
 
   A lost agent run or lost checks of the state that runs them, whoever started it, whose event
   carries `limit` with the reset of a limit that stopped it, waits for that reset as after a usage

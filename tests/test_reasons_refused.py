@@ -12,8 +12,7 @@ from tests.support import BOT_LOGIN, FakeGitHub, make_config
 from tests.test_route import ready_round
 
 PULL = 6
-# A command that a reply names starts the work it asks for.
-STARTS = {"plan": "plan", "go": "implement", "fix": "fix", "review": "review"}
+STARTS = reasons.STARTS
 # What a reply never holds for a cause that no command clears: a command in a code span.
 COMMAND = re.compile(r"`/nexkit \w+")
 

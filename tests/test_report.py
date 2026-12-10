@@ -749,9 +749,9 @@ class ReportTests(ReportCase):
         self.assertEqual(outcome["outcome"], "retry_failed")
         self.assertEqual(
             outcome["attention"],
-            "post the command again once the cause has passed. The run stopped on a transient "
-            "error 4 times, the last after every wait of `retry.wait_minutes`: `the agent job "
-            "ended without a result`",
+            "once the cause has passed, comment `/nexkit plan`, which plans the issue again. The "
+            "run stopped on a transient error 4 times, the last after every wait of "
+            "`retry.wait_minutes`: `the agent job ended without a result`",
         )
         self.assertTrue(self.gh.comments_matching(5, "could not run"))
         self.write(

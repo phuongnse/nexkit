@@ -99,10 +99,10 @@ COMPLETED = {
 # the run found (see `needs_person`). The other outcomes need nobody: NexKit continues by
 # itself (`auto_fix`, `conflict_fix`, a resumed pause, a sweep after `ci_waiting`) or is
 # done.
-# A blocked run that holds no question to answer: its `blocker` says why it stopped.
+# A blocked run that holds no question to answer: its `blocker` says why it stopped. The item
+# fails with no change, which takes a new plan and no `/nexkit go`.
 BLOCKED_NOTHING = (
-    "read why the agent stopped in the run's comment, then answer with `/nexkit go "
-    "<instructions>` or `/nexkit plan <changes>`",
+    "read why the agent stopped in the run's comment, then answer with `/nexkit plan <changes>`",
     "the agent stopped before it finished and asked no question, and NexKit never runs a "
     "blocked round again by itself",
 )
@@ -111,6 +111,20 @@ BLOCKED_NOTHING_PULL_DO = (
     "<instructions>` on the pull request, or `/nexkit plan <changes>` on the issue to plan it "
     "anew"
 )
+# What a person does after a `/nexkit go` with no pull request stopped, which leaves its item with
+# no change: the item takes a new plan and no `/nexkit go`. A run whose result no one gave the
+# engine stays in the item's stored state as pending, and a command starts nothing until
+# autopilot's sweep has let that run go.
+LET_GO = "once autopilot's sweep lets the run go"
+PLAN_AGAIN = "comment `/nexkit plan`, which plans the issue again"
+GO_STOPPED = {
+    "agent_error": (
+        f"read the error in the run's comment and log, remove its cause, then {PLAN_AGAIN}"
+    ),
+    "agent_failed": f"read the agent job's log for why it ended, then {PLAN_AGAIN} {LET_GO}",
+    "publish_failed": f"read the publish job's log, remove the cause, then {PLAN_AGAIN} {LET_GO}",
+    "retry_failed": f"once the cause has passed, {PLAN_AGAIN}",
+}
 NEEDS_PERSON = {
     "agent_blocked": (
         "answer the questions in the run's comment with `/nexkit plan <answers>`, or "
@@ -119,16 +133,16 @@ NEEDS_PERSON = {
     ),
     "agent_error": (
         "read the error in the run's comment and log, remove its cause, then post the "
-        "command again",
+        f"command again {LET_GO}",
         "the run stopped on an error, and NexKit runs a command again by itself only after "
         "an error of the service, the network or the runner",
     ),
     "agent_failed": (
-        "read the agent job's log for why it ended, then post the command again",
+        f"read the agent job's log for why it ended, then post the command again {LET_GO}",
         "the agent job ended without a result, so NexKit had nothing to go on",
     ),
     "publish_failed": (
-        "read the publish job's log, remove the cause, then post the command again",
+        f"read the publish job's log, remove the cause, then post the command again {LET_GO}",
         "NexKit could not publish the result",
     ),
     "review_failed": (
@@ -924,6 +938,7 @@ def needs_person(
     `decide` the checklist items not met that a person decides, with what the review found
     for each in `evidence`. Each of them, and each question, is listed whole. `found`
     may name `questions` (a blocked round's), `pull` (the run is a pull request's round),
+    `go` (the run is a `/nexkit go` with no pull request, which leaves the item to a new plan),
     `error`, `failing` (the names of checks that still fail), `findings` (the review's
     blocking findings), `refused` (`refusal.explain` for a refused merge) and
     `timed_out`. For a plan, `gh` and the item's `number` let the engine decide on the item's
@@ -981,6 +996,8 @@ def needs_person(
     if outcome not in NEEDS_PERSON:
         return None
     do, why = NEEDS_PERSON[outcome]
+    if found.get("go"):
+        do = GO_STOPPED.get(outcome, do)
     if outcome == "retry_failed" and found.get("stops") == 1:
         why = (
             "the run stopped on a transient error, and with `retry.wait_minutes` empty NexKit "
@@ -998,15 +1015,20 @@ def needs_person(
     elif outcome == "agent_blocked" and found.get("pull") and autopilot.replans(found):
         do = autopilot.REPLAN_IN_PULL_DO
     elif outcome == "agent_blocked" and found.get("pull"):
-        do = "answer the questions in the round's comment with `/nexkit fix <answers>`"
+        do = "answer the questions in the round's comment with `/nexkit plan <answers>`"
     if outcome == "agent_blocked" and questions(found.get("questions")):
         where = "the round's comment" if found.get("pull") else "the run's comment"
         why = _listed(why, _question_lines(found["questions"]), where)
     if outcome == "agent_error" and found.get("timed_out"):
         do = (
             "comment `/nexkit plan` to split the issue into parts that each fit one session, "
-            "or raise the stage's `timeout_minutes`"
+            "or raise the stage's `timeout_minutes`, then post the command again"
         )
+        if found.get("go"):
+            do = (
+                "comment `/nexkit plan` to split the issue into parts that each fit one session, "
+                "or to plan it again once you raised the stage's `timeout_minutes`"
+            )
         why = "the agent ran out of time before it finished"
     elif outcome in ("agent_error", "publish_failed", "close_failed", "retry_failed"):
         if found.get("error"):
@@ -2789,6 +2811,7 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
                 outcome, message = "retry_failed", _retried(gh, decision, error, message)
             found = {
                 "pull": bool(decision.get("pr")),
+                "go": action == "implement" and not decision.get("pr"),
                 "questions": round_questions(agent),
                 "timed_out": bool((agent or {}).get("timed_out")),
                 "error": error if outcome == "retry_failed" else _failure_error(agent, publish),

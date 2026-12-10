@@ -1145,10 +1145,7 @@ CLOSE_UNFOUNDED = person(
     "the agent recommends closing the issue, and NexKit closes it by itself only when that "
     "is a round's one recommendation, with its finding that no change is needed",
 )
-REPLAN_IN_PULL_DO = (
-    "answer with `/nexkit plan <answers>` on the issue to plan it anew, or with "
-    "`/nexkit fix <answers>` on the pull request for an answer that keeps its scope"
-)
+REPLAN_IN_PULL_DO = "answer with `/nexkit plan <answers>` on the issue to plan it anew"
 REPLAN_IN_PULL = person(
     REPLAN_IN_PULL_DO,
     "the round recommends changing the issue's scope, which only a new plan carries out, and "

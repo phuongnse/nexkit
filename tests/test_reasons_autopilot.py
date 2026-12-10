@@ -14,7 +14,7 @@ from tests.test_route import ready_round
 PULL = 6
 
 # The functions whose waits this test covers, and the module-level calls of `person` that it
-# covers by their first argument. A later part of this work replaces both with all of autopilot.py.
+# covers by the constant's name. A later part of this work replaces both with all of autopilot.py.
 SCOPE = {
     ("autopilot", "waits_for"),
     ("autopilot", "_no_milestone"),
@@ -22,7 +22,7 @@ SCOPE = {
     ("autopilot", "_assess"),
     ("autopilot", "_issue_outcome"),
 }
-MODULE_KEYS = {("autopilot", "TRUST_DO")}
+MODULE_KEYS = {("autopilot", "UNTRUSTED_REASON")}
 
 # The action that `route` decides for each command that a step names.
 STARTS = {"plan": "plan", "go": "implement", "trust": "maintain"}
@@ -56,7 +56,7 @@ CASES = {
     ("autopilot", "_issue_outcome", "<expr>", 2): [
         ("pull_request_closed", ("reopen it", "delete the state, then plan")),
     ],
-    ("autopilot", "<module>", "TRUST_DO", 1): [
+    ("autopilot", "UNTRUSTED_REASON", "TRUST_DO", 1): [
         ("vouch_voided", ("vouch for it",)),
     ],
 }
@@ -70,7 +70,7 @@ def sites(found):
     for module, function, kind, key, _ in sorted(found, key=lambda site: site[4]):
         if kind != "person":
             continue
-        module_wait = function == "<module>" and (module, key) in MODULE_KEYS
+        module_wait = (module, function) in MODULE_KEYS
         if (module, function) not in SCOPE and not module_wait:
             continue
         place = (module, function, key)

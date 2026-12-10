@@ -2028,7 +2028,27 @@ class UnaffectedByTests(unittest.TestCase):
                     config.validate(with_claude(raw))
 
 
+# The phrase that opens the list of step files on docs/checks.md. Only that list has it.
+STEP_FILES_LEAD = "run without the files of the step that runs them ("
+
+
 class ChecksPageTests(unittest.TestCase):
+    def test_the_page_lists_each_step_file_the_code_drops_and_no_other(self):
+        text = " ".join(CHECKS_PAGE.read_text().split())
+        parts = text.split(STEP_FILES_LEAD, 1)
+        self.assertEqual(len(parts), 2, "docs/checks.md does not list the step files")
+        listed = re.findall(r"`(\w+)`", parts[1].split(")", 1)[0])
+        self.assertTrue(listed, "docs/checks.md lists no step file")
+        for name in sorted({n for n in listed if listed.count(n) > 1}):
+            with self.subTest(name=name):
+                self.fail(f"docs/checks.md lists the step file {name} more than once")
+        for name in sorted(set(checks.STEP_FILES) - set(listed)):
+            with self.subTest(name=name):
+                self.fail(f"docs/checks.md does not list the step file {name}")
+        for name in sorted(set(listed) - set(checks.STEP_FILES)):
+            with self.subTest(name=name):
+                self.fail(f"docs/checks.md lists {name}, which checks.STEP_FILES does not hold")
+
     def test_the_field_list_names_each_check_key_the_code_defines_and_no_other(self):
         section = CHECKS_PAGE.read_text().split("\n## Checks\n", 1)[1].split("\n### ", 1)[0]
         listed = set(FIELD.findall(section))

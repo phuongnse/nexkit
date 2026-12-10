@@ -336,7 +336,7 @@ Each job that writes mints its installation token in a step of its own, with [`a
 `nexkit doctor` checks the settings, the secrets and the App's permissions. Only the App can say where it is installed, so `nexkit doctor --app-id ID --app-private-key FILE` also checks its installation; without that option, doctor says it could not tell. A run without `github_app`, or one that gets no token, stops at its start and says what to do.
 
 - **Your CI runs what agents wrote.** NexKit's pushes start your `pull_request` and `push` workflows on code an agent wrote. Give them only what they need, with `permissions:` or a read-only default under *Settings → Actions → General*, as for a contributor's pull request. Their secrets are reachable from that code.
-- **Comments of the Actions bot.** NexKit counts markers only in what its App wrote and no one else changed, so what the Actions bot wrote proves nothing. See [The Actions bot](security.md#the-actions-bot).
+- **Comments of the Actions bot.** NexKit counts markers only in what its App wrote and no one else changed beyond its checkboxes, so what the Actions bot wrote proves nothing. See [The Actions bot](security.md#the-actions-bot).
 
 ## Upgrading from earlier releases
 

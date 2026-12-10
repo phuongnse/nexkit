@@ -15,6 +15,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
+from . import state
+
 WRITE_ROLES = {"admin", "maintain", "write"}
 TRUSTED_ASSOCIATIONS = {"OWNER", "MEMBER", "COLLABORATOR"}
 
@@ -144,6 +146,21 @@ query($ids: [ID!]!, $after: String) {
       userContentEdits(first: 100, after: $after) {
         pageInfo { hasNextPage endCursor }
         nodes { editor { __typename login } }
+      }
+    }
+  }
+}
+"""
+
+# The revisions of one comment with their texts, for a comment that someone other than the App
+# edited (see `GitHub._revision_editors`). A smaller page keeps answers with long texts small.
+COMMENT_REVISIONS_QUERY = """
+query($ids: [ID!]!, $after: String) {
+  nodes(ids: $ids) {
+    ... on IssueComment {
+      userContentEdits(first: 25, after: $after) {
+        pageInfo { hasNextPage endCursor }
+        nodes { editedAt diff editor { __typename login } }
       }
     }
   }
@@ -504,9 +521,12 @@ class GitHub:
 
     def comment_editors(self, comments):
         """`comments`, with `editors` added to each that a bot wrote and that was edited
-        since: the logins of everyone who changed its text, as REST writes them, and "" for
-        someone GitHub cannot name. Other comments get none, since only a comment of NexKit's
-        App can pass for its record (see `state.changed_by`)."""
+        since: the logins of everyone whose revision changed more than the state of its
+        checkboxes and its line endings, as `state.record_editors` decides, as REST writes
+        them, and "" for someone GitHub cannot name. Other comments get none, since only a
+        comment of NexKit's App can pass for its record (see `state.changed_by`). The
+        texts of the revisions are read only for a comment that someone other than the App
+        edited."""
         edited = [
             c
             for c in comments
@@ -521,7 +541,43 @@ class GitHub:
             for place, comment in enumerate(part):
                 node = nodes[place] if place < len(nodes) else None
                 comment["editors"] = self._edit_logins(comment, node)
+                if state.changed_by(comment):
+                    revised = self._revision_editors(comment)
+                    if revised is not None:
+                        comment["editors"] = revised
         return comments
+
+    def _revision_editors(self, comment):
+        """`state.record_editors` of `comment`'s whole edit history with its texts, or None
+        when GitHub's answer is incomplete, so that everyone who edited it counts."""
+        gathered = []
+        after = None
+        while True:
+            found = self.graphql(
+                COMMENT_REVISIONS_QUERY, {"ids": [comment["node_id"]], "after": after}
+            )
+            edits = ((found.get("nodes") or [None])[0] or {}).get("userContentEdits") or {}
+            nodes = edits.get("nodes") or []
+            if not nodes or any(not node for node in nodes):
+                return None
+            gathered.extend(nodes)
+            info = edits.get("pageInfo") or {}
+            if not info.get("hasNextPage"):
+                break
+            after = info.get("endCursor")
+            if not after:
+                return None
+        # GitHub lists the newest first; a stable sort keeps that order for equal times.
+        gathered.reverse()
+        gathered.sort(key=lambda node: node.get("editedAt") or "")
+        revisions = []
+        for node in gathered:
+            editor = node.get("editor") or {}
+            login = editor.get("login") or ""
+            if editor.get("__typename") == "Bot" and login:
+                login = f"{login}[bot]"
+            revisions.append((login, node.get("diff")))
+        return state.record_editors(revisions)
 
     def _edit_logins(self, comment, node):
         # A comment GitHub gives no edits for is one it cannot vouch for.

@@ -7,7 +7,7 @@ from unittest import mock
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 
-from nexkit import autopilot
+from nexkit import autopilot, state
 from nexkit.github import LOG_CUT, GitHub, GitHubError, Usage, counting
 from tests.support import make_config
 
@@ -100,6 +100,16 @@ class CommentEditorsTests(unittest.TestCase):
         info = {"hasNextPage": bool(more), "endCursor": more}
         return {"userContentEdits": {"nodes": nodes, "pageInfo": info}}
 
+    def revisions(self, *revisions, more=None, cursor=...):
+        """Edit nodes as GraphQL lists them, newest first, from (editor, diff, editedAt)
+        given oldest first."""
+        nodes = [
+            {"editor": editor, "diff": diff, "editedAt": at}
+            for editor, diff, at in reversed(revisions)
+        ]
+        info = {"hasNextPage": bool(more), "endCursor": more if cursor is ... else cursor}
+        return {"userContentEdits": {"nodes": nodes, "pageInfo": info}}
+
     def read(self, comments, answers):
         with (
             mock.patch.object(self.gh, "paginate", return_value=comments),
@@ -114,6 +124,10 @@ class CommentEditorsTests(unittest.TestCase):
         answers = [
             {"nodes": [self.edits(app, user, more="c1"), self.edits(app, None)]},
             {"nodes": [self.edits(user, app)]},
+            # Their revisions are read for the two that someone other than the App edited, and
+            # nodes without texts leave everyone who edited a comment counting.
+            {"nodes": [self.edits(app, user)]},
+            {"nodes": [self.edits(app, None)]},
         ]
         found, query = self.read(comments, answers)
         self.assertEqual(found[0]["editors"], ["mallory", "nexkit-acme[bot]"])
@@ -121,6 +135,8 @@ class CommentEditorsTests(unittest.TestCase):
         self.assertEqual(found[1]["editors"], ["", "nexkit-acme[bot]"])
         self.assertEqual(query.call_args_list[0].args[1], {"ids": ["IC_1", "IC_2"]})
         self.assertEqual(query.call_args_list[1].args[1], {"ids": ["IC_1"], "after": "c1"})
+        self.assertEqual(query.call_args_list[2].args[1], {"ids": ["IC_1"], "after": None})
+        self.assertEqual(query.call_args_list[3].args[1], {"ids": ["IC_2"], "after": None})
 
     def test_a_comment_that_was_never_edited_causes_no_request(self):
         comments = [
@@ -133,7 +149,7 @@ class CommentEditorsTests(unittest.TestCase):
         self.assertTrue(all("editors" not in c for c in found))
 
     def test_a_comment_that_github_gives_no_edits_for_is_one_nobody_vouches_for(self):
-        found, _ = self.read([self.comment(1, "IC_1")], [{"nodes": [None]}])
+        found, _ = self.read([self.comment(1, "IC_1")], [{"nodes": [None]}, {"nodes": [None]}])
         self.assertEqual(found[0]["editors"], [""])
 
     def test_comments_are_asked_in_batches_of_a_hundred(self):
@@ -141,9 +157,10 @@ class CommentEditorsTests(unittest.TestCase):
         answers = [
             {"nodes": [self.edits() for _ in range(100)]},
             {"nodes": [self.edits({"__typename": "User", "login": "bob"})]},
+            {"nodes": [self.edits({"__typename": "User", "login": "bob"})]},
         ]
         found, query = self.read(comments, answers)
-        self.assertEqual(query.call_count, 2)
+        self.assertEqual(query.call_count, 3)
         self.assertEqual(found[0]["editors"], [])
         self.assertEqual(found[100]["editors"], ["bob"])
 
@@ -163,6 +180,107 @@ class CommentEditorsTests(unittest.TestCase):
             mock.patch.object(self.gh, "graphql", return_value={"nodes": [self.edits(app)]}),
         ):
             self.assertEqual(self.gh.issue_comment(1)["editors"], ["nexkit-acme[bot]"])
+
+    # What a person's revision of an App comment changes, read from the texts of its edit history.
+    APP = {"__typename": "Bot", "login": "nexkit-acme"}
+    OLIVIA = {"__typename": "User", "login": "olivia"}
+    PLAN = "## Plan\n\n- [ ] one\n- [ ] two\n\n<!-- nexkit:plan -->"
+
+    def edited(self, *revisions, later=(), more=None):
+        """The editors that `comments` finds for a comment with `revisions` (editor, text),
+        oldest first, one second apart. `later` is a second page of revisions."""
+        marked = [(e, t, f"2026-01-01T00:00:{n:02d}Z") for n, (e, t) in enumerate(revisions)]
+        first = self.revisions(*(marked[len(later) :] if later else marked), more=more)
+        answers = [
+            {"nodes": [self.edits(*(e for e, _ in revisions))]},
+            {"nodes": [first]},
+        ]
+        if later:
+            answers.append({"nodes": [self.revisions(*marked[: len(later)])]})
+        found, query = self.read([self.comment(1, "IC_1")], answers)
+        return found[0], query
+
+    def test_a_tick_of_a_person_leaves_the_comment_the_record_of_the_app(self):
+        ticked = self.PLAN.replace("- [ ] one", "- [x] one")
+        found, query = self.edited((self.APP, self.PLAN), (self.OLIVIA, ticked))
+        self.assertEqual(found["editors"], ["nexkit-acme[bot]"])
+        self.assertTrue(state.bot_record(found))
+        self.assertEqual(query.call_args_list[1].args[1], {"ids": ["IC_1"], "after": None})
+
+    def test_a_tick_and_a_later_untick_leave_the_comment_the_record_of_the_app(self):
+        ticked = self.PLAN.replace("- [ ] one", "- [x] one")
+        found, _ = self.edited(
+            (self.APP, self.PLAN), (self.OLIVIA, ticked), (self.OLIVIA, self.PLAN)
+        )
+        self.assertEqual(found["editors"], ["nexkit-acme[bot]"])
+        self.assertTrue(state.bot_record(found))
+
+    def test_a_tick_on_a_later_page_of_revisions_counts_too(self):
+        ticked = self.PLAN.replace("- [ ] one", "- [x] one")
+        found, query = self.edited(
+            (self.APP, self.PLAN), (self.OLIVIA, ticked), later=[1], more="r1"
+        )
+        self.assertEqual(found["editors"], ["nexkit-acme[bot]"])
+        self.assertTrue(state.bot_record(found))
+        self.assertEqual(query.call_args_list[-1].args[1], {"ids": ["IC_1"], "after": "r1"})
+
+    def test_a_change_of_line_endings_alone_leaves_the_comment_the_record_of_the_app(self):
+        found, _ = self.edited(
+            (self.APP, self.PLAN), (self.OLIVIA, self.PLAN.replace("\n", "\r\n"))
+        )
+        self.assertTrue(state.bot_record(found))
+
+    def test_a_revision_that_changes_more_than_a_box_voids_the_comment(self):
+        ticked = self.PLAN.replace("- [ ] one", "- [x] one")
+        for name, text in {
+            "marker": ticked.replace("<!-- nexkit:plan -->", "<!-- nexkit:plan x -->"),
+            "text": ticked.replace("two", "three"),
+            "a box inside a line": ticked.replace("two", "two [x]"),
+        }.items():
+            with self.subTest(name):
+                found, _ = self.edited((self.APP, self.PLAN), (self.OLIVIA, text))
+                self.assertEqual(found["editors"], ["nexkit-acme[bot]", "olivia"])
+                self.assertFalse(state.bot_record(found))
+
+    def test_a_revision_without_text_voids_the_comment(self):
+        ticked = self.PLAN.replace("- [ ] one", "- [x] one")
+        for revisions in (
+            [(self.APP, self.PLAN), (self.OLIVIA, None)],
+            # The one after a revision without text counts too.
+            [(self.APP, None), (self.OLIVIA, ticked)],
+        ):
+            found, _ = self.edited(*revisions)
+            self.assertIn("olivia", found["editors"])
+            self.assertFalse(state.bot_record(found))
+
+    def test_a_person_s_edit_that_follows_a_tick_is_compared_with_the_tick(self):
+        ticked = self.PLAN.replace("- [ ] one", "- [x] one")
+        found, _ = self.edited(
+            (self.APP, self.PLAN), (self.OLIVIA, ticked), (self.APP, ticked.replace("two", "2"))
+        )
+        # The App's own edit is no one else's change.
+        self.assertTrue(state.bot_record(found))
+
+    def test_an_incomplete_history_leaves_everyone_who_edited_the_comment_counting(self):
+        for answer in (
+            {"nodes": [None]},
+            {"nodes": [self.revisions(more="r1")]},
+            {"nodes": [{"userContentEdits": {"nodes": [None], "pageInfo": {}}}]},
+            # A next page without a cursor to read it by.
+            {"nodes": [self.revisions((self.APP, self.PLAN, "t"), more=True, cursor=None)]},
+        ):
+            found, _ = self.read(
+                [self.comment(1, "IC_1")],
+                [{"nodes": [self.edits(self.APP, self.OLIVIA)]}, answer],
+            )
+            self.assertEqual(found[0]["editors"], ["nexkit-acme[bot]", "olivia"])
+
+    def test_a_comment_that_only_the_app_edited_has_its_revisions_unread(self):
+        found, query = self.read(
+            [self.comment(1, "IC_1")], [{"nodes": [self.edits(self.APP, self.APP)]}]
+        )
+        self.assertEqual(found[0]["editors"], ["nexkit-acme[bot]"])
+        query.assert_called_once()
 
 
 class BranchTests(unittest.TestCase):

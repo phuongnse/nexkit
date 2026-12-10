@@ -219,4 +219,4 @@ This section lists the choices that remain with whoever runs NexKit on a reposit
 - Add to `protected_paths` the paths that no agent may change, beyond `.github/` and `.nexkit/`, which are required (see the [configuration reference](configuration.md)).
 - List in `autopilot.trusted_workflows` only workflows whose output you would act on unread (see [Issues from a workflow](autopilot.md#issues-from-a-workflow)). Vouch for any other issue that autopilot should take with [`/nexkit trust`](autopilot.md#vouching-for-an-issue).
 
-The reasons are in [D4](decisions/d4-outside-text-is-untrusted.md) and [D5](decisions/d5-agents-cannot-change-the-pipeline.md).
+The reasons are in [D19](decisions/d19-outside-text-is-untrusted-and-a-ticked-checkbox-keeps-a-comment-nexkits.md) and [D5](decisions/d5-agents-cannot-change-the-pipeline.md).

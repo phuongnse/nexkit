@@ -114,18 +114,48 @@ def by_bot(comment):
     return is_bot((comment.get("user") or {}).get("login"))
 
 
+# A task-list box (`[ ]`, `[x]` or `[X]`) right after a list item's bullet or number, at the
+# start of any line: the one thing that ticking or clearing a checkbox changes.
+CHECKBOX = re.compile(r"(?m)^([ \t]*(?:[-*+]|\d+[.)])[ \t]+)\[[ xX]\](?=[ \t]|$)")
+
+
+def unticked(text):
+    """`text` with every task-list box at the start of a list item cleared and its line endings
+    as `\\n`: two revisions of a comment that differ in nothing else have the same `unticked`
+    text, and no marker can form or change in what it ignores."""
+    return CHECKBOX.sub(r"\1[ ]", text.replace("\r\n", "\n"))
+
+
+def record_editors(revisions):
+    """The logins of the revisions of a comment that changed it beyond the state of its
+    checkboxes, sorted. `revisions` is a list of (login, text or None), oldest first, as
+    GitHub's edit history gives them. A revision counts when it is the first, when it has no
+    text, when the revision before it has none, or when its text differs from that
+    revision's after `unticked`; whoever wrote the one before, so any gap in the history is a
+    change. "" stands for someone GitHub cannot name. It knows nothing of the App: see
+    `changed_by`."""
+    found = set()
+    previous = None
+    for at, (login, text) in enumerate(revisions):
+        if at == 0 or text is None or previous is None or unticked(text) != unticked(previous):
+            found.add(login)
+        previous = text
+    return sorted(found)
+
+
 def changed_by(comment):
-    """The logins of everyone other than NexKit's App who changed `comment`'s text, from its
-    `editors` (see `GitHub.comment_editors`); "" stands for someone GitHub cannot name. A
-    comment without `editors` was not read with its edit history: nothing is known to
-    have changed it."""
+    """The logins of everyone other than NexKit's App who changed `comment`'s text beyond the
+    state of its task-list checkboxes, from its `editors` (see `GitHub.comment_editors` and
+    `record_editors`); "" stands for someone GitHub cannot name. A comment without `editors`
+    was not read with its edit history: nothing is known to have changed it."""
     return sorted({login for login in comment.get("editors") or () if not is_bot(login)})
 
 
 def bot_record(comment):
     """Whether `comment` counts as NexKit's own record: the App wrote it and no one else
-    ever changed it, even if the App edited it again afterwards. Its markers count only
-    then (see docs/security.md#comments-and-markers)."""
+    ever changed it beyond the state of its checkboxes (see `record_editors`), even if the App
+    edited it again afterwards. Its markers count only then (see
+    docs/security.md#comments-and-markers)."""
     return by_bot(comment) and not changed_by(comment)
 
 

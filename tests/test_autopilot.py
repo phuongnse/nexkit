@@ -2556,7 +2556,7 @@ class SplitTests(AnswerAndSplitCase):
         self.part(8, 6)
         self.posted_plan(8)
         self.timed_out(8)
-        self.assertEqual(autopilot.split_refused(self.gh, self.gh.issues[8]), reason)
+        self.assertEqual(autopilot.split_refused(self.gh, self.gh.issues[8], 3), reason)
 
     def test_parts_titled_like_their_parent_are_not_created_and_the_plan_is_asked_again(self):
         self.assertEqual(
@@ -2661,6 +2661,57 @@ class SplitTests(AnswerAndSplitCase):
         self.sweep()
         self.sweep()
         self.assertEqual(self.started(), [("plan", 5), ("plan", 6)])
+
+    def test_max_parts_sets_how_many_parts_a_plan_may_have_for_autopilot_to_file_it(self):
+        self.cfg = pilot(max_parts=4)
+        self.issue(5)
+        five = [{"title": f"Part {n}", "body": "Do it.", "depends_on": []} for n in range(1, 6)]
+        self.unstored_plan(5, too_large=True, split=five)
+        decision = {"action": "plan", "issue": 5}
+        agent = {"output": {"too_large": True, "split": five}}
+        plan_running(self.gh, self.cfg, 5)
+        self.assertTrue(self.carries_on_plan(decision, agent))
+        self.sweep()
+        self.assertEqual((self.started(), sorted(self.gh.issues)), ([("plan", 5)], [5]))
+        note = autopilot.FEWER_NOTE.format(parts=5, most=4)
+        self.assertEqual(self.gh.dispatches[0]["inputs"]["note"], note)
+        self.assertIn("at most 4 parts", note)
+        # The host sends both limits to the engine.
+        policies = host.policies(self.cfg)
+        self.assertEqual((policies["splitParts"], policies["splitDepth"]), (4, 3))
+        self.assertEqual(host.policies(pilot(max_depth=1))["splitDepth"], 1)
+        # A plan that has four parts is filed.
+        self.unstored_plan(5, too_large=True, split=five[:4])
+        plan_running(self.gh, self.cfg, 5)
+        self.assertTrue(
+            self.carries_on_plan(decision, {"output": {**agent["output"], "split": five[:4]}})
+        )
+
+    def test_max_depth_sets_the_level_at_which_a_part_is_not_split(self):
+        self.cfg = pilot(max_depth=1)
+        self.issue(5)
+        self.part(6, 5)  # level 1
+        self.part(7, 5)  # level 1
+        self.unstored_plan(6, too_large=True, split=self.PARTS)
+        decision = {"action": "plan", "issue": 6}
+        agent = {"output": {"too_large": True, "split": self.PARTS}}
+        plan_running(self.gh, self.cfg, 6)
+        self.assertFalse(self.carries_on_plan(decision, agent))
+        self.posted_plan(7)
+        self.timed_out(7)
+        self.sweep()
+        self.assertEqual(self.started(), [])
+        self.assertEqual(sorted(self.gh.issues), [5, 6, 7])
+        steps = {s["number"]: s for s in autopilot.preview(self.gh, self.cfg)[1]}
+        for number in (6, 7):
+            step = steps[number]
+            self.assertEqual(step["state"], "waits")
+            self.assertTrue(
+                step["reason"].endswith(
+                    "It is a part 1 levels deep, which autopilot splits no further"
+                ),
+                step["reason"],
+            )
 
     def test_a_plan_whose_record_kept_ten_of_its_parts_is_not_filed_cut(self):
         self.issue(5)

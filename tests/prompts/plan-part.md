@@ -173,7 +173,7 @@ change.
   note answers a blocked round with an option that splits the issue or does other work
   first: that work and the rest of this issue are then the parts in `split`.
 - `split`: when `too_large` is true, smaller issues that can each be done in one session,
-  in order, at most 10 of them, or an empty list when `too_large` is false. NexKit
+  in order, at most 4 of them, or an empty list when `too_large` is false. NexKit
   files no part of a split with more parts than that, so when the work needs more, make
   fewer, larger parts: a part still too large for one session is split again when it is
   planned. Each part has a `title`, a `body`, and `depends_on`: the numbers (counting

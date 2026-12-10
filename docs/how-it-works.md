@@ -73,7 +73,7 @@ Each run gets its own comment, which `route` posts and `report` edits with the o
 
 Each run comment has a **Why:** line under its heading: the person and their command or review, linked; autopilot's reason and its cause; or an automatic round's kind. Logins sit in code spans, and the redacted, capped line opens no marker ([Agent output](security.md#agent-output)).
 
-✅ means the run did its work, even when checks fail or the review asks for changes; the round's columns show that. ❌ means it stopped on an error. A run started by a comment ends with 🚀 or 😕 on that comment. Runs started by a dispatch or a *Request changes* review have no comment to react to. ⏸️ means the stage's agent, and each of its fallback agents, stopped at a usage limit; the run waits for the limit to reset (see [Usage limits](work-without-a-command.md#usage-limits)), and its command comment keeps 👀. ⏭️ `continued` replaces ⏸️ once a later run carries the command on.
+✅ means the run did its work, even when checks fail or the review asks for changes; the round's columns show that. ❌ means it stopped on an error. A run started by a comment ends with 🚀 or 😕 on that comment. Runs started by a dispatch or a *Request changes* review have no comment to react to. ⏸️ means the stage's agent, and each of its fallback agents, stopped at a usage limit; the run waits for the limit to reset (see [Usage limits](usage-limits.md#usage-limits)), and its command comment keeps 👀. ⏭️ `continued` replaces ⏸️ once a later run carries the command on.
 
 ### When a person is needed
 
@@ -81,7 +81,7 @@ Each run comment has a **Why:** line under its heading: the person and their com
 
 | Run result | A person is needed |
 |---|---|
-| Plan posted, and it has questions or says the issue is too large | yes, unless [autopilot](work-without-a-command.md#autopilot) answers it with an option that does more than close the issue, a split, a new plan for parts it lacks, a new plan for fewer parts when it has over ten, or a new plan for parts not titled like the issue |
+| Plan posted, and it has questions or says the issue is too large | yes, unless [autopilot](work-without-a-command.md#autopilot) answers it with an option that does more than close the issue, a split, a new plan for parts it lacks, a new plan for fewer parts when it has over `autopilot.max_parts`, or a new plan for parts not titled like the issue |
 | Plan posted without either | no |
 | The agent returned `blocked` | yes, unless autopilot answers it |
 | The agent failed or errored, publishing failed, or the review did not complete | yes, unless the error was transient and the command runs again after its [`retry.wait_minutes`](merges-and-waits.md#transient-errors) wait, or autopilot asks for a split after an implement or fix agent ran out of time ([limits on parts](work-without-a-command.md#limits-on-parts)) |
@@ -115,7 +115,7 @@ Other comments do not wait in an item's queue. GitHub keeps one waiting run per 
 | `nexkit-approved-<pr>` | an approval of a pull request | no |
 | One group per other event | the schedule, a push, a finished workflow run and the like | no |
 
-A resume, an approval, a part's end and a sweep each send a `step` dispatch into the group of the item they act on, so its commands and rounds keep their order. [Resuming after the reset](work-without-a-command.md#resuming-after-the-reset), [Merging after an approval](work-without-a-command.md#merging-after-an-approval), [Parent issues](merges-and-waits.md#parent-issues) and [Step runs](work-without-a-command.md#step-runs) say what each run does.
+A resume, an approval, a part's end and a sweep each send a `step` dispatch into the group of the item they act on, so its commands and rounds keep their order. [Resuming after the reset](usage-limits.md#resuming-after-the-reset), [Merging after an approval](work-without-a-command.md#merging-after-an-approval), [Parent issues](merges-and-waits.md#parent-issues) and [Step runs](work-without-a-command.md#step-runs) say what each run does.
 
 A resume's `step` does nothing when its command is no longer paused or not yet due, and a resume sent twice starts the command once. Approve again if the merge did not come, since a waiting command can replace the approval's `step`. A part's end that a waiting command replaces reaches the parent's stored state at its next decision, and a parent with no `### NexKit state` comment stores nothing.
 

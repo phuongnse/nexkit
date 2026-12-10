@@ -640,13 +640,15 @@ NO_CHANGE = {
 
 def policies(cfg, stage=None):
     """The policies a prompt reads: `review.checklist`, the profiles triage chooses from,
-    the implement stage's time, which the plan prompt names, and for a plan or implement
-    `stage` the findings that show no change is needed."""
+    the implement stage's time, which the plan prompt names, `splitParts` (`autopilot.max_parts`),
+    which the plan prompt names too, and for a plan or implement `stage` the findings that show
+    no change is needed."""
     minutes = cfg["stages"]["implement"]["timeout_minutes"]
     found = {
         "checklist": cfg["review"]["checklist"],
         "profiles": {name: {"when": profile["when"]} for name, profile in cfg["profiles"].items()},
         "budgets": {"implement": {"seconds": minutes * 60}},
+        "splitParts": cfg["autopilot"]["max_parts"],
     }
     if stage in NO_CHANGE:
         found["noChange"] = list(NO_CHANGE[stage])

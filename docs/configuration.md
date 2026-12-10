@@ -35,6 +35,8 @@ A complete configuration with every key at its default, except `agents`, `setup`
     "max_parallel": null,
     "answer": "never",
     "lost_after_minutes": 30,
+    "max_parts": 10,
+    "max_depth": 3,
     "watch_workflows": [],
     "trusted_workflows": [],
     "priority": ["nexkit:ci", "nexkit:dependabot", "nexkit:flaky"],
@@ -97,6 +99,8 @@ Checks, autopilot, and merges and waits have their own pages: [Configuring check
 | `autopilot.scope` | `"milestone"` | `"milestone"` takes the open issues of the earliest open milestone; `null` takes every open issue. |
 | `autopilot.max_parallel` | `null` | Issues in scope with a run or an open pull request at once, from 1 to 100; `null` means no limit. |
 | `autopilot.lost_after_minutes` | `30` | How long autopilot waits before restarting a command whose run it cannot read, and before it lets go of an agent run that the item's state holds and no run carries out, from 5 to 1440. See [Commands autopilot starts](autopilot.md#commands-autopilot-starts). |
+| `autopilot.max_parts` | `10` | The most parts that a plan's split may have for autopilot to file it, from 1 to 10. It bounds only what autopilot files: `/nexkit split` by hand keeps 10. See [Limits on parts](work-without-a-command.md#limits-on-parts). |
+| `autopilot.max_depth` | `3` | The deepest level of parts, from 1 to 10, the issue that was split first being level 0. Autopilot splits no issue at this level again. See [Limits on parts](work-without-a-command.md#limits-on-parts). |
 | `autopilot.answer` | `"never"` | `"recommended"` takes each question's recommended option, if every question has one; `"never"` leaves all to a person. |
 | `autopilot.priority` | `["nexkit:ci", "nexkit:dependabot", "nexkit:flaky"]` | Labels, highest first, whose issues go before the others. See [Labels](autopilot.md#order-issues-and-steer-them-with-labels). |
 | `autopilot.labels` | `{}` | `{"wave": N}` holds an issue until the lower waves of its milestone close; `{"hold": true}` makes autopilot start nothing for it. See [Labels](autopilot.md#order-issues-and-steer-them-with-labels). |

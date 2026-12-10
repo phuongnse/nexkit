@@ -582,6 +582,19 @@ class AnswerSplitTests(unittest.TestCase):
         self.assertIn("NexKit stored the split.", self.replies()[0])
         self.assertEqual(lines[0], "Took #5, #6 and #7 as the parts of #1.")
 
+    def test_a_split_by_hand_keeps_ten_parts_whatever_autopilot_max_parts_says(self):
+        ten = list(range(5, 15))
+        for number in ten[3:]:
+            self.gh.add_issue(number, title=f"Part {number}")
+            self.gh.parents[number] = 1
+        self.close(5)
+        cfg = make_config(close_parent_issues=True, autopilot={"max_parts": 4})
+        self.split(ten, cfg=cfg)
+        doc = self.doc()
+        self.assertEqual(doc["state"], "split")
+        self.assertEqual([p["item"] for p in doc["parts"]], [str(n) for n in ten])
+        self.assertIn("NexKit stored the split.", self.replies()[0])
+
     def test_every_named_part_closed_closes_the_parent_as_completed(self):
         self.close(5, 6, 7)
         self.split([5, 6, 7])

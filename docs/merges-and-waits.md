@@ -164,7 +164,7 @@ To choose what happens at a limit, set:
 "usage_limit": {"resume": true, "retry_minutes": 60, "wait_minutes": 330}
 ```
 
-When an agent hits its usage limit, NexKit moves the stage to one of the agent's [fallback agents](configuration.md#fallback-agents), if any. With none left, it pauses the run and shows the reset time in its comment. With `resume: true`, it runs the same command again after the reset. The full behaviour is in [Usage limits](work-without-a-command.md#usage-limits).
+When an agent hits its usage limit, NexKit moves the stage to one of the agent's [fallback agents](configuration.md#fallback-agents), if any. With none left, it pauses the run and shows the reset time in its comment. With `resume: true`, it runs the same command again after the reset. The full behaviour is in [Usage limits](usage-limits.md#usage-limits).
 
 - With `resume: false`, the comment still names the limit and the reset time. A person comments the command again.
 - When the reset time is unknown, NexKit runs the command again after `retry_minutes`, which is 60 by default.

@@ -10,7 +10,7 @@ from pathlib import Path
 from .globs import GlobError, compile_globs
 from .runtimes import API_KEY_HINT, DEFAULT_AGENT, PROVIDERS, REMOVED, RUNTIMES, SECRET_SLOTS
 from .runtimes.base import SECRET_NAME, AgentConfigError
-from .textutil import checklist_item
+from .textutil import MAX_PARTS, checklist_item
 
 CONFIG_PATH = ".nexkit/config.json"
 STAGES = ("plan", "implement", "review")
@@ -58,6 +58,11 @@ DEFAULTS = {
         # A command autopilot started with no run and no run comment after this long
         # starts once more.
         "lost_after_minutes": 30,
+        # The most parts a plan's split may have for autopilot to file it.
+        "max_parts": 10,
+        # The deepest level of parts: the issue first split is level 0. An issue at this
+        # level is not split again.
+        "max_depth": 3,
         # Workflows whose runs on the default branch sweeps watch, as they watch
         # `merge.after_workflows`, but which NexKit does not start after its merges.
         "watch_workflows": [],
@@ -593,6 +598,8 @@ def _autopilot(settings):
     if settings["answer"] not in AUTOPILOT_ANSWERS:
         _fail(f"autopilot.answer must be one of {', '.join(AUTOPILOT_ANSWERS)}")
     _positive_int(settings["lost_after_minutes"], "autopilot.lost_after_minutes", 1440, minimum=5)
+    _positive_int(settings["max_parts"], "autopilot.max_parts", MAX_PARTS)
+    _positive_int(settings["max_depth"], "autopilot.max_depth", 10)
     priority = settings["priority"]
     if not isinstance(priority, list) or not all(_label(name) for name in priority):
         _fail(f"autopilot.priority must be a list of labels of {MAX_LABEL} characters or fewer")

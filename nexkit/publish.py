@@ -166,11 +166,12 @@ def _longest(value):
     return len(value.strip()) if isinstance(value, str) else 0
 
 
-def render_plan(output, profile=None, replan=False, passed=()):
+def render_plan(output, profile=None, replan=False, passed=(), most=MAX_PARTS):
     """The plan comment: the part a person approves, then the agent's notes collapsed.
     `profile` comes from `render_profile`, when profiles are configured. A re-plan says how
     it differs from the latest plan. `passed` holds the runs that passed since the CI runs
-    the issue names, shown with a finding that no change is needed.
+    the issue names, shown with a finding that no change is needed. `most` is the most parts
+    that autopilot files (`autopilot.max_parts`), which a split of more parts says.
 
     A comment holds at most `TEXT_LIMIT` characters. A plan longer than that has each of
     its longest texts cut to the most that fits, and says so; one that does not fit even
@@ -178,12 +179,13 @@ def render_plan(output, profile=None, replan=False, passed=()):
     text, so the parts filed from a split are what the comment shows. Agent text stands on
     both sides of the profile's lines, so none of it opens a marker (`inert_markers`)."""
     output = inert_markers(output)
-    body = _render_plan(output, profile, replan, passed)
+    body = _render_plan(output, profile, replan, passed, most=most)
     if len(body) <= TEXT_LIMIT:
         return body
 
-    def fits(most):
-        return len(_render_plan(_cut(output, most), profile, replan, passed, most)) <= TEXT_LIMIT
+    def fits(length):
+        text = _render_plan(_cut(output, length), profile, replan, passed, length, most)
+        return len(text) <= TEXT_LIMIT
 
     low, high = PLAN_FLOOR, _longest(output)
     if high <= low or not fits(low):
@@ -194,10 +196,10 @@ def render_plan(output, profile=None, replan=False, passed=()):
     while low < high:
         middle = (low + high + 1) // 2
         low, high = (middle, high) if fits(middle) else (low, middle - 1)
-    return _render_plan(_cut(output, low), profile, replan, passed, low)
+    return _render_plan(_cut(output, low), profile, replan, passed, low, most)
 
 
-def _render_plan(output, profile, replan, passed, cut=None):
+def _render_plan(output, profile, replan, passed, cut=None, most=MAX_PARTS):
     """The plan comment of `render_plan`, saying that its texts were cut to `cut`
     characters, when they were."""
     finding = filled(output.get("no_change"))
@@ -271,10 +273,10 @@ def _render_plan(output, profile, replan, passed, cut=None):
             "Comment `/nexkit go` only if you want to try it as one change."
         )
         count = len(output.get("split") or [])
-        if count > MAX_PARTS:
+        if count > most:
             parts += [
                 "",
-                f"This split has {count} parts, more than the {MAX_PARTS} NexKit autopilot "
+                f"This split has {count} parts, more than the {most} NexKit autopilot "
                 "files, so autopilot files none of them.",
             ]
     elif output.get("questions"):
@@ -300,7 +302,13 @@ def _render_plan(output, profile, replan, passed, cut=None):
 def publish_plan(gh, decision, result, context, cfg):
     profile = render_profile(result, cfg) if cfg["profiles"] else None
     passed = result.get("passed_since")
-    body = render_plan(result["output"], profile, replan=bool(context.get("replan")), passed=passed)
+    body = render_plan(
+        result["output"],
+        profile,
+        replan=bool(context.get("replan")),
+        passed=passed,
+        most=cfg["autopilot"]["max_parts"],
+    )
     comment = gh.comment(decision["issue"], body)
     return {"published": True, "comment": comment.get("html_url")}
 

@@ -33,7 +33,7 @@ The engine never sees a secret, and each runner gets only its own provider's. A 
 A host gives the engine its policies in its configuration. Each has a default, which `policies.schema.json` names, as the first column below does. These settings are not policies:
 
 - **Start** is the host's: it sends `requested` when a person or its sweep starts an item, and calls `sweep` only when it starts items itself.
-- **Checklist and profiles** are the `prompt` call's policies: `checklist` is the items the plan and the review answer, and `profiles` the profiles triage chooses from. The plan prompt also names the implement stage's time from `budgets`. `noChange` is the findings that show a plan or implement stage that no change is needed, which the engine refuses a plan or implement call without.
+- **Checklist and profiles** are the `prompt` call's policies: `checklist` is the items the plan and the review answer, and `profiles` the profiles triage chooses from. The plan prompt also names the implement stage's time from `budgets` and the most parts it asks for from `splitParts`, which is 10 when the host sends none. `noChange` is the findings that show a plan or implement stage that no change is needed, which the engine refuses a plan or implement call without.
 - **Evidence, words, workspace text and what only a person changes** are the host's own words for
   the prompts, which the engine reads in place of any host's own. It refuses a stage prompt without
   the words (`words`), and a `workspace` without its `text`. It refuses none for lack of evidence,

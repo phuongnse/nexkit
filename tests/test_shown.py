@@ -1,11 +1,13 @@
 """How NexKit shows a text that an agent, GitHub or a person wrote, whole and inert:
 `textutil.shown`, `ended` and `autopilot.unmentioned`."""
 
+import inspect
+import json
 import re
 import unittest
 
-from nexkit import autopilot, textutil
-from nexkit.textutil import ended, shown
+from nexkit import autopilot, state, textutil
+from nexkit.textutil import clip, ended, shown
 from tests.support import make_config
 
 
@@ -189,6 +191,81 @@ class LoggedTests(unittest.TestCase):
         with self.assertRaises(TypeError):
             autopilot.quoted("x", 1, 2)
         self.assertNotIn("…", autopilot.quoted("x" * 400))
+
+
+def _old_questions(items):
+    """`state.questions` as it was before it showed texts whole: each text cut as it is stored."""
+    found = []
+    for item in items or []:
+        if isinstance(item, str):
+            item = {"question": item}
+        if not isinstance(item, dict) or not str(item.get("question") or "").strip():
+            continue
+        options = [clip(o, 500) for o in state.options_of(item)[:6]]
+        recommended = state.recommended_option(item)
+        closing = state.closing_option(item)
+        replanning = [clip(o, 500) for o in state.replanning_options(item)]
+        found.append(
+            {
+                "question": clip(item["question"], 1500),
+                "options": options,
+                "recommended": clip(recommended, 500) if recommended else "",
+                **({"closing": clip(closing, 500)} if closing else {}),
+                **({"closes": True} if state.closes_issue(item) else {}),
+                **({"replanning": replanning} if replanning else {}),
+                **({"replans": True} if state.replans_issue(item) else {}),
+            }
+        )
+    return found[: state.MAX_QUESTIONS]
+
+
+class QuestionsTests(unittest.TestCase):
+    LONG = [{"question": "q" * 2000, "options": ["o" * 700], "recommended": 1, "closes": 1}]
+
+    def test_questions_keep_every_text_whole(self):
+        [item] = state.questions(self.LONG)
+        self.assertEqual(item["question"], "q" * 2000)
+        self.assertEqual(item["options"], ["o" * 700])
+        self.assertEqual(item["recommended"], "o" * 700)
+        self.assertEqual(item["closing"], "o" * 700)
+        self.assertNotIn("[truncated]", json.dumps(item))
+
+    def test_stored_questions_cut_each_text_to_the_protocols_bound(self):
+        [item] = state.stored_questions(self.LONG)
+        cut = "o" * 500 + "\n[truncated]"
+        self.assertEqual(item["question"], "q" * 1500 + "\n[truncated]")
+        self.assertEqual(item["options"], [cut])
+        self.assertEqual(item["recommended"], cut)
+        self.assertEqual(item["closing"], cut)
+        self.assertIs(item["closes"], True)
+
+    def test_stored_questions_are_the_old_questions_byte_for_byte(self):
+        long = ["a" * 600, "b" * 700, "c" * 800, "short"]
+        for item in (
+            {
+                "question": "q" * 2000,
+                "options": long,
+                "recommended": 2,
+                "closes": 2,
+                "replans": [3],
+            },
+            {"question": "q" * 2000, "options": long, "recommended": 3, "replans": [3, 4]},
+            {"question": "Which?", "options": long, "recommended": 0, "closes": 1},
+            {"question": "Which?", "options": ["x", "y"], "recommended": 1},
+            "An old plain question?",
+        ):
+            self.assertEqual(
+                json.dumps(state.stored_questions([item])), json.dumps(_old_questions([item]))
+            )
+        again = state.stored_questions([{"question": "q", "options": long, "recommended": 1}])
+        self.assertEqual(state.stored_questions(again), again)
+
+    def test_questions_read_back_from_a_stored_copy_are_unchanged(self):
+        stored = state.stored_questions(self.LONG)
+        self.assertEqual(state.questions(stored), stored)
+
+    def test_questions_call_no_clip(self):
+        self.assertNotIn("clip(", inspect.getsource(state.questions))
 
 
 if __name__ == "__main__":

@@ -36,7 +36,7 @@ One or two sentences: what changes and why.
 ### Acceptance criteria   one check each, at most about 30 words
 ### Checklist             how the plan meets each [review checklist](configuration.md#review-checklist) item
 ### Questions             only when answers would change the work; options, one marked (recommended)
-### Suggested split       only when the work is too large for one session: at most ten parts, each saying which earlier parts it needs
+### Suggested split       only when the work is too large for one session: at most `autopilot.max_parts` parts, ten by default, each saying which earlier parts it needs
 
 <details><summary>Implementation notes</summary>
 Files, signatures, commands: the detail the implementing agent needs.

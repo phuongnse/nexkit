@@ -146,27 +146,29 @@ def _protected(paths):
     ]
 
 
-def render_plan(output, profile=None, replan=False, passed=()):
+def render_plan(output, profile=None, replan=False, passed=(), most=MAX_PARTS):
     """The plan comment: the part a person approves, then the agent's notes collapsed.
     `profile` comes from `render_profile`, when profiles are configured. A re-plan says how
     it differs from the latest plan. `passed` holds the runs that passed since the CI runs
-    the issue names, shown with a finding that no change is needed.
+    the issue names, shown with a finding that no change is needed. `most` is the most parts
+    that autopilot files (`autopilot.max_parts`), which a split of more parts says.
 
     This is the whole plan as one text, whatever its length: a plan longer than a comment
     holds is posted in several (`plan_comments`). Agent text stands on both sides of the
     profile's lines, so none of it opens a marker (`inert_markers`)."""
     output = inert_markers(output)
-    return f"{_render_plan(output, profile, replan, passed)}\n\n{plan_data_record(output, passed)}"
+    text = _render_plan(output, profile, replan, passed, most)
+    return f"{text}\n\n{plan_data_record(output, passed)}"
 
 
-def plan_comments(output, profile=None, replan=False, passed=()):
+def plan_comments(output, profile=None, replan=False, passed=(), most=MAX_PARTS):
     """(the body of the plan's first comment, the texts of its further comments): the plan of
     `render_plan` in one comment when it fits `TEXT_LIMIT`, else in as few as it takes, with
     no text cut. The first comment holds the plan's start, a line that says it continues
     and the plan's record, which counts the comments. A plan whose record and start do not
     fit a comment raises PublishError."""
     output = inert_markers(output)
-    text = _render_plan(output, profile, replan, passed)
+    text = _render_plan(output, profile, replan, passed, most)
     record = plan_data_record(output, passed)
     if len(text) + 2 + len(record) <= TEXT_LIMIT:
         return f"{text}\n\n{record}", []
@@ -193,7 +195,7 @@ def plan_comments(output, profile=None, replan=False, passed=()):
     raise PublishError(f"The plan would need more than {MAX_COMMENTS} comments.")
 
 
-def _render_plan(output, profile, replan, passed):
+def _render_plan(output, profile, replan, passed, most=MAX_PARTS):
     """The plan of `render_plan` without its record."""
     finding = filled(output.get("no_change"))
     # As many and as long as the record keeps.
@@ -266,10 +268,10 @@ def _render_plan(output, profile, replan, passed):
             "Comment `/nexkit go` only if you want to try it as one change."
         )
         count = len(output.get("split") or [])
-        if count > MAX_PARTS:
+        if count > most:
             parts += [
                 "",
-                f"This split has {count} parts, more than the {MAX_PARTS} NexKit autopilot "
+                f"This split has {count} parts, more than the {most} NexKit autopilot "
                 "files, so autopilot files none of them.",
             ]
     elif output.get("questions"):
@@ -285,10 +287,10 @@ def _render_plan(output, profile, replan, passed):
     return "\n".join(parts)
 
 
-def post_plan(gh, issue, output, profile=None, replan=False, passed=()):
+def post_plan(gh, issue, output, profile=None, replan=False, passed=(), most=MAX_PARTS):
     """Post the plan on `issue`: its first comment, then the comments that continue it, in
     order. Returns the first comment."""
-    body, chunks = plan_comments(output, profile, replan, passed)
+    body, chunks = plan_comments(output, profile, replan, passed, most)
     first = gh.comment(issue, body)
     for number, chunk in enumerate(chunks, 2):
         body = plan_part_body(first, number, len(chunks) + 1, chunk)
@@ -302,7 +304,8 @@ def publish_plan(gh, decision, result, context, cfg):
     profile = render_profile(result, cfg) if cfg["profiles"] else None
     passed = result.get("passed_since")
     replan = bool(context.get("replan"))
-    comment = post_plan(gh, decision["issue"], result["output"], profile, replan, passed)
+    most = cfg["autopilot"]["max_parts"]
+    comment = post_plan(gh, decision["issue"], result["output"], profile, replan, passed, most)
     return {"published": True, "comment": comment.get("html_url")}
 
 

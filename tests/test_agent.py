@@ -311,6 +311,13 @@ class PromptTests(unittest.TestCase):
         self.assertIn("NexKit files no part of a split with more parts than that", prompt)
         self.assertNotIn("$max_parts", prompt)
 
+    def test_the_plan_prompt_names_autopilot_max_parts_when_the_host_sends_it(self):
+        cfg = make_config(autopilot={"max_parts": 4})
+        for stage in ("plan", "implement", "fix", "review", "triage"):
+            self.assertEqual(agent.policies(cfg, stage)["splitParts"], 4)
+        self.assertEqual(agent.policies(make_config())["splitParts"], 10)
+        self.assertIn("at most 4 of them", " ".join(build_prompt("plan", TEXTS, cfg).split()))
+
     def test_plan_criteria_are_what_the_review_can_verify(self):
         prompt = " ".join(build_prompt("plan", TEXTS, make_config()).split())
         self.assertIn(

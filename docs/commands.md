@@ -28,7 +28,7 @@ Some work goes on without a command:
 - **Fix rounds**: when checks fail or the review finds a blocking problem, NexKit starts repair rounds itself, up to `fix.max_auto_rounds`, then asks for a person ([Failure handling](failure-handling.md#failure-handling)).
 - **Merges**: with `merge.auto` on, NexKit merges a pull request once its checks and review pass, and closes its issue ([Automatic merge](merges-and-waits.md#automatic-merge)).
 - **Conflicts**: with `conflicts.auto_resolve` on, NexKit starts the conflict round on each of its pull requests that conflicts with its base branch ([Resolving conflicts](work-without-a-command.md#resolving-conflicts)).
-- **Usage limits**: when an agent hits its usage limit, a [fallback agent](work-without-a-command.md#fallback-agents) takes the stage, or the run pauses until the reset when none is left ([Usage limits](work-without-a-command.md#usage-limits)).
+- **Usage limits**: when an agent hits its usage limit, a [fallback agent](usage-limits.md#fallback-agents) takes the stage, or the run pauses until the reset when none is left ([Usage limits](usage-limits.md#usage-limits)).
 - **Autopilot**: with `autopilot.enabled` on, NexKit starts the commands that move each issue on, and stops where a person is needed ([Autopilot](autopilot.md#autopilot)).
 
 ## Local commands

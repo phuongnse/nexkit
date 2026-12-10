@@ -12,7 +12,7 @@ Some events start a run without a `/nexkit` command. `route` turns each one into
 | A writer approves a NexKit pull request | Its merge, through a `step` run: [Merging after an approval](#merging-after-an-approval) | `merge.auto`, `review.checklist` |
 | The base branch moves | A conflict round for each conflicting pull request: [Resolving conflicts](#resolving-conflicts) | `conflicts.auto_resolve` |
 | A sweep runs | The steps of [autopilot](#autopilot) for the issues in scope | `autopilot.enabled` |
-| A usage limit is hit | The same command again, after the reset: [Usage limits](#usage-limits) | `usage_limit.resume` |
+| A usage limit is hit | The same command again, after the reset: [Usage limits](usage-limits.md#usage-limits) | `usage_limit.resume` |
 
 ### Closing parent issues
 
@@ -151,11 +151,13 @@ A blocked `/nexkit go` that recommends an option changing the issue's scope, nam
 
 ### Limits on parts
 
-A split has at most ten parts, as the plan prompt says, and autopilot never files one cut. A plan with more is planned once more, with a note that names both counts and asks for fewer, larger parts. A second such plan waits for a person. A plan that is too large but suggests no parts is planned once more, with a note that asks for parts that each fit one session. A second such plan waits too (see [A plan is too large again](needs-a-person-plans.md#a-plan-is-too-large-again)).
+A split has at most `autopilot.max_parts` parts, ten by default, and autopilot never files one cut. A plan with more is planned once more, with a note that names both counts and asks for fewer, larger parts. A second such plan waits for a person.
+
+A plan that is too large but suggests no parts is planned once more, with a note that asks for parts that each fit one session. A second such plan waits too (see [A plan is too large again](needs-a-person-plans.md#a-plan-is-too-large-again)). `/nexkit split` by hand keeps ten parts, whatever the setting.
 
 A part inherits the time-outs of the issues above it, found through GitHub's sub-issue parents. So when an issue above it already asked for a split, a part that runs out of time waits for a person, however deep it is. A part titled like its parent, or one that starts with the parent's title (ignoring case, spaces and trailing punctuation), is not created. Autopilot plans once more with a note that names those titles. A second such plan waits for a person.
 
-Parts go at most three levels deep, and the issue that was split first is level 0. So an issue at level 3 is not split after a plan that is too large or a time-out. A person splits it by hand into sub-issues, which read every issue above them only when someone with write access files them, and comments `/nexkit split` on it so that its parts close it, or implements it. The limit is fixed, not a setting. `nexkit status` shows each of these reasons.
+Parts go at most `autopilot.max_depth` levels deep, three by default, and the issue that was split first is level 0. So an issue at that level is not split after a plan that is too large or a time-out. A person splits it by hand into sub-issues, which read every issue above them only when someone with write access files them, and comments `/nexkit split` on it so that its parts close it, or implements it. `nexkit status` shows each of these reasons.
 
 ### Done notices
 
@@ -187,35 +189,3 @@ The sweep asks the engine to end that run as one that never started (`host.not_r
 
 - After a review that passed this head, the item is ready again. NexKit tries the merge again, or starts `/nexkit review` when the head moved. It starts the conflict round that the engine asks for, or waits for the approval that the latest round names.
 - Otherwise the item waits for a person, who is mentioned once with the run's id and the command that carries the item on, such as `/nexkit fix`. NexKit writes that reason on the latest round's comment, so that later sweeps and `nexkit status` list it under *Needs a person* in place of the round's earlier reason. See [A stored agent run never started](needs-a-person.md#a-stored-agent-run-never-started).
-
-## Usage limits
-
-When an agent hits its usage limit, NexKit moves the stage to a fallback agent, or pauses the run. After the reset, the same command runs again.
-
-### Fallback agents
-
-When an agent stops because its account hit a usage limit that resets, in any stage (triage, plan, implement, fix or review), the stage starts again from the beginning on the agent's next [fallback agent](configuration.md#fallback-agents). Implement and fix start from the checkout the first agent found. A fallback without its secret is skipped, and so is one with less than a minute of the stage's time left. The run summary says which.
-
-Without one left, the run is paused, not failed, until the earliest reset of the agents that stopped. The next run starts on the stage's own agent again, so a fallback runs only while the agent is at its limit.
-
-Each runtime says whether it reports usage limits, from its CLI's own message. `claude-code` does. Claude subscriptions have session and weekly limits. A fallback uses the same runtime as its agent, so a runtime that does not report limits cannot have them.
-
-### Resuming after the reset
-
-After the reset, NexKit starts the same command again, once, with the same note. When the reset is at most `usage_limit.wait_minutes` away, the paused run starts a `resume` run that waits for it, in the `nexkit-resume` group. That run writes nothing on the issue. It sends each due command a `step` in its own group.
-
-Its job may run for the longer of `usage_limit.wait_minutes` and the longest `retry.wait_minutes`, plus 15 minutes. So `wait_minutes` is at most 330: a GitHub-hosted job ends after six hours. It runs no agent and no repository code. It looks every ten minutes for due commands, also those that wait after a transient error, and for runs that pause meanwhile. Resets further away wait for the hourly `schedule`. The settings are in [Usage limits](merges-and-waits.md#usage-limits).
-
-When NexKit cannot read the reset time, it tries again after `usage_limit.retry_minutes`, and says so. If that run stops at the limit again, it waits for a person. A limit that never resets cannot restart a run again and again.
-
-A run that GitHub's rate limit stopped resumes the same way, after its reset. The run also waits for a reset of the App's API calls that a sweep gave it, then starts a sweep ([Calls left](autopilot.md#calls-left-of-githubs-api)). A run that starts after that reset does neither.
-
-A review that stopped after its round published a commit resumes as `/nexkit review`, since the commit is already there. A resumed round shows `(resumed)` and does not count toward `fix.max_auto_rounds`. If it hits the limit again, it pauses again.
-
-### What the comment shows
-
-The run's comment shows ⏸️, the CLI's message with the reset time, and when NexKit runs the command again. `nexkit/checks` and `nexkit/review` stay `pending`, and nothing is published from the stage that stopped. NexKit recognises the limit only from the CLI's own message, never from what the model wrote, so an issue about rate limits cannot pause a run.
-
-Once the command runs again, the comment shows ⏭️ `continued` instead of ⏸️. It says how: resumed in a new run (linked), or replaced by a later command. A new command on the same issue or pull request replaces the paused one, which is then not resumed. When `/nexkit go` paused at its pull request's review, the issue's comment shows ⏭️ once a round starts on the pull request.
-
-The paused run's comment holds the command, its note and the resume time in its hidden marker. That is all the state there is. The waiting run and the schedule look at run comments edited in the last eight days.

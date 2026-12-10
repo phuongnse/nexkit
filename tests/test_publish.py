@@ -846,6 +846,14 @@ class PublishTests(unittest.TestCase):
         data = plan_data(latest_plan(self.gh.comments(5)))
         self.assertEqual((data["parts"], len(data["split"])), (MAX_PARTS, MAX_PARTS))
 
+    def test_a_split_comment_names_the_most_parts_that_autopilot_files(self):
+        base = {**PLAN, "questions": [], "too_large": True}
+        parts = [{"title": f"P{n}", "body": "b", "depends_on": []} for n in range(5)]
+        body = render_plan({**base, "split": parts}, most=4)
+        self.assertIn("This split has 5 parts, more than the 4 NexKit autopilot files", body)
+        self.assertNotIn("This split has", render_plan({**base, "split": parts[:4]}, most=4))
+        self.assertNotIn("This split has", render_plan({**base, "split": parts}))
+
     def long_plan(self):
         """A plan of about 150,000 characters, mostly in its implementation notes, that has
         a note with a code block, a split in 3 parts and 2 questions."""

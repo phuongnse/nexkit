@@ -82,6 +82,10 @@ Order and limits:
 - `"answer": "recommended"` answers the questions of plans and blocked rounds with the recommended
   option, when every question has one. It waits for a person when the round after its answers asks
   again. Either way, it splits a plan that is too large into sub-issues.
+- `"max_parts": <n>` (default 10) is the most parts that autopilot files for a split, and
+  `"max_depth": <n>` (default 3) the deepest level of parts that it splits, each from 1 to 10. Offer
+  them only to a user who wants smaller splits ([Limits on
+  parts](../../docs/work-without-a-command.md#limits-on-parts)).
 - To put a person's `bug` issues first, offer
   `"priority": ["nexkit:ci", "nexkit:dependabot", "bug", "nexkit:flaky"]`. The default is the same
   list without `bug`. A label with `"hold": true` holds an issue back.

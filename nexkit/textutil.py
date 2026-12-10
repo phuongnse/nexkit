@@ -11,9 +11,10 @@ import re
 
 # GitHub keeps at most this many characters in an issue's body or a comment.
 TEXT_LIMIT = 65_536
-# The most parts a split may have. The plan prompt says so, and autopilot files a split
-# whole or not at all: a plan with more parts is asked again for fewer, larger ones, which
-# may split again in turn (see `autopilot.MAX_DEPTH`).
+# The most parts any split holds: the ceiling of `autopilot.max_parts` and the limit of
+# `/nexkit split`. Autopilot files a split whole or not at all: a plan with more parts
+# than `autopilot.max_parts` is asked again for fewer, larger ones, which may split again
+# in turn (see `autopilot.max_depth`).
 MAX_PARTS = 10
 # What a check's result keeps of its output: its last this many characters.
 OUTPUT_TAIL = 12_000

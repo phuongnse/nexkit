@@ -1157,7 +1157,8 @@ def _protected_rule(name, context, protected, text):
 
 def build(stage, context, settings, extra=None):
     """The prompt of `stage` from its texts. `settings` holds the workspace's `checks`,
-    `protected`, `text` and `implement_minutes`, and the host's `checklist`."""
+    `protected`, `text` and `implement_minutes`, and the host's `checklist` and `max_parts`, the
+    most parts the plan prompt asks for."""
     text = {key: str(value) for key, value in (settings.get("text") or {}).items()}
     protected = ", ".join(f"`{p}`" for p in settings.get("protected") or [])
     person = bool(context.get("person"))
@@ -1185,7 +1186,7 @@ def build(stage, context, settings, extra=None):
         "no_change_count": COUNTS[len(settings.get("no_change") or [1]) - 1],
         "earlier_parts": earlier_parts_text(context),
         "linked": linked_text(context, stage),
-        "max_parts": MAX_PARTS,
+        "max_parts": settings.get("max_parts") or MAX_PARTS,
         **(extra or {}),
     }
     return Template(template(stage)).safe_substitute({k: str(v) for k, v in values.items()})
@@ -1245,8 +1246,8 @@ def _implement_seconds(policies):
 
 def settings(inputs, policies):
     """What `build` reads beside the texts: the workspace's `checks`, `protected`, `text` and
-    `version_length`, the implement stage's time, the host's `checklist` and its `no_change`
-    findings."""
+    `version_length`, the implement stage's time, the host's `checklist`, its `no_change`
+    findings and its `splitParts`, as `max_parts`."""
     workspace = inputs.get("workspace") or {}
     seconds = _implement_seconds(policies)
     return {
@@ -1257,6 +1258,7 @@ def settings(inputs, policies):
         "implement_minutes": seconds // 60 if seconds is not None else None,
         "checklist": policies.get("checklist") or [],
         "no_change": policies.get("noChange") or [],
+        "max_parts": policies.get("splitParts") or MAX_PARTS,
     }
 
 

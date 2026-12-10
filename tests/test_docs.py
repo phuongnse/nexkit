@@ -2561,6 +2561,9 @@ def full_review():
     }
 
 
+# The autopilot limits on a split, as the docs say them: the defaults, in words.
+WORD_PARTS = NUMBERS[config.DEFAULTS["autopilot"]["max_parts"]]
+WORD_DEPTH = NUMBERS[config.DEFAULTS["autopilot"]["max_depth"]]
 VALUES = (
     ("agents-and-profiles.md", f"latest {prompt.MAX_COMMENTS} comments"),
     ("agents-and-profiles.md", f"{prompt.BLOCK_LIMIT:,} characters"),
@@ -2606,7 +2609,7 @@ VALUES = (
         "the blocking findings (keeping their start, down to "
         f"{progress.FIT_STEPS[4][1]} characters)",
     ),
-    ("how-it-works.md", f"fewer parts when it has over {NUMBERS[textutil.MAX_PARTS]}"),
+    ("how-it-works.md", "fewer parts when it has over `autopilot.max_parts`"),
     ("ci-on-the-default-branch.md", f"last {github.DOWNLOAD_LIMIT // 1_000_000} MB"),
     ("work-without-a-command.md", f"at most {NUMBERS[context.MAX_EARLIER]} of those parts"),
     ("work-without-a-command.md", f"{NUMBERS[context.MAX_EARLIER * 2]} oldest blockers"),
@@ -2623,29 +2626,44 @@ VALUES = (
         "work-without-a-command.md",
         f"paused more than {NUMBERS[usage.PAUSE_WINDOW.days]} days ago",
     ),
-    ("work-without-a-command.md", f"in the last {NUMBERS[usage.PAUSE_WINDOW.days]} days"),
-    ("work-without-a-command.md", f"at most {NUMBERS[autopilot.MAX_DEPTH]} levels deep"),
-    ("work-without-a-command.md", f"an issue at level {autopilot.MAX_DEPTH}"),
+    ("usage-limits.md", f"in the last {NUMBERS[usage.PAUSE_WINDOW.days]} days"),
+    (
+        "work-without-a-command.md",
+        f"at most `autopilot.max_depth` levels deep, {WORD_DEPTH} by default",
+    ),
+    (
+        "autopilot.md",
+        f"at most `autopilot.max_depth` levels deep, {WORD_DEPTH} by default",
+    ),
     ("ci-on-the-default-branch.md", f"among the newest {autopilot.CI_RUNS_LIMIT}"),
     ("ci-on-the-default-branch.md", f"GitHub's {textutil.TEXT_LIMIT:,} characters"),
     (
         "ci-on-the-default-branch.md",
         f"more than {NUMBERS[autopilot.CI_NEW_ISSUES]} issues",
     ),
-    ("work-without-a-command.md", f"at most {config.MAX_WAIT}"),
-    ("work-without-a-command.md", f"plus {cli.MAINTAIN_MINUTES} minutes"),
+    ("usage-limits.md", f"at most {config.MAX_WAIT}"),
+    ("usage-limits.md", f"plus {cli.MAINTAIN_MINUTES} minutes"),
     (
-        "work-without-a-command.md",
+        "usage-limits.md",
         f"every {NUMBERS[int(maintain.POLL.total_seconds() // 60)]} minutes",
     ),
     (
         "work-without-a-command.md",
-        f"A split has at most {NUMBERS[textutil.MAX_PARTS]} parts",
+        f"A split has at most `autopilot.max_parts` parts, {WORD_PARTS} by default",
     ),
+    (
+        "work-without-a-command.md",
+        f"`/nexkit split` by hand keeps {NUMBERS[textutil.MAX_PARTS]} parts",
+    ),
+    ("engine-prompt.md", f"the most parts it asks for, or {prompt.MAX_PARTS} without it"),
+    ("engine-hosts.md", f"which is {prompt.MAX_PARTS} when the host sends none"),
     ("work-without-a-command.md", f"{restart_delays()} after its last start"),
     ("failure-handling.md", f"{restart_delays()} after its last start"),
     ("failure-handling.md", f"its first {checks.SIGNATURE_LIMIT} characters"),
-    ("autopilot.md", f"more than {NUMBERS[textutil.MAX_PARTS]} parts"),
+    (
+        "autopilot.md",
+        f"more than `autopilot.max_parts` parts, {WORD_PARTS} by default",
+    ),
     ("autopilot.md", f"within {NUMBERS[machine.CHECKS_END // 3600]} hours"),
     ("autopilot.md", f"more than {NUMBERS[autopilot.CI_NEW_ISSUES]} issues"),
     ("autopilot.md", f"GitHub's {autopilot.CI_TITLE} characters"),
@@ -2655,7 +2673,10 @@ VALUES = (
         f"A sweep opens at most {NUMBERS[autopilot.DEPENDABOT_NEW_ISSUES]}",
     ),
     ("dependabot-advisories.md", f"oldest {github.DEPENDABOT_ALERTS} alerts"),
-    ("stages.md", f"at most {NUMBERS[textutil.MAX_PARTS]} parts"),
+    (
+        "stages.md",
+        f"at most `autopilot.max_parts` parts, {WORD_PARTS} by default",
+    ),
     ("base-branch.md", f"more than {checks.FAILED_TESTS_LIMIT} failing tests"),
     ("stages.md", f"deletes up to {NUMBERS[maintain.STALE_BRANCHES]}"),
     ("configuration.md", f"At most {config.MAX_CACHES} entries"),

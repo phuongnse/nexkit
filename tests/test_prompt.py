@@ -176,7 +176,9 @@ def case_plan_part(world):
     gh.add_issue(8, title="Run every case", body=f"{part}Run them on the stack.", user=BOT_LOGIN)
     gh.parents[6] = gh.parents[8] = 3
     gh.blockers[8] = [6]
-    return {"stage": "plan", "decision": {"issue": 8}}
+    # The golden shows that `autopilot.max_parts` reaches the prompt: it names 4, not 10.
+    cfg = make_config(autopilot={"max_parts": 4})
+    return {"stage": "plan", "decision": {"issue": 8}, "cfg": cfg}
 
 
 def case_replan(world):

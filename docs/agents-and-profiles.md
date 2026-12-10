@@ -58,7 +58,7 @@ NexKit keeps the last 12,000 characters of each check's output, and before them 
 
 The fix prompt shows the last 6,000 characters of a failing check's output, and the review prompt the last 3,000, from the start of a line, so the summary that test runners print at the end is there. Before that end, each shows the failing lines kept from before the last 12,000 characters first: at most 20 in the fix prompt and 10 in the review prompt.
 
-When a prompt does not show all that NexKit kept, NexKit writes it to `texts/` too. The check's section names the file and says whether it holds the whole output or only what NexKit kept. The kept part is less when the state comment had to shorten it to fit GitHub's limit (see [State](how-it-works.md#state)). The run's comment does not list these files, since no person wrote them.
+When a prompt does not show all that NexKit kept, NexKit writes it to `texts/` too. The check's section names the file and says whether it holds the whole output or only what NexKit kept. The kept part is less when the state comment had to shorten it to fit GitHub's limit (see [State](state.md#state)). The run's comment does not list these files, since no person wrote them.
 
 ### A result that does not fit
 

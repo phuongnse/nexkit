@@ -23,7 +23,7 @@ from one that is broken.
 - A stored document that the schema refuses stops the item for a person. A host never builds the
   item's state again over it.
 
-The detail is in [Versions](../engine.md#versions) and [State](../how-it-works.md#state).
+The detail is in [Versions](../engine.md#versions) and [State](../state.md#state).
 
 ## Consequences
 

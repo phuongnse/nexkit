@@ -163,8 +163,8 @@ Which secrets a run reads is in [Settings and secrets](configuration.md#settings
 
 NexKit keeps no state outside GitHub, because a run can start again or beside another run, so each
 item's state must sit where every run reads it: in comments on the issue and the pull request, in
-commit statuses, and in the Actions artifacts of NexKit's own runs, which can expire. [How it
-works](how-it-works.md#state) says what each comment holds, and [the state
+commit statuses, and in the Actions artifacts of NexKit's own runs, which can expire. [What NexKit
+stores](state.md#state) says what each comment holds, and [the state
 document](engine.md#the-state-document) is the state the engine decides from.
 
 `state.py` keeps the pipeline's state in the App's comments. `item_state.py` keeps each work item's

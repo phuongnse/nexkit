@@ -46,7 +46,7 @@ and the plugin. Read [the package](docs/architecture.md#the-package) to find a m
   [Comments and markers](docs/security.md#comments-and-markers) and
   [D19](docs/decisions/d19-outside-text-is-untrusted-and-a-ticked-checkbox-keeps-a-comment-nexkits.md).
 - State lives only on GitHub: comments, pull requests, statuses and the Actions artifacts of
-  NexKit's own runs. See [State](docs/how-it-works.md#state) and
+  NexKit's own runs. See [State](docs/state.md#state) and
   [D1](docs/decisions/d1-state-lives-only-on-github.md).
 - An agent error or `blocked` result starts no automatic round, apart from what autopilot answers or
   splits. Check failures and review findings start rounds up to `fix.max_auto_rounds`, and conflicts

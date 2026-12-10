@@ -70,6 +70,7 @@ RELEASE_FILES = re.compile(
 VERSION = re.compile(r"ubuntu-\d+\.\d+|\d+\.\d+(?:\.\d+)?(?: or newer)?")
 ARCH = DOCS / "architecture.md"
 HOW_IT_WORKS_PAGE = DOCS / "how-it-works.md"
+STATE_PAGE = DOCS / "state.md"
 LOGS_PAGE = DOCS / "logs-and-artifacts.md"
 TROUBLESHOOTING_PAGE = DOCS / "troubleshooting.md"
 NEEDS_A_PERSON_PAGE = DOCS / "needs-a-person.md"
@@ -132,6 +133,7 @@ DECISIONS = DOCS / "decisions"
 DECISIONS_INDEX = DOCS / "decisions.md"
 HOW_IT_WORKS = (
     "how-it-works.md",
+    "state.md",
     "logs-and-artifacts.md",
     "stages.md",
     "base-branch.md",
@@ -1126,18 +1128,18 @@ class OutcomesTests(unittest.TestCase):
             | autopilot.UNCHANGED
             | {state.PAUSED}
         )
-        rows = table(HOW_IT_WORKS_PAGE, OUTCOMES_HEADER)
-        self.assertTrue(rows, "docs/how-it-works.md has no table of outcomes")
+        rows = table(STATE_PAGE, OUTCOMES_HEADER)
+        self.assertTrue(rows, "docs/state.md has no table of outcomes")
         listed = {name for row in rows for name in re.findall(r"`([a-z_]+)`", row[0])}
         for name in sorted(code):
             with self.subTest(outcome=name):
-                self.assertIn(name, listed, f"docs/how-it-works.md has no row for outcome {name}")
+                self.assertIn(name, listed, f"docs/state.md has no row for outcome {name}")
         for name in sorted(listed):
             with self.subTest(row=name):
                 self.assertIn(
                     name,
                     code,
-                    f"docs/how-it-works.md lists {name}, which the code does not define",
+                    f"docs/state.md lists {name}, which the code does not define",
                 )
 
 
@@ -2591,18 +2593,18 @@ VALUES = (
     ("logs-and-artifacts.md", f"kept {artifact_days(autopilot.RATE_LIMIT)} days"),
     ("logs-and-artifacts.md", f"first {textutil.FAILURE_LINES} lines before them"),
     (
-        "how-it-works.md",
+        "state.md",
         f"up to {report.MAX_FINDINGS} of its findings: past {report.MAX_FINDINGS},",
     ),
-    ("how-it-works.md", f"last {NUMBERS[report.MAX_FIXES]} fix rounds"),
-    ("how-it-works.md", f"GitHub's {textutil.TEXT_LIMIT:,} characters"),
-    ("how-it-works.md", f"down to {progress.FIT_STEPS[0][1]:,} characters each"),
+    ("state.md", f"last {NUMBERS[report.MAX_FIXES]} fix rounds"),
+    ("state.md", f"GitHub's {textutil.TEXT_LIMIT:,} characters"),
+    ("state.md", f"down to {progress.FIT_STEPS[0][1]:,} characters each"),
     (
-        "how-it-works.md",
+        "state.md",
         f"blocking ones (keeping their start, down to {progress.FIT_STEPS[1][1]} characters)",
     ),
     (
-        "how-it-works.md",
+        "state.md",
         "the blocking findings (keeping their start, down to "
         f"{progress.FIT_STEPS[4][1]} characters)",
     ),

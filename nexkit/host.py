@@ -1783,7 +1783,6 @@ class _PlanView:
         return "parts of the plan are titled like the issue, so autopilot plans again"
 
     def waits(self, reason):
-        person, split_do = autopilot.person, autopilot.SPLIT_DO
         if reason == "question":
             text = self.run.get("attention") or autopilot.QUESTIONS_REASON
         elif reason == "askedAgain":
@@ -1800,16 +1799,20 @@ class _PlanView:
             text = TOO_LARGE
         elif reason == "splitDepth":
             # Its scope was set levels above, so a person splits it on, or implements it.
-            text = person(autopilot.DEPTH_DO, autopilot.DEPTH_REASON.format(depth=self.most_depth))
+            text = autopilot.person(
+                autopilot.DEPTH_DO, autopilot.DEPTH_REASON.format(depth=self.most_depth)
+            )
         elif reason == "tooManyParts":
             parts, most = self.parts(), self.most_parts
             why = f"its plan has {parts} parts again, and autopilot files at most {most}"
-            text = person(split_do, why)
+            text = autopilot.person(autopilot.SPLIT_DO, why)
         elif reason == "noParts":
             why = "its plan is too large for one session and suggests no parts again"
-            text = person(split_do, why)
+            text = autopilot.person(autopilot.SPLIT_DO, why)
         elif reason == "partTitles":
-            text = person(split_do, "the parts of its plan are titled like the issue again")
+            text = autopilot.person(
+                autopilot.SPLIT_DO, "the parts of its plan are titled like the issue again"
+            )
         else:
             raise Unfit(f"The engine waits for a person for {reason!r} after a plan.")
         return self.step("waits", text)

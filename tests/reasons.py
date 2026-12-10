@@ -5,8 +5,10 @@ follows the step that a reply names, on the fake GitHub.
 `host.Refused` or one of its subclasses (the causes that `host.STEPS` gives a step). `follow`
 plays what a reply tells a person to do: each `/nexkit` command that it names as a writer's
 comment, and the deletion of the comments of the App that someone else changed, then autopilot's
-step for the item. `tests/test_reasons_refused.py` uses them for the engine's refusals, and later
-parts of the same work use them for autopilot's waits and a run's mentions.
+step for the item. A case passes its own `act` for a step that is no command, its own `now`, and
+the `where` of autopilot's scope. `tests/test_reasons_refused.py` uses them for the engine's
+refusals, `tests/test_reasons_autopilot.py` for autopilot's waits, and later parts of the same
+work use them for a run's mentions.
 """
 
 import ast
@@ -152,19 +154,31 @@ def delete_changed(gh, number, pull=None):
         ]
 
 
-def follow(gh, cfg, number, reply, pull=None, login="olivia", only=None):
+def follow(
+    gh, cfg, number, reply, pull=None, login="olivia", only=None, now=None, act=None, where=None
+):
     """Follow `reply` on the fake GitHub as `steps` reads it, or only the step `only`. Each
     command of it is played through `route` as a writer's comment (`play`), and a deletion
-    removes the changed comments of the App and runs autopilot's step for the item. It returns
-    [(step, result)]: the route decision of a command, and autopilot's step for a deletion."""
+    removes the changed comments of the App and runs autopilot's step for the item at `now`,
+    in the scope `where`. A step that is no command, such as adding a milestone, is `act`: it is
+    called with the fake GitHub, then autopilot's step for the item runs. It returns [(step,
+    result)]: the route decision of a command, and autopilot's step for a deletion or for `act`
+    (as "act")."""
+    open_pulls = {number: pull} if pull else {}
+
+    def assessed():
+        return autopilot._assess(gh, cfg, gh.issue(number), open_pulls, now=now, where=where)
+
     results = []
     for step in steps(reply):
         if only is not None and step != only:
             continue
         if step == "delete":
             delete_changed(gh, number, pull)
-            open_pulls = {number: pull} if pull else {}
-            results.append((step, autopilot._assess(gh, cfg, gh.issue(number), open_pulls)))
+            results.append((step, assessed()))
         else:
             results.append((step, play(gh, cfg, number, step, pull, login)))
+    if act is not None:
+        act(gh)
+        results.append(("act", assessed()))
     return results

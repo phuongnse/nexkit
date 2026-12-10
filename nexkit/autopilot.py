@@ -1181,21 +1181,25 @@ QUESTIONS_REASON = person(
 
 
 def failed_reason(command):
-    """Why an issue waits after its `/nexkit <command>` failed, when the run said no more."""
+    """Why an issue waits after its `/nexkit <command>` failed, when the run said no more. The
+    engine leaves an issue whose `/nexkit go` failed `failed`, which refuses another `/nexkit go`
+    until `/nexkit plan` plans the issue again."""
+    again = "comment `/nexkit plan`" if command == "go" else "post it again"
     return person(
-        f"read the run's comment and log for why `/nexkit {command}` failed, then post it again",
+        f"read the run's comment and log for why `/nexkit {command}` failed, then {again}",
         f"the last `/nexkit {command}` failed",
     )
 
 
 def protected_reason(paths):
     """Why an issue waits when its change needs protected paths, which only a person
-    changes."""
+    changes. Once the person made it, `/nexkit plan` plans what is left."""
     # The paths come from an agent: quoted, so they mention nobody and fake no marker.
     listed = ", ".join(textutil.inline(path) for path in paths[:5])
     more = f" and {len(paths) - 5} more" if len(paths) > 5 else ""
     return person(
-        f"make the change in the protected paths ({listed}{more}) by hand, as the plan says",
+        f"make the change in the protected paths ({listed}{more}) by hand, as the plan says, then "
+        "comment `/nexkit plan` to plan what is left",
         "only a person changes protected paths",
     )
 
@@ -2528,15 +2532,23 @@ def _issue_outcome(gh, cfg, issue, where, found, last, plan, record, start, comm
     if last["command"] == "go":
         if last.get("outcome") == "issue_closed":
             # Reopened after it closed while the round ran: nothing changed for the plan.
+            # The engine never heard that the round ended, so it still holds the round as
+            # running and refuses both `/nexkit go` and `/nexkit plan`. Once the state comment is
+            # gone, the item's next run stores its state again, and `/nexkit plan` starts.
             reason = person(
-                "comment `/nexkit go` to implement the plan again, or `/nexkit plan` to plan anew",
+                "delete the `### NexKit state` comment of the issue, then comment `/nexkit plan` "
+                "to plan it anew",
                 "it closed while `/nexkit go` ran and was reopened, which changes nothing for "
-                "its plan",
+                "its plan, but NexKit still holds that round as running and starts no command "
+                "while it does",
             )
             return _step(issue, "waits", reason)
         if last.get("status") == SUCCESS:
+            # The engine never heard that the pull request closed, so it still holds the item as
+            # ready and refuses `/nexkit go` and `/nexkit plan`, until the state comment is gone.
             reason = person(
-                "comment `/nexkit go` for a new pull request, or close the issue",
+                "reopen the pull request, or delete the `### NexKit state` comment of the issue "
+                "and comment `/nexkit plan` to plan it anew, or close the issue",
                 "its pull request was closed, and autopilot opens no other by itself",
             )
             return _step(issue, "waits", reason)

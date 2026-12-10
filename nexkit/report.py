@@ -2837,7 +2837,7 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
                 try:
                     host.go_stopped(gh, cfg, decision["issue"], agent, agent_ran, write=True)
                 except (host.Refused, GitHubError) as exc:
-                    print(f"::warning::{host.refused_reason(exc)}")
+                    print(f"::warning::{autopilot.logged(host.refused_reason(exc))}")
             if reason and autopilot.carries_on(gh, cfg, decision, outcome, agent, ran=agent_ran):
                 reason = None
                 message += "\n\nNexKit autopilot carries on from here."

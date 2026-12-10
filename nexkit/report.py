@@ -210,6 +210,8 @@ DECIDE_EVIDENCE = 1_000
 LISTED_LIMIT = 12_000
 # How a failed review's reason fits in a commit status; GitHub allows 140 characters.
 STATUS_LIMIT = 140
+# The end of a status description that was cut: the linked run holds the whole text.
+STATUS_CUT = " (cut: the run holds it whole)"
 # An agent's error that another try cannot fix: the credential, endpoint or deployment.
 ACCESS_ERROR = re.compile(
     r"\b(?:401|403)\b|unauthori[sz]ed|forbidden|invalid (?:api|subscription) key"
@@ -586,10 +588,20 @@ def config_check(error):
     }
 
 
+def status_text(text):
+    """`text` as it is, or cut at the last word boundary to end, with a note that says so,
+    within a commit status's limit."""
+    if len(text) <= STATUS_LIMIT:
+        return text
+    room = STATUS_LIMIT - len(STATUS_CUT)
+    cut = text[: room + 1].rsplit(" ", 1)[0] or text[:room]
+    return cut[:room].rstrip() + STATUS_CUT
+
+
 def config_status(error):
     """The `nexkit/checks` description for that pull request."""
     text = f"NexKit would refuse {CONFIG_PATH}: {one_line(error)}"
-    return text if len(text) <= STATUS_LIMIT else text[: STATUS_LIMIT - 1] + "…"
+    return status_text(text)
 
 
 def config_line(error, head):
@@ -636,9 +648,7 @@ def _set_statuses(gh, head, checks, review, url, review_error="", config_error="
         text = "AI review did not complete"
         if review_error:
             text = f"{text}: {review_error}"
-        if len(text) > STATUS_LIMIT:
-            text = text[: STATUS_LIMIT - 1] + "…"
-        gh.set_status(head, "nexkit/review", "error", text, url)
+        gh.set_status(head, "nexkit/review", "error", status_text(text), url)
     return checks_ok, verdict
 
 
@@ -1409,8 +1419,9 @@ def pause(result, cfg, command, number, note="", auto="resume", resumed=False, u
 
 def _pause_statuses(gh, head, resume, url):
     """Keep both statuses pending while the round waits for the usage limit to reset."""
-    description = "Paused at the agent's usage limit" + (
-        f"; resumes after {shown(resume['at'])}" if resume else ""
+    description = status_text(
+        "Paused at the agent's usage limit"
+        + (f"; resumes after {shown(resume['at'])}" if resume else "")
     )
     for context in progress.STATUS_CONTEXTS:
         gh.set_status(head, context, "pending", description, url)
@@ -2937,7 +2948,7 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
             gh.set_status(head, "nexkit/checks", "failure", config_status(config_error), url)
         checks_ok, verdict = checks is not None and all(c["passed"] for c in checks), None
     elif conflicting:
-        skipped = f"Not run: {head[:7]} conflicts with {decision['base']}"
+        skipped = status_text(f"Not run: {head[:7]} conflicts with {decision['base']}")
         for context in progress.STATUS_CONTEXTS:
             gh.set_status(head, context, "error", skipped, url)
         checks_ok, verdict = False, None
@@ -3081,7 +3092,7 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
             if resume:
                 # The review runs again later; until then it is neither passed nor failed.
                 waits = f"Runs again after {shown(resume['at'])} after a transient error"
-                gh.set_status(head, "nexkit/review", "pending", waits[:STATUS_LIMIT], url)
+                gh.set_status(head, "nexkit/review", "pending", status_text(waits), url)
         elif failed:
             outcome, message = "retry_failed", _retried(gh, decision, error, message)
             found.update(error=error, stops=int(decision.get("retry") or 0) + 1)

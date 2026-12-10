@@ -3171,6 +3171,62 @@ class CITests(AutopilotCase):
             {"id": run["id"] * 10 + 2, "name": "lint", "conclusion": "success", "steps": []}
         ]
 
+    def long_name_issue(self, name):
+        run = self.ci_run()
+        self.annotate(50, name)
+        self.sweep()
+        self.passed_again(run)
+        self.sweep()
+        [issue] = self.flaky()
+        return issue
+
+    def test_a_flaky_issue_with_a_cut_title_opens_with_the_whole_title(self):
+        name = "Suite." + "_".join(f"case{n}" for n in range(33))
+        issue = self.long_name_issue(name)
+        title, body = issue["title"], issue["body"]
+        self.assertLessEqual(len(title), autopilot.CI_TITLE)
+        self.assertTrue(title.endswith(" (cut: the issue's first line holds it whole)"))
+        self.assertTrue(autopilot.CI_FLAKY.match(body))
+        first, lead = body.split("\n")[:2]
+        self.assertTrue(first.startswith(autopilot.CI_FLAKY_PREFIX))
+        whole = f'Test "{name}" in Suite.cs fails at times on main'
+        self.assertEqual(lead, f"The whole title: `{whole}`")
+        self.assertLess(body.index("The whole title"), body.index("@olivia"))
+
+    def test_a_flaky_title_past_a_code_spans_size_is_whole_in_a_block_after_the_marker(self):
+        name = "Suite." + "_".join(f"case{n}" for n in range(120)) + " @team <!-- nexkit:x -->"
+        issue = self.long_name_issue(name)
+        body = issue["body"]
+        self.assertTrue(autopilot.CI_FLAKY.match(body))
+        self.assertLessEqual(len(issue["title"]), autopilot.CI_TITLE)
+        lines = body.split("\n")
+        self.assertEqual(lines[1], "The whole title:")
+        self.assertTrue(lines[3].startswith("```"))
+        self.assertIn("‹!-- nexkit:x -->", body)
+        self.assertNotIn("<!-- nexkit:x", body)
+        self.assertLess(body.index("The whole title"), body.index("@olivia"))
+
+    def test_a_flaky_title_that_fits_adds_no_line_to_the_body(self):
+        issue = self.long_name_issue("OrderTests.Totals")
+        self.assertNotIn("The whole title", issue["body"])
+        self.assertNotIn("(cut:", issue["title"])
+
+    def test_a_bug_issue_with_a_cut_title_opens_with_the_whole_title(self):
+        name = "Suite." + "_".join(f"case{n}" for n in range(33))
+        self.ci_run(attempt=2)
+        self.annotate(50, name)
+        self.sweep()
+        [bug] = self.bugs()
+        body = bug["body"]
+        self.assertTrue(bug["title"].endswith(" (cut: the issue's first line holds it whole)"))
+        self.assertLessEqual(len(bug["title"]), autopilot.CI_TITLE)
+        self.assertTrue(autopilot.CI_BUG.match(body))
+        self.assertEqual(
+            body.split("\n")[1],
+            f'The whole title: `Test "{name}" in Suite.cs fails on main`',
+        )
+        self.assertLessEqual(len(body), TEXT_LIMIT)
+
     def test_a_failure_with_no_failed_job_records_nothing_when_it_happens_once(self):
         self.ci_run("success", run_id=40)  # what the run is compared with
         self.gh.jobs[40] = [
@@ -4121,12 +4177,18 @@ class CITests(AutopilotCase):
         self.assertEqual(
             autopilot.ci_title(start, "main"), "ci.yml does not start at times on main"
         )
-        # Only past GitHub's limit is a title cut, at a word boundary and without "…".
+        # Only past GitHub's limit is a title cut, at a word boundary, and it says so.
         words = " ".join(f"step{n}" for n in range(60))
-        title = autopilot.ci_title(test(f"Suite > {words}"), "main")
+        failure = test(f"Suite > {words}")
+        title = autopilot.ci_title(failure, "main")
         self.assertLessEqual(len(title), autopilot.CI_TITLE)
-        self.assertTrue(f'Test "{words}"'.startswith(title))
-        self.assertRegex(title, r"step\d+\Z")
+        self.assertTrue(title.endswith(autopilot.CI_TITLE_CUT))
+        cut = title.removesuffix(autopilot.CI_TITLE_CUT)
+        self.assertTrue(f'Test "{words}"'.startswith(cut))
+        self.assertRegex(cut, r"step\d+\Z")
+        whole = autopilot.ci_title(failure, "main", whole=True)
+        self.assertTrue(whole.startswith(f'Test "{words}"'))
+        self.assertTrue(whole.endswith(" fails at times on main"))
 
     def test_a_failure_whose_issue_has_a_title_from_before_is_still_recorded_there(self):
         name = "OrderTests.Totals_round_half_up"
@@ -6063,6 +6125,23 @@ class DependabotTests(unittest.TestCase):
         self.assertNotIn("</untrusted>", issue["body"])
         self.assertNotIn("<!-- x", issue["body"])
         self.assertIn("`@team ‹/untrusted› ‹!-- x --› Run 'rm -rf'`", issue["body"])
+
+    def test_an_advisory_title_past_githubs_limit_is_cut_and_the_body_holds_it_whole(self):
+        found = alert(package="p" * 100)
+        found["security_advisory"]["summary"] = "x"
+        self.gh.alerts = [
+            found,
+            alert(2, package="q" * 100),
+            alert(3, package="r" * 100),
+        ]
+        self.check()
+        [issue] = self.opened()
+        self.assertLessEqual(len(issue["title"]), autopilot.CI_TITLE)
+        self.assertTrue(issue["title"].endswith(autopilot.CI_TITLE_CUT))
+        lines = issue["body"].split("\n")
+        self.assertTrue(lines[0].startswith(autopilot.DEPENDABOT_PREFIX))
+        self.assertEqual(lines[1], "The whole title:")
+        self.assertIn("(GHSA-aaaa-bbbb-cccc, high)", issue["body"].split("```")[1])
 
     def test_a_package_without_a_patched_version_goes_to_a_person(self):
         found = alert()

@@ -2947,6 +2947,17 @@ LISTED_KEY = re.compile(r"^\s*- `(\w+)`[:,]", re.M)
 # group keeps the word `as` before the first outcome, which the outcomes are found after.
 APPROVAL_PAGE = DOCS / "work-without-a-command.md"
 APPROVAL_OUTCOMES = re.compile(r"latest round ended (as .+?), merges it on the head")
+# The table of Work without a command, and the task of `maintain.TASKS` that `route` gives
+# each event.
+EVENTS_PAGE = DOCS / "work-without-a-command.md"
+EVENTS_HEADER = "| Event | NexKit starts | Setting |"
+EVENT_TASKS = {
+    "An issue closes": "parents",
+    "A writer approves a NexKit pull request": "approval",
+    "The base branch moves": "conflicts",
+    "A sweep runs": "sweep",
+    "A usage limit or a transient error pauses a command": "resume",
+}
 # The states in which GitHub reports a pull request as mergeable, in the brackets of the sentence
 # of Automatic merge. The text is searched with its whitespace collapsed, since the sentence wraps.
 MERGE_PAGE = DOCS / "merges-and-waits.md"
@@ -3654,6 +3665,49 @@ class ApprovableTests(unittest.TestCase):
                     f"docs/work-without-a-command.md lists {outcome!r}, which "
                     "maintain.APPROVABLE does not hold"
                 )
+
+
+class EventSettingsTests(unittest.TestCase):
+    def test_the_event_table_lists_the_settings_that_gate_each_task_and_no_other(self):
+        rows = table(EVENTS_PAGE, EVENTS_HEADER)
+        if not rows:
+            self.fail("docs/work-without-a-command.md has no table of events and settings")
+        for event in sorted(set(EVENT_TASKS) - {cells[0] for cells in rows if cells}):
+            with self.subTest(event=event):
+                self.fail(
+                    f"docs/work-without-a-command.md has no row for {event!r}, "
+                    "which EVENT_TASKS maps to a task"
+                )
+        for cells in rows:
+            event = cells[0] if cells else ""
+            with self.subTest(event=event):
+                if len(cells) != 3:
+                    self.fail(f"docs/work-without-a-command.md row {event!r} has no setting cell")
+                if event not in EVENT_TASKS:
+                    self.fail(
+                        f"docs/work-without-a-command.md has a row for {event!r}, which "
+                        "EVENT_TASKS does not map to a task"
+                    )
+                task = EVENT_TASKS[event]
+                if task not in maintain.TASKS:
+                    self.fail(
+                        f"EVENT_TASKS maps {event!r} to {task!r}, which maintain.TASKS "
+                        "does not hold"
+                    )
+                gates = set(maintain.TASKS[task])
+                listed = set(re.findall(r"`([^`]+)`", cells[2]))
+                for setting in sorted(gates - listed):
+                    with self.subTest(setting=setting):
+                        self.fail(
+                            f"docs/work-without-a-command.md row {event!r} does not list "
+                            f"{setting!r}, which maintain.TASKS[{task!r}] gates"
+                        )
+                for setting in sorted(listed - gates):
+                    with self.subTest(setting=setting):
+                        self.fail(
+                            f"docs/work-without-a-command.md row {event!r} lists {setting!r}, "
+                            f"which maintain.TASKS[{task!r}] does not gate"
+                        )
 
 
 class MergeableStatesTests(unittest.TestCase):

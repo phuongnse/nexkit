@@ -1147,6 +1147,20 @@ class OutcomesTests(unittest.TestCase):
                     f"docs/state.md lists {name}, which the code does not define",
                 )
 
+    def test_the_page_lists_each_run_status_the_code_defines_and_no_other(self):
+        # Lines are wrapped, so the page is searched with its spaces made one each.
+        text = " ".join(STATE_PAGE.read_text().split())
+        match = re.search(r"its status \(([^)]*)\)", text)
+        self.assertIsNotNone(match, "docs/state.md does not list a run marker's statuses")
+        listed = {n for n in re.split(r",\s*|\s+or\s+", match.group(1).strip()) if n}
+        code = set(state.RUN_ICONS)
+        for name in sorted(code - listed):
+            with self.subTest(status=name):
+                self.fail(f"docs/state.md does not list run status {name}")
+        for name in sorted(listed - code):
+            with self.subTest(status=name):
+                self.fail(f"docs/state.md lists run status {name}, which state.RUN_ICONS lacks")
+
 
 class StateArtifactsTests(unittest.TestCase):
     def test_the_state_page_lists_each_artifact_that_holds_state_and_no_other(self):

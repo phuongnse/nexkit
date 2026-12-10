@@ -151,11 +151,13 @@ A blocked `/nexkit go` that recommends an option changing the issue's scope, nam
 
 ### Limits on parts
 
-A split has at most ten parts, as the plan prompt says, and autopilot never files one cut. A plan with more is planned once more, with a note that names both counts and asks for fewer, larger parts. A second such plan waits for a person. A plan that is too large but suggests no parts is planned once more, with a note that asks for parts that each fit one session. A second such plan waits too (see [A plan is too large again](needs-a-person-plans.md#a-plan-is-too-large-again)).
+A split has at most `autopilot.max_parts` parts, ten by default, and autopilot never files one cut. A plan with more is planned once more, with a note that names both counts and asks for fewer, larger parts. A second such plan waits for a person.
+
+A plan that is too large but suggests no parts is planned once more, with a note that asks for parts that each fit one session. A second such plan waits too (see [A plan is too large again](needs-a-person-plans.md#a-plan-is-too-large-again)). `/nexkit split` by hand keeps ten parts, whatever the setting.
 
 A part inherits the time-outs of the issues above it, found through GitHub's sub-issue parents. So when an issue above it already asked for a split, a part that runs out of time waits for a person, however deep it is. A part titled like its parent, or one that starts with the parent's title (ignoring case, spaces and trailing punctuation), is not created. Autopilot plans once more with a note that names those titles. A second such plan waits for a person.
 
-Parts go at most three levels deep, and the issue that was split first is level 0. So an issue at level 3 is not split after a plan that is too large or a time-out. A person splits it by hand into sub-issues, which read every issue above them only when someone with write access files them, and comments `/nexkit split` on it so that its parts close it, or implements it. The limit is fixed, not a setting. `nexkit status` shows each of these reasons.
+Parts go at most `autopilot.max_depth` levels deep, three by default, and the issue that was split first is level 0. So an issue at that level is not split after a too-large plan or a time-out. A person splits it by hand into sub-issues, which read every issue above them only when someone with write access files them, and comments `/nexkit split` on it so that its parts close it, or implements it. `nexkit status` shows each of these reasons.
 
 ### Done notices
 

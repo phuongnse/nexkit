@@ -161,10 +161,10 @@ FEWER_NOTE = (
 )
 PART = re.compile(r"\A<!-- nexkit:part (\d+) -->")
 # How deep parts go: the issue first split is at depth 0, its parts at 1, their parts at 2.
-# An issue at this depth is not split again; a person decides.
-MAX_DEPTH = 3
-DEPTH_REASON = f"it is a part {MAX_DEPTH} levels deep, which autopilot splits no further"
-# What a person does with an issue at MAX_DEPTH whose plan is too large.
+# An issue at `autopilot.max_depth` is not split again; a person decides. The reason is
+# filled in with that setting.
+DEPTH_REASON = "it is a part {depth} levels deep, which autopilot splits no further"
+# What a person does with an issue at `autopilot.max_depth` whose plan is too large.
 DEPTH_DO = (
     "split it by hand into sub-issues that each fit one session, with the `request` skill "
     "(each reads every issue above it, as NexKit's parts do), or implement it by hand"
@@ -1231,18 +1231,21 @@ def answer_note(found):
     return "\n".join(lines)
 
 
-def split_refused(gh, issue):
+def split_refused(gh, issue, most_depth):
     """Why autopilot does not ask for a split after an agent of this issue ran out of time,
     although the issue itself did not ask before, or None. A part inherits the time-outs of
     the issues above it: once one of them asked, a part that runs out of time again waits
-    for a person, however deep it is. A part at `MAX_DEPTH` is not split at all."""
+    for a person, however deep it is. A part at level `most_depth` (`autopilot.max_depth`) is
+    not split at all."""
     above = lineage(gh, issue)
     for parent in above:
         if find_record(gh.comments(parent["number"]))[1].get("split_asked"):
             number = parent["number"]
             why = f"a part of a split ran out of time again, after #{number} asked for a split"
             return person(TIMED_OUT_DO, why)
-    return person(TIMED_OUT_DO, DEPTH_REASON) if depth(issue, above) >= MAX_DEPTH else None
+    if depth(issue, above) >= most_depth:
+        return person(TIMED_OUT_DO, DEPTH_REASON.format(depth=most_depth))
+    return None
 
 
 def _later(text, since):

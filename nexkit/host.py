@@ -590,8 +590,8 @@ def policies(cfg, profile=None, taken=None):
         "answers": cfg["autopilot"]["answer"],
         "afterFailure": "replan" if taken else "person",
         "splits": taken,
-        "splitParts": MAX_PARTS,
-        "splitDepth": autopilot.MAX_DEPTH,
+        "splitParts": cfg["autopilot"]["max_parts"],
+        "splitDepth": cfg["autopilot"]["max_depth"],
         "retryWaits": list(cfg["retry"]["wait_minutes"]),
         "lostWaits": [int(wait.total_seconds() // 60) for wait in autopilot.AGAIN] if taken else [],
         # Triage has a time only when there are profiles to choose from.
@@ -1536,17 +1536,20 @@ def after_plan(gh, cfg, issue, plan, run, record, start, comments, pull=None, wr
     state, _ = decide_all(gh, cfg, number, row, pull=pull, action=named, write=write)
     before = [name for name, key in REMEMBER.items() if record.get(key)]
     after = [name for name in state["asked"] if name in REMEMBER]
-    view = _PlanView(issue, plan, data, run, start, pull, picked, said)
+    limits = (cfg["autopilot"]["max_parts"], cfg["autopilot"]["max_depth"])
+    view = _PlanView(issue, plan, data, run, start, pull, picked, said, limits)
     return view.carry(state["pending"], before, after)
 
 
 class _PlanView:
     """What autopilot does for one answer of the engine after a plan, in the GitHub host's own
-    words."""
+    words. `limits` is `autopilot.max_parts` and `autopilot.max_depth`, which its notes and
+    reasons name."""
 
-    def __init__(self, issue, plan, data, run, start, pull, picked, said):
+    def __init__(self, issue, plan, data, run, start, pull, picked, said, limits=(MAX_PARTS, 3)):
         self.issue, self.plan, self.data, self.run = issue, plan, data or {}, run
         self.start, self.pull, self.picked, self.said = start, pull, picked, said
+        self.most_parts, self.most_depth = limits
 
     def carry(self, pending, before, after):
         """The step for what the stored outbox `pending` holds, the first action of each kind
@@ -1641,7 +1644,7 @@ class _PlanView:
 
     def note(self, name):
         if name == "fewer":
-            return autopilot.FEWER_NOTE.format(parts=self.parts(), most=MAX_PARTS)
+            return autopilot.FEWER_NOTE.format(parts=self.parts(), most=self.most_parts)
         if name == "parts":
             return autopilot.PARTS_NOTE
         repeated = autopilot.repeated_titles(self.issue, self.data.get("split") or [])
@@ -1651,7 +1654,7 @@ class _PlanView:
     def replan_reason(self, name):
         if name == "fewer":
             return (
-                f"the plan has {self.parts()} parts and autopilot files at most {MAX_PARTS}, "
+                f"the plan has {self.parts()} parts and autopilot files at most {self.most_parts}, "
                 "so autopilot plans again for fewer"
             )
         if name == "parts":
@@ -1676,9 +1679,9 @@ class _PlanView:
             text = TOO_LARGE
         elif reason == "splitDepth":
             # Its scope was set levels above, so a person splits it on, or implements it.
-            text = person(autopilot.DEPTH_DO, autopilot.DEPTH_REASON)
+            text = person(autopilot.DEPTH_DO, autopilot.DEPTH_REASON.format(depth=self.most_depth))
         elif reason == "tooManyParts":
-            parts, most = self.parts(), MAX_PARTS
+            parts, most = self.parts(), self.most_parts
             why = f"its plan has {parts} parts again, and autopilot files at most {most}"
             text = person(split_do, why)
         elif reason == "noParts":
@@ -2368,7 +2371,11 @@ def stopped(gh, cfg, issue, run, record, start, comments, pull=None, pull_commen
     else:
         failed = autopilot.failed_reason("go")
     if timed_out and reason == "failed":
-        refused = None if record.get("split_asked") else autopilot.split_refused(gh, issue)
+        refused = (
+            None
+            if record.get("split_asked")
+            else autopilot.split_refused(gh, issue, cfg["autopilot"]["max_depth"])
+        )
         text = refused or run.get("attention") or failed
     elif not timed_out and reason in ROUND_WAITS:
         text = ROUND_WAITS[reason](run) or run.get("attention") or failed

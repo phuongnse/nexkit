@@ -249,6 +249,17 @@ class ConfigTests(unittest.TestCase):
             with self.assertRaisesRegex(ConfigError, "autopilot.dependabot must be null or one"):
                 validate({"autopilot": {"dependabot": level}})
 
+    def test_autopilot_split_limits_are_integers_from_one_to_ten(self):
+        for key in ("max_parts", "max_depth"):
+            for value in (0, 11, "3", 2.5, True, None):
+                with self.subTest(key=key, value=value):
+                    message = f"autopilot.{key} must be an integer from 1 to 10"
+                    with self.assertRaisesRegex(ConfigError, message):
+                        validate({"autopilot": {key: value}})
+            for value in (1, 4, 10):
+                with self.subTest(key=key, value=value):
+                    self.assertEqual(validate({"autopilot": {key: value}})["autopilot"][key], value)
+
     def test_autopilot_defaults(self):
         self.assertEqual(
             validate({})["autopilot"],
@@ -258,6 +269,8 @@ class ConfigTests(unittest.TestCase):
                 "max_parallel": None,
                 "answer": "never",
                 "lost_after_minutes": 30,
+                "max_parts": 10,
+                "max_depth": 3,
                 "watch_workflows": [],
                 "trusted_workflows": [],
                 "priority": ["nexkit:ci", "nexkit:dependabot", "nexkit:flaky"],

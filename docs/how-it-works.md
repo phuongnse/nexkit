@@ -81,7 +81,7 @@ Each run comment has a **Why:** line under its heading: the person and their com
 
 | Run result | A person is needed |
 |---|---|
-| Plan posted, and it has questions or says the issue is too large | yes, unless [autopilot](work-without-a-command.md#autopilot) answers it with an option that does more than close the issue, a split, a new plan for parts it lacks, a new plan for fewer parts when it has over ten, or a new plan for parts not titled like the issue |
+| Plan posted, and it has questions or says the issue is too large | yes, unless [autopilot](work-without-a-command.md#autopilot) answers it with an option that does more than close the issue, a split, a new plan for parts it lacks, a new plan for fewer parts when it has over `autopilot.max_parts`, or a new plan for parts not titled like the issue |
 | Plan posted without either | no |
 | The agent returned `blocked` | yes, unless autopilot answers it |
 | The agent failed or errored, publishing failed, or the review did not complete | yes, unless the error was transient and the command runs again after its [`retry.wait_minutes`](merges-and-waits.md#transient-errors) wait, or autopilot asks for a split after an implement or fix agent ran out of time ([limits on parts](work-without-a-command.md#limits-on-parts)) |

@@ -7722,11 +7722,33 @@ class StoredStopsTest(HostCase):
             step = self.stopped(write=True, number=15)
         # The depth is the stored one: the sweep reads no parent of the part.
         request = asked_step(answer)[-1]
-        self.assertGreaterEqual(request["state"]["depth"], autopilot.MAX_DEPTH)
+        self.assertGreaterEqual(request["state"]["depth"], self.cfg["autopilot"]["max_depth"])
         self.assertEqual(step["state"], "waits")
-        reason = autopilot.person(autopilot.TIMED_OUT_DO, autopilot.DEPTH_REASON)
+        depth = autopilot.DEPTH_REASON.format(depth=self.cfg["autopilot"]["max_depth"])
+        reason = autopilot.person(autopilot.TIMED_OUT_DO, depth)
         self.assertEqual(step["reason"], reason)
         self.assertEqual(item_state.read(self.gh, 15)[1]["state"], "failed")
+
+    def test_a_part_waits_for_a_person_at_the_level_that_max_depth_sets(self):
+        self.cfg = pilot(answer="recommended", max_depth=1)
+        self.issue(12)
+        self.issue(13, body="<!-- nexkit:part 12 -->\nPart.", user=BOT_LOGIN)
+        self.gh.parents[13] = 12
+        plan = self.plan(13)
+        url = "https://github.com/acme/app/actions/runs/13"
+        started = {"url": url, "command": "go", "status": "running"}
+        comment = self.gh.comment(13, render_run(started, "Running."))
+        self.plan_taken(13, plan)
+        ended = {**started, "status": "failure", "outcome": "agent_error", "timed_out": True}
+        self.gh.update_comment(comment["id"], render_run(ended, "Done."))
+        with mock.patch.object(host.program, "call", wraps=ANSWER) as answer:
+            step = self.stopped(write=True, number=13)
+        self.assertEqual(asked_step(answer)[-1]["state"]["depth"], 1)
+        self.assertEqual(step["state"], "waits")
+        reason = autopilot.person(autopilot.TIMED_OUT_DO, autopilot.DEPTH_REASON.format(depth=1))
+        self.assertEqual(step["reason"], reason)
+        self.assertIn("1 levels deep", step["reason"])
+        self.assertEqual(item_state.read(self.gh, 13)[1]["state"], "failed")
 
     def fix_running(self):
         """Issue 5's pull request 6, whose fix round is running with its state stored, and the

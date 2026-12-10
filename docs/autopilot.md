@@ -13,6 +13,8 @@ Autopilot works through the open issues in scope without commands, so nobody nee
   "max_parallel": null,
   "answer": "never",
   "lost_after_minutes": 30,
+  "max_parts": 10,
+  "max_depth": 3,
   "watch_workflows": [],
   "trusted_workflows": [],
   "priority": ["nexkit:ci", "nexkit:dependabot", "nexkit:flaky"],
@@ -55,7 +57,7 @@ This table gives the outcome for each state of an open issue in scope, at each s
 | Blocked, because its change needs protected paths | Nothing: a person makes that change, and `notify` is mentioned. |
 | Plan's parts are titled like the issue | Creates no parts, and starts `/nexkit plan` once more with a note naming those titles. |
 | Plan is too large and suggests no parts | Starts `/nexkit plan` once more, asking for parts that each fit one session. A second such plan waits for a person. |
-| Plan splits it into more than ten parts | Creates no parts, and starts `/nexkit plan` once more, asking for fewer, larger parts. A second such plan waits for a person. Autopilot never files a split cut. |
+| Plan splits it into more than `autopilot.max_parts` parts, ten by default | Creates no parts, and starts `/nexkit plan` once more, asking for fewer, larger parts. A second such plan waits for a person. Autopilot never files a split cut. |
 | Blocked or failed `/nexkit go`, not for running out of time, and something changed since its round started. A change is a collaborator's comment, other than with a command, or an issue that blocks it closed, such as one a person marked as its blocker after the round asked to wait for it. | Starts `/nexkit plan`, so the plan holds the change. Otherwise it waits for a person. A blocker that closed before the round started changes nothing. |
 | `/nexkit go` or fix round ran out of time | Starts `/nexkit plan` once, asking for parts that each fit one session. When that plan does not split the issue and needs nobody, starts `/nexkit go`, or `/nexkit fix` on its pull request. |
 | Parent whose sub-issues are all closed | With `close_parent_issues`, NexKit closes it, unless a person must decide: no sub-issue completed, a parent whose stored state was written before it had sub-issues, or its only completed one is past the first ten. Without the setting, a person closes it. Its own plan, when it finds no change, closes it. |
@@ -222,7 +224,7 @@ The marker, not the title, ties a failure to its issue, so an older title keeps 
 
 ### Parts of a split
 
-Each part is a sub-issue that takes the issue's milestone and labels, so it runs in the same wave. Parts that autopilot creates are trusted, since they start with a NexKit marker and are sub-issues of a trusted issue. A part whose own plan is too large is split again. [Limits on parts](work-without-a-command.md#limits-on-parts) sets the limits: a part inherits the time-outs of the issues above it, a part titled like its parent gets no part, and parts go at most three levels deep.
+Each part is a sub-issue that takes the issue's milestone and labels, so it runs in the same wave. Parts that autopilot creates are trusted, since they start with a NexKit marker and are sub-issues of a trusted issue. A part whose own plan is too large is split again. [Limits on parts](work-without-a-command.md#limits-on-parts) sets the limits: a part inherits the time-outs of the issues above it, a part titled like its parent gets no part, and parts go at most `autopilot.max_depth` levels deep, three by default.
 
 A plan whose change needs a protected path puts that change in its own part when the rest can merge first. Only that part waits for a hand-made change, and the other parts go on ([the plan's change is in protected paths](needs-a-person-plans.md#the-plans-change-is-in-protected-paths)).
 

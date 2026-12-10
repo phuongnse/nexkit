@@ -150,6 +150,8 @@ For the call's signature and its purity, see [The engine](engine.md#the-engine).
   ("Two findings count"); and `profiles`, the profiles triage chooses from, each with its `when` as
   a string.
 
+  The plan prompt names `splitParts`, the most parts it asks for, or 10 without it.
+
   A plan needs `budgets.implement.seconds` as an integer, from the protocol's `budgets` policy, and
   the engine refuses one without it. It also refuses a plan or implement call without `noChange`, as
   in `request.policies.noChange is missing`.

@@ -78,11 +78,14 @@ KIND_REASONS = {
     "diagnosis": "NexKit started a fix round that looks for why the same checks fail again",
     "auto": "NexKit started a fix round after failed checks or review findings",
     "carry": "NexKit started the review after the pull request's branch was updated",
+    "review": "NexKit started this review itself, since the current head has no passing review",
     "autopilot": "autopilot started it",
     "person": "a person started it on their own pull request",
 }
-# Which kinds, in this order, say why an automatic run started.
-AUTOMATIC_KINDS = ("resumed", "retry", "conflicts", "diagnosis", "auto")
+# Which kinds, in this order, say why an automatic run started, whatever its action. `auto`
+# and `diagnosis` say a fix round started, and so `started_by` tries them after a review.
+AUTOMATIC_KINDS = ("resumed", "retry", "conflicts")
+FIX_KINDS = ("diagnosis", "auto")
 WHY_LIMIT = 300
 REASON_LIMIT = 200
 
@@ -145,8 +148,15 @@ def started_by(gh, decision):
     for kind in AUTOMATIC_KINDS:
         if kind in found_kinds:
             return sanitised(KIND_REASONS[kind])
+    # NexKit starts a review with `auto` too (after a branch update, a moved head, or a round
+    # that found nothing to merge): it is no fix round.
     if decision.get("carry_from"):
         return sanitised(KIND_REASONS["carry"])
+    if decision.get("action") == "review" and decision.get("auto"):
+        return sanitised(KIND_REASONS["review"])
+    for kind in FIX_KINDS:
+        if kind in found_kinds:
+            return sanitised(KIND_REASONS[kind])
     if decision.get("autopilot"):
         return sanitised(KIND_REASONS["autopilot"])
     comment_url = _own_link(gh, decision.get("comment_url"))

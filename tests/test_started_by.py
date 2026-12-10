@@ -8,9 +8,9 @@ from unittest import mock
 
 from nexkit import autopilot, progress
 from nexkit.route import route
-from nexkit.state import render_run, run_comments
-from tests.support import FakeGitHub, make_config
-from tests.test_route import comment_event, ready_round
+from nexkit.state import empty_state, render_run, render_state, run_comments
+from tests.support import BOT_LOGIN, FakeGitHub, make_config
+from tests.test_route import comment_event, ready_round, reported
 
 ROOT = Path(__file__).resolve().parent.parent
 RUN = "https://github.com/acme/app/actions/runs/77"
@@ -188,15 +188,12 @@ class EveryKindGivesAReasonTests(unittest.TestCase):
         for label in labels:
             with self.subTest(kind=label):
                 self.assertIn(label, progress.KIND_REASONS)
-        for kind in (*labels, "carry"):
+        decisions = {}
+        for label in labels:
+            key = "diagnose" if label == "diagnosis" else label
+            decisions[label] = {"action": "fix", "issue": 5, key: flags[key]}
+        for kind, decision in {**decisions, **self.automatic_reviews()}.items():
             with self.subTest(kind=kind):
-                key = {"diagnosis": "diagnose", "carry": "carry_from"}.get(kind, kind)
-                value = "a" * 40 if kind == "carry" else flags.get(key, True)
-                decision = {
-                    "action": "review" if kind == "carry" else "fix",
-                    "issue": 5,
-                    key: value,
-                }
                 run = {"url": RUN, "command": "fix", "status": "running"}
                 why = progress.started_by(self.gh, decision)
                 self.assertTrue(why)
@@ -210,6 +207,49 @@ class EveryKindGivesAReasonTests(unittest.TestCase):
         self.assertTrue(progress.started_by(self.gh, {"action": "plan", "issue": 5}))
         none = progress.started_by(self.gh, {"action": "fix", "issue": 5, "autopilot": True})
         self.assertEqual(none, "autopilot started it")
+
+    def automatic_reviews(self):
+        """The decisions that `route` builds from the dispatch inputs of the reviews that NexKit
+        starts itself: after a branch update, with an approval to carry over and without, and
+        after a moved head or a round that found nothing to merge."""
+        gh, cfg = FakeGitHub(), make_config()
+        gh.add_issue(5)
+        gh.add_pull(9, 5, head_sha="e" * 40)
+        reported(gh, cfg, 9, "e" * 40)
+        event = {"sender": {"login": BOT_LOGIN}}
+        found = {}
+        for name, auto, approved in (
+            ("carry", "true,carry", True),
+            ("carry without an approval", "true,carry", False),
+            ("review", "true", False),
+        ):
+            state = empty_state(5)
+            if approved:
+                state["last_review"] = {
+                    "round": 1,
+                    "head": "a" * 40,
+                    "verdict": "approve",
+                    "findings": [],
+                }
+            gh.comment(9, render_state(state))
+            ready_round(gh, cfg, 9)
+            inputs = {"command": "review", "number": "9", "note": "", "auto": auto}
+            found[name] = route(gh, "workflow_dispatch", event, inputs, cfg=cfg)
+        self.assertEqual(found["carry"]["carry_from"], "a" * 40)
+        self.assertNotIn("carry_from", found["review"])
+        return found
+
+    def test_an_automatic_review_is_no_fix_round(self):
+        for name, decision in self.automatic_reviews().items():
+            with self.subTest(name=name):
+                self.assertTrue(decision["auto"])
+                why = progress.started_by(self.gh, decision)
+                self.assertNotIn("fix round", why)
+                self.assertIn("review", why)
+        found = self.automatic_reviews()
+        self.assertEqual(
+            progress.started_by(self.gh, found["carry"]), progress.KIND_REASONS["carry"]
+        )
 
     def test_a_run_comment_of_an_older_nexkit_has_no_line(self):
         run = {"url": RUN, "command": "plan", "status": "running"}

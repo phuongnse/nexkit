@@ -2626,7 +2626,7 @@ VALUES = (
         "work-without-a-command.md",
         f"paused more than {NUMBERS[usage.PAUSE_WINDOW.days]} days ago",
     ),
-    ("work-without-a-command.md", f"in the last {NUMBERS[usage.PAUSE_WINDOW.days]} days"),
+    ("usage-limits.md", f"in the last {NUMBERS[usage.PAUSE_WINDOW.days]} days"),
     (
         "work-without-a-command.md",
         f"at most `autopilot.max_depth` levels deep, {WORD_DEPTH} by default",
@@ -2641,10 +2641,10 @@ VALUES = (
         "ci-on-the-default-branch.md",
         f"more than {NUMBERS[autopilot.CI_NEW_ISSUES]} issues",
     ),
-    ("work-without-a-command.md", f"at most {config.MAX_WAIT}"),
-    ("work-without-a-command.md", f"plus {cli.MAINTAIN_MINUTES} minutes"),
+    ("usage-limits.md", f"at most {config.MAX_WAIT}"),
+    ("usage-limits.md", f"plus {cli.MAINTAIN_MINUTES} minutes"),
     (
-        "work-without-a-command.md",
+        "usage-limits.md",
         f"every {NUMBERS[int(maintain.POLL.total_seconds() // 60)]} minutes",
     ),
     (
@@ -2655,6 +2655,8 @@ VALUES = (
         "work-without-a-command.md",
         f"`/nexkit split` by hand keeps {NUMBERS[textutil.MAX_PARTS]} parts",
     ),
+    ("engine-prompt.md", f"the most parts it asks for, or {prompt.MAX_PARTS} without it"),
+    ("engine-hosts.md", f"which is {prompt.MAX_PARTS} when the host sends none"),
     ("work-without-a-command.md", f"{restart_delays()} after its last start"),
     ("failure-handling.md", f"{restart_delays()} after its last start"),
     ("failure-handling.md", f"its first {checks.SIGNATURE_LIMIT} characters"),

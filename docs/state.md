@@ -8,7 +8,7 @@ This section says what NexKit stores and where.
 
 All state is on GitHub. NexKit stores the plan comment (with profiles, a hidden record of its profile on the line after its marker, which continues in more comments of NexKit's own when it is long), one NexKit comment per run (which continues in more comments of NexKit's own when its report is long), the commit statuses, one comment per round, the pull request's state comment, the item's `### NexKit state` comment, and, with autopilot, one record comment per issue it worked on.
 
-Three Actions artifacts hold more state, and each can expire: the `nexkit-rate-limit` artifact of a run whose `report` a GitHub rate limit stopped, which a sweep reads, the `nexkit-checks` artifact of the run that the pull request's state comment names, which a fix round reads for its result files, and, with `parallel_checks`, the `nexkit-checks-<job>` artifacts of a stopped round. A run that finds one expired leaves that detail out and carries on. Run comments only show runs.
+Three Actions artifacts hold more state, and each can expire: the `nexkit-rate-limit` artifact of a run whose `report` a GitHub rate limit stopped, which a sweep reads, the `nexkit-checks` artifact of the run that the pull request's state comment names, which a fix round reads for its result files, and, with `parallel_checks`, the `nexkit-checks-<group>` artifacts of a stopped round. A run that finds one expired leaves that detail out and carries on. Run comments only show runs.
 
 The pull request's state comment, edited in place, says how many automatic fix rounds were used. It holds a hidden JSON record of the latest feedback: the run that holds its checks' result files, and the checks that failed the same way before and after the last fix round.
 

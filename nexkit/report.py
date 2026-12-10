@@ -50,6 +50,7 @@ from .state import (
     read_state,
     round_questions,
     run_comments,
+    stored_questions,
 )
 from .textutil import TEXT_LIMIT, split_text
 from .usage import iso, parse_iso, shown
@@ -769,7 +770,7 @@ def _autopilot_fields(agent):
         fields["timed_out"] = True
     found = round_questions(agent)
     if found:
-        fields["questions"] = found
+        fields["questions"] = stored_questions(found)
     protected = protected_paths(agent)
     if protected and agent.get("status") == "blocked":
         fields["protected_paths"] = protected

@@ -2416,6 +2416,34 @@ class ReportTests(ReportCase):
         stopped = f"NexKit stopped during implement: `{reason}`"
         self.assertTrue(self.gh.comments_matching(5, stopped))
 
+    def test_a_long_question_is_whole_in_the_blocked_run_and_cut_in_its_marker(self):
+        question = "Which " + "word " * 400
+        option = "opt " * 175
+        self.assertGreater(len(question), 2000)
+        item = {"question": question, "options": [option, "short"], "recommended": 1}
+        self.write(
+            "nexkit-agent",
+            "result.json",
+            {
+                "status": "blocked",
+                "error": "Stuck",
+                "output": {"blocker": "Stuck", "questions": [item]},
+            },
+        )
+        cfg = make_config(notify=["olivia"])
+        outcome = self.run_report(cfg=cfg, published=False)
+        self.assertEqual(outcome["outcome"], "agent_blocked")
+        [comment] = self.gh.run_comments(5)
+        body = comment["body"]
+        self.assertIn(f"**Decisions needed**\n\n- {question.strip()}\n", body)
+        self.assertIn(f"  - {option.strip()} (recommended)", body)
+        self.assertNotIn("[truncated]", body)
+        self.assertIn(question.strip(), outcome["attention"])
+        self.assertIn(question.strip(), self.gh.comments_matching(5, "@olivia")[0]["body"])
+        [asked] = comment["run"]["questions"]
+        self.assertEqual(asked["question"], question.strip()[:1500] + "\n[truncated]")
+        self.assertEqual(asked["options"][0], option.strip()[:500] + "\n[truncated]")
+
     def test_a_long_review_finding_is_shown_whole_in_a_collapsed_block_under_its_item(self):
         body = "It breaks when the list is empty. " + "Check every branch. " * 250
         finding = {"severity": "blocking", "file": "a.py", "line": 3, "body": body}

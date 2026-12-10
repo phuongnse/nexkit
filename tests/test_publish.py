@@ -737,6 +737,21 @@ class PublishTests(unittest.TestCase):
         self.assertNotIn("[truncated]", body)
         self.assertEqual(plan_data(self.posted(body))["no_change"], finding.strip())
 
+    def test_a_long_question_and_option_are_whole_in_the_comment_and_cut_in_the_record(self):
+        question = "Which " + "word " * 400
+        option = "opt " * 175
+        self.assertGreater(len(question), 2000)
+        asked = {"question": question, "options": [option], "recommended": 1}
+        body = render_plan({**PLAN, "questions": [asked]})
+        self.assertIn(question.strip(), body)
+        self.assertIn(option.strip(), body)
+        self.assertNotIn("[truncated]", body)
+        [stored] = plan_data(self.posted(body))["questions"]
+        self.assertEqual(stored["question"], question.strip()[:1500] + "\n[truncated]")
+        cut = option.strip()[:500] + "\n[truncated]"
+        self.assertEqual(stored["options"], [cut])
+        self.assertEqual(stored["recommended"], cut)
+
     def test_a_plan_with_protected_gives_the_comment_of_one_with_protected_paths(self):
         paths = [".github/workflows/ci.yml"]
         body = render_plan({**PLAN, "protected": paths})

@@ -21,7 +21,6 @@ from tests import reasons
 from tests.support import FIX_OUTPUT, FakeGitHub, make_config, store_fields
 from tests.test_report import (
     HEAD,
-    ONCE,
     TOKENS,
     WORKFLOW,
     ReportCase,
@@ -55,6 +54,11 @@ def config(**settings):
     autopilot_settings = {"enabled": True, "scope": None, "answer": "never"}
     autopilot_settings.update(settings.pop("autopilot", {}))
     return make_config(autopilot=autopilot_settings, **settings)
+
+
+def config_off(**settings):
+    """A configuration without autopilot, which takes no item: no sweep lets a stored run go."""
+    return config(autopilot={"enabled": False}, **settings)
 
 
 class OutcomeCase(ReportCase):
@@ -162,14 +166,25 @@ class OutcomeCase(ReportCase):
         return self.timed_out(self.fix(), pull=6)
 
     def agent_error_on_pull(self):
+        return self.letting_go(self.agent_error_in(self.fix()))
+
+    def agent_error_in(self, d, cfg=None):
         found = {"status": "error", "error": "Claude stopped (error_max_turns)."}
-        return self.letting_go(self.stop(found, self.fix()))
+        return self.stop(found, d, cfg)
 
     def letting_go(self, stop):
         """`stop`, whose run stays pending in the item's state until autopilot's sweep lets it
-        go, which is the cause that a person clears before the command."""
-        stop.clear = lambda: self.let_go(stop)
+        go, which is the cause that a person clears before the command. Where autopilot does not
+        take the item, no sweep does: the mention names the step that a person takes instead."""
+        if stop.cfg["autopilot"]["enabled"]:
+            stop.clear = lambda: self.let_go(stop)
         return stop
+
+    def agent_error_off(self):
+        return self.letting_go(self.agent_error_in(decision("plan"), config_off()))
+
+    def agent_error_on_pull_off(self):
+        return self.letting_go(self.agent_error_in(self.fix(), config_off()))
 
     def let_go(self, stop):
         """Autopilot's sweep, once the stored run has not started for `autopilot.lost_after_minutes`
@@ -180,31 +195,54 @@ class OutcomeCase(ReportCase):
         found = autopilot._assess(self.gh, stop.cfg, self.gh.issue(5), pulls, now=later, write=True)
         self.assertIn(found["state"], ("waits", "start"))
 
-    def agent_failed(self):
-        d, cfg = decision(), config()
+    def agent_failed(self, d=None, cfg=None):
+        d, cfg = d or decision(), cfg or config()
         outcome = self.needing({"agent": {"result": "cancelled"}}, d, cfg)
-        self.without_pull()
-        stop = Stop(outcome, d, cfg)
-        stop.clear = lambda: self.let_go(stop)
-        return stop
+        pull = 6 if d["action"] == "fix" else None
+        if not pull:
+            self.without_pull()
+        return self.letting_go(Stop(outcome, d, cfg, pull=pull))
 
-    def publish_failed(self):
-        d, cfg = decision(), ONCE
+    def agent_failed_on_pull(self):
+        return self.agent_failed(self.fix())
+
+    def agent_failed_off(self):
+        return self.agent_failed(cfg=config_off())
+
+    def agent_failed_on_pull_off(self):
+        return self.agent_failed(self.fix(), config_off())
+
+    def publish_failed(self, d=None, cfg=None):
+        d, cfg = d or decision(), cfg or config(retry={"wait_minutes": [0]})
         self.write("nexkit-agent", "result.json", {"status": "done", "output": {}})
         result = {"published": False, "error": "protected branch hook declined"}
         needs = {"publish": {"outputs": {"result": json.dumps(result)}}}
         outcome = self.needing(needs, d, cfg)
-        self.without_pull()
-        stop = Stop(outcome, d, cfg)
-        stop.clear = lambda: self.let_go(stop)
-        return stop
+        pull = 6 if d["action"] == "fix" else None
+        if not pull:
+            self.without_pull()
+        return self.letting_go(Stop(outcome, d, cfg, pull=pull))
 
-    def retry_failed(self):
+    def publish_failed_on_pull(self):
+        return self.publish_failed(self.fix())
+
+    def publish_failed_off(self):
+        return self.publish_failed(cfg=config_off(retry={"wait_minutes": [0]}))
+
+    def publish_failed_on_pull_off(self):
+        return self.publish_failed(self.fix(), config_off(retry={"wait_minutes": [0]}))
+
+    def retry_failed(self, d=None):
         """A job that failed as a whole, after the last wait of `retry.wait_minutes`."""
-        d, cfg = decision(retry=3), config()
+        d, cfg = d or decision(retry=3), config()
         outcome = self.run_report(d=d, cfg=cfg, published=False, start=True)
-        self.without_pull()
-        return Stop(outcome, d, cfg)
+        pull = 6 if d["action"] == "fix" else None
+        if not pull:
+            self.without_pull()
+        return Stop(outcome, d, cfg, pull=pull)
+
+    def retry_failed_on_pull(self):
+        return self.retry_failed(self.fix(retry=3))
 
     def retry_failed_once(self):
         found = {"status": "error", "error": "API 529", "transient": True}
@@ -350,7 +388,15 @@ class OutcomeCase(ReportCase):
 
 
 # The cases whose mention asks for every one of its steps, not for any one of them.
-TOGETHER = {"on base, close failed"}
+TOGETHER = {
+    "on base, close failed",
+    "agent error, no autopilot",
+    "agent error, on a pull request, no autopilot",
+    "agent failed, no autopilot",
+    "agent failed, on a pull request, no autopilot",
+    "publish failed, no autopilot",
+    "publish failed, on a pull request, no autopilot",
+}
 CASES = {
     "blocked, with questions": ("agent_blocked", "blocked_questions"),
     "blocked, nothing to answer": ("agent_blocked", "blocked_nothing"),
@@ -361,9 +407,21 @@ CASES = {
     "agent error, out of time": ("agent_error", "timed_out"),
     "agent error, out of time, on a pull request": ("agent_error", "timed_out_on_pull"),
     "agent error, on a pull request": ("agent_error", "agent_error_on_pull"),
+    "agent error, no autopilot": ("agent_error", "agent_error_off"),
+    "agent error, on a pull request, no autopilot": ("agent_error", "agent_error_on_pull_off"),
     "agent failed": ("agent_failed", "agent_failed"),
+    "agent failed, on a pull request": ("agent_failed", "agent_failed_on_pull"),
+    "agent failed, no autopilot": ("agent_failed", "agent_failed_off"),
+    "agent failed, on a pull request, no autopilot": ("agent_failed", "agent_failed_on_pull_off"),
     "publish failed": ("publish_failed", "publish_failed"),
+    "publish failed, on a pull request": ("publish_failed", "publish_failed_on_pull"),
+    "publish failed, no autopilot": ("publish_failed", "publish_failed_off"),
+    "publish failed, on a pull request, no autopilot": (
+        "publish_failed",
+        "publish_failed_on_pull_off",
+    ),
     "retries used up": ("retry_failed", "retry_failed"),
+    "retries used up, on a pull request": ("retry_failed", "retry_failed_on_pull"),
     "one stop, no waits": ("retry_failed", "retry_failed_once"),
     "review failed": ("review_failed", "review_failed"),
     "review failed, cannot sign in": ("review_failed", "review_failed_sign_in"),
@@ -399,13 +457,15 @@ class OutcomeTests(OutcomeCase):
         followed = reasons.follow(
             self.gh, stop.cfg, 5, stop.reply, stop.pull, only=only, again=again, actions=True
         )
-        self.assertEqual([step for step, _ in followed], list(only))
+        self.assertCountEqual([step for step, _ in followed], only)
         for step, found in followed:
+            if step in reasons.PREPARE:
+                continue
             if step in reasons.ACTIONS:
                 self.assertIn(stop.reply, before, f"{step}: the reason was not listed before")
             else:
                 self.assertEqual(found["action"], reasons.STARTS[step], (step, found))
-        if any(step in reasons.ACTIONS for step in only):
+        if any(step in reasons.ACTIONS and step not in reasons.PREPARE for step in only):
             self.assertNotIn(stop.reply, self.listed(stop), f"{only}: the reason is still listed")
 
     def test_each_step_of_each_mention_gets_the_item_out_of_its_stop(self):
@@ -443,6 +503,19 @@ class OutcomeTests(OutcomeCase):
             with self.subTest(case=name):
                 self.assertIn(text, self.stopped(name).reply)
         self.assertIn("4 times, the last after every wait", self.stopped("retries used up").reply)
+
+    def test_a_stored_run_is_let_go_by_autopilots_sweep_only_where_autopilot_takes_the_item(self):
+        for kind in ("agent error", "agent failed", "publish failed"):
+            taken, off = self.stopped(kind).reply, self.stopped(f"{kind}, no autopilot").reply
+            on_pull = self.stopped(f"{kind}, on a pull request").reply
+            pull_off = self.stopped(f"{kind}, on a pull request, no autopilot").reply
+            with self.subTest(kind=kind):
+                self.assertIn(report.LET_GO, on_pull)
+                self.assertNotIn(report.LET_GO, pull_off)
+                self.assertIn(report.PUSH_REVIEW, pull_off)
+                self.assertNotIn(report.LET_GO, off)
+                self.assertIn(report.CLEAR_STATE, off)
+                self.assertNotIn(report.CLEAR_STATE, taken)
 
     def test_post_the_command_again_is_the_command_of_the_run_that_stopped(self):
         stop = self.stopped("agent error, on a pull request")

@@ -211,7 +211,7 @@ def close_parent(gh, cfg, number, part=None):
         # A preview: only the `step` run of the parent's group stores the parent's state.
         answer = host.part_ended(gh, cfg, number, subs, part, state)
     except host.Refused as error:
-        why = autopilot.quoted(str(error), 300)
+        why = autopilot.logged(error)
         return [f"Left #{number} as it is: NexKit's engine refused to decide: {why}"], False
     if answer == "stays":
         return [], False
@@ -288,7 +288,7 @@ def record_part_end(gh, cfg, decision):
         subs = gh.sub_issues(parent)
         answer = host.part_ended(gh, cfg, parent, subs, part, state, write=True)
     except host.Refused as error:
-        why = autopilot.quoted(str(error), 300)
+        why = autopilot.logged(error)
         return [f"Recorded nothing for #{part}: NexKit's engine refused to decide: {why}"]
     # The part's run closed the parent before it sent this, so the parent's `close` is done.
     _close_done(gh, cfg, parent)
@@ -1316,13 +1316,9 @@ def close_answered(gh, decision):
         if decision.get("asked")
         else ("the questions NexKit asked")
     )
-    answer = autopilot.quoted(decision["answer"], 300)
-    gh.comment(
-        number,
-        f"@{actor} answered {asked} with {answer}, which only closes this issue, so NexKit "
-        "closes it as not planned, with no change and no other round.",
-    )
+    gh.comment(number, autopilot.answer_text(f"@{actor}", asked, decision["answer"], "NexKit"))
     gh.close_issue(number, "not_planned")
+    answer = autopilot.logged(decision["answer"])
     return [f"Closed #{number} as not planned: @{actor} answered {answer}."]
 
 
@@ -1372,9 +1368,8 @@ def answer_split(gh, cfg, decision):
     try:
         _, doc = host.stored(gh, cfg, number)
     except host.Refused as error:
-        why = autopilot.quoted(str(error), 300)
-        gh.comment(number, f"NexKit stored nothing: {why}")
-        return [f"Stored nothing for #{number}: {why}"]
+        gh.comment(number, f"NexKit stored nothing: {autopilot.quoted(error)}")
+        return [f"Stored nothing for #{number}: {autopilot.logged(error)}"]
     if doc is not None and doc["state"] in ("split", "accepted"):
         gh.comment(
             number,
@@ -1398,9 +1393,8 @@ def answer_split(gh, cfg, decision):
     try:
         answer = host.part_ended(gh, cfg, number, subs, part, state, write=True)
     except host.Refused as error:
-        why = autopilot.quoted(str(error), 300)
-        gh.comment(number, f"NexKit stored nothing: {why}")
-        return [f"Stored nothing for #{number}: {why}"]
+        gh.comment(number, f"NexKit stored nothing: {autopilot.quoted(error)}")
+        return [f"Stored nothing for #{number}: {autopilot.logged(error)}"]
     _, now = host.stored(gh, cfg, number)
     lines = [f"Took {named} as the parts of #{number}."]
     if now is not None and now["state"] in ("split", "accepted"):

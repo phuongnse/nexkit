@@ -51,28 +51,30 @@ Every mention, and every reason under *Needs a person*, says what to do, why Nex
 
 A `/nexkit go` with no pull request that failed names `/nexkit plan`.
 
+Without autopilot no sweep lets a stored run go, so `agent_error`, `agent_failed` and `publish_failed` say to delete the issue's `### NexKit state` comment first, or to push a commit to a pull request, then comment `/nexkit review`.
+
 Questions, checklist items and criteria to decide or confirm are listed whole, as the comment lists them, so a person decides from the mention alone. Only a list longer than `LISTED_LIMIT` (`nexkit/report.py`) characters ends early, at the end of a word. The mention then says so and names the comment that has the list whole. `nexkit status` gives the same reason, one item to a line.
 
-Text that an agent, GitHub or a person wrote is quoted in a code span on one line, and so is a login, such as an issue's author. So a mention reaches only `notify`. Autopilot's own reasons follow the same form, such as `opened by @someone, who cannot write to the repository`.
+Text that an agent, GitHub or a person wrote is quoted whole, in a code span when it is one short line, else in a fenced block ([Agent output](security.md#agent-output)). A login goes in a code span, so a mention reaches only `notify`. Autopilot reasons do too: `opened by @someone, who cannot write to the repository`.
 
 ### Publishing failed after `/nexkit go`
 
-Read the quoted error and the `publish` job's log. A server error, rate limit or dropped connection is not the cause, since `publish` already retries or waits for a near reset, and NexKit runs the command again after each wait of `retry.wait_minutes` (see [A run kept stopping on a transient error](#a-run-kept-stopping-on-a-transient-error)). When the base branch was force-pushed, the same `/nexkit go` implements the plan again (see [the troubleshooting entry](troubleshooting.md#which-is-no-longer-on-main)). Otherwise find the cause, such as a branch rule or a missing App permission, before you comment `/nexkit plan`, which plans the issue again.
+Read the quoted error and the `publish` job's log. A server error, rate limit or dropped connection is not the cause: `publish` retries those, and NexKit runs the command again after each wait of `retry.wait_minutes` (see [A run kept stopping on a transient error](#a-run-kept-stopping-on-a-transient-error)). When the base branch was force-pushed, the same `/nexkit go` implements the plan again (see [the troubleshooting entry](troubleshooting.md#which-is-no-longer-on-main)). Otherwise find the cause, such as a branch rule or a missing App permission, then comment `/nexkit plan`, which plans the issue again.
 
 ### A question without a recommended option, or asked again
 
-Answer every question in one comment, one short line each:
+Answer every question in one comment, one line each:
 
 - A plan's questions, or a blocked `/nexkit go`'s: with autopilot, comment the answers on the issue, and the next sweep plans again with them (see [Autopilot waits after a `/nexkit go` that was blocked or failed](troubleshooting.md#autopilot-waits-after-a-nexkit-go-that-was-blocked-or-failed)). Without autopilot, comment `/nexkit plan <answers>`, or for a blocked `/nexkit go` whose answers leave the plan as it is, `/nexkit go <answers>`. An option marked *(needs a new plan)*, such as splitting the issue, always takes `/nexkit plan`.
 - A blocked round on a pull request: `/nexkit plan <answers>` on the issue, as `/nexkit fix` is refused then.
 
-To close the issue through an answer, pick the option marked *(NexKit closes the issue as not planned)*, and comment `/nexkit go <that option>` or `/nexkit plan <that option>`. With autopilot, the option alone also works, from someone with write access. Write it as its text, give or take case, quotes and a final full stop, or as its number when NexKit asked one question, such as `/nexkit go 2`.
+To close the issue through an answer, pick the option marked *(NexKit closes the issue as not planned)* and comment `/nexkit go <that option>` or `/nexkit plan <that option>`. With autopilot, the option alone also works from a writer. Write it as its text, give or take case, quotes and a final full stop, or as its number when NexKit asked one question.
 
 NexKit then closes the issue as not planned, with a comment that quotes the answer and links the run or plan that asked, and runs no agent. An answer that says more goes to the next round as a note.
 
 While a NexKit pull request for the issue is open, close both yourself. Agents offer closing only as such an option; a round on a pull request never offers it.
 
-When a question comes back, the recommended option did not settle it. Read what is new in it and why, and answer from the plan, the issue and the docs, not with the same option again. To wait for another issue, mark the issue *blocked by* it, with its reason line (see the [`request` skill](../skills/request/SKILL.md)). With autopilot, it is planned again once that issue closes. A question that asks you to download or attach a CI run's files is answered as [Evidence from a CI run is missing](#evidence-from-a-ci-run-is-missing) says.
+When a question comes back, the recommended option did not settle it. Read what is new in it, and answer from the plan, the issue and the docs, not with the same option again. To wait for another issue, mark the issue *blocked by* it (see the [`request` skill](../skills/request/SKILL.md)). With autopilot, it is planned again once that issue closes. A question that asks you to download or attach a CI run's files is answered as [Evidence from a CI run is missing](#evidence-from-a-ci-run-is-missing) says.
 
 ### A run kept stopping on a transient error
 
@@ -84,7 +86,7 @@ While the command waits, its comment shows ⏸️ with the time, and `nexkit sta
 
 ### No automatic fix rounds left
 
-Read the failing checks' output and the result files in the round's `nexkit-checks` artifact, or the review's findings. When the same check failed the same way in the last rounds, ask for the cause first: `/nexkit fix Find the cause of the <check> failure from the result files first, with evidence, then change code only for that cause.` Otherwise post `/nexkit fix` with the review's blocking findings and its unmet criteria. When this stop comes often, `fix.max_auto_rounds` may be too low.
+Read the failing checks' output, the round's `nexkit-checks` artifact or the review's findings. When the same check failed the same way in the last rounds, ask for the cause first: `/nexkit fix Find the cause of the <check> failure from the result files first, with evidence, then change code only for that cause.` Otherwise post `/nexkit fix` with the review's blocking findings and its unmet criteria. When this stop comes often, `fix.max_auto_rounds` may be too low.
 
 ### A round ended as `recheck_failed`
 
@@ -96,17 +98,17 @@ The command, or *Request changes* review, did not run. Post it again once the `/
 
 ### An issue closed as `no_change` that still needs a change
 
-Check the run's or plan's finding and its evidence, such as that the failing test passes on the default branch after the commit the finding names. For a failure from outside the repository, check that the logs name the outside cause, and that the run linked as *Passed since* ran the same jobs. When the evidence contradicts the finding, reopen the issue and comment `/nexkit plan <what still needs changing, with the evidence>`.
+Check the finding and its evidence, such as that the failing test passes on the default branch after the commit it names. For a failure from outside the repository, check that the logs name the outside cause, and that the run linked as *Passed since* ran the same jobs. When the evidence contradicts the finding, reopen the issue and comment `/nexkit plan <what still needs changing, with the evidence>`.
 
 A blocked round closes its issue only when its one question's recommended option is the one its `closes` names, so a round that recommended waiting never closes it.
 
 ### A pull request closed as `already_on_base` whose change is not on the base branch
 
-NexKit closes a pull request this way only when GitHub shows it changes no file against its base branch, so the base branch now holds its change. The round's comment names the commit that brought the change, when NexKit can tell one. When the issue still needs a change, for example because that commit fixed only part of a CI failure, reopen the issue and comment `/nexkit plan <what still needs changing, with the evidence>`.
+NexKit closes a pull request this way only when GitHub shows it changes no file against its base branch, so the base branch now holds its change. The round's comment names the commit that brought the change, when NexKit can tell one. When the issue still needs a change, reopen the issue and comment `/nexkit plan <what still needs changing, with the evidence>`.
 
 ### Conflict rounds used up
 
-The pull request had `conflicts.max_rounds` automatic conflict rounds, and no more start by themselves. Read the last one. When it was blocked on a choice, answer it with `/nexkit fix <decisions>`. Otherwise comment `/nexkit fix` yourself, with any rule the conflict needs, such as which side's numbering to keep. A round that ended as `conflicting` is the same case: its commit conflicted with the base branch, so its checks and review did not run.
+The pull request had `conflicts.max_rounds` automatic conflict rounds, and no more start by themselves. When the last one was blocked on a choice, answer it with `/nexkit plan <decisions>` on the issue, as `/nexkit fix` is refused then. Otherwise comment `/nexkit fix` yourself, with any rule the conflict needs, such as which side's numbering to keep. A round that ended as `conflicting` is the same case: its commit conflicted with the base branch, so its checks and review did not run.
 
 ### A round ended as `stop_failed`
 

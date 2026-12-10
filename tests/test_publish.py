@@ -1382,7 +1382,7 @@ class StoreRoundTests(unittest.TestCase):
             self.assertFalse(self.store(outcome))
         warning = printed.call_args.args[0]
         self.assertTrue(warning.startswith("::warning::The state of #5 does not hold the round: "))
-        self.assertIn("`no ‹way›`", warning)
+        self.assertTrue(warning.endswith(": no <way>"), warning)
         self.assertEqual(self.read(), before)
 
     def test_the_publish_command_stores_the_round_after_it_published(self):

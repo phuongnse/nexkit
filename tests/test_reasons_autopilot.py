@@ -1,15 +1,17 @@
-"""Each wait of autopilot on whether to take an issue, and on what follows a plan, names a step
-that ends it. The test finds the waits from the code (`reasons.found`), checks them against its
-cases both ways, and follows the step of each case on the fake GitHub: a `/nexkit` command through
-`route`, or the change that the wait asks a person to make. A case fails when the step meets the
-same wait again.
+"""Each wait of autopilot on whether to take an issue, on what follows a plan, and for a run that
+did not start, did not report or was not resumed, names a step that ends it. The test finds the
+waits from the code (`reasons.found`), checks them against its cases both ways, and follows the
+step of each case on the fake GitHub: a `/nexkit` command through `route`, or the change that the
+wait asks a person to make. A case fails when the step meets the same wait again.
 """
 
+import itertools
 import os
 import unittest
+from datetime import UTC, datetime, timedelta
 from unittest import mock
 
-from nexkit import autopilot, host, item_state
+from nexkit import autopilot, host, item_state, progress
 from nexkit.state import render_run
 from nexkit.textutil import MAX_PARTS
 from tests import reasons, test_autopilot, test_host, test_scenarios
@@ -19,13 +21,20 @@ from tests.test_route import ready_round
 PULL = 6
 
 # The functions whose waits this test covers, and the module-level calls of `person` that it
-# covers by the constant's name. A later part of this work replaces both with all of autopilot.py.
+# covers by the constant's name. They hold the waits of an issue's gate, of a plan's outcome and
+# of runs that did not start, did not report, or were not resumed. A later part of this work
+# replaces both with all of autopilot.py.
 SCOPE = {
     ("autopilot", "waits_for"),
     ("autopilot", "_no_milestone"),
     ("autopilot", "_parent_step"),
     ("autopilot", "_assess"),
     ("autopilot", "_issue_outcome"),
+    ("autopilot", "_not_resumed"),
+    ("autopilot", "_retry_overdue"),
+    ("autopilot", "_handed_on"),
+    ("autopilot", "_unrun"),
+    ("host", "_lost_attention"),
     ("autopilot", "failed_reason"),
     ("autopilot", "protected_reason"),
     ("autopilot", "split_refused"),
@@ -39,7 +48,14 @@ MODULE_KEYS = {
 }
 
 # The action that `route` decides for each command that a step names.
-STARTS = {"plan": "plan", "go": "implement", "trust": "maintain", "split": "maintain"}
+STARTS = {
+    "plan": "plan",
+    "go": "implement",
+    "trust": "maintain",
+    "split": "maintain",
+    "fix": "fix",
+    "review": "review",
+}
 
 # The steps of the waits that this test reaches, each of which a case must give.
 STEPS = (
@@ -50,6 +66,10 @@ STEPS = (
     autopilot.SPLIT_DO,
     autopilot.DEPTH_DO,
     autopilot.TIMED_OUT_DO,
+    autopilot.LOST_DO,
+    autopilot.OUTAGE_DO,
+    autopilot.UNSTARTED_DO,
+    autopilot.UNSTARTED_PULL_DO,
 )
 
 # The wait of each site, as (module, function, key, n): n counts the calls with that key in the
@@ -83,6 +103,36 @@ CASES = {
     ],
     ("autopilot", "UNTRUSTED_REASON", "TRUST_DO", 1): [
         ("vouch_voided", ("vouch for it",)),
+    ],
+    ("autopilot", "_not_resumed", "do", 1): [
+        ("not_resumed", ("post the command",)),
+    ],
+    ("autopilot", "_not_resumed", "do", 2): [
+        ("paused_too_long", ("post the command",)),
+    ],
+    ("autopilot", "_retry_overdue", "<expr>", 1): [
+        ("retry_overdue", ("post the command",)),
+    ],
+    ("autopilot", "_handed_on", "do", 1): [
+        ("continued_without_next", ("post the command",)),
+    ],
+    ("autopilot", "_handed_on", "do", 2): [
+        ("next_without_command", ("post the command",)),
+    ],
+    ("host", "_lost_attention", "autopilot.LOST_DO", 1): [
+        ("persons_command_lost", ("post the command",)),
+    ],
+    ("host", "_lost_attention", "autopilot.LOST_DO", 2): [
+        ("lost_after_one_more_start", ("post the command",)),
+    ],
+    ("host", "_lost_attention", "do", 1): [
+        ("outage", ("check and post the command",)),
+    ],
+    ("autopilot", "_unrun", "<expr>", 1): [
+        ("unrun_waits_for_an_approval", ("approve it", "review it")),
+    ],
+    ("autopilot", "_unrun", "do", 1): [
+        ("unrun_fix", ("post the command",)),
     ],
     ("autopilot", "REPEATED", "<expr>", 1): [
         ("asked_again", ("comment a new answer",)),
@@ -195,6 +245,16 @@ class CoverageTests(unittest.TestCase):
 class WaitCases(test_autopilot.AnswerAndSplitCase):
     """One method for each case of `CASES`. It sets up the cause on a new fake GitHub and returns
     (the wait's reason, the step it names, what following the step gave) for an option."""
+
+    # The helpers of `SweepTests` that store a run's state, as the run stores it.
+    latest_url = test_autopilot.SweepTests.latest_url
+    plan_request = test_autopilot.SweepTests.plan_request
+    plan_started = test_autopilot.SweepTests.plan_started
+    paused = test_autopilot.SweepTests.paused
+    went = test_autopilot.SweepTests.went
+    checked = test_autopilot.SweepTests.checked
+    reviewing = test_autopilot.SweepTests.reviewing
+    fixing = test_autopilot.SweepTests.fixing
 
     def fresh(self):
         test_autopilot.AutopilotCase.setUp(self)
@@ -389,6 +449,242 @@ class WaitCases(test_autopilot.AnswerAndSplitCase):
             pipe.gh, pipe.cfg, 5, step["reason"], only="trust", act=lambda gh: None
         )
         return step["reason"], autopilot.TRUST_DO, followed
+
+    # -- the waits of runs that did not start, did not report, or were not resumed ----------
+
+    def complete_runs(self):
+        """Mark each workflow run of the fake as ended, as it is when a person reads the wait."""
+        for number in {*self.gh.runs, *range(1, self.runs + 1)}:
+            self.gh.runs[number] = {**self.gh.runs.get(number, {}), "status": "completed"}
+
+    def assessed_at(self, number, now, pulls=None, write=False):
+        """Autopilot's step for item `number` at `now`, once its workflow runs have ended."""
+        self.complete_runs()
+        pulls = pulls or {}
+        issue = self.gh.issue(number)
+        return autopilot._assess(
+            self.gh, self.cfg, issue, pulls, now=now, where=self.where(), write=write
+        )
+
+    def posted(self, command, number=5, pull=None):
+        """[(command, route's decision)] for a person who posts `command` again on the item
+        that the wait is about."""
+        return [(command, reasons.play(self.gh, self.cfg, number, command, pull))]
+
+    def not_resumed(self, option):
+        self.fresh()
+        self.issue(5)
+        # No `attention`, since that text replaces the wait's own.
+        self.run_comment(5, "plan", status="paused")
+        self.paused(5, None)
+        step = self.assessed_at(5, datetime(2026, 1, 3, tzinfo=UTC))
+        do = "post the command again once the usage limit has reset"
+        return step["reason"], do, self.posted("plan")
+
+    def paused_too_long(self, option):
+        self.fresh()
+        self.issue(5)
+        resume = {"command": "plan", "number": 5, "at": "2026-01-01T05:00:00Z"}
+        self.run_comment(5, "plan", status="paused", resume=resume)
+        self.paused(5, resume["at"])
+        step = self.assessed_at(5, datetime(2026, 1, 20, tzinfo=UTC))
+        do = "post the command again once the usage limit has reset"
+        return step["reason"], do, self.posted("plan")
+
+    def retry_overdue(self, option):
+        self.fresh()
+        self.issue(5)
+        at = "2026-01-01T05:00:00Z"
+        resume = {"command": "plan", "number": 5, "at": at, "retry": 1}
+        self.run_comment(5, "plan", status="paused", outcome="retry_waiting", resume=resume)
+        self.paused(5, at)
+        step = self.assessed_at(5, datetime(2026, 1, 1, 12, tzinfo=UTC))
+        do = (
+            "post `/nexkit plan` again, and check that NexKit's workflow has its `schedule` trigger"
+        )
+        return step["reason"], do, self.follow(step["reason"], only="plan")
+
+    def use(self, pipe):
+        """Take the fake GitHub and the configuration of a scenario pipeline."""
+        self.gh, self.cfg = pipe.gh, pipe.cfg
+        return pipe
+
+    def swept(self, pipe):
+        """The sweep that mentions the wait also stores the engine's answer to the lost run,
+        as the item's `step` run does, so the item no longer holds that run as pending."""
+        self.complete_runs()
+        pipe.sweep()
+        pipe.drain()
+
+    def started_once_more(self, command):
+        """A pipeline in which the review of pull request 6 never runs, with autopilot's second
+        start of it lost too (`command` is "review"), after the go that opened it."""
+
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                return test_scenarios.plan()
+            if inputs["command"] == "go":
+                found = test_scenarios.done()
+                del found["review"]
+                return found
+            return "lost"
+
+        settings = test_scenarios.config(retry={"wait_minutes": [0]})
+        pipe = self.use(test_scenarios.Pipeline(self, settings, script))
+        pipe.issue(5)
+        autopilot.request(pipe.gh, "nexkit.yml", "main")
+        pipe.drain()
+        return pipe
+
+    def without_next(self, pipe, number, status):
+        """Take the record of what a run started (`next`) off the latest run comment of item
+        `number` that has `status`, as a run from before NexKit kept it left it."""
+        comments = test_scenarios.run_comments(pipe.gh.comments(number))
+        [(comment, run)] = [(c, r) for c, r in comments if r.get("status") == status]
+        run.pop("next")
+        pipe.gh.update_comment(comment["id"], test_scenarios.with_run(comment["body"], run))
+
+    def continued_without_next(self, option):
+        pauses = itertools.count()
+
+        def script(pipe, inputs):
+            if inputs["command"] != "plan":
+                return test_scenarios.done()
+            if next(pauses) < 1:
+                at = autopilot.iso(datetime.now(UTC) + timedelta(minutes=30))
+                limit = "You've hit your session limit"
+                error = f"Claude hit the account's usage limit: {limit}"
+                paused = {"status": "paused", "error": error, "limit": limit, "resume_at": at}
+                return {"agent": {**paused, "reset_known": True}}
+            return "lost"
+
+        pipe = self.use(test_scenarios.Pipeline(self, test_scenarios.config(), script))
+        pipe.issue(5)
+        autopilot.request(pipe.gh, "nexkit.yml", "main")
+        while pipe.gh.dispatches[pipe.handled]["inputs"]["command"] != "resume":
+            pipe.drain_one()
+        waiting = pipe.gh.dispatches[pipe.handled]
+        pipe.handled += 1
+        pipe.later(timedelta(minutes=31))
+        pipe.waited(waiting["inputs"])
+        pipe.drain()
+        self.without_next(pipe, 5, "continued")
+        pipe.later(timedelta(hours=7))
+        step = self.assessed_at(5, datetime.now(UTC))
+        self.swept(pipe)
+        # The step deletes the state comment, which holds the run as not started.
+        self.delete_state(pipe.gh)
+        return step["reason"], autopilot.UNSTARTED_DO, self.posted("plan")
+
+    def next_without_command(self, option):
+        pipe = self.started_once_more("review")
+        # The next round that the record names is not valid, as a record NexKit did not write.
+        comments = test_scenarios.run_comments(pipe.gh.comments(6))
+        [(comment, run)] = [(c, r) for c, r in comments if r.get("status") == "continued"]
+        run["next"] = {"command": "", "number": "6"}
+        pipe.gh.update_comment(comment["id"], test_scenarios.with_run(comment["body"], run))
+        pipe.later(timedelta(hours=7))
+        step = self.assessed_at(5, datetime.now(UTC), {5: 6})
+        self.swept(pipe)
+        do = autopilot.UNSTARTED_PULL_DO.format(pull=6)
+        # The step pushes a commit to the pull request's branch, then posts the command.
+        pipe.head(6)
+        return step["reason"], do, self.posted("review", pull=6)
+
+    def persons_command_lost(self, option):
+        """A writer's `/nexkit plan` whose run ended without a report."""
+        pipe = self.use(test_scenarios.Pipeline(self, test_scenarios.config(), lambda *_: "lost"))
+        pipe.issue(5)
+        asked = pipe.gh.human_comment(5, "/nexkit plan", login="olivia")
+        event = {"action": "created", "issue": {"number": 5}, "comment": asked}
+        decision, _ = test_scenarios.routed(pipe.gh, pipe.cfg, event)
+        self.assertEqual(decision["action"], "plan")
+        run_id = next(pipe.runs)
+        os.environ["GITHUB_RUN_ID"] = str(run_id)
+        pipe.gh.runs[run_id] = {"status": "completed", "conclusion": "failure"}
+        progress.start(pipe.gh, decision)
+        pipe.later(timedelta(hours=1))
+        step = self.assessed_at(5, datetime.now(UTC))
+        self.assertEqual(step["reason"], autopilot.person(autopilot.LOST_DO, autopilot.REPORTLESS))
+        self.swept(pipe)
+        return step["reason"], autopilot.LOST_DO, self.posted("plan")
+
+    def lost_after_one_more_start(self, option):
+        pipe = self.started_once_more("review")
+        pipe.later(timedelta(minutes=31))
+        autopilot.request(pipe.gh, "nexkit.yml", "main")
+        pipe.drain()
+        pipe.later(timedelta(minutes=31))
+        step = self.assessed_at(5, datetime.now(UTC), {5: 6})
+        self.assertIn("after autopilot started it once more", step["reason"])
+        self.swept(pipe)
+        return step["reason"], autopilot.LOST_DO, self.posted("review", pull=6)
+
+    def outage(self, option):
+        pipe = self.use(test_scenarios.Pipeline(self, test_scenarios.config(), lambda *_: "lost"))
+        pipe.issue(5)
+        pipe.play()
+        step = self.assessed_at(5, datetime.now(UTC))
+        do = autopilot.OUTAGE_DO.format(command="`/nexkit plan`")
+        # Actions works again: the runs of the fake are ended, then the command is posted.
+        return step["reason"], do, self.posted("plan")
+
+    # The helpers of `LostAgentRunTest` that leave a fix run that never started.
+    lost = test_scenarios.LostAgentRunTest.lost
+    overdue = test_scenarios.LostAgentRunTest.overdue
+    fixes = test_scenarios.LostAgentRunTest.fixes
+    stored = test_scenarios.DuplicateConflictRoundTest.stored
+
+    def unrun_step(self, pipe):
+        """A fix run of pull request 6 that never started, long enough ago. Gives autopilot's
+        preview of issue 5, then a sweep stores the answer, as the item's step run does."""
+        self.lost(pipe)
+        pipe.later(timedelta(minutes=self.overdue(pipe)))
+        step = autopilot._assess(
+            pipe.gh, pipe.cfg, pipe.gh.issue(5), {5: 6}, now=datetime.now(UTC), where=None
+        )
+        pipe.sweep()
+        pipe.drain()
+        return step
+
+    def unrun_fix(self, option):
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                return test_scenarios.plan()
+            return test_scenarios.done(verdict="request_changes")
+
+        pipe = test_scenarios.Pipeline(
+            self, test_scenarios.config(fix={"max_auto_rounds": 0}), script
+        )
+        pipe.issue(5)
+        pipe.play()
+        step = self.unrun_step(pipe)
+        do = "comment `/nexkit fix` on pull request #6"
+        followed = reasons.follow(pipe.gh, pipe.cfg, 5, step["reason"], 6, only="fix")
+        return step["reason"], do, followed
+
+    def unrun_waits_for_an_approval(self, option):
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                return test_scenarios.plan()
+            return test_scenarios.done()
+
+        pipe = test_scenarios.Pipeline(self, test_scenarios.config(merge={"auto": False}), script)
+        pipe.issue(5)
+        pipe.play()
+        # The round's own text asks for the merge, and replaces the wait of the lost run.
+        comment, run = list(test_scenarios.run_comments(pipe.gh.comments(6)))[-1]
+        run.pop("attention", None)
+        pipe.gh.update_comment(comment["id"], test_scenarios.with_run(comment["body"], run))
+        step = self.unrun_step(pipe)
+        do = "approve pull request #6, or comment `/nexkit review` on it"
+        if option == "review it":
+            followed = reasons.follow(pipe.gh, pipe.cfg, 5, step["reason"], 6, only="review")
+            return step["reason"], do, followed
+        pipe.approve()
+        pipe.drain()
+        again = autopilot._assess(pipe.gh, pipe.cfg, pipe.gh.issue(5), {5: 6})
+        return step["reason"], do, [("act", again)]
 
     # -- the waits after a plan ---------------------------------------------------------
 

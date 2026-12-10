@@ -21,6 +21,8 @@ from tests import answers
 PERSON = "autopilot.person"
 HOST = "host"
 BASE = "Refused"
+# Where a reply to a refused command starts the reason that it quotes.
+REFUSAL_WHY = "NexKit's engine refused to decide its next step:"
 
 
 def refused_classes(sources):
@@ -152,7 +154,12 @@ ACTIONS = {
     "close-pull": re.compile(r"\bclose (?:the pull request|it)\b"),
     "close-issue": re.compile(r"\bclose the issue\b|\band its issue\b"),
     "approve": re.compile(r"\bapprove the pull request\b"),
+    "delete-state": re.compile(r"\bdelete the `### NexKit state` comment\b"),
+    "push": re.compile(r"\bpush a commit to the pull request's branch\b"),
 }
+# The actions that end the stored run that the item still holds. They come before the command that
+# the person posts after them.
+PREPARE = ("delete-state", "push")
 
 
 def steps(reply, again=None, actions=False):
@@ -160,8 +167,13 @@ def steps(reply, again=None, actions=False):
     "delete" when it names deleting a comment. With `again`, a reply that says to post the
     command again also gives `again`, the stopped run's own command. With `actions`, it also
     gives each action of `ACTIONS` that it names, in the order of their first words."""
+    # The quoted refusal is shown as written, whole, so it may hold a command in backticks: it is
+    # not a step.
+    reply = reply.split(REFUSAL_WHY, 1)[0]
     named = re.findall(r"`/nexkit (\w+)", reply)
-    found = [*dict.fromkeys(named), *(["delete"] if re.search(r"\bdelete\b", reply) else [])]
+    # Deleting the item's state comment is an action of its own (`ACTIONS`), not a changed comment.
+    deleted = re.search(r"\bdelete\b(?! the `### NexKit state` comment)", reply)
+    found = [*dict.fromkeys(named), *(["delete"] if deleted else [])]
     if again is not None and AGAIN.search(reply) and again not in found:
         found.append(again)
     if actions:
@@ -209,7 +221,8 @@ def approve(gh, cfg, pull, login="olivia"):
 def act_on_github(gh, cfg, number, step, pull, login):
     """Carry out the action `step` of `ACTIONS` on the fake GitHub, as a person does on its
     page: merging the pull request also closes its issue, as GitHub's closing keyword does."""
-    assert pull is not None or step == "close-issue", f"`{step}` names a pull request, none is open"
+    on_issue = step in ("close-issue", "delete-state")
+    assert pull is not None or on_issue, f"`{step}` names a pull request, none is open"
     if step == "merge":
         gh.merge(pull, gh.pulls[pull]["head"]["sha"])
         gh.issues[number].update(state="closed", state_reason="completed")
@@ -217,6 +230,12 @@ def act_on_github(gh, cfg, number, step, pull, login):
         gh.close_pull(pull)
     elif step == "close-issue":
         gh.close_issue(number)
+    elif step == "delete-state":
+        gh.issue_comments[number] = [
+            c for c in gh.issue_comments[number] if not c["body"].startswith("### NexKit state")
+        ]
+    elif step == "push":
+        gh.pulls[pull]["head"]["sha"] = "f" * 40
     else:
         return approve(gh, cfg, pull, login)
     return None
@@ -253,7 +272,8 @@ def follow(
 
     results = []
     wanted = (only,) if isinstance(only, str) else only
-    for step in steps(reply, again, actions):
+    named = sorted(steps(reply, again, actions), key=lambda step: step not in PREPARE)
+    for step in named:
         if wanted is not None and step not in wanted:
             continue
         if step == "delete":

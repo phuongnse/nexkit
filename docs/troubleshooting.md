@@ -259,7 +259,7 @@ The base branch was rewritten (for example, force-pushed) while the agent worked
 
 ### "Conflicts with `main` that need your decision"
 
-The pull request conflicts with its base branch. Some conflicts need a choice that the plan, the issue and your notes do not settle. Answer every question in one comment: `/nexkit fix` followed by your decisions. The next round merges the base branch again and follows your note.
+The pull request conflicts with its base branch. Some conflicts need a choice that the plan, the issue and your notes do not settle. Answer every question in one comment on the issue: `/nexkit plan` followed by your decisions. `/nexkit fix` is refused while the round waits for answers.
 
 ### A pull request still conflicts with `main` with `conflicts.auto_resolve` on
 
@@ -267,7 +267,7 @@ Every sweep, and the hourly schedule, starts the conflict round of a pull reques
 
 So a conflict that stays has one of three reasons:
 
-- The latest round is blocked on a conflict that needs your decision. Answer it with `/nexkit fix`.
+- The latest round is blocked on a conflict that needs your decision. Answer it with `/nexkit plan <decisions>` on the issue.
 - The `conflicts.max_rounds` rounds are used up.
 - The conflict needs a manual merge (see [a round needs a manual merge](needs-a-person.md#a-round-needs-a-manual-merge)).
 

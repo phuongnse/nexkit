@@ -74,6 +74,7 @@ STATE_PAGE = DOCS / "state.md"
 LOGS_PAGE = DOCS / "logs-and-artifacts.md"
 TROUBLESHOOTING_PAGE = DOCS / "troubleshooting.md"
 NEEDS_A_PERSON_PAGE = DOCS / "needs-a-person.md"
+AUTOPILOT_WAITS_PAGE = DOCS / "autopilot-waits.md"
 MENTIONS_HEADER = "| Outcome | `@owner a person is needed: …` | It also names |"
 STAGES = DOCS / "stages.md"
 SECURITY = DOCS / "security.md"
@@ -1493,6 +1494,13 @@ class MentionsTests(unittest.TestCase):
                     )
 
 
+class AutopilotWaitsTests(unittest.TestCase):
+    def test_the_waits_page_quotes_the_steps_of_a_continued_run_that_did_not_start(self):
+        text = AUTOPILOT_WAITS_PAGE.read_text()
+        self.assertIn(f'"{autopilot.UNSTARTED_DO}"', text)
+        self.assertIn(f'"{autopilot.UNSTARTED_PULL_DO.format(pull="N")}"', text)
+
+
 class CommandsTests(unittest.TestCase):
     def test_the_commands_page_lists_each_command_the_code_accepts_and_no_other(self):
         code = {("issue", command) for command in (*route.ISSUE_COMMANDS, route.TRUST, route.SPLIT)}
@@ -2603,6 +2611,11 @@ VALUES = (
     ("agents-and-profiles.md", f"one of {runtimes.SECRET_SLOTS} slots"),
     ("agents-and-profiles.md", f"at most {config.MAX_STAGE_MINUTES} minutes"),
     ("logs-and-artifacts.md", f"last {textutil.OUTPUT_TAIL:,} characters"),
+    ("security.md", f"at most {textutil.SPAN_LIMIT} characters"),
+    (
+        "security.md",
+        f"past {textutil.COLLAPSE_CHARS:,} characters or {textutil.COLLAPSE_LINES} lines",
+    ),
     ("logs-and-artifacts.md", f"at most {checks.RESULTS_LIMIT // 1_000_000} MB per round"),
     ("logs-and-artifacts.md", f"{checks.JOB_RESULTS_FLOOR // 1_000_000} MB per job"),
     ("logs-and-artifacts.md", f"values of {redact.MIN_LENGTH} characters or more"),

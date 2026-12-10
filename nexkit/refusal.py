@@ -15,6 +15,7 @@ import re
 
 from .autopilot import quoted
 from .github import GitHubError
+from .textutil import inline
 
 # Where GitHub looks for the code owners, in its order: the first one found counts.
 CODEOWNERS_PATHS = (".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS")
@@ -128,7 +129,7 @@ def _requesters(gh, pr):
 
 
 def _people(logins):
-    return ", ".join(quoted(login if login.startswith("@") else f"@{login}") for login in logins)
+    return ", ".join(inline(login if login.startswith("@") else f"@{login}") for login in logins)
 
 
 def owned_files(gh, pr, base):
@@ -156,7 +157,7 @@ def owned_files(gh, pr, base):
 
 def _file_line(item, owners):
     added, removed = item.get("additions") or 0, item.get("deletions") or 0
-    return f"{quoted(item.get('filename'), 200)} (+{added} −{removed}, owned by {_people(owners)})"
+    return f"{inline(item.get('filename'))} (+{added} −{removed}, owned by {_people(owners)})"
 
 
 def _code_owners(owned):
@@ -300,7 +301,7 @@ def explain(gh, target, exc):
         )
     if "required_deployments" in rules or "deployment" in lowered:
         names = (rules.get("required_deployments") or {}).get("required_deployment_environments")
-        where = f" to {', '.join(quoted(name) for name in names)}" if names else ""
+        where = f" to {', '.join(inline(name) for name in names)}" if names else ""
         return (
             f"deploy the pull request{where}, then merge it",
             f"`{base}` requires a successful deployment before a merge",
@@ -310,7 +311,7 @@ def explain(gh, target, exc):
             "allow squash merges in the repository's settings, or merge the pull request yourself",
             "NexKit merges by squashing, which this repository does not allow",
         )
-    return FALLBACK_DO, f"GitHub refused the merge: {quoted(said, 300)}"
+    return FALLBACK_DO, f"GitHub refused the merge: {quoted(said)}"
 
 
 def explain_safely(gh, target, exc):
@@ -318,4 +319,4 @@ def explain_safely(gh, target, exc):
     try:
         return explain(gh, target, exc)
     except GitHubError:
-        return FALLBACK_DO, f"GitHub refused the merge: {quoted(_message(exc), 300)}"
+        return FALLBACK_DO, f"GitHub refused the merge: {quoted(_message(exc))}"

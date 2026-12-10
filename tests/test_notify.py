@@ -114,7 +114,10 @@ class RuleTests(unittest.TestCase):
     def test_errors_are_named_in_code_spans(self):
         for outcome in ("agent_error", "publish_failed", "close_failed", "retry_failed"):
             reason = needs_person(outcome, self.cfg, found={"error": "boom\n@bob <!-- x -->"})
-            self.assertTrue(reason.endswith(": `boom @bob ‹!-- x --›`"), reason)
+            self.assertTrue(reason.endswith(": \n\n```\nboom\n@bob <!-- x -->\n```"), reason)
+            # A mention puts the login in a code span and neutralises the comment.
+            text = mention_text(make_config(notify=["owner"]), reason)
+            self.assertTrue(text.endswith("```\nboom\n@bob ‹!-- x --›\n```"), text)
 
     def test_an_agent_that_ran_out_of_time(self):
         self.assertReason(
@@ -178,8 +181,8 @@ class RuleTests(unittest.TestCase):
         self.assertTrue(
             reason.endswith(
                 "Only a person decides these checklist items, which the review found not met:"
-                f"\n\n- `{decide[0]}`: `{evidence[decide[0]].strip()}`"
-                f"\n- `{decide[1]}`: `{evidence[decide[1]].strip()}`"
+                f"\n\n- `{decide[0]}`:\n  ```\n  {evidence[decide[0]].strip()}\n  ```"
+                f"\n- `{decide[1]}`:\n  ```\n  {evidence[decide[1]].strip()}\n  ```"
                 "\n\nThe review could not verify these acceptance criteria:\n\n- `is fast`"
             ),
             reason,

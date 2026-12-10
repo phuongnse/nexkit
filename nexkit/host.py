@@ -464,7 +464,7 @@ import os
 import re
 import time
 
-from . import autopilot, item_state, program, protocol, usage
+from . import autopilot, item_state, program, protocol, textutil, usage
 from . import config as configuration
 from .checks import failing_signatures
 from .github import TRUSTED_ASSOCIATIONS, GitHubError
@@ -689,7 +689,7 @@ def refused_parts(error, pull=None):
     """(do, why) of `refused_reason`: the step is that of the error's cause (`STEPS`), with an
     open NexKit pull request `pull` or without one. An error with no cause, such as a string, is
     taken as `Declined`."""
-    why = f"NexKit's engine refused to decide its next step: {autopilot.quoted(str(error), 300)}"
+    why = f"NexKit's engine refused to decide its next step: {autopilot.quoted(str(error))}"
     steps = next((found for cls, found in STEPS.items() if isinstance(error, cls)), None)
     do = (steps or STEPS[Declined])[1 if pull else 0]
     return do.format(pull=pull) if pull else do, why
@@ -725,8 +725,8 @@ def command_refusal(gh, cfg, item, command, pull=None):
             return autopilot.person(do, refused_parts(found)[1])
         return refused_reason(Unfit(found))
     named = (
-        f"the {run.get('stage')} run {autopilot.quoted(run['id'])} for "
-        f"{autopilot.quoted(str(run.get('changeVersion') or '')[:7])}"
+        f"the {run.get('stage')} run {textutil.inline(run['id'])} for "
+        f"{textutil.inline(str(run.get('changeVersion') or '')[:7])}"
     )
     if run.get("started"):
         return autopilot.person(

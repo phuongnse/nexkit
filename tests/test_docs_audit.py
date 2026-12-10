@@ -213,6 +213,8 @@ class ChecksTests(unittest.TestCase):
         self.assertEqual(rows[18], "Done")
         # Engine and hosts reopened, so its row is under way while its milestone is open.
         self.assertEqual(rows[1], "Under way")
+        # Autopilot reopened, so its row is under way while its milestone is open.
+        self.assertEqual(rows[13], "Under way")
         # Commands and rounds is under way while its roadmap row says so.
         self.assertEqual(rows[8], "Under way")
         self.assertEqual(rows[17], "Under way")

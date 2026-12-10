@@ -91,24 +91,21 @@ KIND_REASONS = {
 # and `diagnosis` say a fix round started, and so `started_by` tries them after a review.
 AUTOMATIC_KINDS = ("resumed", "retry", "conflicts")
 FIX_KINDS = ("diagnosis", "auto")
-WHY_LIMIT = 300
-REASON_LIMIT = 200
 
 
-def _one_line(text, size):
-    """`text` on one line of at most `size` characters."""
-    text = " ".join(str(text or "").split())
-    return text if len(text) <= size else text[: size - 1] + "…"
+def _one_line(text):
+    """`text` on one line, whole."""
+    return " ".join(str(text or "").split())
 
 
-def sanitised(text, size=WHY_LIMIT):
+def sanitised(text):
     """`text` as a run comment shows it under its heading: secrets redacted, no one
-    mentioned, nothing that opens a NexKit marker, on one line of at most `size` characters."""
+    mentioned, nothing that opens a NexKit marker, on one line, whole."""
     # `autopilot` imports this module.
     from .autopilot import unmentioned
 
     text = inert_markers(unmentioned(Redactor()(str(text or ""))))
-    return _one_line(text, size)
+    return _one_line(text)
 
 
 def _own_link(gh, url):
@@ -143,7 +140,7 @@ def started_by(gh, decision):
     found_kinds = kinds(decision)
     if decision.get("autopilot"):
         record = _autopilot_record(gh, decision)
-        reason = _one_line((record or {}).get("reason"), REASON_LIMIT)
+        reason = _one_line((record or {}).get("reason"))
         if reason:
             line = f"autopilot started it: {reason}"
             cause = _own_link(gh, (record or {}).get("cause"))

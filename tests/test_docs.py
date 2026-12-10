@@ -148,6 +148,8 @@ TEST_NAME = re.compile(r"`(test_\w+)`")
 WORKFLOWS = ("pipeline.yml", "pipeline-agent.yml", "pipeline-review.yml")
 JOBS_HEADER = "| Workflow | Job | Job token | App token | Secrets |"
 MODULES_HEADER = "| Module | Purpose |"
+# A module or folder of nexkit/engine/ that the engine's row names, as `machine.py` or `prompts/`.
+ENGINE_MODULE = re.compile(r"`(\w+\.py|\w+/)`")
 SCRIPTS_HEADER = "| Script | Purpose |"
 RUN_JOBS_HEADER = "| Job | Runs for | Does |"
 RUN_HEADING = re.compile(r"^## One run, (\w+) jobs$", re.M)
@@ -181,6 +183,8 @@ NUMBERS = (
     "nineteen",
     "twenty",
 )
+# The paragraph of docs/state.md that lists the Actions artifacts that hold state.
+STATE_ARTIFACTS = re.compile(r"^(\w+) Actions artifacts hold more state(.*?)$", re.M)
 DECISIONS_HEADER = "| Decision | Title | Status |"
 WORD = re.compile(r"\S*\w\S*")
 RULES = re.compile(r"^## Rules\n(.*?)(?=^## |\Z)", re.M | re.S)
@@ -1143,6 +1147,49 @@ class OutcomesTests(unittest.TestCase):
                     f"docs/state.md lists {name}, which the code does not define",
                 )
 
+    def test_the_page_lists_each_run_status_the_code_defines_and_no_other(self):
+        # Lines are wrapped, so the page is searched with its spaces made one each.
+        text = " ".join(STATE_PAGE.read_text().split())
+        match = re.search(r"its status \(([^)]*)\)", text)
+        self.assertIsNotNone(match, "docs/state.md does not list a run marker's statuses")
+        listed = {n for n in re.split(r",\s*|\s+or\s+", match.group(1).strip()) if n}
+        code = set(state.RUN_ICONS)
+        for name in sorted(code - listed):
+            with self.subTest(status=name):
+                self.fail(f"docs/state.md does not list run status {name}")
+        for name in sorted(listed - code):
+            with self.subTest(status=name):
+                self.fail(f"docs/state.md lists run status {name}, which state.RUN_ICONS lacks")
+
+
+class StateArtifactsTests(unittest.TestCase):
+    def test_the_state_page_lists_each_artifact_that_holds_state_and_no_other(self):
+        group = checks.artifact_name("<group>")
+        self.assertTrue(
+            group.startswith(maintain.CHECK_PARTS),
+            "the parallel check artifacts no longer start with maintain.CHECK_PARTS",
+        )
+        code = {autopilot.RATE_LIMIT, checks.artifact_name(""), group}
+        match = STATE_ARTIFACTS.search(STATE_PAGE.read_text())
+        self.assertIsNotNone(
+            match,
+            "docs/state.md has no paragraph that starts 'Actions artifacts hold more state'",
+        )
+        listed = set(re.findall(r"`(nexkit-[\w<>-]+)`", match.group(2)))
+        self.assertTrue(listed, "docs/state.md names no artifact that holds state")
+        for name in sorted(code - listed):
+            with self.subTest(artifact=name):
+                self.fail(f"docs/state.md does not list artifact {name}, which the code defines")
+        for name in sorted(listed - code):
+            with self.subTest(artifact=name):
+                self.fail(f"docs/state.md lists artifact {name}, which the code does not define")
+        self.assertEqual(
+            match.group(1).lower(),
+            NUMBERS[len(code)],
+            f"docs/state.md says {match.group(1)} artifacts hold state, "
+            f"the code defines {len(code)}",
+        )
+
 
 # Loaded as tests/test_docs_audit.py loads it, since that module imports this one.
 spec = importlib.util.spec_from_file_location("docs_audit", ROOT / "scripts" / "docs_audit.py")
@@ -2026,7 +2073,27 @@ class UnaffectedByTests(unittest.TestCase):
                     config.validate(with_claude(raw))
 
 
+# The phrase that opens the list of step files on docs/checks.md. Only that list has it.
+STEP_FILES_LEAD = "run without the files of the step that runs them ("
+
+
 class ChecksPageTests(unittest.TestCase):
+    def test_the_page_lists_each_step_file_the_code_drops_and_no_other(self):
+        text = " ".join(CHECKS_PAGE.read_text().split())
+        parts = text.split(STEP_FILES_LEAD, 1)
+        self.assertEqual(len(parts), 2, "docs/checks.md does not list the step files")
+        listed = re.findall(r"`(\w+)`", parts[1].split(")", 1)[0])
+        self.assertTrue(listed, "docs/checks.md lists no step file")
+        for name in sorted({n for n in listed if listed.count(n) > 1}):
+            with self.subTest(name=name):
+                self.fail(f"docs/checks.md lists the step file {name} more than once")
+        for name in sorted(set(checks.STEP_FILES) - set(listed)):
+            with self.subTest(name=name):
+                self.fail(f"docs/checks.md does not list the step file {name}")
+        for name in sorted(set(listed) - set(checks.STEP_FILES)):
+            with self.subTest(name=name):
+                self.fail(f"docs/checks.md lists {name}, which checks.STEP_FILES does not hold")
+
     def test_the_field_list_names_each_check_key_the_code_defines_and_no_other(self):
         section = CHECKS_PAGE.read_text().split("\n## Checks\n", 1)[1].split("\n### ", 1)[0]
         listed = set(FIELD.findall(section))
@@ -2134,6 +2201,54 @@ class ArchitectureTests(unittest.TestCase):
                 any(f"`{name}`" in cell for cell in firsts),
                 f"docs/architecture.md has no row for nexkit/{name}",
             )
+
+    def test_each_folder_row_names_each_module_of_its_folder_and_no_other(self):
+        compared = 0
+        for row in table(ARCH, MODULES_HEADER):
+            match = re.fullmatch(r"`(\w+)/`", row[0])
+            if match is None:
+                continue
+            folder = match.group(1)
+            listed = set(re.findall(r"`(\w+\.py)`", row[1])) - {"__init__.py"}
+            if not listed:
+                continue
+            compared += 1
+            files = {p.name for p in (ROOT / "nexkit" / folder).glob("*.py")} - {"__init__.py"}
+            for name in sorted(files - listed):
+                with self.subTest(module=f"{folder}/{name}"):
+                    self.fail(
+                        f"docs/architecture.md's {folder}/ row does not name nexkit/{folder}/{name}"
+                    )
+            for name in sorted(listed - files):
+                with self.subTest(module=f"{folder}/{name}"):
+                    self.fail(
+                        f"docs/architecture.md's {folder}/ row names {name}, "
+                        f"which nexkit/{folder}/ does not hold"
+                    )
+        self.assertGreater(compared, 0, "docs/architecture.md names no module in a folder row")
+
+    def test_the_engine_row_names_each_module_of_the_engine_and_no_other(self):
+        row = next((r for r in table(ARCH, MODULES_HEADER) if r[0] == "`engine/`"), None)
+        self.assertIsNotNone(row, "docs/architecture.md has no row for nexkit/engine/")
+        listed = ENGINE_MODULE.findall(row[1])
+        for name in sorted({n for n in listed if listed.count(n) > 1}):
+            with self.subTest(module=name):
+                self.fail(f"docs/architecture.md's engine row names {name} more than once")
+        engine = ROOT / "nexkit" / "engine"
+        files = {
+            f"{p.name}/" if p.is_dir() else p.name
+            for p in engine.iterdir()
+            if (p.is_dir() and p.name != "__pycache__") or p.suffix == ".py"
+        }
+        for name in sorted(files - set(listed)):
+            with self.subTest(module=name):
+                self.fail(f"docs/architecture.md's engine row does not name nexkit/engine/{name}")
+        for name in sorted(set(listed) - files):
+            with self.subTest(module=name):
+                self.fail(
+                    f"docs/architecture.md's engine row names nexkit/engine/{name}, "
+                    "which does not exist"
+                )
 
     def test_the_script_table_lists_each_file_of_scripts_and_no_other(self):
         rows = table(ARCH, SCRIPTS_HEADER)
@@ -3745,8 +3860,10 @@ def title_forms(function):
             isinstance(value, ast.Call)
             and isinstance(value.func, ast.Name)
             and value.func.id == "_fit"
-            and len(value.args) == 1
+            and len(value.args) == 2
             and isinstance(value.args[0], ast.JoinedStr)
+            and isinstance(value.args[1], ast.Name)
+            and value.args[1].id == "whole"
         ):
             raise AssertionError(
                 f"{function.__name__} returns a title the test cannot read at {node.lineno}"

@@ -70,7 +70,7 @@ NexKit cancels the run with the jobs that would follow a cancellation, so neithe
 
 When the next round cannot start, such as when GitHub refuses the update, the round ends as `stop_failed`, and a person starts the next round. Its result is not kept. Its checks could not lead to a merge, and a failure in the pull request's own code shows again on the new head.
 
-With `parallel_checks`, NexKit also keeps which checks passed. It reads each finished check job's `nexkit-checks-<job>` artifact before it cancels the run, and the round's marker records each check that passed on the head it stopped. A job that checked another commit, or whose artifact cannot be read, adds nothing. Those checks get that commit in the next rounds' `NEXKIT_CHECK_VERIFIED_SHA`, so they can skip work their paths do not need (see [Skipping work that a change cannot affect](checks.md#skipping-work-that-a-change-cannot-affect)). They still run, and decide by themselves.
+With `parallel_checks`, NexKit also keeps which checks passed. It reads each finished check job's `nexkit-checks-<group>` artifact before it cancels the run, and the round's marker records each check that passed on the head it stopped. A job that checked another commit, or whose artifact cannot be read, adds nothing. Those checks get that commit in the next rounds' `NEXKIT_CHECK_VERIFIED_SHA`, so they can skip work their paths do not need (see [Skipping work that a change cannot affect](checks.md#skipping-work-that-a-change-cannot-affect)). They still run, and decide by themselves.
 
 ## Autopilot
 

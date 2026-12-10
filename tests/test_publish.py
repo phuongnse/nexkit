@@ -722,6 +722,36 @@ class PublishTests(unittest.TestCase):
             plan_data(self.posted(body))["protected_paths"], [".github/workflows/ci.yml"]
         )
 
+    def test_a_long_protected_path_is_listed_whole_in_the_comment_and_the_record(self):
+        path = ".github/workflows/" + "very-long-name-" * 26 + "ci.yml"
+        self.assertGreater(len(path), 400)
+        body = render_plan({**PLAN, "protected_paths": [path]})
+        self.assertIn(f"`{path}`", body)
+        self.assertEqual(plan_data(self.posted(body))["protected_paths"], [path])
+
+    def test_a_long_no_change_finding_is_kept_whole_in_the_comment_and_the_record(self):
+        finding = "Fixed by 8b9cb87. " + "The commit changed the same lines. " * 115
+        self.assertGreater(len(finding), 4000)
+        body = render_plan({**PLAN, "no_change": finding})
+        self.assertIn(finding.strip(), body)
+        self.assertNotIn("[truncated]", body)
+        self.assertEqual(plan_data(self.posted(body))["no_change"], finding.strip())
+
+    def test_a_long_question_and_option_are_whole_in_the_comment_and_cut_in_the_record(self):
+        question = "Which " + "word " * 400
+        option = "opt " * 175
+        self.assertGreater(len(question), 2000)
+        asked = {"question": question, "options": [option], "recommended": 1}
+        body = render_plan({**PLAN, "questions": [asked]})
+        self.assertIn(question.strip(), body)
+        self.assertIn(option.strip(), body)
+        self.assertNotIn("[truncated]", body)
+        [stored] = plan_data(self.posted(body))["questions"]
+        self.assertEqual(stored["question"], question.strip()[:1500] + "\n[truncated]")
+        cut = option.strip()[:500] + "\n[truncated]"
+        self.assertEqual(stored["options"], [cut])
+        self.assertEqual(stored["recommended"], cut)
+
     def test_a_plan_with_protected_gives_the_comment_of_one_with_protected_paths(self):
         paths = [".github/workflows/ci.yml"]
         body = render_plan({**PLAN, "protected": paths})

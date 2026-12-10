@@ -156,11 +156,12 @@ class AutopilotReasonTests(unittest.TestCase):
         self.assertEqual(shown.count("<!-- nexkit:run"), 1)
         self.assertIn("**Why:** ‹!--", shown)
 
-    def test_a_long_reason_is_cut_to_one_line(self):
+    def test_a_long_reason_is_whole_on_one_line(self):
         self.started("word " * 400)
         why = self.comment({})[1]["why"]
-        self.assertLessEqual(len(why), progress.WHY_LIMIT)
+        self.assertIn("word " * 399 + "word", why)
         self.assertNotIn("\n", why)
+        self.assertNotIn("…", why)
 
 
 class EveryKindGivesAReasonTests(unittest.TestCase):

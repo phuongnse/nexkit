@@ -110,6 +110,8 @@ While the configuration on the default branch is invalid, NexKit refuses every c
 
 This is the message of a failed `nexkit/checks` status, which is set only on a person's pull request that changes `.nexkit/config.json`, whatever the checks and the review found. NexKit would refuse the file at its head with that error. Merged, the file would stop every command, as above. `/nexkit review` loads the file through the API, as `nexkit doctor` does, and the round's comment gives the whole message. Correct the file, run `nexkit doctor` on the branch, push, and comment `/nexkit review` again.
 
+A message too long for the status's 140 characters ends there with "(cut: the run holds it whole)".
+
 "NexKit could not read .nexkit/config.json" means GitHub did not answer. Comment `/nexkit review` again.
 
 ### Setup failed
@@ -185,7 +187,7 @@ The account behind the agent's secret, such as a Claude subscription, used up it
 
 ### "The AI review did not complete"
 
-The round's comment and the `nexkit/review` status say why the review stopped. When it is a 401, 403 or another authentication error, another `/nexkit review` stops the same way. Fix the review agent's secret first, or point the review at another agent in `.nexkit/config.json`.
+The round's comment and the `nexkit/review` status say why the review stopped. A reason too long for the status's 140 characters ends there with "(cut: the run holds it whole)", and the round's comment gives it. When it is a 401, 403 or another authentication error, another `/nexkit review` stops the same way. Fix the review agent's secret first, or point the review at another agent in `.nexkit/config.json`.
 
 A 403 that never reached the API, such as Cloudflare's challenge page for the runner's IP address, is not an authentication error. NexKit runs the review again after the waits of [`retry.wait_minutes`](merges-and-waits.md#transient-errors). A timeout, or a review that returned no verdict, can be tried again with `/nexkit review`.
 

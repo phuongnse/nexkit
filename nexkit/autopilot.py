@@ -45,6 +45,7 @@ from .route import (
     SPLIT,
     STEP,
     TRUST,
+    comment_command_line,
     issue_from_branch,
     parse_command,
     retry_kind,
@@ -222,6 +223,7 @@ CI_NEW_ISSUES = 5
 # GitHub's longest issue title. A CI failure's title keeps its whole name and is cut, at a
 # word boundary, only past this.
 CI_TITLE = 256
+CI_TITLE_CUT = " (cut: the issue's first line holds it whole)"
 # A test reporter's annotation title names a test by its path of describe blocks, such as
 # "OrderHistory > pages through more than twenty orders"; the last segment is the test.
 CI_TEST_SEGMENT = re.compile(r" (?:›|>) ")
@@ -577,7 +579,8 @@ def stated_split(gh, number, subs):
     """(parts, problem) of the split that a writer stated on issue `number` with `/nexkit
     split`, whose sub-issues are `subs`: the latest such comment by someone who can write now,
     filtered as `vouch` does, and read again at each part's end. The comment itself is the
-    record, and only issue numbers are read from it. With no such comment it gives ([], ""); a
+    record, and only the issue numbers on the command's own line are read from it, never the
+    lines below it. With no such comment it gives ([], ""); a
     latest comment that is not valid gives ([], problem), and an earlier one never takes its
     place, so a wrong statement only keeps the parent open."""
     for comment in reversed(gh.comments(number)):
@@ -585,9 +588,10 @@ def stated_split(gh, number, subs):
         login = user.get("login") or ""
         if not login or user.get("type") == "Bot" or by_bot(comment):
             continue
-        if parse_command(comment.get("body"))[0] != SPLIT or not gh.can_write(login):
+        command, line, _ = comment_command_line(comment.get("body"))
+        if command != SPLIT or not gh.can_write(login):
             continue
-        numbers, problem = split_numbers(parse_command(comment.get("body"))[1])
+        numbers, problem = split_numbers(line)
         if problem:
             return [], problem
         return split_parts(gh, subs, numbers)
@@ -3204,7 +3208,8 @@ def _failed_jobs(gh, run, attempt, failed_jobs=None, known=None):
         if job.get("conclusion") not in FAILED:
             continue
         steps = [s.get("name") for s in job.get("steps") or [] if s.get("conclusion") in FAILED]
-        failed = f": {', '.join(f'`{name}`' for name in steps if name)}" if steps else ""
+        names = ", ".join(textutil.inline(name) for name in steps if name)
+        failed = f": {names}" if steps else ""
         link = f"[{job.get('name')}]({job['html_url']})" if job.get("html_url") else job.get("name")
         notes = gh.check_run_annotations(job["id"]) if job.get("id") else []
         named = [found for found in (_annotated(link, note) for note in notes) if found]
@@ -3218,19 +3223,31 @@ def _failed_jobs(gh, run, attempt, failed_jobs=None, known=None):
                     "tests": list(dict.fromkeys(tests)),
                 }
             )
+        excerpt = _log_excerpt(log)
+        if excerpt and job.get("html_url"):
+            excerpt["url"] = job["html_url"]
         jobs.append(
             {
                 "line": f"- {link}{failed}",
-                "notes": ["  " + found["line"].replace(f"- {link}: ", "- ", 1) for found in named],
-                "log": _log_excerpt(log),
+                "notes": [
+                    _indented(found["line"].replace(f"- {link}: ", "- ", 1)) for found in named
+                ],
+                "log": excerpt,
             }
         )
     return jobs
 
 
+def _indented(text):
+    """`text` with every line, not only the first, two spaces deeper: a note under its job."""
+    return "\n".join("  " + line if line else line for line in text.split("\n"))
+
+
 # The lines of a failed job's log that a CI bug issue shows, at most this many characters.
 LOG_LINES = 30
 LOG_CHARS = 4000
+# Starts a log line that is longer than the room for its excerpt, so it is shown by its end.
+LOG_LINE_CUT = "[the start of this line is cut; the job's whole log holds it] "
 TIMESTAMP = re.compile(r"^\d{4}-\d\d-\d\dT[\d:.]+Z ")
 # A job's log in steps, as the runner writes it: each of the job's steps starts with a group
 # `Run` and its command or action, which a composite action's own steps do too; then come
@@ -3324,22 +3341,49 @@ def _log_excerpt(log):
     return {"what": f"{LOG_SHOWN[shown]}{cut}", "text": text}
 
 
+def _line_tail(text, chars):
+    """The end of `text`, at most `chars` characters, starting at a line: whole lines, or
+    else, when even the last line is longer than `chars`, its end after `LOG_LINE_CUT`. The
+    length never decreases as `chars` grows."""
+    if chars <= 0:
+        return ""
+    if len(text) <= chars:
+        return text
+    if text[-chars - 1] == "\n":
+        return text[-chars:]
+    tail = text[-chars:]
+    if "\n" in tail:
+        return tail.split("\n", 1)[1]
+    room = chars - len(LOG_LINE_CUT)
+    return LOG_LINE_CUT + text[-room:] if room >= 1 else ""
+
+
 def _log_tail(log):
-    """The last lines of a failed job's log, at most `LOG_CHARS` characters, redacted."""
+    """The last lines of a failed job's log, whole, at most `LOG_CHARS` characters, redacted.
+    A line longer than that shows its end (see `_line_tail`)."""
     text = log[-LOG_CHARS * 4 :]
-    lines = [TIMESTAMP.sub("", line).rstrip() for line in text.splitlines()]
-    lines = [line[:300].replace("```", "'''") for line in lines if line.strip()][-LOG_LINES:]
-    return Redactor()("\n".join(lines))[-LOG_CHARS:]
+    lines = text.splitlines()
+    if len(text) < len(log) and len(lines) > 1:
+        # The slice began inside a line.
+        lines = lines[1:]
+    lines = [TIMESTAMP.sub("", line).rstrip() for line in lines]
+    lines = [line for line in lines if line.strip()][-LOG_LINES:]
+    return _line_tail(Redactor()("\n".join(lines)), LOG_CHARS)
 
 
 def _excerpt_lines(excerpt, chars=LOG_CHARS):
-    """A log's excerpt, at most its last `chars` characters, indented under its job; none
-    without an excerpt or `chars`."""
-    shown = excerpt["text"][-chars:] if excerpt and chars > 0 else ""
+    """A log's excerpt, at most its last `chars` characters, indented under its job, and the
+    link to the job's whole log; none without an excerpt or `chars`."""
+    shown = _line_tail(excerpt["text"], chars) if excerpt else ""
     if not shown.strip():
         return []
+    # A line of the log that holds backticks stays whole inside a longer fence.
+    fence = textutil.fence(shown)
     lines = [f"  {line}" for line in shown.splitlines()]
-    return ["", f"  {excerpt['what']}:", "", "  ```text", *lines, "  ```", ""]
+    out = ["", f"  {excerpt['what']}:", "", f"  {fence}text", *lines, f"  {fence}", ""]
+    if excerpt.get("url"):
+        out += [f"  [The job's whole log]({excerpt['url']})", ""]
+    return out
 
 
 def _failed_attempts(gh, run, attempts):
@@ -3477,9 +3521,10 @@ def _shortened(chars, notes, jobs):
 
 
 def _key_text(text, size=200):
-    """`text` on one line, without backticks, at most `size` characters: for the identity
-    keys of CI failures and the names and issues built from them, which stay the same so an
-    open issue still matches its failure. A text a person reads is shown whole (`quoted`)."""
+    """`text` on one line, without backticks, at most `size` characters: only for the identity
+    keys of CI failures, which stay the same so an open issue still matches its failure, and
+    for what is compared with them. What a person reads is shown whole (`textutil.inline`,
+    `textutil.shown`)."""
     text = " ".join(str(text or "").split()).replace("`", "'")
     return text if size is None or len(text) <= size else text[: size - 1] + "…"
 
@@ -3502,36 +3547,50 @@ def _test_subject(title, path, place):
     return {"kind": "place", "name": place, "subject": subject}
 
 
-def ci_title(failure, branch):
+def ci_title(failure, branch, whole=False):
     """The title of a flaky failure's issue: what fails, where, and how often."""
     if failure["kind"] == "start":
-        return _fit(f"{failure['subject']} does not start at times on {branch}")
+        return _fit(f"{failure['subject']} does not start at times on {branch}", whole)
     if failure["kind"] == "run":
-        return _fit(f"{failure['subject']} on {branch}")
-    return _fit(f"{failure['subject']} fails at times on {branch}")
+        return _fit(f"{failure['subject']} on {branch}", whole)
+    return _fit(f"{failure['subject']} fails at times on {branch}", whole)
 
 
-def red_title(workflow, failures, branch):
+def red_title(workflow, failures, branch, whole=False):
     """The title of a red branch's bug issue, from the failures of its latest attempt."""
     failures = list({failure["key"]: failure for failure in failures}.values())
     if len(failures) == 1:
         [failure] = failures
         verb = "does not start" if failure["kind"] == "start" else "fails"
-        return _fit(f"{failure['subject']} {verb} on {branch}")
+        return _fit(f"{failure['subject']} {verb} on {branch}", whole)
     kinds = {failure["kind"] for failure in failures}
     if len(failures) > CI_TITLE_FAILURES or len(kinds) > 1 or kinds & {"place", "start"}:
-        return _fit(f"{workflow} fails in {len(failures)} ways on {branch}")
+        return _fit(f"{workflow} fails in {len(failures)} ways on {branch}", whole)
     names = [_quoted(failure["name"]) for failure in failures]
     listed = f"{', '.join(names[:-1])} and {names[-1]}"
-    return _fit(f"{kinds.pop().capitalize()}s {listed} in {workflow} fail on {branch}")
+    return _fit(f"{kinds.pop().capitalize()}s {listed} in {workflow} fail on {branch}", whole)
 
 
-def _fit(title):
-    """`title` as it is, or cut at the last word boundary within GitHub's limit."""
-    if len(title) <= CI_TITLE:
+def _fit(title, whole=False):
+    """`title` as it is, or cut at the last word boundary to end, with a note that says so,
+    within GitHub's limit. With `whole`, never cut."""
+    if whole or len(title) <= CI_TITLE:
         return title
-    cut = title[: CI_TITLE + 1].rsplit(" ", 1)[0]
-    return cut if cut else title[:CI_TITLE]
+    room = CI_TITLE - len(CI_TITLE_CUT)
+    cut = title[: room + 1].rsplit(" ", 1)[0] or title[:room]
+    return cut[:room].rstrip() + CI_TITLE_CUT
+
+
+def _title_lead(title, whole):
+    """The lines that open the body of an issue whose `title` was cut: the `whole` title,
+    quoted so that it mentions nobody and opens no marker. Nothing when it fits."""
+    if title == whole:
+        return ""
+    quoted = textutil.shown(whole)
+    if quoted.startswith("\n"):
+        # A fence must start a line, so a block never follows the colon on its line.
+        return "The whole title:" + quoted.rstrip() + "\n\n"
+    return f"The whole title: {quoted}\n\n"
 
 
 def _key(*parts):
@@ -3539,9 +3598,17 @@ def _key(*parts):
     return hashlib.sha256("\n".join(parts).encode()).hexdigest()[:16]
 
 
+def _then(span):
+    """What follows `: ` or `:` in a list item for a text that `textutil.shown` made with
+    indent 2: a code span after `: `, a block on the lines after the colon."""
+    return f":{span.rstrip(chr(10))}" if span.startswith("\n") else f": {span}"
+
+
 def _annotated(link, note):
     """The failure an error annotation of a failed job names: its title, such as a test's
-    name, else its file and line; None for an annotation of the workflow itself."""
+    name, else its file and line; None for an annotation of the workflow itself. Its key
+    and subject come from `_key_text`, so an open issue still matches; its line shows the
+    title, the place and the message whole."""
     message = _key_text(note.get("message"))
     if note.get("annotation_level") != "failure" or CI_GENERIC.match(message):
         return None
@@ -3552,13 +3619,21 @@ def _annotated(link, note):
     name = _key_text(note.get("title")) or place
     if not name:
         return None
-    names = ", ".join(f"`{text}`" for text in dict.fromkeys((name, place)) if text)
+    # What a person reads, whole: the key and the subject keep the cut `name` and `place`.
+    whole_path = " ".join(str(note.get("path") or "").split()) if path else ""
+    whole_place = whole_path
+    if whole_path and note.get("start_line"):
+        whole_place = f"{whole_path}:{note['start_line']}"
+    whole_name = " ".join(str(note.get("title") or "").split()) or whole_place
+    shown_names = dict.fromkeys((whole_name, whole_place))
+    names = ", ".join(textutil.inline(text) for text in shown_names if text)
     title = " ".join(str(note.get("title") or "").split()).replace("`", "'")
+    raw = str(note.get("message") or "").strip()
     failure = {
         "key": _key("annotation", name),
         **_test_subject(title, path, place),
-        "about": f"`{name}` failed",
-        "line": f"- {link}: {names}" + (f": `{message}`" if message else ""),
+        "about": f"{textutil.inline(whole_name)} failed",
+        "line": f"- {link}: {names}" + (_then(textutil.shown(raw, 2)) if raw else ""),
     }
     if test := _annotated_test(note):
         failure["test_key"] = _key("test", test)
@@ -3583,6 +3658,7 @@ def _job_failure(workflow, job, link, error=""):
     job's first error annotation, not by the job: the same step failing the same way in
     several jobs or workflows, such as a download that a host refused, is one failure."""
     name = _key_text(job.get("name"))
+    shown_name = textutil.inline(job.get("name"))
     failed = [s.get("name") for s in job.get("steps") or [] if s.get("conclusion") in FAILED]
     failed = [step for step in failed if _key_text(step)]
     steps = [_key_text(step) for step in failed]
@@ -3595,7 +3671,7 @@ def _job_failure(workflow, job, link, error=""):
         return {
             "key": _key("job", name),
             **as_job,
-            "about": f"job `{name}` failed",
+            "about": f"job {shown_name} failed",
             "line": f"- {link}",
         }
     # A step named like its job, such as the only step of a job, is named as the job.
@@ -3604,25 +3680,26 @@ def _job_failure(workflow, job, link, error=""):
     else:
         what = f"Step {_quoted(failed[0])} of job {_quoted(job.get('name'))} in {workflow}"
         subject = {"kind": "step", "name": failed[0], "subject": what}
-    about = f"step `{steps[0]}` failed" + (f" with `{error}`" if error else "")
+    about = f"step {textutil.inline(failed[0])} failed"
+    about += f" with {textutil.inline(error)}" if error else ""
     return {
-        "key": _key("step", steps[0], error),
+        "key": _key("step", steps[0], _key_text(error)),
         "shared": True,
         "step": failed[0],
         "jobs": [job.get("name")],
         **subject,
         "about": about,
-        "line": f"- {link}: {', '.join(f'`{step}`' for step in steps)}",
+        "line": f"- {link}: {', '.join(textutil.inline(step) for step in failed)}",
     }
 
 
 def _first_error(notes):
-    """The message of a failed job's first error annotation, on one line, or "". The
-    runner's own "Process completed with exit code" says nothing about the failure."""
+    """The message of a failed job's first error annotation, as it is, or "". The runner's
+    own "Process completed with exit code" says nothing about the failure."""
     for note in notes:
         message = _key_text(note.get("message"))
         if note.get("annotation_level") == "failure" and not CI_GENERIC.match(message):
-            return message
+            return str(note.get("message") or "")
     return ""
 
 
@@ -3763,7 +3840,8 @@ def _record_flaky(gh, cfg, where, workflow, branch, known, failure, text):
         f"records follow as comments.{earlier}"
     )
     marker = f"{CI_FLAKY_PREFIX}{workflow} {key}{f' {test_key}' if test_key else ''} -->"
-    body = f"{marker}\n{people}{intro}\n\n{text}"
+    lead = _title_lead(title, ci_title(failure, branch, whole=True))
+    body = f"{marker}\n{lead}{people}{intro}\n\n{text}"
     labels = ["bug", FLAKY_LABEL]
     issue = known["open"][key] = gh.create_issue(title, body, where.get("milestone"), labels)
     if test_key:
@@ -3823,16 +3901,16 @@ def _flaky_test(branch, test, attempt, pull=None):
     may be on a pull request into `branch`."""
     anywhere = f"on `{branch}` or a pull request into it" if pull else f"on `{branch}`"
     name, file = test["name"], test["file"]
-    line = f"- `{_key_text(name)}`"
-    line += f" in `{_key_text(file)}`" if file else ""
-    line += f": `{_key_text(test['error'])}`" if test["error"] else ""
+    line = f"- {textutil.inline(name)}"
+    line += f" in {textutil.inline(file)}" if file else ""
+    line += _then(textutil.shown(test["error"], 2)) if str(test["error"] or "").strip() else ""
     key = _key("test", test["test"])
     return {
         "key": key,
         "test_key": key,
         "junit": True,
         **_test_subject(name, file, ""),
-        "about": f"test `{_key_text(name)}` failed and then passed when run again",
+        "about": f"test {textutil.inline(name)} failed and then passed when run again",
         "attempts": {attempt: [line]},
         "intro": (
             f"A test that failed and then passed when its check ran it again, in any workflow "
@@ -3924,11 +4002,12 @@ def _report_failure(gh, cfg, where, workflow, branch, known, run):
         line = f"`{workflow}` fails again; commented on #{issue['number']}."
     else:
         people = "".join(f"@{login} " for login in cfg["notify"])
-        start = f"{CI_BUG_PREFIX}{workflow} -->\n{people}"
-        text = _failure_text(gh, workflow, run, branch, known, TEXT_LIMIT - len(start))
-        body = f"{start}{text}"
         failures = _attempt_failures(gh, workflow, run, run.get("run_attempt") or 1, known)
         title = red_title(workflow, failures, branch)
+        lead = _title_lead(title, red_title(workflow, failures, branch, whole=True))
+        start = f"{CI_BUG_PREFIX}{workflow} -->\n{lead}{people}"
+        text = _failure_text(gh, workflow, run, branch, known, TEXT_LIMIT - len(start))
+        body = f"{start}{text}"
         labels = ["bug", CI_LABEL]
         issue = known["bug"] = gh.create_issue(title, body, where.get("milestone"), labels)
         line = f"{title}; opened #{issue['number']}."
@@ -3978,9 +4057,8 @@ def _jobless_line(gh, known, run, attempt):
     """What a bug or flaky-run record says of an attempt that failed with no failed job."""
     missing = missing_jobs(gh, known, run, attempt) if known else None
     if missing:
-        listed = ", ".join(f"`{_key_text(name, 100)}`" for name in missing[:10])
-        more = f" and {len(missing) - 10} more" if len(missing) > 10 else ""
-        what = f"GitHub never created {listed}{more}, which the last run that passed had"
+        listed = ", ".join(textutil.inline(name) for name in missing)
+        what = f"GitHub never created {listed}, which the last run that passed had"
     else:
         what = "GitHub created no job that failed, or the run failed before any job did"
     return (
@@ -4287,8 +4365,18 @@ def _covered(issue):
 
 def _inert(text):
     """`text` from an advisory or a manifest, for an issue that drives an agent without a
-    person's approval: on one line, and with nothing that closes a tag or a comment."""
-    return _key_text(text).replace("<", "‹").replace(">", "›")
+    person's approval: whole, on one line, and with nothing that closes a tag or a comment."""
+    return " ".join(str(text or "").split()).replace("<", "‹").replace(">", "›")
+
+
+def _title_text(text):
+    """`text` of an advisory for its issue's title, which holds no backtick."""
+    return _inert(text).replace("`", "'")
+
+
+def _shown(text):
+    """`text` of an advisory or a manifest, whole and inert, in a code span on one line."""
+    return textutil.inline(_inert(text))
 
 
 def _package(alert):
@@ -4302,41 +4390,49 @@ def _alert_line(alert):
     vulnerability = alert.get("security_vulnerability") or {}
     number = alert["number"]
     link = f"[#{number}]({alert['html_url']})" if alert.get("html_url") else f"#{number}"
-    line = f"- {link}: `{_inert(package.get('name'))}` ({_inert(package.get('ecosystem'))})"
-    line += f" in `{_inert(dependency.get('manifest_path'))}`"
-    versions = _key_text(vulnerability.get("vulnerable_version_range"))
-    patched = _key_text((vulnerability.get("first_patched_version") or {}).get("identifier"))
+    line = f"- {link}: {_shown(package.get('name'))} ({_inert(package.get('ecosystem'))})"
+    line += f" in {_shown(dependency.get('manifest_path'))}"
+    versions = _inert(vulnerability.get("vulnerable_version_range"))
+    patched = _inert((vulnerability.get("first_patched_version") or {}).get("identifier"))
     if versions:
-        line += f", affected: `{versions}`"
-    return line + (f", patched in `{patched}`" if patched else ", no patched version yet")
+        line += f", affected: {textutil.inline(versions)}"
+    if patched:
+        return f"{line}, patched in {textutil.inline(patched)}"
+    return f"{line}, no patched version yet"
 
 
-def _advisory_title(ghsa, found):
+def _advisory_title(ghsa, found, whole=False):
     """The title: prompts hold it outside their untrusted text, so it holds no words of the
     advisory, only what names the packages and the advisory."""
-    names = list(dict.fromkeys(_inert(_package(alert)) for alert in found["alerts"]))
+    names = list(dict.fromkeys(_title_text(_package(alert)) for alert in found["alerts"]))
     packages = ", ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
-    return _fit(f"Dependabot: {packages} ({ghsa}, {_inert(found['advisory'].get('severity'))})")
+    severity = _title_text(found["advisory"].get("severity"))
+    return _fit(f"Dependabot: {packages} ({ghsa}, {severity})", whole)
 
 
 def _open_advisory(gh, cfg, ghsa, found, earlier):
     """Open the issue of an advisory. Its text holds only what GitHub's advisory database
-    and the repository's manifests say, each on one line, in a code span where it can
-    mention nobody, since it drives an agent."""
+    and the repository's manifests say, whole, in a code span, or for a long summary a block,
+    where it can mention nobody, since it drives an agent."""
     advisory, alerts = found["advisory"], found["alerts"]
     numbers = ",".join(str(alert["number"]) for alert in alerts)
     people = "".join(f"@{login} " for login in cfg["notify"])
     cve = _inert(advisory.get("cve_id"))
     named = f"[{ghsa}](https://github.com/advisories/{ghsa})" + (f", {cve}" if cve else "")
     closed = f"\n\n#{earlier['number']}, now closed, was about it too." if earlier else ""
+    title = _advisory_title(ghsa, found)
+    lead = _title_lead(title, _advisory_title(ghsa, found, whole=True))
+    summary = textutil.shown(_inert(advisory.get("summary")))
+    # A block starts on a line of its own, so it follows the colon without a space.
+    colon = ":" if summary.startswith("\n") else ": "
     body = (
-        f"{DEPENDABOT_PREFIX}{ghsa} {numbers} -->\n{people}Dependabot reports {named} "
-        f"({_inert(advisory.get('severity'))}): `{_inert(advisory.get('summary'))}`\n\n"
+        f"{DEPENDABOT_PREFIX}{ghsa} {numbers} -->\n{lead}{people}Dependabot reports {named} "
+        f"({_inert(advisory.get('severity'))}){colon}{summary.rstrip(chr(10))}\n\n"
         + "\n".join(_alert_line(alert) for alert in alerts)
         + "\n\nUpdate each package to a patched version. For a package without one, ask a "
         f"person how to go on.{closed}"
     )
-    return gh.create_issue(_advisory_title(ghsa, found), body, None, ["bug", DEPENDABOT_LABEL])
+    return gh.create_issue(title, body, None, ["bug", DEPENDABOT_LABEL])
 
 
 def _still_open(gh, cfg, ghsa, issue, now):

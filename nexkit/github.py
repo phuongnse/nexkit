@@ -1072,6 +1072,8 @@ class GitHub:
     # -- checks and workflows ------------------------------------------------------
 
     def set_status(self, sha, context, state, description, target_url=None):
+        # Callers fit a description with `report.status_text`, which says it was cut; this
+        # cut, at GitHub's limit, is only a last resort.
         body = {"state": state, "context": context, "description": description[:140]}
         if target_url:
             body["target_url"] = target_url

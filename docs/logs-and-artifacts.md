@@ -64,8 +64,8 @@ Below it come the agent, with its runtime, provider, model and profile when prof
 a move to a [fallback agent](configuration.md#fallback-agents), a table gives each agent's run, with
 its model, result (`usage limit`, or `skipped` and why), duration and tokens when counted. Then come
 why the stage stopped, the files that conflicted in a fix round that merged the base branch, the
-files changed (including what the merge brought), each command the agent ran and whether it failed,
-and a review's findings.
+files changed (including what the merge brought), each command the agent ran, whole, and whether it
+failed, and a review's findings.
 
 With [`parallel_checks`](checks.md#parallel-checks), the `combine` job's summary shows the round's
 checks as a whole, from the Actions API and each `checks.json`. It gives the run's time so far, the
@@ -115,7 +115,7 @@ fails. Download one with `gh run download <id> -n <name>`. What each holds:
 | Artifact | Contains |
 |---|---|
 | `nexkit-agent`, `nexkit-review` | `prompt.md` (the exact prompt), `context.json`, `texts/` (each prompt text [shortened or left out](agents-and-profiles.md#agents), and each failing check's whole kept output), `result.json`, `run.json` (the [runner's](engine-hosts.md#runners) result, built from the redacted `result.json`), `changes.patch` (implement and fix), and with `transcript` on: `transcript.jsonl` (the CLI's event stream, with thinking) and `transcript.md` (the conversation in order, without thinking, with tool calls shortened as in the log). A plan with profiles adds `triage/` with the triage call's `prompt.md` and transcripts; its result is in the plan's `result.json`, and the runner's in `triage/run.json`. A fallback agent's transcripts are in `agent-<name>/` (for triage, `triage/agent-<name>/`). |
-| `nexkit-checks` | `checks.json`: each check's command, exit code, the last 12,000 characters of its output (`output`) and the first 20 lines before them that report a failure (`failure_lines`, when there are any). `results/<check>/`: the files that each failing check names in [`results`](checks.md#result-files-of-failing-checks), text files redacted, at most 50 MB per round; with [`parallel_checks`](checks.md#parallel-checks), at most the larger of each job's even share of 50 MB and 25 MB per job. The next fix round's `agent` job downloads this artifact. With [`parallel_checks`](checks.md#parallel-checks), each check job uploads its own part as `nexkit-checks-<job>`, with `checked.json`, the commit it checked, and `combine` joins them into this one. |
+| `nexkit-checks` | `checks.json`: each check's command, exit code, the last 12,000 characters of its output (`output`) and the first 20 lines before them that report a failure (`failure_lines`, when there are any). `results/<check>/`: the files that each failing check names in [`results`](checks.md#result-files-of-failing-checks), text files redacted, at most 50 MB per round; with [`parallel_checks`](checks.md#parallel-checks), at most the larger of each job's even share of 50 MB and 25 MB per job. The next fix round's `agent` job downloads this artifact. With [`parallel_checks`](checks.md#parallel-checks), each check job uploads its own part as `nexkit-checks-<group>`, named by its check group, with `checked.json`, the commit it checked, and `combine` joins them into this one. |
 | `nexkit-rate-limit` | `limit.json`: `{"reset": ...}`, when the GitHub rate limit that stopped `report` resets, or `null` when GitHub's answer did not say. `report` uploads it only when it fails, and it is kept 2 days. A sweep reads it to pause the run until the reset. |
 
 `report` downloads only the artifacts of stages that ran, so each command reads:

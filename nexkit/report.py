@@ -50,6 +50,7 @@ from .state import (
     read_state,
     round_questions,
     run_comments,
+    stored_questions,
 )
 from .textutil import TEXT_LIMIT, split_text
 from .usage import iso, parse_iso, shown
@@ -229,6 +230,8 @@ DECIDE_EVIDENCE = 1_000
 LISTED_LIMIT = 12_000
 # How a failed review's reason fits in a commit status; GitHub allows 140 characters.
 STATUS_LIMIT = 140
+# The end of a status description that was cut: the linked run holds the whole text.
+STATUS_CUT = " (cut: the run holds it whole)"
 # An agent's error that another try cannot fix: the credential, endpoint or deployment.
 ACCESS_ERROR = re.compile(
     r"\b(?:401|403)\b|unauthori[sz]ed|forbidden|invalid (?:api|subscription) key"
@@ -325,6 +328,32 @@ def _location(item):
     return f" (`{file}{f':{line}' if line else ''}`)"
 
 
+def _collapsed(text):
+    """Whether `textutil.shown` collapses `text` in `<details>`: it has more characters or
+    lines than a quoted text keeps in view."""
+    text = text.strip()
+    return len(text) > textutil.COLLAPSE_CHARS or len(text.splitlines()) > textutil.COLLAPSE_LINES
+
+
+def _long_item(head, text, tail=""):
+    """The list line `head: text tail` of a review. A text that `_collapsed` goes whole into
+    a collapsed block under the item, after `head tail:`, as inert text."""
+    text = text.strip()
+    if not _collapsed(text):
+        return f"{head}: {text}{tail}"
+    return f"{head}{tail}:" + textutil.shown(text, indent=2).rstrip()
+
+
+def _said(intro, text):
+    """`intro` and then `text` whole and inert: in a code span after it, or in a block of its
+    own when the text is long or has several lines (see `textutil.shown`). Nothing follows a
+    block on its line; join what comes next with a blank line."""
+    if not str(text or "").strip():
+        return intro
+    found = textutil.shown(text)
+    return f"{intro}{found}".rstrip() if found.startswith("\n") else f"{intro} {found}"
+
+
 def _part(title, lines):
     return ["", f"**{title}**", "", *lines] if lines else []
 
@@ -363,7 +392,7 @@ def apply_criteria(review):
     unmet = _criteria(review, "unmet")
     not_met = _not_met(review)
     decided = [
-        (clip(c["item"], 300), str(c.get("evidence") or "").strip())
+        (str(c["item"]).strip(), str(c.get("evidence") or "").strip())
         for c in _not_met(review, person=True)
     ]
     decide = [item for item, _ in decided]
@@ -462,7 +491,7 @@ def review_body(review, checks, person=False):
     findings = []
     for item in sorted(output.get("findings") or [], key=lambda f: f["severity"] != "blocking"):
         mark = "🛑 Blocking" if item["severity"] == "blocking" else "💡 Suggestion"
-        findings.append(f"- {mark}: {item['body'].strip()}{_location(item)}")
+        findings.append(_long_item(f"- {mark}", item["body"], _location(item)))
     previous, previous_evidence = [], []
     for item in output.get("previous_findings") or []:
         if item["resolution"] == "unresolved":
@@ -471,14 +500,14 @@ def review_body(review, checks, person=False):
             mark = RESOLUTIONS.get(item["resolution"], item["resolution"])
         previous.append(f"- {mark}: {item['finding']}")
         if item.get("evidence"):
-            previous_evidence.append(f"- {mark}: {item['finding']}: {item['evidence'].strip()}")
+            previous_evidence.append(_long_item(f"- {mark}: {item['finding']}", item["evidence"]))
     criteria, criteria_evidence = [], []
     for item in output.get("criteria") or []:
         mark = CRITERION_MARKS[criterion_status(item)]
         test = f"`{item['test']}`" if item.get("test") else "no test"
         criteria.append(f"- {mark} {item['criterion']} ({test})")
         if item.get("evidence"):
-            criteria_evidence.append(f"- {mark} {item['criterion']}: {item['evidence'].strip()}")
+            criteria_evidence.append(_long_item(f"- {mark} {item['criterion']}", item["evidence"]))
     checklist, checklist_evidence = [], []
     for item in output.get("checklist") or []:
         mark = CHECKLIST_MARKS[item["answer"]]
@@ -486,7 +515,7 @@ def review_body(review, checks, person=False):
             mark = PERSON_NOT_MET
         checklist.append(f"- {mark}: {item['item']}")
         if item.get("evidence"):
-            checklist_evidence.append(f"- {mark}: {item['item']}: {item['evidence'].strip()}")
+            checklist_evidence.append(_long_item(f"- {mark}: {item['item']}", item["evidence"]))
 
     lines = [
         f"### NexKit review: {'approve' if approved else 'changes requested'}",
@@ -605,17 +634,27 @@ def config_check(error):
     }
 
 
+def status_text(text):
+    """`text` as it is, or cut at the last word boundary to end, with a note that says so,
+    within a commit status's limit."""
+    if len(text) <= STATUS_LIMIT:
+        return text
+    room = STATUS_LIMIT - len(STATUS_CUT)
+    cut = text[: room + 1].rsplit(" ", 1)[0] or text[:room]
+    return cut[:room].rstrip() + STATUS_CUT
+
+
 def config_status(error):
     """The `nexkit/checks` description for that pull request."""
     text = f"NexKit would refuse {CONFIG_PATH}: {one_line(error)}"
-    return text if len(text) <= STATUS_LIMIT else text[: STATUS_LIMIT - 1] + "…"
+    return status_text(text)
 
 
 def config_line(error, head):
     """What the round's comment says of it."""
     return (
-        f"❌ NexKit would refuse the `{CONFIG_PATH}` of `{head[:7]}`: {clip(one_line(error), 500)}"
-        "\n\nNexKit reads its configuration from the default branch, so once this merged it "
+        _said(f"❌ NexKit would refuse the `{CONFIG_PATH}` of `{head[:7]}`:", error)
+        + "\n\nNexKit reads its configuration from the default branch, so once this merged it "
         "would refuse every command, the one on the pull request that corrects it included. "
         "`nexkit doctor` shows the same error; correct the file, then comment `/nexkit review` "
         "again."
@@ -655,9 +694,7 @@ def _set_statuses(gh, head, checks, review, url, review_error="", config_error="
         text = "AI review did not complete"
         if review_error:
             text = f"{text}: {review_error}"
-        if len(text) > STATUS_LIMIT:
-            text = text[: STATUS_LIMIT - 1] + "…"
-        gh.set_status(head, "nexkit/review", "error", text, url)
+        gh.set_status(head, "nexkit/review", "error", status_text(text), url)
     return checks_ok, verdict
 
 
@@ -667,7 +704,7 @@ def review_failure(reviewed):
     if not reviewed:
         reason = "the review job left no result"
     elif reviewed.get("error"):
-        reason = one_line(reviewed["error"])[:500]
+        reason = one_line(reviewed["error"])
     else:
         reason = "the review agent returned no verdict"
     # A transient error, such as a 403 from a page in front of the API, runs again by itself.
@@ -678,7 +715,11 @@ def review_failure(reviewed):
         )
     else:
         advice = "Comment `/nexkit review` to try again."
-    return reason, f"The AI review did not complete: {reason}\n\n{advice}"
+    if reviewed and reviewed.get("error"):
+        said = _said("The AI review did not complete:", reviewed["error"])
+    else:
+        said = f"The AI review did not complete: {reason}"
+    return reason, f"{said}\n\n{advice}"
 
 
 def _restore_statuses(gh, sha, feedback, url):
@@ -749,7 +790,7 @@ def _autopilot_fields(agent):
         fields["timed_out"] = True
     found = round_questions(agent)
     if found:
-        fields["questions"] = found
+        fields["questions"] = stored_questions(found)
     protected = protected_paths(agent)
     if protected and agent.get("status") == "blocked":
         fields["protected_paths"] = protected
@@ -764,7 +805,7 @@ def protected_paths(agent):
     """The protected paths a plan or round says its change needs, as the agent job kept
     them: only paths that are protected."""
     found = protected_of((agent or {}).get("output"))
-    return [clip(path, 300) for path in found if isinstance(path, str)][:20]
+    return [path for path in found if isinstance(path, str)][:20]
 
 
 def no_change_finding(agent):
@@ -774,7 +815,7 @@ def no_change_finding(agent):
     if not finding:
         return ""
     passed = passed_lines((agent or {}).get("passed_since"))
-    return clip("\n\n".join([finding, *(["\n".join(passed)] if passed else [])]), 3500)
+    return "\n\n".join([finding, *(["\n".join(passed)] if passed else [])])
 
 
 def _no_change(gh, cfg, decision, agent):
@@ -852,12 +893,12 @@ def _stage_failure(decision, agent, publish):
             "nothing."
         )
     if agent["status"] != "done":
-        message = f"NexKit stopped during {action}: {agent['error']}"
+        message = _said(f"NexKit stopped during {action}:", agent["error"])
         extra = [blocked_questions(agent), open_conflicts(agent, decision["base"])]
         return "agent_" + agent["status"], "\n\n".join([message, *filter(None, extra)])
     if not publish.get("published") and not publish.get("recheck") and not publish.get("no_change"):
         reason = publish.get("error") or "the publish job failed"
-        return "publish_failed", f"NexKit could not publish the {action} result: {reason}"
+        return "publish_failed", _said(f"NexKit could not publish the {action} result:", reason)
     return None
 
 
@@ -1227,7 +1268,10 @@ def _earlier_errors(gh, decision):
 
 def errors_text(errors):
     """The transient errors of a command's runs so far, numbered, for its comment."""
-    lines = [f"{i}. {clip(one_line(error), 500)}" for i, error in enumerate(errors, 1)]
+    lines = []
+    for i, error in enumerate(errors, 1):
+        found = textutil.shown(error, indent=3)
+        lines.append(f"{i}.{'' if found.startswith(chr(10)) else ' '}{found}".rstrip())
     return "Transient errors so far:\n\n" + "\n".join(lines)
 
 
@@ -1281,7 +1325,7 @@ def _retrying(gh, cfg, decision, result, error, again, message):
     errors = [*_earlier_errors(gh, decision), error]
     if len(errors) > 1:
         message += f"\n\n{errors_text(errors)}"
-    fields = {"transient_error": clip(one_line(error), 500)}
+    fields = {"transient_error": str(error)}
     if again.get("at"):
         return autopilot.RETRY_WAITING, message, {**fields, "resume": again}
     return "retry", message, {**fields, "next": again}
@@ -1456,8 +1500,9 @@ def pause(result, cfg, command, number, note="", auto="resume", resumed=False, u
 
 def _pause_statuses(gh, head, resume, url):
     """Keep both statuses pending while the round waits for the usage limit to reset."""
-    description = "Paused at the agent's usage limit" + (
-        f"; resumes after {shown(resume['at'])}" if resume else ""
+    description = status_text(
+        "Paused at the agent's usage limit"
+        + (f"; resumes after {shown(resume['at'])}" if resume else "")
     )
     for context in progress.STATUS_CONTEXTS:
         gh.set_status(head, context, "pending", description, url)
@@ -2521,6 +2566,8 @@ def _kept_findings(findings):
 def _record(state, decision, row, agent, review, checks):
     """Keep what the next review and the next fix rounds need: the last review's findings
     and the recent fix rounds, each with the checks that still failed after it."""
+    # What the state keeps of a text bounds a copy that only feeds later prompts, as the
+    # engine's HISTORY does (docs/state.md#state): the comments show each text whole.
     if decision["action"] == "fix":
         fixes = (state.get("fixes") or [])[-(MAX_FIXES - 1) :]
         fixes.append(
@@ -2559,7 +2606,7 @@ def _record(state, decision, row, agent, review, checks):
             # How many the next review's prompt is told were left out; older records lack it.
             state["last_review"]["left_out"] = len(findings) - len(kept)
         if to_decide(review):
-            state["last_review"]["decide"] = [clip(i, 300) for i in to_decide(review)]
+            state["last_review"]["decide"] = list(to_decide(review))
             # What the review found for each, for a round that carries the approval over.
             state["last_review"]["decide_evidence"] = {
                 item: clip(found, DECIDE_EVIDENCE)
@@ -2742,7 +2789,7 @@ def shortened_line(*results):
     for result in results:
         for item in (result or {}).get("shortened") or []:
             if isinstance(item, dict) and isinstance(item.get("name"), str):
-                found.setdefault(clip(one_line(item["name"]), 200), item)
+                found.setdefault(one_line(item["name"]), item)
     if not found:
         return ""
     parts = []
@@ -2776,8 +2823,7 @@ def linked_line(*results):
             for item in found.get(key) or []:
                 if isinstance(item, str):
                     # In code, so that GitHub links no `#12` and mentions no issue each round.
-                    text = clip(one_line(item), 200).replace("`", "'")
-                    into.setdefault(f"`{text}`", None)
+                    into.setdefault(textutil.inline(one_line(item)), None)
 
     def listed(items):
         names = list(items)
@@ -2986,7 +3032,7 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
             gh.set_status(head, "nexkit/checks", "failure", config_status(config_error), url)
         checks_ok, verdict = checks is not None and all(c["passed"] for c in checks), None
     elif conflicting:
-        skipped = f"Not run: {head[:7]} conflicts with {decision['base']}"
+        skipped = status_text(f"Not run: {head[:7]} conflicts with {decision['base']}")
         for context in progress.STATUS_CONTEXTS:
             gh.set_status(head, context, "error", skipped, url)
         checks_ok, verdict = False, None
@@ -3130,7 +3176,7 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
             if resume:
                 # The review runs again later; until then it is neither passed nor failed.
                 waits = f"Runs again after {shown(resume['at'])} after a transient error"
-                gh.set_status(head, "nexkit/review", "pending", waits[:STATUS_LIMIT], url)
+                gh.set_status(head, "nexkit/review", "pending", status_text(waits), url)
         elif failed:
             outcome, message = "retry_failed", _retried(gh, decision, error, message)
             found.update(error=error, stops=int(decision.get("retry") or 0) + 1)
@@ -3226,10 +3272,10 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
             f"checks and the review again on `{head[:7]}`.\n\n{message}"
         )
     if action == "fix" and cause:
-        message = f"**Cause found by the fix agent:** {clip(cause, 1500)}\n\n{message}"
+        message = f"{_said('**Cause found by the fix agent:**', cause)}\n\n{message}"
     note = str((agent or {}).get("no_change_note") or "").strip()
     if action == "implement" and note:
-        message = f"{NO_CHANGE_NOTE}{clip(note, 1500)}\n\n{NO_CHANGE_KEPT}\n\n{message}"
+        message = f"{_said(NO_CHANGE_NOTE.rstrip(), note)}\n\n{NO_CHANGE_KEPT}\n\n{message}"
     if action == "fix" and agent and agent.get("start_base"):
         files = ", ".join(f"`{name}`" for name in agent.get("conflicts") or [])
         merged = f"Merged `{decision['base']}` (`{agent['start_base'][:7]}`) into the branch"

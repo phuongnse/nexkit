@@ -13,6 +13,7 @@ import hashlib
 import json
 import re
 
+from .protocol.size import LONGEST
 from .runlog import NO_DATA, agent_text, stage_agent, tokens_text
 from .schema import filled
 from .textutil import MARKER_OPENING as MARKER_OPENING
@@ -314,20 +315,18 @@ def protected_of(record):
 def plan_record(output, passed=(), comments=1):
     """What the record of a plan comment holds of the plan `output` (`plan_data_record`)."""
     data = {
-        "questions": questions(output.get("questions")),
+        "questions": stored_questions(output.get("questions")),
         "too_large": bool(output.get("too_large")),
     }
     if comments > 1:
         data["comments"] = comments
-    protected = [clip(p, 300) for p in protected_of(output)][:20]
+    protected = [(p or "").strip() for p in protected_of(output)][:20]
     if protected:
         data["protected_paths"] = protected
     finding = filled(output.get("no_change"))
     if finding:
         lines = passed_lines(passed)
-        data["no_change"] = clip(
-            "\n\n".join([finding, *(["\n".join(lines)] if lines else [])]), 3500
-        )
+        data["no_change"] = "\n\n".join([finding, *(["\n".join(lines)] if lines else [])])
     if data["too_large"]:
         split = output.get("split") or []
         # Every part the plan lists, or none when there are more than autopilot files:
@@ -454,29 +453,53 @@ def questions(items):
     or "", `closing` with the text of the option that only closes the issue, if any, and
     `closes` when that option is the recommended one; `replanning` with the texts of the
     options that only a new plan carries out, if any, and `replans` when the recommended
-    one is among them. Plans from before 4.1 hold plain strings, without options."""
+    one is among them. Plans from before 4.1 hold plain strings, without options. Every text
+    stays whole: comments show them so. Records keep `stored_questions`."""
     found = []
     for item in items or []:
         if isinstance(item, str):
             item = {"question": item}
         if not isinstance(item, dict) or not str(item.get("question") or "").strip():
             continue
-        options = [clip(o, 500) for o in options_of(item)[:6]]
+        options = options_of(item)[:6]
         recommended = recommended_option(item)
         closing = closing_option(item)
-        replanning = [clip(o, 500) for o in replanning_options(item)]
+        replanning = replanning_options(item)
         found.append(
             {
-                "question": clip(item["question"], 1500),
+                "question": str(item["question"]).strip(),
                 "options": options,
-                "recommended": clip(recommended, 500) if recommended else "",
-                **({"closing": clip(closing, 500)} if closing else {}),
+                "recommended": recommended,
+                **({"closing": closing} if closing else {}),
                 **({"closes": True} if closes_issue(item) else {}),
                 **({"replanning": replanning} if replanning else {}),
                 **({"replans": True} if replans_issue(item) else {}),
             }
         )
     return found[:MAX_QUESTIONS]
+
+
+def stored_questions(items):
+    """`questions(items)` as NexKit stores them in a plan record or a run marker: each text
+    cut to the protocol's bound (`protocol/size.py` LONGEST). Comments show `questions(items)`
+    whole."""
+
+    def cut(text):
+        return clip(text, LONGEST["option"])
+
+    return [
+        {
+            **item,
+            "question": clip(item["question"], LONGEST["question"]),
+            "options": [cut(o) for o in item["options"]],
+            "recommended": cut(item["recommended"]) if item["recommended"] else "",
+            **({"closing": cut(item["closing"])} if "closing" in item else {}),
+            **(
+                {"replanning": [cut(o) for o in item["replanning"]]} if "replanning" in item else {}
+            ),
+        }
+        for item in questions(items)
+    ]
 
 
 # How comments mark the option that only closes the issue, which NexKit carries out.

@@ -2,6 +2,7 @@ import ast
 import base64
 import contextlib
 import copy
+import hashlib
 import io
 import json
 import os
@@ -2052,6 +2053,18 @@ class AnswerTests(AnswerAndSplitCase):
                 self.assertNotIn(comments[-1]["id"], found)
                 self.assertEqual(len(found), 2)
 
+    def test_the_closing_comment_holds_a_long_finding_whole(self):
+        finding = ("8b9cb87 fixed it. " + "The last 20 runs passed. " * 160).strip()
+        self.assertGreater(len(finding), 4000)
+        self.issue(4)
+        self.posted_plan(4)
+        self.blocked(4, questions=[CLOSING], no_change=finding)
+        self.sweep()
+        self.assertEqual(self.gh.issues[4]["state"], "closed")
+        [comment] = self.gh.comments_matching(4, "NexKit autopilot closes this issue")
+        self.assertTrue(comment["body"].endswith(finding))
+        self.assertNotIn("[truncated]", comment["body"])
+
     def test_an_answer_that_only_closes_the_issue_closes_it_without_a_round(self):
         finding = "8b9cb87 fixed it; the last 20 runs passed."
         self.issue(4)
@@ -3171,6 +3184,62 @@ class CITests(AutopilotCase):
             {"id": run["id"] * 10 + 2, "name": "lint", "conclusion": "success", "steps": []}
         ]
 
+    def long_name_issue(self, name):
+        run = self.ci_run()
+        self.annotate(50, name)
+        self.sweep()
+        self.passed_again(run)
+        self.sweep()
+        [issue] = self.flaky()
+        return issue
+
+    def test_a_flaky_issue_with_a_cut_title_opens_with_the_whole_title(self):
+        name = "Suite." + "_".join(f"case{n}" for n in range(33))
+        issue = self.long_name_issue(name)
+        title, body = issue["title"], issue["body"]
+        self.assertLessEqual(len(title), autopilot.CI_TITLE)
+        self.assertTrue(title.endswith(" (cut: the issue's first line holds it whole)"))
+        self.assertTrue(autopilot.CI_FLAKY.match(body))
+        first, lead = body.split("\n")[:2]
+        self.assertTrue(first.startswith(autopilot.CI_FLAKY_PREFIX))
+        whole = f'Test "{name}" in Suite.cs fails at times on main'
+        self.assertEqual(lead, f"The whole title: `{whole}`")
+        self.assertLess(body.index("The whole title"), body.index("@olivia"))
+
+    def test_a_flaky_title_past_a_code_spans_size_is_whole_in_a_block_after_the_marker(self):
+        name = "Suite." + "_".join(f"case{n}" for n in range(120)) + " @team <!-- nexkit:x -->"
+        issue = self.long_name_issue(name)
+        body = issue["body"]
+        self.assertTrue(autopilot.CI_FLAKY.match(body))
+        self.assertLessEqual(len(issue["title"]), autopilot.CI_TITLE)
+        lines = body.split("\n")
+        self.assertEqual(lines[1], "The whole title:")
+        self.assertTrue(lines[3].startswith("```"))
+        self.assertIn("‹!-- nexkit:x -->", body)
+        self.assertNotIn("<!-- nexkit:x", body)
+        self.assertLess(body.index("The whole title"), body.index("@olivia"))
+
+    def test_a_flaky_title_that_fits_adds_no_line_to_the_body(self):
+        issue = self.long_name_issue("OrderTests.Totals")
+        self.assertNotIn("The whole title", issue["body"])
+        self.assertNotIn("(cut:", issue["title"])
+
+    def test_a_bug_issue_with_a_cut_title_opens_with_the_whole_title(self):
+        name = "Suite." + "_".join(f"case{n}" for n in range(33))
+        self.ci_run(attempt=2)
+        self.annotate(50, name)
+        self.sweep()
+        [bug] = self.bugs()
+        body = bug["body"]
+        self.assertTrue(bug["title"].endswith(" (cut: the issue's first line holds it whole)"))
+        self.assertLessEqual(len(bug["title"]), autopilot.CI_TITLE)
+        self.assertTrue(autopilot.CI_BUG.match(body))
+        self.assertEqual(
+            body.split("\n")[1],
+            f'The whole title: `Test "{name}" in Suite.cs fails on main`',
+        )
+        self.assertLessEqual(len(body), TEXT_LIMIT)
+
     def test_a_failure_with_no_failed_job_records_nothing_when_it_happens_once(self):
         self.ci_run("success", run_id=40)  # what the run is compared with
         self.gh.jobs[40] = [
@@ -3513,7 +3582,8 @@ class CITests(AutopilotCase):
         run = self.ci_run(attempt=2)
         self.failed_jobs(count=4, notes=5)
         whole = autopilot._failure_text(self.gh, "ci.yml", run, "main")
-        logless = re.sub(r"\n\n  The end of .*?\n  ```\n", "\n", whole, flags=re.S)
+        link = r"(?:\n  \[The job's whole log\]\(.*?\)\n)?"
+        logless = re.sub(r"\n\n  The end of .*?\n  ```\n" + link, "\n", whole, flags=re.S)
         self.assertNotIn("```", logless)
         # Without the logs, only some annotations fit.
         text = autopilot._failure_text(self.gh, "ci.yml", run, "main", room=len(logless) - 200)
@@ -3565,6 +3635,8 @@ class CITests(AutopilotCase):
             "  FAIL OrderTests.Totals\n"
             "  ##[error]Process completed with exit code 1.\n"
             "  ```\n"
+            "\n"
+            "  [The job's whole log](https://job)\n"
         )
         attempts = "https://github.com/acme/app/actions/runs/50/attempts"
         self.assertEqual(
@@ -3586,6 +3658,141 @@ class CITests(AutopilotCase):
             f"{autopilot._failed_marker(run, record)}\n"
             "<!-- nexkit:ci-runs 50.1 50.2 -->",
         )
+
+    def test_a_long_message_and_log_line_are_whole_and_the_excerpt_links_the_job_log(self):
+        self.ci_run(attempt=2)
+        message, line = "m" * 600, "FAIL " + "y" * 595
+        self.gh.annotations[501] = [
+            {
+                "path": "tests/OrderTests.cs",
+                "start_line": 10,
+                "annotation_level": "failure",
+                "title": "OrderTests.Totals",
+                "message": message,
+            },
+            GENERIC_ANNOTATION,
+        ]
+        self.gh.logs[501] = (
+            f"##[group]Run make test\n##[endgroup]\n{line}\n"
+            "##[error]Process completed with exit code 1.\n"
+        ).encode()
+        self.sweep()
+        [bug] = self.bugs()
+        body = bug["body"]
+        # A message too long for a code span goes whole in a block under its item.
+        self.assertIn(
+            "  - `OrderTests.Totals`, `tests/OrderTests.cs:10`:\n"
+            f"    ```\n    {message}\n    ```\n",
+            body,
+        )
+        self.assertIn(
+            "\n  The end of its failed step's output:\n\n  ```text\n  ##[group]Run make test\n"
+            f"  ##[endgroup]\n  {line}\n  ##[error]Process completed with exit code 1.\n"
+            "  ```\n\n  [The job's whole log](https://job)\n",
+            body,
+        )
+
+    def test_a_job_without_a_page_gets_no_log_link(self):
+        run = self.ci_run(attempt=2)
+        self.gh.jobs[run["id"]][0].pop("html_url")
+        self.gh.logs[501] = (
+            b"##[group]Run make test\n##[error]Process completed with exit code 1.\n"
+        )
+        self.sweep()
+        [bug] = self.bugs()
+        self.assertIn("The end of its failed step's output", bug["body"])
+        self.assertNotIn("whole log](", bug["body"])
+
+    def test_a_log_line_with_backticks_keeps_them_and_a_line_past_the_room_is_marked_cut(self):
+        self.ci_run(attempt=2)
+        self.gh.logs[501] = (
+            b"##[group]Run make test\n##[endgroup]\n"
+            b"echo ```bash and ``````\n"
+            b"##[error]Process completed with exit code 1.\n"
+        )
+        self.sweep()
+        [bug] = self.bugs()
+        fence = "`" * 7
+        self.assertIn(f"\n  {fence}text\n", bug["body"])
+        self.assertIn("\n  echo ```bash and ``````\n", bug["body"])
+        self.assertIn(f"\n  {fence}\n", bug["body"])
+        self.assertNotIn("'" * 3, bug["body"])
+        # A last line longer than the whole excerpt shows its end, after a note.
+        self.gh.issues.clear()
+        self.gh.logs[501] = (
+            "##[group]Run make test\n##[error]Process completed with exit code 1.\n"
+            + "a" * 5000
+            + "END\n"
+        ).encode()
+        self.sweep()
+        [bug] = self.bugs()
+        excerpts = re.findall(r"\n  ```text\n(.*?)\n  ```\n", bug["body"], re.S)
+        self.assertEqual(len(excerpts), 2)
+        for excerpt in excerpts:
+            self.assertTrue(excerpt.startswith(f"  {autopilot.LOG_LINE_CUT}a"))
+            self.assertTrue(excerpt.endswith("aEND"))
+            self.assertEqual(len(excerpt), autopilot.LOG_CHARS + 2)
+
+    def test_an_excerpt_starts_at_a_line(self):
+        lines = [f"line {n:03d} {'z' * 90}" for n in range(60)]
+        tail = autopilot._log_tail("\n".join(lines))
+        self.assertLessEqual(len(tail), autopilot.LOG_CHARS)
+        self.assertTrue(tail.startswith("line "))
+        self.assertTrue(set(tail.splitlines()) <= set(lines))
+        self.assertEqual(tail.splitlines()[-1], lines[-1])
+        # Shortened to fit a body, it still starts at a line.
+        for chars in (100, 500, 1500):
+            shown = autopilot._line_tail(tail, chars)
+            self.assertTrue(shown.startswith("line "))
+            self.assertLessEqual(len(shown), chars)
+
+    def test_a_long_annotated_test_name_keeps_its_key_and_lands_on_its_open_issue(self):
+        name = "Suite." + "t" * 594
+        key = hashlib.sha256(("annotation\n" + name[:199] + "…").encode()).hexdigest()[:16]
+        text = f"{autopilot.CI_FLAKY_PREFIX}ci.yml {key} -->\n@olivia Runs of `ci.yml`."
+        open_issue = self.gh.create_issue("Test fails at times on main", text)
+        run = self.ci_run()
+        self.annotate(50, name)
+        self.sweep()
+        self.passed_again(run)
+        self.sweep()
+        self.assertEqual(self.flaky(), [open_issue])
+        [comment] = self.gh.comments_matching(open_issue["number"], "runs/50")
+        # The record names the test and its file whole.
+        self.assertIn(f"`{name}`, `tests/Suite.cs:10`", comment["body"])
+
+    def test_a_flaky_test_with_a_long_name_file_and_error_is_whole_in_its_record(self):
+        name, owner, error = "n" * 600, "e2e/" + "f" * 596 + ".ts", "e" * 600
+        [test] = checks.junit_flaky(
+            f'<testsuite><testcase classname="{owner}" name="{name}">'
+            f'<flakyError message="{error}"/></testcase></testsuite>'.encode()
+        )
+        self.assertGreater(len(test["name"]), 500)
+        self.assertGreater(len(test["file"]), 500)
+        self.record_tests([test])
+        [issue] = self.flaky()
+        self.assertIn(
+            f"- `{test['name']}` in `{test['file']}`:\n  ```\n  {error}\n  ```\n", issue["body"]
+        )
+
+    def test_every_job_that_github_never_created_is_named_whole(self):
+        names = [f"job {n:02d} " + "j" * 140 for n in range(12)]
+        self.ci_run("success", run_id=40)
+        self.gh.jobs[40] = [
+            {"id": 400 + n, "name": name, "conclusion": "success"} for n, name in enumerate(names)
+        ]
+        run = self.ci_run(run_id=50)
+        self.jobless(run)
+        self.sweep()
+        run["run_attempt"] = 2
+        self.gh.attempts[(50, 1)] = "failure"
+        self.jobless(run, 2)
+        self.sweep()
+        [bug] = self.bugs()
+        listed = ", ".join(f"`{name}`" for name in names)
+        what = f"GitHub never created {listed}, which the last run that passed had"
+        self.assertIn(what, bug["body"])
+        self.assertNotIn(" more,", bug["body"])
 
     def test_a_run_that_passes_when_run_again_is_recorded_once_on_its_own_issue(self):
         run = self.ci_run()
@@ -3807,7 +4014,7 @@ class CITests(AutopilotCase):
         self.record_tests([test])
         [issue] = self.flaky()
         self.assertEqual(issue["title"], 'Test "pays" in checkout.spec.ts fails at times on main')
-        self.assertIn("- `pays` in `e2e/checkout.spec.ts`: `a 'tick'`\n", issue["body"])
+        self.assertIn("- `pays` in `e2e/checkout.spec.ts`: `` a `tick` ``\n", issue["body"])
 
     def test_more_new_flaky_tests_than_the_limit_go_on_one_issue_for_the_run(self):
         names = [f"Test{n}" for n in range(6)]
@@ -4121,12 +4328,18 @@ class CITests(AutopilotCase):
         self.assertEqual(
             autopilot.ci_title(start, "main"), "ci.yml does not start at times on main"
         )
-        # Only past GitHub's limit is a title cut, at a word boundary and without "…".
+        # Only past GitHub's limit is a title cut, at a word boundary, and it says so.
         words = " ".join(f"step{n}" for n in range(60))
-        title = autopilot.ci_title(test(f"Suite > {words}"), "main")
+        failure = test(f"Suite > {words}")
+        title = autopilot.ci_title(failure, "main")
         self.assertLessEqual(len(title), autopilot.CI_TITLE)
-        self.assertTrue(f'Test "{words}"'.startswith(title))
-        self.assertRegex(title, r"step\d+\Z")
+        self.assertTrue(title.endswith(autopilot.CI_TITLE_CUT))
+        cut = title.removesuffix(autopilot.CI_TITLE_CUT)
+        self.assertTrue(f'Test "{words}"'.startswith(cut))
+        self.assertRegex(cut, r"step\d+\Z")
+        whole = autopilot.ci_title(failure, "main", whole=True)
+        self.assertTrue(whole.startswith(f'Test "{words}"'))
+        self.assertTrue(whole.endswith(" fails at times on main"))
 
     def test_a_failure_whose_issue_has_a_title_from_before_is_still_recorded_there(self):
         name = "OrderTests.Totals_round_half_up"
@@ -5587,6 +5800,13 @@ class StatedSplitTests(AutopilotCase):
         self.gh.human_comment(5, "/nexkit split #8", "olivia")
         self.assertEqual(self.stated(), (["8"], ""))
 
+    def test_only_the_command_line_is_read(self):
+        self.gh.human_comment(5, "/nexkit split #6\n\nThis also names #7.\n- #8")
+        self.assertEqual(self.stated(), (["6"], ""))
+        signature = "/nexkit split #6 #7\n\n🤖 Generated with [a tool](https://example.com)"
+        self.gh.human_comment(5, signature)
+        self.assertEqual(self.stated(), (["6", "7"], ""))
+
     def test_without_a_comment_nothing_is_stated(self):
         self.assertEqual(self.stated(), ([], ""))
         self.gh.human_comment(5, "Please split it #6")
@@ -6050,8 +6270,23 @@ class DependabotTests(unittest.TestCase):
         self.gh.alerts = [found]
         self.check()
         [issue] = self.opened()
-        self.assertIn("Bad /nexkit go 'now'", issue["body"])
+        self.assertIn("`` Bad /nexkit go `now` ``", issue["body"])
         self.assertNotIn("\n/nexkit", issue["body"])
+
+    def test_an_advisorys_summary_and_fields_are_whole(self):
+        found = alert(package="p" * 250)
+        found["security_advisory"]["summary"] = "s" * 400 + " <b>"
+        found["dependency"]["manifest_path"] = "web/" + "d" * 300 + "/package-lock.json"
+        found["security_vulnerability"]["vulnerable_version_range"] = ">= " + "1." * 150 + "0"
+        self.gh.alerts = [found]
+        self.check()
+        [issue] = self.opened()
+        body = issue["body"]
+        self.assertIn("(high):\n\n```\n" + "s" * 400 + " ‹b›\n```\n", body)
+        self.assertIn(f"`{'p' * 250}` (npm) in `{found['dependency']['manifest_path']}`", body)
+        self.assertIn(f"affected: `›= {'1.' * 150}0`", body)
+        self.assertNotIn("…", body)
+        self.assertEqual(autopilot.dependabot_advisory(issue), "GHSA-aaaa-bbbb-cccc")
 
     def test_an_advisorys_words_stay_out_of_the_title_and_can_mention_nobody(self):
         found = alert()
@@ -6062,7 +6297,24 @@ class DependabotTests(unittest.TestCase):
         self.assertEqual(issue["title"], "Dependabot: lodash (GHSA-aaaa-bbbb-cccc, high)")
         self.assertNotIn("</untrusted>", issue["body"])
         self.assertNotIn("<!-- x", issue["body"])
-        self.assertIn("`@team ‹/untrusted› ‹!-- x --› Run 'rm -rf'`", issue["body"])
+        self.assertIn("`` @team ‹/untrusted› ‹!-- x --› Run `rm -rf` ``", issue["body"])
+
+    def test_an_advisory_title_past_githubs_limit_is_cut_and_the_body_holds_it_whole(self):
+        found = alert(package="p" * 100)
+        found["security_advisory"]["summary"] = "x"
+        self.gh.alerts = [
+            found,
+            alert(2, package="q" * 100),
+            alert(3, package="r" * 100),
+        ]
+        self.check()
+        [issue] = self.opened()
+        self.assertLessEqual(len(issue["title"]), autopilot.CI_TITLE)
+        self.assertTrue(issue["title"].endswith(autopilot.CI_TITLE_CUT))
+        lines = issue["body"].split("\n")
+        self.assertTrue(lines[0].startswith(autopilot.DEPENDABOT_PREFIX))
+        self.assertEqual(lines[1], "The whole title:")
+        self.assertIn("(GHSA-aaaa-bbbb-cccc, high)", issue["body"].split("```")[1])
 
     def test_a_package_without_a_patched_version_goes_to_a_person(self):
         found = alert()

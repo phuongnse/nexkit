@@ -1340,6 +1340,10 @@ def answer_trust(gh, cfg, decision, workflow, ref):
     return [f"@{actor} vouched for #{number}.", *autopilot.request_safely(gh, cfg, workflow, ref)]
 
 
+# What a reply to a split says when the comment had text below its command line.
+BELOW = "NexKit read only the command's line, not the text below it."
+
+
 def _numbers(parts):
     """`parts`, issue numbers as strings, as a list of `#n` for a reply."""
     listed = [f"#{part}" for part in parts]
@@ -1354,38 +1358,53 @@ def answer_split(gh, cfg, decision):
     store the split in the issue's state when a named part has closed already, as that part's
     end does (`host.part_ended`), then close the issue when the engine decides so and
     `close_parent_issues` is on. It runs in the issue's own queue, which may store its state.
-    The reply names only issue numbers and quotes nothing of the comment. Returns lines for the
-    log."""
+    The reply names only issue numbers, or every sub-issue, and quotes nothing of the comment;
+    when the comment had text below its command line, it says that text was not read. Returns
+    lines for the log."""
     from . import host  # host imports this module
 
     number, actor = decision["issue"], decision["actor"]
     gh.react(decision["comment_id"], "rocket")
+
+    def say(text):
+        return f"{text} {BELOW}" if decision.get("below") else text
+
     subs = gh.sub_issues(number)
     parts, problem = autopilot.split_parts(gh, subs, decision["parts"])
     if problem:
-        gh.comment(number, f"NexKit stored nothing: {problem}.")
+        gh.comment(number, say(f"NexKit stored nothing: {problem}."))
         return [f"Stored nothing for #{number}: {problem}."]
     try:
         _, doc = host.stored(gh, cfg, number)
     except host.Refused as error:
-        gh.comment(number, f"NexKit stored nothing: {autopilot.quoted(error)}")
+        gh.comment(number, say(f"NexKit stored nothing: {autopilot.quoted(error)}"))
         return [f"Stored nothing for #{number}: {autopilot.logged(error)}"]
     if doc is not None and doc["state"] in ("split", "accepted"):
         gh.comment(
             number,
-            "NexKit stored nothing: this issue's state already holds a split whose parts "
-            "decide its end, so a `/nexkit split` does not change it.",
+            say(
+                "NexKit stored nothing: this issue's state already holds a split whose parts "
+                "decide its end, so a `/nexkit split` does not change it."
+            ),
         )
         return [f"Stored nothing for #{number}: its state already holds a split."]
     named = _numbers(parts)
+    # With no number on the command's line, NexKit took every sub-issue.
+    took = (
+        f"@{actor} named every sub-issue of this issue, {named}, as its parts."
+        if not decision["parts"]
+        else f"@{actor} named {named} as the parts of this issue."
+    )
     by_number = {str(sub["number"]): sub for sub in subs}
     closed = [by_number[part] for part in parts if by_number[part].get("state") == "closed"]
     if not closed:
         gh.comment(
             number,
-            f"@{actor} named {named} as the parts of this issue. NexKit records the split when "
-            "the first of them closes, and closes this issue by the rules of closing parent "
-            "issues once all are closed and one was completed.",
+            say(
+                f"{took} NexKit records the split when "
+                "the first of them closes, and closes this issue by the rules of closing parent "
+                "issues once all are closed and one was completed."
+            ),
         )
         return [f"Took {named} as the parts of #{number}: none is closed yet."]
     part = _last_closed(closed)
@@ -1393,18 +1412,18 @@ def answer_split(gh, cfg, decision):
     try:
         answer = host.part_ended(gh, cfg, number, subs, part, state, write=True)
     except host.Refused as error:
-        gh.comment(number, f"NexKit stored nothing: {autopilot.quoted(error)}")
+        gh.comment(number, say(f"NexKit stored nothing: {autopilot.quoted(error)}"))
         return [f"Stored nothing for #{number}: {autopilot.logged(error)}"]
     _, now = host.stored(gh, cfg, number)
     lines = [f"Took {named} as the parts of #{number}."]
     if now is not None and now["state"] in ("split", "accepted"):
-        text = f"@{actor} named {named} as the parts of this issue. NexKit stored the split."
+        text = f"{took} NexKit stored the split."
     else:
         text = (
-            f"@{actor} named {named} as the parts of this issue. NexKit stores the split once "
-            "the open sub-issues that the comment does not name close."
+            f"{took} NexKit stores the split once the open sub-issues that the comment does not "
+            "name close."
         )
-    gh.comment(number, text)
+    gh.comment(number, say(text))
     if answer == "close" and cfg["close_parent_issues"]:
         lines += close_parent(gh, cfg, number, part)[0]
         _close_done(gh, cfg, number)

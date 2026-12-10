@@ -10,7 +10,9 @@ When the latest run failed in its first attempt, its failed jobs run once more, 
 
 When a later attempt fails too, autopilot opens a `bug` issue in scope (without a milestone with `null`). Its marker names the workflow. It is labelled `nexkit:ci`, and `autopilot.priority` orders it by that label. By default that puts it before other issues (see [Order issues and steer them with labels](autopilot.md#order-issues-and-steer-them-with-labels)). Its report lists the failed jobs and steps of every failed attempt, and the failures their error annotations name.
 
-It also lists the last lines of the failed step's output, redacted. That step is the first whose command failed or ran out of time, or else the first with an error, and never a post step or cleanup. When neither exists, the report shows the end of the log before the post steps, and says so. A log without steps shows its end. NexKit reads the last 64 MB of a longer log, and says it cut it.
+It also lists the last lines of the failed step's output, redacted, and links the job's whole log after each excerpt. Each line is whole and an excerpt starts at a line. Only a line longer than the whole excerpt shows its end, after a note that its start is cut. Test names, files, step names, annotation messages and the names of the jobs GitHub never created are shown whole too: a long message goes in a block under its item.
+
+The step an excerpt shows is the first whose command failed or ran out of time, or else the first with an error, and never a post step or cleanup. When neither exists, the report shows the end of the log before the post steps, and says so. A log without steps shows its end. NexKit reads the last 64 MB of a longer log, and says it cut it.
 
 A report, in the issue or a comment, always fits GitHub's 65,536 characters, with its markers whole. When the whole report does not fit, the log excerpts share what is left, each at most as long as the others. When it does not fit even without them, each job lists fewer error annotations, then each attempt lists fewer failed jobs. A shortened report says what it left out, and the run's links lead to all of it. A round on the issue downloads the evidence of the runs its marker records (see [Evidence from CI runs](checks.md#evidence-from-ci-runs)).
 
@@ -24,7 +26,7 @@ The issue is titled by the failure in plain words (see [Titles of CI issues](aut
 
 The error annotations of a failed job name its failures. A failure that an annotation names, such as a test, gets one issue in each workflow it fails in. A step that fails the same way in several jobs or workflows counts as one failure, not one per job, and gets one issue, as [Titles of CI issues](autopilot.md#titles-of-ci-issues) describes.
 
-Each record names the commit, the run, and the job, file and line, and message where the failure showed in each failed attempt. A later record of the same failure is a comment on its issue while that is open. Once it closes, a new issue opens that links it.
+Each record names the commit, the run, and the job, file and line, and message where the failure showed in each failed attempt, all whole. A later record of the same failure is a comment on its issue while that is open. Once it closes, a new issue opens that links it.
 
 A test that failed and then passed when its check ran it again in a pull request's round is recorded on the same issues, titled with the base branch (see [Flaky tests of passing checks](checks.md#flaky-tests-of-passing-checks)).
 

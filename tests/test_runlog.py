@@ -202,6 +202,13 @@ class TokensTests(unittest.TestCase):
 
 
 class SummaryTests(unittest.TestCase):
+    def test_the_summary_lists_a_long_command_whole(self):
+        command = "python3 -c '" + "print(1); " * 40 + "'"
+        self.assertGreater(len(command), 300)
+        calls = [{"command": command, "is_error": False}]
+        text = runlog.summary({"stage": "implement", "status": "done"}, calls)
+        self.assertIn(f"✓ {command}\n", text)
+
     def test_agent_summary(self):
         _, log = run(EVENTS)
         result = {

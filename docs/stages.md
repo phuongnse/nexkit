@@ -147,7 +147,7 @@ The reviewer judges the code against the same requests the implementing agent fo
 
 A deviation whose reason holds, such as a change a collaborator asked for while approving the plan, is not a finding. A deviation without a reason, or with one that the plan, the issue and the discussion do not support, is.
 
-Every review is a fresh session, so the reviewer stays independent of the agent that wrote the code. When the pull request already has a NexKit review, the prompt adds a *Previous round* section. It holds that review's findings, as the [state comment](how-it-works.md#state) keeps them. The state comment says how many were left out of a longer review, and the reviewer reports only on those listed.
+Every review is a fresh session, so the reviewer stays independent of the agent that wrote the code. When the pull request already has a NexKit review, the prompt adds a *Previous round* section. It holds that review's findings, as the [state comment](state.md#state) keeps them. The state comment says how many were left out of a longer review, and the reviewer reports only on those listed.
 
 The *Previous round* section also holds each fix round since then, with the note that started it and the fix agent's summary, which may reject a finding with a reason. And it holds the diff from the reviewed commit to the current one, next to the full diff.
 

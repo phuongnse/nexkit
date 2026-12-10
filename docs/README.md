@@ -21,7 +21,8 @@ For people who set NexKit up on a repository and work with it there.
 | --- | --- | --- |
 | [Set up a repository](setup.md) | What NexKit needs, the setup with the plugin and by hand, the configuration `nexkit init` writes and the supported versions | You set NexKit up on a repository |
 | [Commands](commands.md) | Every command, in a comment and on your machine, and which release a local command runs | You want to know what a command does |
-| [How it works](how-it-works.md) | Who does what, the jobs of a run, what you see during a run and state | You want to know what NexKit does on your repository, and why |
+| [How it works](how-it-works.md) | Who does what, the jobs of a run and what you see during a run | You want to know what NexKit does on your repository, and why |
+| [What NexKit stores](state.md) | The comments, markers and artifacts that keep NexKit's state, how the pull request's state comment fits GitHub's limit, how writers race, and the outcomes a run records | You read a run's marker or `nexkit status --json`, or want to know what an outcome means |
 | [Decide what to trust](decide-what-to-trust.md) | The choices that remain with whoever runs NexKit on a repository: approving plans, profiles, logs, protected paths and trusted workflows | You set NexKit up, or approve a plan, and want to know what to trust |
 | [Read a run's logs and artifacts](logs-and-artifacts.md) | A run's log, its run summary and tokens, the artifacts each stage keeps and what is redacted from them | You want to see what an agent or a check did in a run, or download its prompt, transcript or check output |
 | [Plan, implement, fix and review](stages.md) | What every agent writes, the plan, when no change is needed, changing a plan, implement and fix, the review, a person's pull request, after the merge and closed issues | You want to know what a stage does, what it reads and what it publishes |

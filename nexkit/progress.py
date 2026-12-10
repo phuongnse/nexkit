@@ -364,7 +364,7 @@ def save_state(gh, pr, comment_id, state, read, tries=TRIES):
     `fit_state`), when it still holds `read`, the state that the writer made `state` from.
     One that moved is read again and gets the writer's changes on top (`rebased`), up to
     `tries` times, then `StateMoved`: a stale copy never replaces a newer one, as D1 says
-    and [How it works](docs/how-it-works.md#state) shows. A v1.1.0 state comment is left as
+    and [What NexKit stores](docs/state.md#state) shows. A v1.1.0 state comment is left as
     it is; a new one replaces it. Returns the comment's id and the state it stored.
 
     GitHub has no compare-and-set, so a write between the last read and the edit is

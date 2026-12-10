@@ -8,11 +8,11 @@ Some events start a run without a `/nexkit` command. `route` turns each one into
 
 | Event | NexKit starts | Setting |
 | --- | --- | --- |
-| An issue closes | Closes its parent, once every sub-issue is closed: [Closing parent issues](#closing-parent-issues) | `close_parent_issues` |
+| An issue closes | Closes its parent, once every sub-issue is closed: [Closing parent issues](#closing-parent-issues), and with autopilot, a sweep | `close_parent_issues`, `autopilot.enabled` |
 | A writer approves a NexKit pull request | Its merge, through a `step` run: [Merging after an approval](#merging-after-an-approval) | `merge.auto`, `review.checklist` |
 | The base branch moves | A conflict round for each conflicting pull request: [Resolving conflicts](#resolving-conflicts) | `conflicts.auto_resolve` |
-| A sweep runs | The steps of [autopilot](#autopilot) for the issues in scope | `autopilot.enabled` |
-| A usage limit is hit | The same command again, after the reset: [Usage limits](usage-limits.md#usage-limits) | `usage_limit.resume` |
+| A sweep runs | The steps of [autopilot](#autopilot) for the issues in scope, and a conflict round for each conflicting pull request | `autopilot.enabled`, `conflicts.auto_resolve` |
+| A usage limit or a transient error pauses a command | The same command again, after the reset or the wait: [Usage limits](usage-limits.md#usage-limits), [Transient errors](merges-and-waits.md#transient-errors) | `usage_limit.resume`, `retry.wait_minutes` |
 
 ### Closing parent issues
 

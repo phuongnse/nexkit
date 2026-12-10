@@ -712,9 +712,10 @@ def open_conflicts(agent, base):
         ]
     lines += [
         "",
-        "Answer in one comment: `/nexkit fix` followed by your decisions, for example "
-        f"`/nexkit fix Keep the check from {base} and add this pull request's endpoint after "
-        f"it.` The next round merges `{base}` again, follows your note and resolves the "
+        "Answer in one comment on the issue: `/nexkit plan` followed by your decisions, for "
+        f"example `/nexkit plan Keep the check from {base} and add this pull request's "
+        "endpoint after it.` `/nexkit fix` is refused while the round waits for answers. "
+        f"The next round merges `{base}` again, follows your note and resolves the "
         "other conflicts itself.",
     ]
     return "\n".join(lines)

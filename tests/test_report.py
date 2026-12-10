@@ -2431,7 +2431,8 @@ class ReportTests(ReportCase):
             "  - **Question:** Should validation run before this pull request's endpoint?",
             body,
         )
-        self.assertIn("`/nexkit fix` followed by your decisions", body)
+        self.assertIn("`/nexkit plan` followed by your decisions", body)
+        self.assertIn("`/nexkit fix` is refused while the round waits for answers", body)
         self.assertEqual(row["run"]["status"], "failure")
 
     def test_a_conflict_with_a_location_renders_the_comment_of_one_with_a_file(self):

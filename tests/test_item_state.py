@@ -23,7 +23,7 @@ from nexkit.protocol.size import (
     fit,
     size,
 )
-from nexkit.state import TEXT_LIMIT
+from nexkit.state import TEXT_LIMIT, record_editors, unticked
 from tests.support import BOT_LOGIN, FakeGitHub
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -572,6 +572,64 @@ def bound(name):
         "KEY": KEY,
         "DIAGNOSES": DIAGNOSES,
     }[name]
+
+
+class RecordEditorsTest(unittest.TestCase):
+    """Which revisions of a comment change it beyond the state of its checkboxes."""
+
+    TEXT = "- [ ] one\n- [ ] two\n"
+
+    def test_a_box_at_the_start_of_a_list_item_is_ignored(self):
+        for text in (
+            "- [x] a",
+            "* [X] a",
+            "+ [ ] a",
+            "1. [x] a",
+            "2) [x] a",
+            "  - [x] a",
+            "\t- [x] a",
+        ):
+            with self.subTest(text):
+                self.assertTrue(unticked(text).endswith("[ ] a"))
+                self.assertEqual(unticked(text), unticked(text.replace("[x]", "[ ]")))
+
+    def test_a_box_anywhere_else_is_text(self):
+        for text in ("a [x] b", "[x] a", "- a [x]", "-[x] a", "- [xx] a", "- [] a", "> - [x] a"):
+            with self.subTest(text):
+                self.assertEqual(unticked(text), text)
+
+    def test_every_box_is_ignored_even_inside_a_fenced_block(self):
+        self.assertEqual(unticked("```\n- [x] a\n```"), "```\n- [ ] a\n```")
+
+    def test_line_endings_are_ignored(self):
+        self.assertEqual(unticked("a\r\nb"), "a\nb")
+
+    def test_the_first_revision_counts(self):
+        self.assertEqual(record_editors([("nexkit-acme[bot]", self.TEXT)]), ["nexkit-acme[bot]"])
+        self.assertEqual(record_editors([]), [])
+
+    def test_a_tick_an_untick_and_line_endings_count_for_nothing(self):
+        ticked = self.TEXT.replace("[ ] one", "[x] one")
+        revisions = [
+            ("app", self.TEXT),
+            ("olivia", ticked),
+            ("olivia", self.TEXT.replace("\n", "\r\n")),
+        ]
+        self.assertEqual(record_editors(revisions), ["app"])
+
+    def test_another_change_counts_for_its_editor(self):
+        revisions = [("app", self.TEXT), ("olivia", self.TEXT + "x"), ("bob", self.TEXT + "x [x]")]
+        self.assertEqual(record_editors(revisions), ["app", "bob", "olivia"])
+
+    def test_a_revision_without_text_and_the_one_after_it_count(self):
+        self.assertEqual(record_editors([("app", self.TEXT), ("olivia", None)]), ["app", "olivia"])
+        self.assertEqual(
+            record_editors([("app", None), ("olivia", self.TEXT), ("bob", self.TEXT)]),
+            ["app", "olivia"],
+        )
+
+    def test_someone_unnamed_counts_as_the_empty_login(self):
+        self.assertEqual(record_editors([("app", self.TEXT), ("", self.TEXT + "x")]), ["", "app"])
 
 
 class SizeTest(unittest.TestCase):

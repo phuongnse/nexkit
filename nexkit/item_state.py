@@ -12,16 +12,18 @@ counts only on that line, in the comment that the state marker counts in, and on
 host's own `apply` moves it: another writer's write keeps it. A caller whose every try is
 refused leaves its event at its source, past the cursor, for the next run to take.
 
-Every writer of one item's state runs in one concurrency group keyed by the work item, an issue's
-commands and its pull request's rounds alike, so the check below only catches what that misses. A
-person who may write to the repository can edit the App's comment, and it still has the App as its
-author: a state comment that someone else changed counts for nothing, and `find` raises `Edited` for
-it, so that nothing posts a second state comment over it and the item waits for a person. Only a
-writer's `/nexkit plan` or `/nexkit go` goes on: it sets the comment aside (`set_aside`) and stores
-the item's first state again. A state comment of the App whose document the current schema refuses,
-at any schema version, or that does not decode, stops the item the same way: `find` raises
-`StateError` for it, and no host builds the item's state again over it. Every other marker counts
-only in a comment that `state.bot_record` accepts, as docs/security.md#comments-and-markers says.
+Every writer of one item's state runs in one concurrency group keyed by the work item, an
+issue's commands and its pull request's rounds alike, so the check below only catches what
+that misses. A person who may write to the repository can edit the App's comment, and it
+still has the App as its author: a state comment that someone else changed beyond the state of
+its task-list checkboxes (see `state.record_editors`) counts for nothing, and `find` raises
+`Edited` for it, so that nothing posts a second state comment over it and the item waits for a
+person. Only a writer's `/nexkit plan` or `/nexkit go` goes on: it sets the comment aside
+(`set_aside`) and stores the item's first state again. A state comment of the App whose
+document the current schema refuses, at any schema version, or that does not decode, stops the
+item the same way: `find` raises `StateError` for it, and no host builds the item's state again
+over it. Every other marker counts only in a comment that `state.bot_record` accepts, as
+docs/security.md#comments-and-markers says.
 """
 
 from __future__ import annotations

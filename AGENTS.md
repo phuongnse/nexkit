@@ -41,10 +41,10 @@ and the plugin. Read [the package](docs/architecture.md#the-package) to find a m
   [D13](docs/decisions/d13-the-pipeline-writes-as-the-app-and-maintenance-jobs-with-the-actions-token.md).
 - Agent output is untrusted: validate it before publishing, redact what a session prints or stores
   with `redact.py`, and print tool output with workflow commands stopped. Markers count only in the
-  App's comments that no one else changed, never the Actions bot, and only at the position NexKit
-  writes them. See [Agent output](docs/security.md#agent-output) and
+  App's comments that no one else changed beyond their checkboxes, never the Actions bot, and only
+  where NexKit writes them. See [Agent output](docs/security.md#agent-output) and
   [Comments and markers](docs/security.md#comments-and-markers) and
-  [D4](docs/decisions/d4-outside-text-is-untrusted.md).
+  [D19](docs/decisions/d19-outside-text-is-untrusted-and-a-ticked-checkbox-keeps-a-comment-nexkits.md).
 - State lives only on GitHub: comments, pull requests, statuses and the Actions artifacts of
   NexKit's own runs. See [State](docs/how-it-works.md#state) and
   [D1](docs/decisions/d1-state-lives-only-on-github.md).

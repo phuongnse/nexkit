@@ -845,7 +845,12 @@ def _decide(
     `retry` or `resumed`), which the engine counts and marks automatic when nothing is pending
     for it (`host.command`). `asked` says that a person's
     comment or *Request changes* review gave the command: on a pull request whose implement round
-    still runs it is refused in the GitHub host's words, before the engine, which refuses it too."""
+    still runs it is refused in the GitHub host's words, before the engine, which refuses it too.
+    It also lets a writer's `/nexkit plan` or `/nexkit go` on an issue with no open NexKit pull
+    request set aside a state comment that someone else changed, or, for `go`, the state that
+    stands before a plan comment that someone else changed, and store the first state again
+    (`host.set_aside_state`); that `go` names no plan, and its agent reads the latest plan that no
+    one changed."""
     from . import host
 
     carried = []
@@ -997,6 +1002,20 @@ def _decide(
     # An open NexKit pull request of the issue, which the engine's refusals name.
     existing = gh.open_pulls(branch)
     other = existing[0]["number"] if existing else None
+    fresh = False
+    name = host.event_id("comment", source_id) if source_id is not None else None
+    if (
+        asked
+        and action in ("plan", "implement")
+        and not existing
+        and not any(event["id"] == name for event, _ in taken or [])
+    ):
+        # A writer's command goes on past a state that someone else changed: it is set aside
+        # and the item's first state is stored again, as deleting the comment does.
+        try:
+            fresh = host.set_aside_state(gh, cfg, number, by, command)
+        except host.Refused as exc:
+            return _none(host.refused_reason(exc, other), number)
     if source_id is not None and action in ("plan", "implement") and note:
         # A writer's note that picks the option that only closes the issue, among the questions
         # that the stored state waits for, closes it as not planned, and no agent runs.
@@ -1019,7 +1038,8 @@ def _decide(
     if action == "implement":
         if existing:
             change = {"id": str(existing[0]["number"]), "version": existing[0]["head"]["sha"]}
-        plan = latest_plan(gh.comments(number))
+        # A fresh state holds no plan, so a go that named one would be refused.
+        plan = None if fresh else latest_plan(gh.comments(number))
     try:
         answer = host.command(item=number, what=command, change=change, plan=plan, **given)
     except host.Refused as exc:

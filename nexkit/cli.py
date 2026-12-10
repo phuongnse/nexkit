@@ -305,10 +305,11 @@ def _take(gh, cfg, event_name, event):
     (docs/github-host.md#take-and-store-events-one-at-a-time). An open item with no state
     comment first stores its first state as a new work item
     (`host.store_created`). A run in a group of its own takes nothing. The engine refusing an
-    event, a state comment that someone else changed, a state that cannot be stored, or GitHub
-    failing while the sources are read, only warns: the run goes on. Raises `item_state.Moved`
-    when every write lost. Gives what `host.take` stored, [(event, actions)], for `route` to
-    carry out the run's own command from, or None when nothing was taken."""
+    event, a state comment that someone else changed (a writer's `/nexkit plan` or `/nexkit go`
+    then sets it aside in `route`, and stores the first state again), a state that cannot be
+    stored, or GitHub failing while the sources are read, only warns: the run goes on. Raises
+    `item_state.Moved` when every write lost. Gives what `host.take` stored, [(event, actions)],
+    for `route` to carry out the run's own command from, or None when nothing was taken."""
     from . import host, item_state
     from .github import GitHubError
     from .route import queue_item

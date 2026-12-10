@@ -202,6 +202,8 @@ Read the comment and its history. Then either:
 - Delete the comment, which hands the item back to autopilot. A deleted pull request state comment starts the state again from nothing, including the count of automatic fix rounds, so check that `fix.max_auto_rounds` still bounds what you want. A deleted `### NexKit state` comment of an item is stored again by the item's next run, as a new work item, and nothing of the old one is kept. Until then, NexKit takes none of the item's comments, reviews or labels.
 
   When the issue's NexKit pull request is open, the new item takes it as its change, at its head commit. `/nexkit fix` or `/nexkit review` on that pull request then carries the item on, without closing it. The counts, plan and review record of the old item are not restored.
-- Carry the item on yourself with `/nexkit` commands. They ignore the changed comment.
+- Carry the item on yourself with `/nexkit plan` or `/nexkit go` on the issue, while it has no open NexKit pull request. The command sets the changed `### NexKit state` comment aside: its text becomes a note that holds no marker, and the edit history keeps what was written. NexKit then stores the item's state again from the first state in a newer comment. The old counts are not restored. With an open pull request the commands are refused, so delete the comment.
+
+  `/nexkit go` does the same when someone changed the latest plan comment after the state was stored. It implements the latest plan that no one changed, or works from the issue alone, and never reads the changed plan. Autopilot still waits until someone deletes the changed comment, so each later step is yours.
 
 `/nexkit trust` does not clear it: it vouches for an issue's text, not for NexKit's records.

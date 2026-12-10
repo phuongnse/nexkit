@@ -3,7 +3,7 @@ import unittest
 from datetime import UTC, datetime, timedelta
 from unittest import mock
 
-from nexkit import config, host, item_state
+from nexkit import autopilot, config, host, item_state
 from nexkit import route as route_module
 from nexkit.github import GitHubError
 from nexkit.host import Refused
@@ -23,6 +23,7 @@ from nexkit.state import (
     PLAN_MARKER,
     check_fingerprint,
     empty_state,
+    latest_plan,
     passed_checks,
     plan_data,
     profile_record,
@@ -431,6 +432,117 @@ class ClosingAnswerTests(unittest.TestCase):
         stored_plan(gh, self.cfg, 5, gh.comment(5, f"{PLAN_MARKER}\n## Plan\n\nAsk.\n\n{record}"))
         decision = self.decide(f"/nexkit plan {NOT_REPRODUCED}")
         self.assertEqual((decision["task"], decision["answer"]), ("close_answer", NOT_REPRODUCED))
+
+
+class ChangedCommentCommandTests(unittest.TestCase):
+    """A writer's `/nexkit plan` or `/nexkit go` goes on past a NexKit comment that someone else
+    changed: the state comment is set aside and the first state is stored again."""
+
+    def setUp(self):
+        self.cfg = make_config()
+
+    def issue(self):
+        """Issue 5 with its state comment and a plan comment posted after it, as a real run
+        leaves them; returns (gh, state comment, plan comment)."""
+        gh = FakeGitHub()
+        gh.add_issue(5)
+        self.assertTrue(host.store_created(gh, self.cfg, 5))
+        state = item_state.read(gh, 5)[0]
+        plan = gh.comment(5, f"{PLAN_MARKER}\n## Plan\n\nAdd it.")
+        stored_plan(gh, self.cfg, 5, plan)
+        return gh, state, plan
+
+    @staticmethod
+    def change(comment):
+        comment["editors"] = [BOT_LOGIN, "mallory"]
+
+    def ask(self, gh, command, login="olivia", note=""):
+        text = f"/nexkit {command} {note}".strip()
+        asked = gh.human_comment(5, text, login=login)
+        event = comment_event(5, text, login=login, comment_id=asked["id"])
+        return route(gh, "issue_comment", event, cfg=self.cfg)
+
+    def test_a_changed_state_comment_is_set_aside_by_plan_and_by_go(self):
+        starts = (("plan", "plan", "planning"), ("go", "implement", "working"))
+        for command, action, state in starts:
+            with self.subTest(command=command):
+                gh, old, _ = self.issue()
+                self.change(old)
+                decision = self.ask(gh, command)
+                self.assertEqual(decision["action"], action)
+                comment, stored = item_state.read(gh, 5)
+                self.assertGreater(comment["id"], old["id"])
+                self.assertEqual(stored["state"], state)
+                self.assertTrue(old["body"].startswith(item_state.SET_ASIDE_HEADING))
+                self.assertNotIn("<!-- nexkit:", old["body"])
+                self.assertIn("mallory", autopilot.changed_comment(gh.comments(5)))
+
+    def test_a_command_with_a_note_is_set_aside_too(self):
+        # Plan replies ask for `/nexkit plan` with changes: the note must not make the changed
+        # state comment a refusal before the set-aside.
+        for command, action in (("plan", "plan"), ("go", "implement")):
+            with self.subTest(command=command):
+                gh, old, _ = self.issue()
+                self.change(old)
+                decision = self.ask(gh, command, note="Also handle None")
+                self.assertEqual(decision["action"], action)
+                self.assertEqual(decision["note"], "Also handle None")
+                self.assertGreater(item_state.read(gh, 5)[0]["id"], old["id"])
+                self.assertTrue(old["body"].startswith(item_state.SET_ASIDE_HEADING))
+
+    def test_a_changed_plan_comment_is_set_aside_by_go_and_left_alone_by_plan(self):
+        gh, old, plan = self.issue()
+        self.change(plan)
+        decision = self.ask(gh, "plan")
+        self.assertEqual(decision["action"], "plan")
+        self.assertEqual(item_state.read(gh, 5)[0]["id"], old["id"])
+        gh, old, plan = self.issue()
+        self.change(plan)
+        decision = self.ask(gh, "go")
+        self.assertEqual(decision["action"], "implement")
+        comment, stored = item_state.read(gh, 5)
+        self.assertGreater(comment["id"], old["id"])
+        self.assertEqual(stored["state"], "working")
+        self.assertTrue(old["body"].startswith(item_state.SET_ASIDE_HEADING))
+        self.assertNotEqual(latest_plan(gh.comments(5)), plan)
+        self.assertIsNone(latest_plan(gh.comments(5)))
+        self.assertIn("mallory", autopilot.changed_comment(gh.comments(5)))
+
+    def test_a_second_go_keeps_the_new_state_and_sets_nothing_aside_again(self):
+        for changed in ("state", "plan"):
+            with self.subTest(changed=changed):
+                gh, old, plan = self.issue()
+                self.change(old if changed == "state" else plan)
+                self.assertEqual(self.ask(gh, "go")["action"], "implement")
+                fresh = item_state.read(gh, 5)[0]
+                bodies = [c["body"] for c in gh.comments(5)]
+                self.ask(gh, "go", login="pat")
+                self.assertEqual(item_state.read(gh, 5)[0]["id"], fresh["id"])
+                # Only the second writer's command comment is new: nothing was posted or set aside.
+                self.assertEqual([c["body"] for c in gh.comments(5)][: len(bodies)], bodies)
+                self.assertEqual(len(gh.comments(5)), len(bodies) + 1)
+
+    def test_an_open_pull_request_keeps_the_refusal_and_rewrites_nothing(self):
+        for command in ("plan", "go"):
+            with self.subTest(command=command):
+                gh, old, _ = self.issue()
+                gh.add_pull(6, 5)
+                self.change(old)
+                before = [(c["id"], c["body"]) for c in gh.comments(5)]
+                decision = self.ask(gh, command)
+                self.assertEqual(decision["action"], "none")
+                after = [(c["id"], c["body"]) for c in gh.comments(5)]
+                # Only the command's own comment is new.
+                self.assertEqual(after[: len(before)], before)
+                self.assertEqual(len(after), len(before) + 1)
+
+    def test_the_note_holds_no_marker_and_pings_no_one(self):
+        gh, old, _ = self.issue()
+        self.change(old)
+        self.ask(gh, "plan")
+        self.assertNotIn("<!-- nexkit:", old["body"])
+        self.assertNotIn("@", old["body"])
+        self.assertIn("`mallory`", old["body"])
 
 
 class TrustCommandTests(unittest.TestCase):

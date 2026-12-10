@@ -102,13 +102,16 @@ hold:
   whose text GitHub no longer shows, such as one deleted from the history, is a change. No
   marker can form or change in what is ignored. The reasons are in [D19](decisions/d19-outside-text-is-untrusted-and-a-ticked-checkbox-keeps-a-comment-nexkits.md).
 
-  A changed
-  comment's markers count for nothing, and autopilot leaves the issue and its pull request to a
-  person (see [A comment of NexKit was changed by someone
-  else](needs-a-person.md#a-comment-of-nexkit-was-changed-by-someone-else)). NexKit reads the edit
-  history only of the comments of bots that were edited, which needs only the read access every
-  job's token has. It reads the texts of the revisions only of a comment that someone other than
-  the App edited.
+  A changed comment's markers count for nothing, and autopilot leaves the issue and its pull
+  request to a person (see [A comment of NexKit was changed by someone
+  else](needs-a-person.md#a-comment-of-nexkit-was-changed-by-someone-else)). Only a writer's
+  `/nexkit plan` or `/nexkit go` goes on, and it uses only the shape of a changed comment, never
+  its records: it sets the changed state comment aside, or the one that stands before a changed
+  plan comment.
+
+  NexKit reads the edit history only of the comments of bots that were edited, which needs only
+  the read access every job's token has. It reads the texts of the revisions only of a comment
+  that someone other than the App edited.
 - **It stands where NexKit writes it.** A record, such as the state of a pull request, a run's or
   autopilot's record, a plan's record and the markers that end a CI report, counts only where it
   ends the comment or issue. A marker that names what an issue or comment is, and the people a

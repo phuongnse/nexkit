@@ -533,7 +533,7 @@ class ApprovedMergeTests(RoundCase):
         self.assertIn({"number": 6, "kind": "pull_request", "reason": reason}, data["needs_person"])
         [step] = [s for s in autopilot.preview(self.gh, cfg)[1] if s["number"] == 5]
         self.assertEqual((step["state"], step["reason"], step["person"]), ("waits", reason, True))
-        # An approval merges it.
+        # The item still waits for its merge, so an approval merges it.
         self.assertEqual(self.approve(), ["#6: merged."])
         self.assertEqual(self.gh.merged, [(6, HEAD, "squash")])
 

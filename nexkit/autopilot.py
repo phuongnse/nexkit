@@ -1091,8 +1091,7 @@ PULL_CLOSED = "pull_closed"
 REOPENED = (
     "push a new commit to the pull request's branch, even an empty one, then comment "
     "`/nexkit review` on it",
-    "it was closed when its round was to merge it, and neither reopening nor approving it "
-    "starts anything",
+    "it was closed when its round was to merge it, and reopening it starts nothing by itself",
 )
 
 

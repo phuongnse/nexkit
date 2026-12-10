@@ -521,19 +521,65 @@ def spent(ran):
 REMEMBER = {"fewer": "fewer_asked", "parts": "parts_asked", "titles": "titles_asked"}
 # The time of an event that GitHub gives no time for.
 NO_TIME = "1970-01-01T00:00:00Z"
-# What a person does about an issue whose next step the engine refused to decide.
-REFUSED_DO = "read why below, then carry the issue on with `/nexkit plan` or `/nexkit go`"
+# What a person does about an issue whose next step the engine refused to decide, by the cause of
+# the refusal (`Refused` and its subclasses, `STEPS`).
+DECLINED_DO = (
+    "read why below, then carry the issue on with `/nexkit plan` or `/nexkit go`, and report a "
+    "NexKit issue with the refusal if that command is refused the same way"
+)
 # The same for an issue that has an open NexKit pull request, which `/nexkit plan` and
 # `/nexkit go` do not carry on (`{pull}` is its number).
-REFUSED_PULL_DO = (
+DECLINED_PULL_DO = (
     "read why below, then carry pull request #{pull} on with `/nexkit fix <instructions>` or "
-    "`/nexkit review` on it, which also checks a commit that you pushed to its branch"
+    "`/nexkit review` on it, which also checks a commit that you pushed to its branch, and "
+    "report a NexKit issue with the refusal if that command is refused the same way"
+)
+UNREAD_DO = (
+    "once GitHub answers again and NexKit's configuration loads, carry the issue on with "
+    "`/nexkit plan` or `/nexkit go`"
+)
+UNREAD_PULL_DO = (
+    "once GitHub answers again and NexKit's configuration loads, comment `/nexkit review` on "
+    "pull request #{pull}"
+)
+UNFIT_DO = (
+    "report a NexKit issue with the refusal below, as "
+    "docs/troubleshooting.md#nexkit-stopped-on-exception says; no command carries the item on"
 )
 
 
 class Refused(Exception):
     """The engine refused an item's document or event, or answered nothing that the host
-    carries out."""
+    carries out. Code in `nexkit/` raises one of its subclasses, which name the cause that picks
+    the step of the reply (`STEPS`); this class stands only in `except` clauses, and for a
+    refusal with no cause, such as a string, which is taken as `Declined`."""
+
+
+class Changed(Refused):
+    """Someone other than the App changed a comment of NexKit's, so its markers count for
+    nothing."""
+
+
+class Unread(Refused):
+    """GitHub or the configuration could not be read, so the engine was not asked."""
+
+
+class Unfit(Refused):
+    """The stored state, or the engine's answer, is one that the host cannot carry out."""
+
+
+class Declined(Refused):
+    """The engine refused the event or the document it was asked about."""
+
+
+# The step of a refusal, by its cause: (without a pull request, with an open NexKit pull request
+# whose number `{pull}` stands for). A command that the cause refuses again is never named.
+STEPS = {
+    Changed: (autopilot.CHANGED_DO, autopilot.CHANGED_PULL_DO),
+    Unread: (UNREAD_DO, UNREAD_PULL_DO),
+    Unfit: (UNFIT_DO, UNFIT_DO),
+    Declined: (DECLINED_DO, DECLINED_PULL_DO),
+}
 
 
 def item_profile(cfg, comments):
@@ -629,7 +675,7 @@ def step(state, event, found_policies):
     }
     found = program.call("step", request)
     if "error" in found:
-        raise Refused(found["error"])
+        raise Declined(found["error"])
     return found
 
 
@@ -640,30 +686,44 @@ def refused_reason(error, pull=None):
 
 
 def refused_parts(error, pull=None):
-    """(do, why) of `refused_reason`."""
+    """(do, why) of `refused_reason`: the step is that of the error's cause (`STEPS`), with an
+    open NexKit pull request `pull` or without one. An error with no cause, such as a string, is
+    taken as `Declined`."""
     why = f"NexKit's engine refused to decide its next step: {autopilot.quoted(str(error))}"
-    return (REFUSED_PULL_DO.format(pull=pull) if pull else REFUSED_DO), why
+    steps = next((found for cls, found in STEPS.items() if isinstance(error, cls)), None)
+    do = (steps or STEPS[Declined])[1 if pull else 0]
+    return do.format(pull=pull) if pull else do, why
 
 
 def command_refusal(gh, cfg, item, command, pull=None):
     """The reply to a writer's `/nexkit {command}` on work item `item` for which the engine
-    started nothing. Without `pull`, the number of the item's open NexKit pull request, it is
-    `refused_reason`. With it, the reply reads the stored state, which it changes in nothing, and
-    names what the item holds: the agent run that is pending, with what carries it on, or else
-    the state, and it points to the pull request's own commands, never to `/nexkit plan` or
-    `/nexkit go`."""
+    started nothing. It reads the stored state, which it changes in nothing, and names what the
+    item holds: the agent run that is pending, with what carries it on, or else the state. A step
+    never names the command that it replies to, since that command started nothing.
+
+    With `pull`, the number of the item's open NexKit pull request, it points to the pull
+    request's own commands, never to `/nexkit plan` or `/nexkit go`. Without it, a started run
+    is waited for. An autopilot sweep lets a run that has not started go. For a `go` with no run
+    pending, `/nexkit plan` plans the issue again. Otherwise the reply says to report a NexKit
+    issue (`Unfit`)."""
     nothing = f"it starts nothing for `/nexkit {command}`"
-    if not pull:
-        return refused_reason(nothing)
+    # Without a pull request, the reply names no `/nexkit` command that it did not choose.
+    asked = f"`/nexkit {command}`" if pull else "this command"
     try:
         doc = stored(gh, cfg, item)[1]
     except Refused:
         doc = None
     doc = doc or {}
     run = next((a for a in doc.get("pending") or [] if a["kind"] == "runAgent"), None)
+    state = doc.get("state")
     if run is None:
-        state = doc.get("state")
-        return refused_reason(f"{nothing} while the item is `{state}`" if state else nothing, pull)
+        found = f"{nothing} while the item is `{state}`" if state else nothing
+        if pull:
+            return refused_reason(found, pull)
+        if command == "go":
+            do = "comment `/nexkit plan` on the issue, which plans it again"
+            return autopilot.person(do, refused_parts(found)[1])
+        return refused_reason(Unfit(found))
     named = (
         f"the {run.get('stage')} run {textutil.inline(run['id'])} for "
         f"{textutil.inline(str(run.get('changeVersion') or '')[:7])}"
@@ -671,25 +731,28 @@ def command_refusal(gh, cfg, item, command, pull=None):
     if run.get("started"):
         return autopilot.person(
             f"wait for {named} to end, then comment the command again",
-            f"NexKit starts nothing for `/nexkit {command}`: {named} is running",
+            f"NexKit starts nothing for {asked}: {named} is running",
         )
-    push = (
-        f"push a commit to pull request #{pull}'s branch, then comment `/nexkit review`, which "
-        "stops that run and checks the new head"
-    )
     wait = ""
     if item_taken(gh, cfg, item):
         minutes = cfg["autopilot"]["lost_after_minutes"]
         wait = (
             "wait, as an autopilot sweep lets the run go once the item's state has not "
             f"changed for {minutes} minutes (`autopilot.lost_after_minutes`), then comment the "
-            "command again, or "
+            "command again"
         )
-    return autopilot.person(
-        wait + push,
-        f"NexKit starts nothing for `/nexkit {command}`: the item already holds {named}, "
-        "which has not started",
+    why = (
+        f"NexKit starts nothing for {asked}: the item already holds {named}, which has not started"
     )
+    if not pull:
+        if wait:
+            return autopilot.person(wait, why)
+        return refused_reason(Unfit(f"the item already holds {named}, which has not started"))
+    push = (
+        f"push a commit to pull request #{pull}'s branch, then comment `/nexkit review`, which "
+        "stops that run and checks the new head"
+    )
+    return autopilot.person(f"{wait}, or {push}" if wait else push, why)
 
 
 # -- the document and the events -------------------------------------------------------
@@ -976,7 +1039,7 @@ def _taken_event(gh, number, pull, comments, holds, one, taken=lambda: True):
 
 def _edited(edited):
     """The `Refused` that stands for the state comment `edited` (an `item_state.Edited`)."""
-    return Refused(autopilot.changed_comment([edited.comment]))
+    return Changed(autopilot.changed_comment([edited.comment]))
 
 
 def store_created(gh, cfg, number, now=None):
@@ -1327,7 +1390,7 @@ def pending_id(doc, kind, stage=None):
     for action in doc.get("pending") or []:
         if action["kind"] == kind and (stage is None or action.get("stage") == stage):
             return action["id"]
-    raise Refused(f"The item has no pending {kind} to answer.")
+    raise Unfit(f"The item has no pending {kind} to answer.")
 
 
 def _pending_action(state, kind):
@@ -1337,7 +1400,7 @@ def _pending_action(state, kind):
     for action in (state or {}).get("pending") or []:
         if action["kind"] == kind:
             return action
-    raise Refused(f"The item has no pending {kind} to answer.")
+    raise Unfit(f"The item has no pending {kind} to answer.")
 
 
 def stored(gh, cfg, number):
@@ -1413,13 +1476,13 @@ def decide_all(
     `decide` for `write`. With `with_changed` the result is (state, answers, changed). Raises
     `Refused`."""
     if cfg is None:
-        raise Refused(NO_CONFIG)
+        raise Unread(NO_CONFIG)
     found_policies = policies(cfg) if found_policies is None else found_policies
     last = []
 
     def answer(state):
         if state is None:
-            raise Refused("The item has no state to decide on.")
+            raise Unfit("The item has no state to decide on.")
         rows = events(state) if callable(events) else events
         revision, answers, changed = state["revision"], [], False
         for index, event in enumerate(rows):
@@ -1563,7 +1626,7 @@ def after_plan(gh, cfg, issue, plan, run, record, start, comments, pull=None, wr
     step starts begins from. With `write`, which only the run of the item's group passes, the
     engine's answer is stored (`decide`). Raises `Refused`, with no configuration."""
     if cfg is None:
-        raise Refused(NO_CONFIG)
+        raise Unread(NO_CONFIG)
     number, data = issue["number"], plan_data(plan)
     said = [] if pull else autopilot._commented_after(comments, plan)
     picked = _picked(said[-1].get("body"), data) if said else None
@@ -1571,7 +1634,7 @@ def after_plan(gh, cfg, issue, plan, run, record, start, comments, pull=None, wr
 
     def row(state):
         if state is None:
-            raise Refused("The item has no state to decide on.")
+            raise Unfit("The item has no state to decide on.")
         seen = set(state["recentEvents"])
         told = any(event_id("comment", comment) in seen for comment in said)
         running = next(
@@ -1635,7 +1698,7 @@ class _PlanView:
             return self.started(run, shown, asked)
         if "needPerson" in kinds:
             return self.waits(kinds["needPerson"]["reason"])
-        raise Refused("The item's stored state holds nothing to carry out after its plan.")
+        raise Unfit("The item's stored state holds nothing to carry out after its plan.")
 
     def step(self, state, reason="", **fields):
         return autopilot._step(self.issue, state, reason, **fields)
@@ -1644,7 +1707,7 @@ class _PlanView:
         url = self.plan.get("html_url") or ""
         if close["outcome"] == "notPlanned":
             if not self.said or not self.picked:
-                raise Refused("The engine closes the issue as not planned with no answer to it.")
+                raise Unfit("The engine closes the issue as not planned with no answer to it.")
             by = (self.said[-1].get("user") or {}).get("login") or ""
             reason = f"@{by} answered with the option that only closes the issue"
             return self.step("close", reason, answer=self.picked[2], by=by, asked=url)
@@ -1657,9 +1720,9 @@ class _PlanView:
         named = (withdraw or {}).get("changeId")
         if named != (str(self.pull) if self.pull else None):
             if not self.pull:
-                raise Refused("The engine withdraws a change from an issue with no pull request.")
+                raise Unfit("The engine withdraws a change from an issue with no pull request.")
             why = f"The engine splits the issue without withdrawing pull request #{self.pull}."
-            raise Refused(why)
+            raise Unfit(why)
         # The parts the engine files, as the plan's record holds them, which needs no more
         # than the earlier parts that each part's `needs` names.
         recorded = self.data.get("split") or []
@@ -1748,7 +1811,7 @@ class _PlanView:
         elif reason == "partTitles":
             text = person(split_do, "the parts of its plan are titled like the issue again")
         else:
-            raise Refused(f"The engine waits for a person for {reason!r} after a plan.")
+            raise Unfit(f"The engine waits for a person for {reason!r} after a plan.")
         return self.step("waits", text)
 
 
@@ -1776,7 +1839,7 @@ def plan_carried_on(gh, cfg, issue, decision, output, ran=None, write=False):
     Raises `Refused`: with no configuration, and when the engine takes the result for nothing,
     since no plan run of the item waits for it."""
     if cfg is None:
-        raise Refused(NO_CONFIG)
+        raise Unread(NO_CONFIG)
     number = issue["number"]
     data = plan_record(output)
     version = _plan_version(gh, cfg, number)
@@ -1795,7 +1858,7 @@ def plan_carried_on(gh, cfg, issue, decision, output, ran=None, write=False):
             gh, cfg, number, event, action=sent, write=write, with_changed=True
         )
         if not changed:
-            raise Refused("The item has no plan run that this result answers.")
+            raise Unfit("The item has no plan run that this result answers.")
     except Refused:
         if filled(output.get("no_change")):
             return True
@@ -1819,7 +1882,7 @@ def plan_waits_for(output, gh=None, cfg=None, number=None):
     configuration or an item number, where the engine is not asked, and when the engine takes
     the result for nothing, since no plan run of the item waits for it."""
     if gh is None or cfg is None or number is None:
-        raise Refused(NO_CONFIG)
+        raise Unread(NO_CONFIG)
     data = plan_record(output)
     found = plan_output({}, data, {})
     if output.get("questions") and not found["questions"]:
@@ -1844,7 +1907,7 @@ def plan_waits_for(output, gh=None, cfg=None, number=None):
         with_changed=True,
     )
     if not changed:
-        raise Refused("The item has no plan run that this result answers.")
+        raise Unfit("The item has no plan run that this result answers.")
     return (answer["attention"] or {}).get("reason")
 
 
@@ -1861,7 +1924,7 @@ def first_plan(gh, cfg, issue, record, start, write=False):
     number = issue["number"]
     doc = stored(gh, cfg, number)[1] if cfg is not None else None
     if doc is None:
-        raise Refused("The item has no state to decide on.")
+        raise Unfit("The item has no state to decide on.")
     view = _PlanView(issue, {}, {}, {}, start, None, None, [])
     if any(a["kind"] == "runAgent" and a.get("stage") == "plan" for a in doc["pending"]):
         # The plan run is the engine's own answer, which the stored state still holds.
@@ -1872,7 +1935,7 @@ def first_plan(gh, cfg, issue, record, start, write=False):
     _, actions = decide(gh, cfg, number, event, write=write)
     if any(a["kind"] == "runAgent" and a["stage"] == "plan" for a in actions):
         return view.step("start", "no plan yet", command="plan", **start)
-    raise Refused("The engine starts no plan for a new issue.")
+    raise Unfit("The engine starts no plan for a new issue.")
 
 
 VOUCHED = "a writer vouched for it again"
@@ -1897,10 +1960,10 @@ def vouched(gh, cfg, issue, comment, run, record, start, pull=None, write=False)
     number = issue["number"]
     found = autopilot.vouch(gh, issue)
     if found is None or found["id"] <= comment["id"]:
-        raise Refused("No writer vouched for the issue after the round that stopped.")
+        raise Unfit("No writer vouched for the issue after the round that stopped.")
     doc = stored(gh, cfg, number)[1] if cfg is not None else None
     if doc is None:
-        raise Refused("The item has no state to decide on.")
+        raise Unfit("The item has no state to decide on.")
     actions = _vouch_actions(gh, cfg, number, found, doc, pull, write)
     kinds = {action["kind"]: action for action in actions}
     agent = kinds.get("runAgent")
@@ -1916,7 +1979,7 @@ def vouched(gh, cfg, issue, comment, run, record, start, pull=None, write=False)
         do = f"comment `/nexkit fix` on pull request #{pull} for what still fails"
         why = f"{VOUCHED}, but it has no automatic fix rounds left"
         return autopilot._step(issue, "waits", autopilot.person(do, why))
-    raise Refused("The engine starts nothing after a writer vouched for the item again.")
+    raise Unfit("The engine starts nothing after a writer vouched for the item again.")
 
 
 def _vouch_actions(gh, cfg, number, found, doc, pull, write):
@@ -2086,7 +2149,7 @@ def after_go(gh, cfg, issue, comment, run, record, start, comments, write=False)
     view = _RoundView(issue, run, start, said, picked)
     doc = stored(gh, cfg, number)[1] if cfg is not None else None
     if doc is None:
-        raise Refused("The item has no state to decide on.")
+        raise Unfit("The item has no state to decide on.")
     seen = set(doc["recentEvents"])
     result = _round_result(number, comment, run)
     waiting = any(a["kind"] == "runAgent" and a.get("stage") == "implement" for a in doc["pending"])
@@ -2105,7 +2168,7 @@ def after_go(gh, cfg, issue, comment, run, record, start, comments, write=False)
             asked = pending_id(doc, "runAgent", "implement") if send_result else None
             asked = asked or (doc.get("questions") or {}).get("ref")
             if asked is None:
-                raise Refused("The round has no questions that the answer names.")
+                raise Unfit("The round has no questions that the answer names.")
             answers = [{"question": picked[0], "option": picked[1]}]
             fields = {"by": _person(by, "writer"), "answers": answers, "note": "", "asked": asked}
             events.append(_event("answered", number, at, name, **fields))
@@ -2235,7 +2298,7 @@ class _RoundView:
             return self.started(kinds["runAgent"]["stage"], shown)
         if "needPerson" in kinds:
             return self.waits(kinds["needPerson"]["reason"])
-        raise Refused("The engine answered nothing to carry out.")
+        raise Unfit("The engine answered nothing to carry out.")
 
     def started(self, stage, shown):
         start, number = self.start, self.issue["number"]
@@ -2255,7 +2318,7 @@ class _RoundView:
             reason = "autopilot answers the questions of the blocked round"
             return self.step("start", reason, command="go", answers=found, **fields)
         if stage != "plan":
-            raise Refused(f"The engine starts {stage} after a blocked round with no answers.")
+            raise Unfit(f"The engine starts {stage} after a blocked round with no answers.")
         if self.by_event == "commented":
             reason = "collaborators commented after the stopped `/nexkit go`"
         else:
@@ -2274,7 +2337,7 @@ class _RoundView:
         elif reason in ("question", "blocked", "roundFailed"):
             text = self.run.get("attention") or autopilot.failed_reason("go")
         else:
-            raise Refused(f"The engine waits for a person for {reason!r} after a stopped round.")
+            raise Unfit(f"The engine waits for a person for {reason!r} after a stopped round.")
         return self.step("waits", text)
 
 
@@ -2301,7 +2364,7 @@ def go_stopped(gh, cfg, number, agent, ran=None, write=False):
     agent = agent or {}
     doc = stored(gh, cfg, number)[1] if cfg is not None else None
     if doc is None:
-        raise Refused("The item has no state to decide on.")
+        raise Unfit("The item has no state to decide on.")
     waiting = any(a["kind"] == "runAgent" and a.get("stage") == "implement" for a in doc["pending"])
     if not waiting or _run_event_id() in doc["recentEvents"]:
         return _held(doc)
@@ -2384,7 +2447,7 @@ def stopped(gh, cfg, issue, run, record, start, comments, pull=None, pull_commen
     timed_out = bool(run.get("timed_out"))
     doc = stored(gh, cfg, number)[1] if cfg is not None else None
     if doc is None:
-        raise Refused("The item has no state to decide on.")
+        raise Unfit("The item has no state to decide on.")
     stage = "fix" if pull else "implement"
     name = _run_event_id(run.get("url"))
     waiting = any(a["kind"] == "runAgent" and a.get("stage") == stage for a in doc["pending"])
@@ -2438,7 +2501,7 @@ def stopped(gh, cfg, issue, run, record, start, comments, pull=None, pull_commen
     elif not timed_out and reason in ROUND_WAITS:
         text = ROUND_WAITS[reason](run) or run.get("attention") or failed
     else:
-        raise Refused(f"The engine answers {sorted(kinds)} after a stopped round.")
+        raise Unfit(f"The engine answers {sorted(kinds)} after a stopped round.")
     return autopilot._step(issue, "waits", text)
 
 
@@ -2511,7 +2574,7 @@ def closing_command(gh, cfg, number, note, comments, source_id, *, branch, by=No
     only an item with no change. With no `cfg` it raises `Refused` and asks the engine nothing. It
     only sees an open issue: `route._decide` refuses a command on a closed one first."""
     if cfg is None:
-        raise Refused(NO_CONFIG)
+        raise Unread(NO_CONFIG)
     name = event_id("comment", source_id)
     mine = [actions for event, actions in taken or [] if event["id"] == name]
     if mine:
@@ -2658,7 +2721,7 @@ def command(
     which is sent as `changesRequested` as `take` sends it. `source_id` is the id of the comment or
     review that gave the command, which names the event as `take` does."""
     if gh is None or cfg is None:
-        raise Refused(NO_CONFIG)
+        raise Unread(NO_CONFIG)
     observed = None
     if empty and change:
         seen = {"version": change["version"], "merged": False, "empty": True}
@@ -3061,7 +3124,7 @@ def round_ended(
     options = {"pull": pr, "found_policies": found, "write": write}
     comment, doc = stored(gh, cfg, number)
     if doc is None:
-        raise Refused("The item has no state to decide on.")
+        raise Unfit("The item has no state to decide on.")
     run = _run_event_id()
     named = ("runAgent", "review")
     pending = doc.get("pending") or []
@@ -3069,7 +3132,7 @@ def round_ended(
     review_run = [a for a in pending if a["kind"] == "runAgent" and a.get("stage") == "review"]
     if not checking and not review_run:
         why = f"The stored state of #{number} waits for neither the round's checks nor its review."
-        raise Refused(why)
+        raise Unfit(why)
     if kind == "done":
         result = {**spent(ran), "output": _review_output(given)}
     elif kind == "paused":
@@ -3107,7 +3170,7 @@ def round_ended(
             state, answers = decide_all(gh, cfg, number, row, action=("runChecks", None), **options)
             review_run = [a for a in answers[-1][1] if a["kind"] == "runAgent"]
             if not review_run or review_run[0]["stage"] != "review":
-                raise Refused("The engine runs no review after a round's checks.")
+                raise Unfit("The engine runs no review after a round's checks.")
             # Its own revision: the ids that the engine gives hold the revision they were decided
             # on, and the review's, the merge's or the next round's would repeat the checks'.
             state, actions = decide(
@@ -3132,7 +3195,7 @@ def round_ended(
 
             state, answers = decide_all(gh, cfg, number, both, action=names, **options)
             if not any(a["kind"] == "runAgent" for a in answers[-2][1]):
-                raise Refused("The engine runs no review after a round's checks.")
+                raise Unfit("The engine runs no review after a round's checks.")
             actions = answers[-1][1]
     else:
         state, actions = decide(
@@ -3169,7 +3232,7 @@ def _review_end(answer, kind, person):
         return "paused"
     if kind == "failed" and reason == "failed":
         return "review_failed"
-    raise Refused(f"The engine answers {sorted(kinds)} after a review, which the host cannot do.")
+    raise Unfit(f"The engine answers {sorted(kinds)} after a review, which the host cannot do.")
 
 
 def _checks(checks):
@@ -3252,7 +3315,7 @@ def _round_end(answer, recheck):
         return "recheck_failed" if recheck else "needs_human"
     if reason in ("accept", "unverifiableCriterion", "personChecklistItem"):
         return "ready"
-    raise Refused(
+    raise Unfit(
         f"The engine answers {sorted(kinds)} after a round, which the host does not carry out."
     )
 
@@ -3313,7 +3376,7 @@ def conflicting(gh, cfg, decision, pr, head, held, write=False):
         return "held"
     if (kinds.get("needPerson") or {}).get("reason") == "acceptRefused":
         return "used_up"
-    raise Refused(f"The engine answers {sorted(kinds)} after a conflict, which the host cannot do.")
+    raise Unfit(f"The engine answers {sorted(kinds)} after a conflict, which the host cannot do.")
 
 
 # The state of the item while a round's agent runs, by its stage.
@@ -3347,7 +3410,7 @@ def conflicts_released(gh, cfg, issue, pull, run, head, conflicts, write=False):
         return "round"
     if (kinds.get("needPerson") or {}).get("reason") == "acceptRefused":
         return "waits"
-    raise Refused(f"The engine answers {sorted(kinds)} after a held conflict, which it cannot do.")
+    raise Unfit(f"The engine answers {sorted(kinds)} after a held conflict, which it cannot do.")
 
 
 def _release_row(issue, pull, version):
@@ -3448,7 +3511,7 @@ def base_moved(
         return "update"
     if not kinds or "needPerson" in kinds:
         return "waits"
-    raise Refused(f"The engine answers {sorted(kinds)} after a base branch moved.")
+    raise Unfit(f"The engine answers {sorted(kinds)} after a base branch moved.")
 
 
 # -- the checks a fix round diagnoses ------------------------------------------------------
@@ -3495,7 +3558,7 @@ def _wait_end(doc, actions):
         return "fix"
     if (kinds.get("needPerson") or {}).get("reason") == "roundsUsedUp":
         return "used_up"
-    raise Refused(f"The engine answers {sorted(kinds)} after a wait, which the host cannot do.")
+    raise Unfit(f"The engine answers {sorted(kinds)} after a wait, which the host cannot do.")
 
 
 def released(gh, cfg, issue, pull, run, head, write=False):
@@ -3570,7 +3633,7 @@ def required_failed(gh, cfg, issue, pr, wait, write=False):
         return "ci_waiting"
     if (kinds.get("needPerson") or {}).get("reason") == "roundsUsedUp":
         return "needs_human"
-    raise Refused(f"The engine answers {sorted(kinds)} after a required check failed.")
+    raise Unfit(f"The engine answers {sorted(kinds)} after a required check failed.")
 
 
 def head_observed(issue, pr, head):
@@ -3638,7 +3701,7 @@ def accept_answer(gh, cfg, issue, pr, result, before=(), at=None, write=False):
         return "base_failure", state
     if "needPerson" in kinds:
         return "person", state
-    raise Refused(f"The engine answers {sorted(kinds)} after a merge, which the host cannot do.")
+    raise Unfit(f"The engine answers {sorted(kinds)} after a merge, which the host cannot do.")
 
 
 def approved(gh, cfg, issue, pr, run, commit, actor, write=False, review=None):
@@ -3663,7 +3726,7 @@ def approved(gh, cfg, issue, pr, run, commit, actor, write=False, review=None):
     decide_items = bool(run.get("decide"))
     doc = stored(gh, cfg, issue)[1] if cfg is not None else None
     if doc is None:
-        raise Refused("The item has no state to decide on.")
+        raise Unfit("The item has no state to decide on.")
     version = str(commit or doc["change"]["version"])
     name = event_id("review", review) if review is not None else f"approval-{pr}-{version}"
     if name in doc["recentEvents"]:
@@ -3685,7 +3748,7 @@ def approved(gh, cfg, issue, pr, run, commit, actor, write=False, review=None):
         return "merge"
     if decide_items and (state["attention"] or {}).get("reason") == "accept":
         return "accept"
-    raise Refused(f"The engine answers {sorted(kinds)} to an approval, which the host cannot do.")
+    raise Unfit(f"The engine answers {sorted(kinds)} to an approval, which the host cannot do.")
 
 
 def _revision(state):
@@ -3739,7 +3802,7 @@ def checks_waited(gh, cfg, issue, pr, head, now, behind=False, write=False):
         # that the release gives (`released`), pending in the stored state or still to be
         # stored, and the host tries the merge (`autopilot._released`).
         return "merge"
-    raise Refused(f"The engine answers {sorted(kinds)} after a merge's wait, which it cannot do.")
+    raise Unfit(f"The engine answers {sorted(kinds)} after a merge's wait, which it cannot do.")
 
 
 def refusal_cleared(gh, cfg, issue, pr, head, acceptable, write=False):
@@ -3769,7 +3832,7 @@ def refusal_cleared(gh, cfg, issue, pr, head, acceptable, write=False):
         return "merge"
     if not kinds:
         return "waits"
-    raise Refused(f"The engine answers {sorted(kinds)} after a refused merge, which it cannot do.")
+    raise Unfit(f"The engine answers {sorted(kinds)} after a refused merge, which it cannot do.")
 
 
 def update_failed(gh, cfg, issue, pr, why, write=False):
@@ -3794,7 +3857,7 @@ def update_failed(gh, cfg, issue, pr, why, write=False):
     reasons = {action["kind"]: action for _, actions in answers for action in actions}
     if (reasons.get("needPerson") or {}).get("reason") == "acceptRefused":
         return "person"
-    raise Refused(f"The engine answers {sorted(reasons)} after a failed update.")
+    raise Unfit(f"The engine answers {sorted(reasons)} after a failed update.")
 
 
 def change_seen(gh, cfg, issue, pr, seen, write=False):
@@ -3834,7 +3897,7 @@ def change_seen(gh, cfg, issue, pr, seen, write=False):
         # them pending since the release of the hold stored the start, as for a held merge whose
         # pull request got a commit: the host starts them.
         return "review"
-    raise Refused(f"The engine answers {sorted(kinds)} to what the merge found.")
+    raise Unfit(f"The engine answers {sorted(kinds)} to what the merge found.")
 
 
 def no_change_found(gh, cfg, decision, finding, write=False):
@@ -3855,7 +3918,7 @@ def no_change_found(gh, cfg, decision, finding, write=False):
     if state["state"] == "noChange" and any(action["kind"] == "close" for action in actions):
         return "noChange"
     kinds = sorted({action["kind"] for action in actions})
-    raise Refused(f"The engine answers {kinds} to an implement round that found no change.")
+    raise Unfit(f"The engine answers {kinds} to an implement round that found no change.")
 
 
 def on_base_found(gh, cfg, decision, write=False):
@@ -3876,7 +3939,7 @@ def on_base_found(gh, cfg, decision, write=False):
     if state["state"] == "noChange" and any(action["kind"] == "close" for action in actions):
         return "noChange"
     kinds = sorted({action["kind"] for action in actions})
-    raise Refused(f"The engine answers {kinds} to a change that its base branch already holds.")
+    raise Unfit(f"The engine answers {kinds} to a change that its base branch already holds.")
 
 
 def part_ended(gh, cfg, parent, subs, part, state, write=False):
@@ -3919,7 +3982,7 @@ def part_ended(gh, cfg, parent, subs, part, state, write=False):
     comment (`decide_all`); the run of the part never does. Raises `Refused`."""
     _, doc = stored(gh, cfg, parent)
     if doc is None:
-        raise Refused("The parent has no state to decide on.")
+        raise Unfit("The parent has no state to decide on.")
     stated, problem = [], ""
     if doc["state"] not in ("split", "accepted"):
         stated, problem = autopilot.stated_split(gh, parent, subs)
@@ -3942,7 +4005,7 @@ def part_ended(gh, cfg, parent, subs, part, state, write=False):
         )
         if problem:
             why += f" Its latest `/nexkit split` does not count: {problem}."
-        raise Refused(why)
+        raise Declined(why)
     own = str(part)
 
     def row(stored_state):
@@ -3976,7 +4039,7 @@ def part_ended(gh, cfg, parent, subs, part, state, write=False):
     found = parent_policies(cfg)
     after, answers = decide_all(gh, cfg, parent, row, found_policies=found, write=write)
     if stated and after["state"] not in ("split", "accepted"):
-        raise Refused(
+        raise Declined(
             f"The engine did not take the split that a writer stated: the parent is "
             f"`{after['state']}`, so a person decides its end."
         )
@@ -4064,7 +4127,7 @@ def conflict_up_to_date(gh, cfg, decision, write=False):
     person = (kinds.get("needPerson") or {}).get("reason")
     if person in ("accept", "unverifiableCriterion", "personChecklistItem"):
         return "ready"
-    raise Refused(f"The engine answers {sorted(kinds)} to a conflict round with nothing to do.")
+    raise Unfit(f"The engine answers {sorted(kinds)} to a conflict round with nothing to do.")
 
 
 def not_run(gh, cfg, number, pull, write=False):
@@ -4117,7 +4180,7 @@ def not_run(gh, cfg, number, pull, write=False):
     elif not kinds:
         word = "ready"
     else:
-        raise Refused(f"The engine answers {sorted(kinds)} to a run that never started.")
+        raise Unfit(f"The engine answers {sorted(kinds)} to a run that never started.")
     return word, found[0], state
 
 
@@ -4184,7 +4247,7 @@ def stage_limited(gh, cfg, decision, reset, label=None, write=False):
         return kinds["wait"]["until"]
     if (kinds.get("needPerson") or {}).get("reason") == "failed":
         return None
-    raise Refused(f"The engine answers {sorted(kinds)} after a usage limit, which it cannot do.")
+    raise Unfit(f"The engine answers {sorted(kinds)} after a usage limit, which it cannot do.")
 
 
 def stage_transient(gh, cfg, decision, now, error, label=None, write=False):
@@ -4241,7 +4304,7 @@ def stage_untrusted(gh, cfg, decision, text, write=False):
         write=write,
     )
     if state["state"] != "failed" or (state["attention"] or {}).get("reason") != "untrusted":
-        raise Refused(f"The engine answers {state['state']} to an untrusted stop of a round.")
+        raise Unfit(f"The engine answers {state['state']} to an untrusted stop of a round.")
     return state
 
 
@@ -4258,7 +4321,7 @@ def _transient_answer(state, actions, stage):
     # An implement round on an item with no change ends in `roundFailed`.
     if (kinds.get("needPerson") or {}).get("reason") in ("failed", "roundFailed"):
         return ("failed",)
-    raise Refused(f"The engine answers {sorted(kinds)} after a transient stop, which it cannot do.")
+    raise Unfit(f"The engine answers {sorted(kinds)} after a transient stop, which it cannot do.")
 
 
 def _pull_item(gh, number):
@@ -4274,7 +4337,7 @@ def _pull_item(gh, number):
             return number, None
         head = gh.pull(number).get("head") or {}
     except GitHubError as error:
-        raise Refused(f"GitHub could not be read for #{number}: {error}") from None
+        raise Unread(f"GitHub could not be read for #{number}: {error}") from None
     issue = issue_from_branch(head.get("ref"))
     if issue is not None and (head.get("repo") or {}).get("full_name") == gh.repository:
         return issue, number
@@ -4293,11 +4356,11 @@ def resumes(gh, cfg, run, number, now, label=None, write=False):
     its issue (`_pull_item`). Raises `Refused` with no `cfg`, before it reads anything, and for
     a command that NexKit never writes."""
     if cfg is None:
-        raise Refused("The configuration did not load, so there is no state to resume on.")
+        raise Unread("The configuration did not load, so there is no state to resume on.")
     resume = run["resume"]
     command = str(resume.get("command") or "")
     if command not in RESUMED:
-        raise Refused(f"NexKit writes no resume of the command `{command}`.")
+        raise Unfit(f"NexKit writes no resume of the command `{command}`.")
     stage = RESUMED[command]
     target = str(resume.get("number") or number)
     retry = resume.get("retry")
@@ -4318,7 +4381,7 @@ def resumes(gh, cfg, run, number, now, label=None, write=False):
         action["kind"] in ("runAgent", "runChecks") for _, actions in answers for action in actions
     ):
         return True
-    raise Refused("The engine starts nothing at a resume, which the host cannot do.")
+    raise Unfit("The engine starts nothing at a resume, which the host cannot do.")
 
 
 # -- a command that autopilot started again after it was lost -------------------------------
@@ -4413,11 +4476,11 @@ def lost_again(
     first for a start that may run only once more (the record's `once`), none for a person's
     command, so that both wait for a person. The agent's tokens are not sent."""
     if cfg is None:
-        raise Refused("The configuration did not load, so there is no state to decide a loss on.")
+        raise Unread("The configuration did not load, so there is no state to decide a loss on.")
     extra = extra or {}
     command = str(fields["command"])
     if command not in RESUMED:
-        raise Refused(f"NexKit writes no start of the command `{command}`.")
+        raise Unfit(f"NexKit writes no start of the command `{command}`.")
     number, shown = issue["number"], f"`/nexkit {command}`"
     # The pull request that the command runs on; a start that names the issue itself has none.
     target = int(fields["target"]) if str(fields["target"]).isdigit() else number
@@ -4425,7 +4488,7 @@ def lost_again(
     stage = RESUMED[command]
     doc = stored(gh, cfg, number)[1]
     if doc is None:
-        raise Refused("The item has no state to decide on.")
+        raise Unfit("The item has no state to decide on.")
     pending = _pending_of(doc, stage)
     published = None
     if command == "go" and (limit or not person):
@@ -4575,7 +4638,7 @@ def lost_again(
         # The stored state holds nothing to send: it carries out what it holds.
         actions = _held(doc)
         if any(one["kind"] in ("runAgent", "runChecks") for one in actions):
-            raise Refused(f"The item's stored state holds no pending run of {shown}.")
+            raise Unfit(f"The item's stored state holds no pending run of {shown}.")
         return _lost_attention(issue, actions, again.get("lost", 0), what, shown, record, *rest)
     state, answers = kept
     actions = [item for _, found_actions in answers for item in found_actions]
@@ -4641,7 +4704,7 @@ def _lost_attention(issue, actions, tries, what, shown, record, extra, person, l
         return autopilot._step(issue, "waits", autopilot.person(do, why), **extra)
     if label:
         return autopilot._step(issue, "held", autopilot.held_reason(label), running=False)
-    raise Refused(f"The engine answers {sorted(kinds)} after a lost run, which it cannot do.")
+    raise Unfit(f"The engine answers {sorted(kinds)} after a lost run, which it cannot do.")
 
 
 def _limit_waits(issue, fields, person, shown, due, extra):

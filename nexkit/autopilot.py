@@ -1118,10 +1118,18 @@ UNTRUSTED_REASON = person(
     "not act on its text",
 )
 # What ends the wait of an issue or pull request with a comment of the App that someone else
-# changed (see `changed_comment`).
+# changed (see `changed_comment`). Without an open NexKit pull request, a writer's `/nexkit plan`
+# or `/nexkit go` sets the comment aside.
 CHANGED_DO = (
-    "read the comment, then delete it to hand the issue back to autopilot, or carry it on "
-    f"with `/nexkit` commands ({CHANGED_ENTRY})"
+    "read the comment, then carry the issue on with `/nexkit plan` or `/nexkit go` on it, which "
+    "set the comment aside, or delete the comment to hand the issue back to autopilot "
+    f"({CHANGED_ENTRY})"
+)
+# With an open NexKit pull request, whose number `{pull}` stands for, no command sets the
+# comment aside, so only deleting it ends the wait.
+CHANGED_PULL_DO = (
+    "read the comment, then delete it, since no command sets a changed comment aside while "
+    f"NexKit pull request #{{pull}} is open ({CHANGED_ENTRY})"
 )
 REPEATED = person(
     "answer the questions in a comment, with what is new in them rather than the same option",
@@ -2443,9 +2451,8 @@ def _assess(gh, cfg, issue, open_pulls, now=None, where=None, write=False):
     pull_comments = gh.comments(pull) if pull else []
     changed = changed_comment([*comments, *pull_comments])
     if changed:
-        return _step(
-            issue, "waits", person(CHANGED_DO, changed), **({"pull": pull} if pull else {})
-        )
+        do = CHANGED_PULL_DO.format(pull=pull) if pull else CHANGED_DO
+        return _step(issue, "waits", person(do, changed), **({"pull": pull} if pull else {}))
     current = basis(comments, pull_comments)
     _, record = find_record(comments)
     now = now or datetime.now(UTC)

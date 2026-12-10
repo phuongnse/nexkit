@@ -24,6 +24,7 @@ import base64
 import hashlib
 import io
 import json
+import os
 import posixpath
 import re
 import string
@@ -1007,6 +1008,9 @@ def _step(issue, state, reason="", **fields):
     for another issue, or for a place within `max_parallel`."""
     if state == "waits":
         fields.setdefault("person", True)
+    if state == "start" and not str(reason or "").strip():
+        # The run's comment says why it started: the reason is what it shows.
+        raise ValueError("A start step needs a reason")
     return {
         "number": issue["number"],
         "title": issue.get("title", ""),
@@ -2743,6 +2747,17 @@ def post_answers(gh, number, found, replan=False):
     gh.comment(number, "\n".join(lines) + "\n\n" + answers_marker(record))
 
 
+def _cause(gh, step):
+    """The link to what caused a start step: its own `cause`, else the latest NexKit run
+    comment on the issue that the step followed (the first of its `basis`), else the issue."""
+    if step.get("cause"):
+        return step["cause"]
+    server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
+    issue = f"{server}/{gh.repository}/issues/{step['number']}"
+    latest = (step.get("basis") or [0])[0]
+    return f"{issue}#issuecomment-{latest}" if latest else issue
+
+
 def start(gh, step, workflow, ref, now=None):
     """Start a step's command, after posting its answers, and record it on the issue.
     Returns a line for the log."""
@@ -2770,9 +2785,14 @@ def start(gh, step, workflow, ref, now=None):
         record["note"] = step["note"]
     if started.get("html_url"):
         record["url"] = started["html_url"]
+    # What the run's comment shows as why the run started, read by its run id (`started_by`).
+    record["reason"] = step["reason"]
+    cause = _cause(gh, step)
+    if cause:
+        record["cause"] = cause
     run = f" in [a new run]({record['url']})" if record.get("url") else ""
     on = "" if target == step["number"] else f" on #{target}"
-    text = f"NexKit autopilot started `/nexkit {command}`{on}{run}: {step['reason']}."
+    text = f"NexKit autopilot started `/nexkit {command}`{on}{run}: {unmentioned(step['reason'])}."
     _save_record(gh, step, record, text, now)
     return f"Started /nexkit {command} on #{target}: {step['reason']}."
 

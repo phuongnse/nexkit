@@ -1608,25 +1608,33 @@ class _PlanView:
 
     def started(self, run, shown, asked):
         start = self.start
+        # What the run's comment links as the cause: the plan, or a writer's comment after it.
+        cause = {"cause": self.plan["html_url"]} if self.plan.get("html_url") else {}
         if run["stage"] == "fix":
             reason = "the plan after the round that ran out of time needs nobody"
-            fields = {**start, "target": self.pull, "note": autopilot.REPLANNED_NOTE}
+            fields = {**start, "target": self.pull, "note": autopilot.REPLANNED_NOTE, **cause}
             return self.step("start", reason, command="fix", **fields)
         if run["stage"] == "implement":
-            return self.step("start", "the plan needs nobody", command="go", **start)
+            return self.step("start", "the plan needs nobody", command="go", **start, **cause)
         if shown:
             found = [
                 {"question": item["question"], "answer": item["recommended"]}
                 for item in questions(self.data.get("questions"))
             ]
             reason = "autopilot answers the plan's questions"
-            return self.step("start", reason, command="plan", answers=found, **start)
+            return self.step("start", reason, command="plan", answers=found, **start, **cause)
         if not asked:
-            reason = "collaborators commented after the plan"
-            return self.step("start", reason, command="plan", **start)
+            reason, cause = "collaborators commented after the plan", {}
+            if self.said:
+                said = self.said[-1]
+                login = (said.get("user") or {}).get("login")
+                if login:
+                    reason = f"`@{login}` commented after the plan"
+                cause = {"cause": said["html_url"]} if said.get("html_url") else {}
+            return self.step("start", reason, command="plan", **start, **cause)
         [name] = asked
         start = {**start, "note": self.note(name), "remember": {REMEMBER[name]: True}}
-        return self.step("start", self.replan_reason(name), command="plan", **start)
+        return self.step("start", self.replan_reason(name), command="plan", **start, **cause)
 
     def parts(self):
         return planned_parts(self.plan, self.data)

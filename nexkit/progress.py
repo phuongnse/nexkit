@@ -9,11 +9,14 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 import sys
 
 from .checks import FAILURE_LINES, PASSED_LEFT_OUT, failing_lines
 from .github import GitHubError, run_url
 from .item_state import TRIES
+from .redact import Redactor
+from .route import RUN_ID
 from .state import (
     CONTINUED,
     PAUSED,
@@ -21,6 +24,7 @@ from .state import (
     SUCCESS,
     TEXT_LIMIT,
     find_run,
+    inert_markers,
     next_round,
     read_state,
     render_run,
@@ -65,6 +69,100 @@ def trigger(decision):
     return decision["action"] + (f" ({', '.join(labels)})" if labels else "")
 
 
+# Why NexKit started a run that no person and no autopilot step asked for, for each kind of
+# round that `kinds` names. The run comment shows it (`started_by`).
+KIND_REASONS = {
+    "resumed": "NexKit started it again after the usage limit it hit reset",
+    "retry": "NexKit started it again after a transient error",
+    "conflicts": "NexKit started a round to merge the base branch into the pull request",
+    "diagnosis": "NexKit started a fix round that looks for why the same checks fail again",
+    "auto": "NexKit started a fix round after failed checks or review findings",
+    "carry": "NexKit started the review after the pull request's branch was updated",
+    "autopilot": "autopilot started it",
+    "person": "a person started it on their own pull request",
+}
+# Which kinds, in this order, say why an automatic run started.
+AUTOMATIC_KINDS = ("resumed", "retry", "conflicts", "diagnosis", "auto")
+WHY_LIMIT = 300
+REASON_LIMIT = 200
+
+
+def _one_line(text, size):
+    """`text` on one line of at most `size` characters."""
+    text = " ".join(str(text or "").split())
+    return text if len(text) <= size else text[: size - 1] + "…"
+
+
+def sanitised(text, size=WHY_LIMIT):
+    """`text` as a run comment shows it under its heading: secrets redacted, no one
+    mentioned, nothing that opens a NexKit marker, on one line of at most `size` characters."""
+    # `autopilot` imports this module.
+    from .autopilot import unmentioned
+
+    text = inert_markers(unmentioned(Redactor()(str(text or ""))))
+    return _one_line(text, size)
+
+
+def _own_link(gh, url):
+    """`url` when it is on this repository's page of its server, else ""."""
+    server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
+    prefix = f"{server}/{gh.repository}/"
+    return url if isinstance(url, str) and url.startswith(prefix) and " " not in url else ""
+
+
+def _autopilot_record(gh, decision):
+    """The record of the autopilot step that started this run, or None: autopilot's record on
+    the issue names the run it dispatched, and the run's id is this one's. Its step ran in the
+    same queue, so it saved the record before this run started."""
+    from .autopilot import find_record
+
+    run_id = os.environ.get("GITHUB_RUN_ID") or ""
+    try:
+        _, record = find_record(gh.comments(decision["issue"]))
+    except (GitHubError, ValueError, KeyError):
+        return None
+    found = RUN_ID.search(record.get("url") or "")
+    return record if found and found.group(1) == run_id else None
+
+
+def started_by(gh, decision):
+    """One line that says why this run started, for the run comment: the person and the
+    comment, review or dispatch that started it, autopilot's reason and what caused it, or the
+    kind of round that NexKit started itself. Display only: nothing reads it back."""
+    actor = decision.get("actor") or ""
+    person = f"`@{actor}`" if actor else "someone"
+    command = f"/nexkit {COMMANDS.get(decision.get('action'), decision.get('action'))}"
+    found_kinds = kinds(decision)
+    if decision.get("autopilot"):
+        record = _autopilot_record(gh, decision)
+        reason = _one_line((record or {}).get("reason"), REASON_LIMIT)
+        if reason:
+            line = f"autopilot started it: {reason}"
+            cause = _own_link(gh, (record or {}).get("cause"))
+            if cause:
+                line += f" ([what caused it]({cause}))"
+            return sanitised(line)
+    for kind in AUTOMATIC_KINDS:
+        if kind in found_kinds:
+            return sanitised(KIND_REASONS[kind])
+    if decision.get("carry_from"):
+        return sanitised(KIND_REASONS["carry"])
+    if decision.get("autopilot"):
+        return sanitised(KIND_REASONS["autopilot"])
+    comment_url = _own_link(gh, decision.get("comment_url"))
+    if decision.get("comment_id") and actor:
+        link = f"[`{command}`]({comment_url})" if comment_url else f"`{command}`"
+        return sanitised(f"{person} posted {link}")
+    review_url = _own_link(gh, decision.get("review_url"))
+    if actor and review_url:
+        return sanitised(f"{person} asked for changes in [a review]({review_url})")
+    if actor:
+        return sanitised(f"{person} started `{command}` from the Actions tab")
+    return sanitised(
+        KIND_REASONS["person"] if "person" in found_kinds else f"someone started `{command}`"
+    )
+
+
 class StateMoved(GitHubError):
     """Other writes to a state came first, every time a writer tried."""
 
@@ -87,6 +185,8 @@ def find_round(comments, decision):
     row = row or {"round": next_round(comments), "url": url}
     row["trigger"] = trigger(decision)
     row["action"], row["kinds"] = decision["action"], kinds(decision)
+    if decision.get("started_by"):
+        row["why"] = decision["started_by"]
     # `setup`: which setup the round's checks ran, for the next rounds' skips (route).
     for key in ("conflicts", "resumed", "retry", "base_sha", "setup"):
         if decision.get(key):
@@ -282,8 +382,11 @@ def show_command(gh, decision, status, text="", comments=None, **fields):
     issue = decision["issue"]
     url = run_url()
     comments = gh.comments(issue) if comments is None else comments
-    comment_id, _ = find_run(comments, url)
+    comment_id, previous = find_run(comments, url)
     run = {"url": url, "command": COMMANDS[decision["action"]], "status": status, **fields}
+    why = decision.get("started_by") or (previous or {}).get("why")
+    if why:
+        run["why"] = why
     if decision.get("autopilot"):
         run["autopilot"] = True
     if decision.get("retry"):

@@ -711,8 +711,16 @@ def _known(value):
     return NO_DATA if value in (None, "", "-") else value
 
 
+def why_line(run):
+    """`**Why:** …`, the line that says why the run started, or None for a run that has no
+    reason (an older NexKit wrote none). The reason is one line with nothing that opens a
+    marker, even if the marker was edited."""
+    why = " ".join(str(run.get("why") or "").split())
+    return f"**Why:** {inert_markers(why)}" if why else None
+
+
 def render_run(run, text=""):
-    """A run comment: what started the run, its status and link, and the result text."""
+    """A run comment: what started the run, why, its status and link, and the result text."""
     if "round" in run:
         cells = (
             _known((run.get("head") or "")[:7]),
@@ -723,6 +731,7 @@ def render_run(run, text=""):
         lines = [
             f"### NexKit round {run['round']}: {run['trigger']}",
             "",
+            *([why] + [""] if (why := why_line(run)) else []),
             run_link(run),
             "",
             "| Commit | Checks | AI review | Tokens |",
@@ -735,7 +744,10 @@ def render_run(run, text=""):
             retry = run["retry"]
             labels.append(f"retry {retry if type(retry) is int else 1}")
         by = f" ({', '.join(labels)})" if labels else ""
-        lines = [f"### NexKit `/nexkit {run['command']}`{by}", "", run_link(run)]
+        lines = [f"### NexKit `/nexkit {run['command']}`{by}", ""]
+        if why := why_line(run):
+            lines += [why, ""]
+        lines.append(run_link(run))
     agents = agents_text(run.get("agents") or [])
     if agents:
         lines += ["", agents]

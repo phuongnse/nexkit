@@ -390,12 +390,14 @@ class FakeGitHub:
     def human_comment(
         self, number, body, login="alice", association="COLLABORATOR", at="2026-01-01T00:00:00Z"
     ):
+        id_ = self._id()
         comment = {
-            "id": self._id(),
+            "id": id_,
             "body": body,
             "user": {"login": login, "type": "User"},
             "author_association": association,
             "created_at": at,
+            "html_url": f"https://github.com/{self.repository}/issues/{number}#issuecomment-{id_}",
         }
         self.issue_comments[number].append(comment)
         return comment

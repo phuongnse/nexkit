@@ -409,6 +409,8 @@ def cmd_route(args):
     if decision["action"] == "none":
         _output(action="none", decision=decision, config={})
         return 0
+    # The run comment says why the run started; no GitHub read here stops the run.
+    decision["started_by"] = progress.started_by(gh, decision)
     progress.start(gh, decision)
     _show_skipped(decision)
     # Each stage may run on its agent and then on each fallback in turn.

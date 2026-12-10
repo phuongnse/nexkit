@@ -183,7 +183,8 @@ class ChecksTests(unittest.TestCase):
         rows = audit.roadmap_rows((ROOT / "docs/roadmap.md").read_text())
         self.assertEqual(rows[18], "Done")
         self.assertEqual(rows[1], "Done")
-        self.assertEqual(rows[8], "Done")
+        # Commands and rounds is under way while its roadmap row says so.
+        self.assertEqual(rows[8], "Under way")
         self.assertEqual(rows[17], "Under way")
         self.assertTrue(all(s in ("Done", "Under way") for s in rows.values()))
 

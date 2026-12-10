@@ -1701,7 +1701,9 @@ class DecideTest(HostCase):
             step = self.after_plan(write=True)
         self.assertEqual(seen, [])
         self.assertEqual((step["state"], step["command"]), ("start", "plan"))
-        self.assertEqual(step["reason"], "collaborators commented after the plan")
+        # The reason names the writer, and the step's cause links their comment.
+        self.assertEqual(step["reason"], "`@alice` commented after the plan")
+        self.assertEqual(step["cause"], comment["html_url"])
         # A comment that the stored state has not seen is sent, after the plan's result.
         before = plan_running(self.gh, self.cfg, 5)["revision"]
         with mock.patch.object(host, "step", spy):

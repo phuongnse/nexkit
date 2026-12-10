@@ -417,6 +417,9 @@ def _route(gh, event_name, event, inputs, cfg, taken, problem=None):
             )
             decision = _one_round(gh, decision)
         decision.update(actor=actor, comment_id=event["comment"]["id"])
+        if event["comment"].get("html_url"):
+            # Where the run's comment links the command that started it.
+            decision["comment_url"] = event["comment"]["html_url"]
         return decision
 
     if event_name == "pull_request_review":
@@ -447,6 +450,8 @@ def _route(gh, event_name, event, inputs, cfg, taken, problem=None):
         )
         decision = _one_round(gh, decision)
         decision["actor"] = actor
+        if review.get("html_url"):
+            decision["review_url"] = review["html_url"]
         return decision
 
     if event_name == "issues":

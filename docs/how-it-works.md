@@ -71,6 +71,8 @@ Each run gets its own comment, which `route` posts and `report` edits with the o
 | Start (`route`) | 👀 on the command comment. A new NexKit comment names the command and shows ⏳ with a link to the run. | 👀 on the command comment. A new NexKit comment shows the round number, its trigger and ⏳ with a link to the run. `nexkit/checks` and `nexkit/review` turn `pending` on the current commit, linking to the run. |
 | End (`report`) | The same comment shows ✅, ❌ or ⏸️, the run log, each stage's agent and the result: the plan, the pull request and its outcome, or why the run stopped. | The same comment shows ✅, ❌ or ⏸️, the run log, each stage's agent, the round's commit, checks, review verdict and tokens (`N/A` when a stage has no count), and the next step. Statuses go on the new commit, and a commit the round did not check gets its earlier statuses back. |
 
+Each run comment has a **Why:** line under its heading: the person and their command or review, linked; autopilot's reason and its cause; or an automatic round's kind. Logins sit in code spans, and the redacted, capped line opens no marker ([Agent output](security.md#agent-output)).
+
 ✅ means the run did its work, even when checks fail or the review asks for changes; the round's columns show that. ❌ means it stopped on an error. A run started by a comment ends with 🚀 or 😕 on that comment. Runs started by a dispatch or a *Request changes* review have no comment to react to. ⏸️ means the stage's agent, and each of its fallback agents, stopped at a usage limit; the run waits for the limit to reset (see [Usage limits](work-without-a-command.md#usage-limits)), and its command comment keeps 👀. ⏭️ `continued` replaces ⏸️ once a later run carries the command on.
 
 ### When a person is needed

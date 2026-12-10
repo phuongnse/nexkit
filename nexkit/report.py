@@ -1680,13 +1680,13 @@ def _seen(gh, cfg, target, message, seen, expect):
     """None when the engine ends the item as `expect` after the observation `seen` that the
     host made at the merge (`host.change_seen`); otherwise (outcome, message) for a person,
     since the engine refused to decide."""
-    from .host import Refused, change_seen, refused_parts
+    from .host import Refused, Unfit, change_seen, refused_parts
 
     try:
         issue, pr = target["issue"], target["pr"]
         end = change_seen(gh, cfg, issue, pr, seen, write=True)
         if end != expect:
-            raise Refused(f"The engine answers {end!r}, not {expect!r}, to what the merge found.")
+            raise Unfit(f"The engine answers {end!r}, not {expect!r}, to what the merge found.")
     except Refused as error:
         do, why = refused_parts(error)
         target["found"] = {"refused": (do, why)}
@@ -1701,13 +1701,13 @@ def _merge_stored(gh, cfg, target):
     (`host.accept_answer`). `refused` is the error when the engine refuses to decide or its end is
     not `accepted`, and `state` is None then. A run that cannot read GitHub meanwhile counts as
     refused too. Nothing here changes what the merge did, so the run prints a warning."""
-    from .host import Refused, accept_answer
+    from .host import Refused, Unfit, accept_answer
 
     accepted = {"accepted": True, "refusal": None, "text": ""}
     try:
         end, state = accept_answer(gh, cfg, target["issue"], target["pr"], accepted, write=True)
         if end != "accepted":
-            raise Refused(f"The engine answers {end!r} to a merge that went through.")
+            raise Unfit(f"The engine answers {end!r} to a merge that went through.")
     except (GitHubError, Refused) as error:
         why = autopilot.quoted(str(error), 300)
         print(f"::warning::The state of #{target['issue']} does not hold the merge: {why}")
@@ -1780,12 +1780,12 @@ def _guarded(
     The engine hears it as a refusal only a person clears (`needsPerson`), and an issue edited
     after a vouch as `untrusted`, which a writer's vouch ends, with `text` as its words. `found`
     is what the round's comment says a person does, when it says one."""
-    from .host import Refused
+    from .host import Refused, Unfit
 
     try:
         end = _engine_accept(gh, cfg, target, refusal, text)
         if end != "person":
-            raise Refused(f"The engine answers {end!r} to a merge that a guard stopped.")
+            raise Unfit(f"The engine answers {end!r} to a merge that a guard stopped.")
     except Refused as error:
         return _engine_refused(target, message, error)
     if found:
@@ -1861,13 +1861,13 @@ def _refused(gh, cfg, target, row, message, exc, workflow, default_branch, after
     auto_resolve, limit = cfg["conflicts"]["auto_resolve"], cfg["conflicts"]["max_rounds"]
     if auto_resolve and is_conflicting(gh, pr):
         # Whether a round is left, or a person decides, is the engine's (`host.accept_answer`).
-        from .host import Refused, accept_answer, refused_parts
+        from .host import Refused, Unfit, accept_answer, refused_parts
 
         result = {"accepted": False, "refusal": "conflict", "text": f"It conflicts with `{base}`."}
         try:
             end, _ = accept_answer(gh, cfg, target["issue"], pr, result, write=True)
             if end not in ("fix", "person"):
-                raise Refused(f"The engine answers {end!r} to a conflict at the merge.")
+                raise Unfit(f"The engine answers {end!r} to a conflict at the merge.")
         except Refused as error:
             do, why = refused_parts(error)
             target["found"] = {"refused": (do, why)}
@@ -1920,7 +1920,7 @@ def _refused(gh, cfg, target, row, message, exc, workflow, default_branch, after
             }
             return "merge_refused", f"{message}\n\n{line}"
         # What follows is the engine's (`host.accept_answer`).
-        from .host import Refused, accept_answer
+        from .host import Refused, Unfit, accept_answer
 
         result = {
             "accepted": False,
@@ -1938,7 +1938,7 @@ def _refused(gh, cfg, target, row, message, exc, workflow, default_branch, after
                 write=True,
             )
             if ends != "waiting":
-                raise Refused(f"The engine answers {ends!r} to required checks that wait.")
+                raise Unfit(f"The engine answers {ends!r} to required checks that wait.")
         except Refused as error:
             return _engine_refused(target, message, error)
         row["waiting_since"] = answer["checksSince"]["at"]
@@ -1953,7 +1953,7 @@ def _refused(gh, cfg, target, row, message, exc, workflow, default_branch, after
     if state == "dirty":
         # With `conflicts.auto_resolve` on, GitHub could not say before whether it conflicts,
         # so a person decides (`needsPerson`); with it off, a conflict is the engine's.
-        from .host import Refused, accept_answer, refused_parts
+        from .host import Refused, Unfit, accept_answer, refused_parts
 
         refusal_kind = "needsPerson" if auto_resolve else "conflict"
         text = f"It conflicts with `{base}`."
@@ -1963,14 +1963,14 @@ def _refused(gh, cfg, target, row, message, exc, workflow, default_branch, after
                 gh, cfg, target["issue"], pr, result, before=before, at=at, write=True
             )
             if end != "person":
-                raise Refused(f"The engine answers {end!r} to a conflict at the merge.")
+                raise Unfit(f"The engine answers {end!r} to a conflict at the merge.")
             do, why = _not_up_to_date("dirty", base)
         except Refused as error:
             do, why = refused_parts(error)
     elif state == "behind":
         # Only without `conflicts.auto_resolve` does a refusal for this get here, whatever its
         # required checks report, and a person decides it (`host.accept_answer`).
-        from .host import Refused, accept_answer, refused_parts
+        from .host import Refused, Unfit, accept_answer, refused_parts
 
         result = {"accepted": False, "refusal": "behind", "text": f"It is behind `{base}`."}
         try:
@@ -1978,18 +1978,18 @@ def _refused(gh, cfg, target, row, message, exc, workflow, default_branch, after
                 gh, cfg, target["issue"], pr, result, before=before, at=at, write=True
             )
             if end != "person":
-                raise Refused(f"The engine answers {end!r} to a branch that is behind.")
+                raise Unfit(f"The engine answers {end!r} to a branch that is behind.")
             do, why = _not_up_to_date("behind", base)
         except Refused as error:
             do, why = refused_parts(error)
     else:
-        from .host import Refused
+        from .host import Refused, Unfit
 
         kind = "transient" if after_move else "needsPerson"
         try:
             end = _engine_accept(gh, cfg, target, kind, "GitHub refused the merge.", before, at)
             if end != "person":
-                raise Refused(f"The engine answers {end!r} to a merge that GitHub refused.")
+                raise Unfit(f"The engine answers {end!r} to a merge that GitHub refused.")
         except Refused as error:
             return _engine_refused(target, message, error)
         do, why = refusal.explain_safely(gh, target, exc)
@@ -2165,7 +2165,7 @@ def _head_moved(gh, cfg, target, row, message, workflow, default_branch):
     checked it: the round's approval is for a commit that is no longer its head. The engine
     hears the new head as an observation first and checks it (`host.accept_answer`); with
     none read, or none newer, a person decides."""
-    from .host import Refused, head_observed
+    from .host import Refused, Unfit, head_observed
 
     pr = target["pr"]
     head, unread = None, None
@@ -2178,7 +2178,7 @@ def _head_moved(gh, cfg, target, row, message, workflow, default_branch):
         text = "The change moved after its checks."
         end = _engine_accept(gh, cfg, target, "headMoved", text, before)
         if end not in ("review", "person"):
-            raise Refused(f"The engine answers {end!r} to a change that moved.")
+            raise Unfit(f"The engine answers {end!r} to a change that moved.")
     except Refused as error:
         return _engine_refused(target, message, error)
     if end == "review":
@@ -2222,7 +2222,7 @@ def _update_branch(gh, cfg, target, row, message, limit, workflow, default_branc
     check and review the new commit, within `conflicts.max_rounds` per pull request. Whether
     an update is left, or a person decides, is the engine's (`host.accept_answer`), and so is
     what follows an update that GitHub refused (`host.update_failed`)."""
-    from .host import Refused, accept_answer, refused_parts, update_failed
+    from .host import Refused, Unfit, accept_answer, refused_parts, update_failed
 
     pr, base = target["pr"], target["base"]
 
@@ -2239,7 +2239,7 @@ def _update_branch(gh, cfg, target, row, message, limit, workflow, default_branc
     try:
         end, _ = accept_answer(gh, cfg, target["issue"], pr, result, write=True)
         if end not in ("update", "person"):
-            raise Refused(f"The engine answers {end!r} to a branch that is behind.")
+            raise Unfit(f"The engine answers {end!r} to a branch that is behind.")
     except Refused as error:
         do, why = refused_parts(error)
         target["found"] = {"refused": (do, why)}

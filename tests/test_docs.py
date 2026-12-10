@@ -1471,6 +1471,21 @@ class MentionsTests(unittest.TestCase):
                             f"the row {label} of docs/needs-a-person.md lacks the code's text",
                         )
 
+    def test_the_engine_refusal_section_quotes_the_step_of_each_cause_with_and_without_a_pull(self):
+        heading = "\n### NexKit's engine refused to decide the next step\n"
+        section = NEEDS_A_PERSON_PAGE.read_text().split(heading, 1)[1].split("\n### ", 1)[0]
+        link = f" ({autopilot.CHANGED_ENTRY})"
+        for cause, steps in host.STEPS.items():
+            for pulled, step in zip((False, True), steps, strict=True):
+                with self.subTest(cause=cause.__name__, pull=pulled):
+                    quoted = step.replace(link, "").replace("{pull}", "N")
+                    self.assertIn(
+                        quoted,
+                        section,
+                        f"the section of docs/needs-a-person.md lacks the step of {cause.__name__}"
+                        f"{' with a pull request' if pulled else ''}",
+                    )
+
 
 class CommandsTests(unittest.TestCase):
     def test_the_commands_page_lists_each_command_the_code_accepts_and_no_other(self):

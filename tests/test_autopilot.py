@@ -1373,7 +1373,8 @@ class SweepTests(AutopilotCase):
             [s["reason"] for s in steps],
             [
                 "the run stopped",
-                "comment `/nexkit go` for a new pull request, or close the issue. Its pull "
+                "reopen the pull request, or delete the `### NexKit state` comment of the issue "
+                "and comment `/nexkit plan` to plan it anew, or close the issue. Its pull "
                 "request was closed, and autopilot opens no other by itself",
             ],
         )

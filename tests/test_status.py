@@ -222,6 +222,46 @@ class StatusTests(unittest.TestCase):
             render(data),
         )
 
+    def test_a_long_title_wraps_under_its_column_and_is_never_cut(self):
+        words = " ".join(f"word{n:02d}" for n in range(14))
+        giant = "g" * 60
+        title = f"{words} {giant}"
+        self.assertGreater(len(title), 120)
+        link = "https://x/runs/9"
+        data = {
+            "repository": "o/r",
+            "issues": [
+                {"number": 9, "state": "running", "title": title, "url": "", "link": link},
+                {"number": 10, "state": "running", "title": "Short", "url": "", "link": link},
+            ],
+            "pull_requests": [],
+            "recent_merges": [],
+            "needs_person": [],
+        }
+        text = render(data)
+        self.assertNotIn("…", text)
+        lines = text.split("\n")
+        start = next(i for i, line in enumerate(lines) if line.startswith("  #9 "))
+        end = next(i for i, line in enumerate(lines) if line.startswith("  #10 "))
+        block = lines[start:end]
+        self.assertGreater(len(block), 2)
+        column = " " * 26
+        self.assertTrue(block[0].startswith("  #9     running          "))
+        for line in block[1:]:
+            self.assertTrue(line.startswith(column))
+            self.assertFalse(line[26:].startswith(" "))
+        self.assertTrue(block[-1].endswith(f"  {link}"))
+        for line in block[:-1]:
+            self.assertLessEqual(len(line) - 26, 50)
+        self.assertLessEqual(len(block[-1][26:]) - len(f"  {link}"), 50)
+        parts = [block[0][26:]] + [line[26:] for line in block[1:]]
+        parts[-1] = parts[-1][: -len(f"  {link}")]
+        # The long word is split across lines, so compare without spaces: nothing is lost.
+        joined = " ".join(parts)
+        self.assertIn(words, joined)
+        self.assertEqual(joined.replace(" ", ""), title.replace(" ", ""))
+        self.assertIn(f"  #10    running          Short  {link}", text)
+
     def test_nothing_to_show(self):
         text = render(collect(self.gh, {}, workers=1))
         self.assertIn("Issues\n  none", text)

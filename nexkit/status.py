@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import copy
 import json
+import textwrap
 from concurrent.futures import ThreadPoolExecutor
 
 from . import autopilot
@@ -371,9 +372,13 @@ def _lines(text, indent):
     return f"\n{' ' * indent}".join(line for line in str(text).split("\n") if line.strip())
 
 
-def _short(text, width=50):
-    text = " ".join(str(text or "").split())
-    return text if len(text) <= width else text[: width - 1] + "…"
+def _titled(prefix, title, tail="", width=50):
+    """An item's prefix and title wrapped under the title's column, with `tail` after its end."""
+    parts = textwrap.wrap(" ".join(str(title or "").split()), width) or [""]
+    indent = " " * len(prefix)
+    lines = [prefix + parts[0]] + [indent + part for part in parts[1:]]
+    lines[-1] += tail
+    return "\n".join(lines)
 
 
 def render(data):
@@ -399,8 +404,11 @@ def render(data):
         elif item["state"] == "retrying" and item.get("retry_at"):
             detail = f" (runs again after {item['retry_at']})"
         lines.append(
-            f"  #{item['number']:<5} {item['state']:<16} {_short(item['title'])}{detail}"
-            f"  {item.get('link') or item['url']}"
+            _titled(
+                f"  #{item['number']:<5} {item['state']:<16} ",
+                item["title"],
+                f"{detail}  {item.get('link') or item['url']}",
+            )
         )
     if not data["issues"]:
         lines.append("  none")
@@ -414,8 +422,11 @@ def render(data):
         if item["state"] == "waiting":
             detail += f", waits for #{item['waits_for']}"
         lines.append(
-            f"  #{item['number']:<5} {item['state']:<16} {_short(item['title'])}{detail}"
-            f"  {item.get('link') or item['url']}"
+            _titled(
+                f"  #{item['number']:<5} {item['state']:<16} ",
+                item["title"],
+                f"{detail}  {item.get('link') or item['url']}",
+            )
         )
     if not data["pull_requests"]:
         lines.append("  none")
@@ -423,8 +434,11 @@ def render(data):
     for item in data["recent_merges"]:
         workflows = ", ".join(f"{w['workflow']}: {w['state']}" for w in item["workflows"])
         lines.append(
-            f"  #{item['number']:<5} {item['merged_at']}  {_short(item['title'])}"
-            + (f"  [{workflows}]" if workflows else "")
+            _titled(
+                f"  #{item['number']:<5} {item['merged_at']}  ",
+                item["title"],
+                f"  [{workflows}]" if workflows else "",
+            )
         )
     if not data["recent_merges"]:
         lines.append("  none")
@@ -433,8 +447,11 @@ def render(data):
         for item in data["recent_closed"]:
             commit = f", brought by {item['commit'][:7]}" if item.get("commit") else ""
             lines.append(
-                f"  #{item['number']:<5} {item['outcome']:<16} {_short(item['title'])}"
-                f"  (the base branch already holds its change{commit})  {item['url']}"
+                _titled(
+                    f"  #{item['number']:<5} {item['outcome']:<16} ",
+                    item["title"],
+                    f"  (the base branch already holds its change{commit})  {item['url']}",
+                )
             )
     if "autopilot" in data:
         pilot = data["autopilot"]
@@ -446,8 +463,11 @@ def render(data):
                 f"start /nexkit {item['command']}" if item["state"] == "start" else item["state"]
             )
             lines.append(
-                f"  #{item['number']:<5} {action:<16} {_short(item['title'])}  "
-                + _lines(item["reason"], 9)
+                _titled(
+                    f"  #{item['number']:<5} {action:<16} ",
+                    item["title"],
+                    "  " + _lines(item["reason"], 9),
+                )
             )
         if not pilot["issues"]:
             lines.append("  no open issues")

@@ -12,9 +12,21 @@ from unittest import mock
 from nexkit import agent, cli, gitutil, host, item_state
 from nexkit.github import GitHubError
 from nexkit.gitutil import GitError, merge_tree
-from nexkit.publish import PublishError, identity, publish, pull_body, render_plan, store_round
-from nexkit.state import latest_plan, plan_data, plan_profile, plan_text
+from nexkit.publish import (
+    PublishError,
+    identity,
+    plan_comments,
+    post_plan,
+    publish,
+    pull_body,
+    render_plan,
+    render_profile,
+    store_round,
+)
+from nexkit.state import latest_plan, plan_data, plan_profile, plan_text, planned_parts
+from nexkit.textutil import TEXT_LIMIT
 from tests.support import (
+    BOT_LOGIN,
     CALC,
     MUL,
     SUB,
@@ -842,38 +854,193 @@ class PublishTests(unittest.TestCase):
         self.assertNotIn("This split has", render_plan({**base, "split": parts[:4]}, most=4))
         self.assertNotIn("This split has", render_plan({**base, "split": parts}))
 
-    def test_a_plan_too_long_for_a_comment_has_its_longest_texts_cut_to_fit(self):
-        from nexkit.textutil import TEXT_LIMIT
-
-        parts = [{"title": f"P{n}", "body": "b" * 9000, "depends_on": []} for n in range(1, 6)]
-        output = {
+    def long_plan(self):
+        """A plan of about 150,000 characters, mostly in its implementation notes, that has
+        a note with a code block, a split in 3 parts and 2 questions."""
+        notes = [f"Note {n:04d}: " + "x" * 90 for n in range(1400)]
+        notes[700] = "Run it:\n```sh\npython3 -m unittest\n```\nThen look at the output."
+        parts = [
+            {"title": f"Part {n}", "body": f"Body of part {n}. " + "b" * 3000, "depends_on": []}
+            for n in range(1, 4)
+        ]
+        questions = [
+            {"question": "Which API?", "options": ["The old one", "The new one"], "recommended": 2},
+            {"question": "Keep the name?", "options": ["Yes", "No"], "recommended": 1},
+        ]
+        return {
             **PLAN,
-            "questions": [],
+            "implementation_notes": notes,
             "too_large": True,
             "split": parts,
-            "implementation_notes": ["n" * 30000],
+            "questions": questions,
         }
-        body = render_plan(output)
-        self.assertLessEqual(len(body), TEXT_LIMIT)
-        self.assertIn("marked […], to fit GitHub's limit on a comment", body)
-        self.assertIn("- add(a, b) returns a + b.", body)  # short texts stay whole
-        self.gh.comment(5, body)
-        data = plan_data(latest_plan(self.gh.comments(5)))
-        # What autopilot files is what the comment shows.
-        [first, *_] = data["split"]
-        self.assertTrue(first["body"].endswith(" […]"))
-        self.assertIn(f"1. **P1**: {first['body']}", body)
-        self.assertEqual(len(data["split"]), 5)
-        # A plan that fits is not cut.
-        self.assertNotIn("[…]", render_plan(PLAN))
 
-    def test_a_plan_that_fits_no_comment_even_cut_stops(self):
-        long = [
-            {"question": "q" * 1500, "options": [f"{n}" + "o" * 499 for n in range(6)]}
-            for _ in range(10)
-        ]
-        with self.assertRaisesRegex(PublishError, "more than the 65536 GitHub keeps"):
-            render_plan({**PLAN, "questions": long})
+    def profile_for_plan(self):
+        result = {"profile": "hard", "triage": {"chosen_by": "triage", "reason": "Auth."}}
+        return render_profile(result, profile_config())
+
+    def post_long_plan(self, number=5, **kw):
+        return post_plan(self.gh, number, self.long_plan(), self.profile_for_plan(), **kw)
+
+    def test_a_plan_too_long_for_a_comment_continues_in_more_comments_and_is_never_cut(self):
+        output = self.long_plan()
+        first, chunks = plan_comments(output, self.profile_for_plan())
+        self.assertGreater(len(render_plan(output)), 140_000)
+        self.assertEqual(len(chunks), 2)
+        self.assertLessEqual(len(first), TEXT_LIMIT)
+        self.assertIn("*The plan continues in the next 2 comments.*", first)
+        self.assertTrue(first.startswith("<!-- nexkit:plan -->\n<!-- nexkit:profile "))
+        self.assertEqual(plan_data(self.gh.comment(7, first))["comments"], 3)
+        self.post_long_plan()
+        bodies = [c["body"] for c in self.gh.comments(5)]
+        self.assertEqual(len(bodies), 3)
+        for number, body in enumerate(bodies[1:], 2):
+            self.assertLessEqual(len(body), TEXT_LIMIT)
+            self.assertIn(f"**Plan, part {number} of 3.** Continued from [the plan](", body)
+        for body in bodies:
+            self.assertLessEqual(len(body), TEXT_LIMIT)
+            self.assertNotIn(" […]", body)
+            self.assertNotIn("NexKit cut each text", body)
+        text = plan_text(latest_plan(self.gh.comments(5)))
+        for note in output["implementation_notes"][:700] + output["implementation_notes"][701:]:
+            self.assertIn(note, text)
+        self.assertIn("701. Run it:\n     ```sh\n     python3 -m unittest\n     ```", text)
+        for part in output["split"]:
+            self.assertIn(part["body"], text)
+        for item in output["questions"]:
+            self.assertIn(item["question"], text)
+        self.assertIn("add() keeps its name.", text)
+        for left in ("nexkit:split", "Plan, part", "nexkit:plan-part", "continues in the next"):
+            self.assertNotIn(left, text)
+        # A plan that fits is one comment, as it was.
+        self.assertEqual(plan_comments(PLAN), (render_plan(PLAN), []))
+
+    def test_a_plan_in_several_comments_reads_as_one_in_a_single_comment(self):
+        self.gh.add_issue(6)
+        profile = self.profile_for_plan()
+        self.post_long_plan()
+        whole = self.gh.comment(6, render_plan(self.long_plan(), profile))
+        plan = latest_plan(self.gh.comments(5))
+        one = latest_plan(self.gh.comments(6))
+        self.assertEqual(plan["id"], self.gh.comments(5)[0]["id"])
+        self.assertEqual(plan["html_url"], self.gh.comments(5)[0]["html_url"])
+        self.assertEqual(one["id"], whole["id"])
+        data, one_data = plan_data(plan), plan_data(one)
+        self.assertEqual(data.pop("comments"), 3)
+        self.assertNotIn("comments", one_data)
+        self.assertEqual(data, one_data)
+        self.assertEqual(len(data["questions"]), 2)
+        self.assertEqual(plan_profile(plan), {"profile": "hard", "chosen_by": "triage"})
+        self.assertEqual(plan_profile(plan), plan_profile(one))
+        self.assertEqual(planned_parts(plan, plan_data(plan)), 3)
+        self.assertEqual(planned_parts(one, one_data), 3)
+        self.assertEqual(plan_text(plan), plan_text(one))
+        self.assertEqual(
+            plan["body"].split("<!-- nexkit:plan-data")[0],
+            one["body"].split("<!-- nexkit:plan-data")[0],
+        )
+
+    def test_a_plan_with_a_continuation_that_someone_else_changed_or_lost_is_skipped(self):
+        short = self.gh.comment(5, render_plan(PLAN))
+        self.post_long_plan()
+        self.assertNotEqual(latest_plan(self.gh.comments(5))["id"], short["id"])
+        # `short` came first, the three comments of the long plan follow.
+        plans = self.gh.comments(5)
+        self.assertEqual(plans[0]["id"], short["id"])
+        for victim in (plans[1], plans[2], plans[3]):
+            self.assertEqual(victim.get("editors"), None)
+            victim["editors"] = ["mallory"]
+            self.assertEqual(latest_plan(plans)["id"], short["id"])
+            # The App's own edits leave the plan as it was.
+            victim["editors"] = [BOT_LOGIN]
+            self.assertNotEqual(latest_plan(plans)["id"], short["id"])
+            del victim["editors"]
+        for lost in (plans[2], plans[3]):
+            self.gh.issue_comments[5] = [c for c in plans if c is not lost]
+            self.assertEqual(latest_plan(self.gh.comments(5))["id"], short["id"])
+        # Without a plan before it, nothing is left.
+        self.gh.issue_comments[5] = plans[1:3]
+        self.assertIsNone(latest_plan(self.gh.comments(5)))
+
+    def test_a_plan_whose_comments_were_saved_with_crlf_after_a_ticked_box_reads_the_same(self):
+        self.post_long_plan()
+        plans = self.gh.comments(5)
+        expected = latest_plan(plans)
+        for comment in plans:
+            comment["body"] = comment["body"].replace("\n", "\r\n")
+        # Ticking a box is no change to the record: GitHub keeps the editor, not an editor.
+        plans[0]["editors"] = [BOT_LOGIN]
+        plan = latest_plan(plans)
+        self.assertIsNotNone(plan)
+        self.assertEqual(plan["id"], expected["id"])
+        self.assertEqual(plan["body"], expected["body"])
+        self.assertEqual(plan_text(plan), plan_text(expected))
+        for left in ("nexkit:split", "Plan, part", "nexkit:plan-part", "\r"):
+            self.assertNotIn(left, plan_text(plan))
+        self.assertEqual(plan_data(plan), plan_data(expected))
+
+    def test_a_plan_that_would_need_too_many_comments_stops(self):
+        from unittest import mock
+
+        output = self.long_plan()
+        with mock.patch("nexkit.publish.MAX_COMMENTS", 2):
+            with self.assertRaisesRegex(PublishError, "more than 2 comments"):
+                plan_comments(output)
+            with self.assertRaises(PublishError):
+                post_plan(self.gh, 5, output)
+        self.assertEqual(self.gh.comments(5), [])
+        self.assertEqual(len(plan_comments(output)[1]), 2)
+
+    def test_a_continuation_counts_only_where_the_app_wrote_it_at_the_start(self):
+        short = self.gh.comment(5, render_plan(PLAN))
+        self.post_long_plan()
+        plans = self.gh.comments(5)
+        # A person's comment with the marker, or a part of another plan, is no part of it.
+        forged = {**plans[3], "id": 999, "user": {"login": "mallory", "type": "User"}}
+        self.gh.issue_comments[5] = [*plans[:3], forged]
+        self.assertEqual(latest_plan(self.gh.comments(5))["id"], short["id"])
+        quoted = {**plans[3], "body": "Quoting:\n" + plans[3]["body"]}
+        self.gh.issue_comments[5] = [*plans[:3], quoted]
+        self.assertEqual(latest_plan(self.gh.comments(5))["id"], short["id"])
+        # A part posted twice, as a retried write can, counts once, by its first copy.
+        self.gh.issue_comments[5] = [*plans, {**plans[3], "id": 1000, "body": "x"}]
+        self.assertEqual(latest_plan(self.gh.comments(5))["id"], plans[1]["id"])
+        self.assertEqual(plan_text(latest_plan(self.gh.comments(5))), plan_text(latest_plan(plans)))
+        self.gh.issue_comments[5] = [*plans[:3], {**plans[3], "id": 1000}, plans[3]]
+        self.assertEqual(latest_plan(self.gh.comments(5))["id"], plans[1]["id"])
+
+    def test_a_re_plan_reads_the_whole_plan_in_several_comments(self):
+        from nexkit.context import fetch
+
+        self.post_long_plan()
+        self.gh.human_comment(5, "Also accept `label`.")
+        inputs, _ = fetch(self.gh, decision("plan", note=""), "plan")[:2]
+        text = inputs["previous_plan"]["text"]
+        self.assertIn("Note 1399: ", text)
+        self.assertIn("Body of part 3.", text)
+        self.assertEqual(text, plan_text(latest_plan(self.gh.comments(5))))
+        for left in ("nexkit:split", "Plan, part", "nexkit:plan-part"):
+            self.assertNotIn(left, text)
+        # What a linked comment of the plan shows is the whole plan, or why it was not read.
+        from nexkit.context import _linked_comment
+
+        first = self.gh.comments(5)[0]
+        found, _ = _linked_comment(self.gh, first["id"])
+        self.assertEqual(found["kind"], "plan")
+        self.assertEqual(found["text"], text)
+        self.gh.comments(5)[1]["editors"] = ["mallory"]
+        found, why = _linked_comment(self.gh, first["id"])
+        self.assertIsNone(found)
+        self.assertIn("continuation is missing or was changed", why)
+
+    def test_a_plan_whose_record_alone_fits_no_comment_stops(self):
+        parts = [{"title": f"P{n}", "body": "b" * 14000, "depends_on": []} for n in range(1, 6)]
+        with self.assertRaisesRegex(PublishError, "record alone has .* characters"):
+            plan_comments({**PLAN, "questions": [], "too_large": True, "split": parts})
+        self.assertEqual(self.gh.comments(5), [])
+        with self.assertRaises(PublishError):
+            post_plan(self.gh, 5, {**PLAN, "too_large": True, "split": parts})
+        self.assertEqual(self.gh.comments(5), [])
 
     def test_pull_request_description_order(self):
         output = {

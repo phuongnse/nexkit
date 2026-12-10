@@ -202,3 +202,122 @@ def output_text(check, tail, lines, keep=None, *, system):
         + _fenced(end)
     )
     return "\n\n".join(parts)
+
+
+# -- text in several comments --------------------------------------------------------
+
+# A comment that continues another opens with a hidden line that says how many lines
+# NexKit added after it to reopen the blocks the text was in. One that is continued ends
+# with a hidden line that says how many lines before it close those blocks, and whether
+# the break fell inside a line. `join_text` removes what they name, so only what NexKit
+# added goes.
+SPLIT_START = re.compile(r"<!-- nexkit:split-start (\d+) -->")
+SPLIT_END = re.compile(r"<!-- nexkit:split-end (\d+) ([01]) -->")
+_FENCE_OPEN = re.compile(r"^( *)(`{3,}|~{3,})")
+_DETAILS_OPEN = re.compile(r"^\s*<details[\s>]", re.I)
+_DETAILS_CLOSE = re.compile(r"^\s*</details>", re.I)
+_CLOSE_DETAILS = "</details>"
+
+
+def _after(stack, line):
+    """The blocks that stay open after the whole line `line`, given those open before it:
+    a list of (the line that opened the block, the line that closes it), outermost first."""
+    if stack and stack[-1][1] != _CLOSE_DETAILS:
+        # Inside a fence only its own closing line counts: the same character, at least as
+        # long, and nothing else on the line.
+        closing = stack[-1][1].strip()
+        same = re.fullmatch(f"{re.escape(closing[0])}{{{len(closing)},}}", line.strip())
+        return stack[:-1] if same else stack
+    fence = _FENCE_OPEN.match(line)
+    if fence:
+        return [*stack, (line, fence.group(1) + fence.group(2))]
+    if _DETAILS_CLOSE.match(line):
+        return stack[:-1] if stack else stack
+    if _DETAILS_OPEN.match(line) and _CLOSE_DETAILS not in line.lower():
+        return [*stack, (line, _CLOSE_DETAILS)]
+    return stack
+
+
+def _reopening(stack):
+    """The lines that open again the blocks in `stack` at the start of a chunk."""
+    lines = []
+    for opening, closing in stack:
+        lines.append(opening)
+        if closing == _CLOSE_DETAILS:
+            lines.append("")  # GitHub renders Markdown inside <details> only after a blank line
+    return lines
+
+
+def _head(stack):
+    """What starts a chunk that continues a text that was inside `stack`: the hidden line,
+    then the lines that reopen it, each with its line end."""
+    lines = _reopening(stack)
+    return "".join(f"{line}\n" for line in [f"<!-- nexkit:split-start {len(lines)} -->", *lines])
+
+
+def _tail(stack, inside):
+    """What ends a chunk that is continued: the lines that close `stack`, innermost first,
+    then the hidden line, each after a line end. `inside` says that the chunk ends in a line."""
+    lines = [closing for _, closing in reversed(stack)]
+    return "".join(
+        f"\n{line}" for line in [*lines, f"<!-- nexkit:split-end {len(lines)} {int(inside)} -->"]
+    )
+
+
+def split_text(text, room, first=None):
+    """`text` in chunks of at most `room` characters, the first of at most `first` (`room`
+    when None), that `join_text` puts back. Chunks end at line ends, and inside a line only
+    when it is longer than a chunk can hold. A chunk that ends inside a `<details>` block
+    or a code fence closes it, and the next chunk opens it again, so each renders on its
+    own. Each chunk but the first starts with a hidden line and the lines that reopen, and
+    each but the last ends with the lines that close and a hidden line, all within its
+    room."""
+    lines = text.split("\n")
+    chunks, stack, at, rest = [], [], 0, None
+    while True:
+        limit = first if first is not None and not chunks else room
+        head = _head(stack) if chunks else ""
+        # The rest of the text fits: this is the last chunk.
+        left = lines[at:] if rest is None else [rest, *lines[at + 1 :]]
+        whole = head + "\n".join(left)
+        if len(whole) <= limit:
+            chunks.append(whole)
+            return chunks
+        body, inside = [], False
+        size = len(head)
+        while at < len(lines):
+            line = lines[at] if rest is None else rest
+            now = _after(stack, lines[at]) if rest is None else stack
+            joined = size + len(line) + (1 if body else 0)
+            # The chunk ends here, so it also holds what closes the blocks open after it.
+            if joined + len(_tail(now, False)) <= limit:
+                body.append(line)
+                size = joined
+                stack, at, rest = now, at + 1, None
+                continue
+            if not body:
+                # A line longer than a chunk can hold: break it as far as the chunk goes.
+                room_left = limit - size - len(_tail(stack, True))
+                if room_left < 1:
+                    raise ValueError("the room is too small to split the text in")
+                body.append(line[:room_left])
+                rest, inside = line[room_left:], True
+            break
+        chunks.append(head + "\n".join(body) + _tail(stack, inside))
+
+
+def join_text(chunks):
+    """The text that `split_text` split into `chunks`: without the lines it added."""
+    text = ""
+    for number, chunk in enumerate(chunks):
+        lines = chunk.split("\n")
+        start = SPLIT_START.fullmatch(lines[0]) if number else None
+        if start:
+            lines = lines[1 + int(start.group(1)) :]
+        end = SPLIT_END.fullmatch(lines[-1])
+        inside = False
+        if end and number < len(chunks) - 1:
+            lines = lines[: -1 - int(end.group(1))]
+            inside = end.group(2) == "1"
+        text += "\n".join(lines) + ("" if inside or number == len(chunks) - 1 else "\n")
+    return text

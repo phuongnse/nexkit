@@ -21,22 +21,29 @@ from .state import (
     PROTECTED_ENTRY,
     TEXT_LIMIT,
     clip,
+    continues_line,
     depends_on,
     inert_markers,
     option_marks,
     passed_lines,
     plan_data_record,
+    plan_part_body,
     profile_record,
     profile_text,
     protected_of,
     questions,
 )
+from .textutil import split_text
 
 # How long `publish` waits before each further try of a push, a fetch or a GitHub API call
 # that failed on a server error, a rate limit or a dropped connection, in seconds. When
 # every try fails, the round stops as transient, and NexKit runs its command again later
 # (see `retry.wait_minutes`).
 WAITS = (10, 30, 60)
+
+
+# The most comments a plan may continue in. A plan that needs more is not posted.
+MAX_COMMENTS = 20
 
 
 class PublishError(RuntimeError):
@@ -139,33 +146,6 @@ def _protected(paths):
     ]
 
 
-# The fewest characters `render_plan` cuts a plan's text to, to fit its comment.
-PLAN_FLOOR = 500
-# What in a plan `render_plan` never cuts: questions and their options, which autopilot
-# answers by their text, titles, checklist items and protected paths. NexKit bounds each.
-UNCUT = {"questions", "title", "item", "protected", "protected_paths"}
-
-
-def _cut(value, most):
-    """`value` with each text in it, but those under UNCUT keys, cut to `most` characters."""
-    if isinstance(value, dict):
-        return {k: v if k in UNCUT else _cut(v, most) for k, v in value.items()}
-    if isinstance(value, list):
-        return [_cut(item, most) for item in value]
-    if isinstance(value, str) and len(value.strip()) > most:
-        return value.strip()[:most].rstrip() + " […]"
-    return value
-
-
-def _longest(value):
-    """The length of the longest text in `value` that `_cut` may cut."""
-    if isinstance(value, dict):
-        return max((_longest(v) for k, v in value.items() if k not in UNCUT), default=0)
-    if isinstance(value, list):
-        return max((_longest(item) for item in value), default=0)
-    return len(value.strip()) if isinstance(value, str) else 0
-
-
 def render_plan(output, profile=None, replan=False, passed=(), most=MAX_PARTS):
     """The plan comment: the part a person approves, then the agent's notes collapsed.
     `profile` comes from `render_profile`, when profiles are configured. A re-plan says how
@@ -173,35 +153,50 @@ def render_plan(output, profile=None, replan=False, passed=(), most=MAX_PARTS):
     the issue names, shown with a finding that no change is needed. `most` is the most parts
     that autopilot files (`autopilot.max_parts`), which a split of more parts says.
 
-    A comment holds at most `TEXT_LIMIT` characters. A plan longer than that has each of
-    its longest texts cut to the most that fits, and says so; one that does not fit even
-    with them cut to `PLAN_FLOOR` raises PublishError. The plan's record holds the same
-    text, so the parts filed from a split are what the comment shows. Agent text stands on
-    both sides of the profile's lines, so none of it opens a marker (`inert_markers`)."""
+    This is the whole plan as one text, whatever its length: a plan longer than a comment
+    holds is posted in several (`plan_comments`). Agent text stands on both sides of the
+    profile's lines, so none of it opens a marker (`inert_markers`)."""
     output = inert_markers(output)
-    body = _render_plan(output, profile, replan, passed, most=most)
-    if len(body) <= TEXT_LIMIT:
-        return body
-
-    def fits(length):
-        text = _render_plan(_cut(output, length), profile, replan, passed, length, most)
-        return len(text) <= TEXT_LIMIT
-
-    low, high = PLAN_FLOOR, _longest(output)
-    if high <= low or not fits(low):
-        raise PublishError(
-            f"The plan's comment would have {len(body)} characters, more than the "
-            f"{TEXT_LIMIT} GitHub keeps, even with each of its texts cut to {PLAN_FLOOR}."
-        )
-    while low < high:
-        middle = (low + high + 1) // 2
-        low, high = (middle, high) if fits(middle) else (low, middle - 1)
-    return _render_plan(_cut(output, low), profile, replan, passed, low, most)
+    text = _render_plan(output, profile, replan, passed, most)
+    return f"{text}\n\n{plan_data_record(output, passed)}"
 
 
-def _render_plan(output, profile, replan, passed, cut=None, most=MAX_PARTS):
-    """The plan comment of `render_plan`, saying that its texts were cut to `cut`
-    characters, when they were."""
+def plan_comments(output, profile=None, replan=False, passed=(), most=MAX_PARTS):
+    """(the body of the plan's first comment, the texts of its further comments): the plan of
+    `render_plan` in one comment when it fits `TEXT_LIMIT`, else in as few as it takes, with
+    no text cut. The first comment holds the plan's start, a line that says it continues
+    and the plan's record, which counts the comments. A plan whose record and start do not
+    fit a comment raises PublishError."""
+    output = inert_markers(output)
+    text = _render_plan(output, profile, replan, passed, most)
+    record = plan_data_record(output, passed)
+    if len(text) + 2 + len(record) <= TEXT_LIMIT:
+        return f"{text}\n\n{record}", []
+    # The marker, the header and the link of a further comment, as long as they can be.
+    placeholder = {"id": 10**20 - 1, "html_url": "https://github.com/" + "x" * 281}
+    # Each comment holds at least some of the text: the start of the plan that a person
+    # reads, so a plan whose record leaves less room is not posted.
+    start = text.index("## Plan") + 200
+    count = max(2, -(-len(text) // TEXT_LIMIT))
+    while count <= MAX_COMMENTS:
+        end = f"\n\n{continues_line(count - 1)}\n\n{plan_data_record(output, passed, count)}"
+        room = TEXT_LIMIT - len(end)
+        if room < start:
+            raise PublishError(
+                f"The plan's record alone has {len(record)} characters, so the plan's first "
+                f"comment cannot hold it and the plan's start within the {TEXT_LIMIT} "
+                "characters GitHub keeps in a comment."
+            )
+        later = TEXT_LIMIT - len(plan_part_body(placeholder, count, count, ""))
+        chunks = split_text(text, later, room)
+        if len(chunks) == count:
+            return chunks[0] + end, chunks[1:]
+        count = max(count + 1, len(chunks))
+    raise PublishError(f"The plan would need more than {MAX_COMMENTS} comments.")
+
+
+def _render_plan(output, profile, replan, passed, most=MAX_PARTS):
+    """The plan of `render_plan` without its record."""
     finding = filled(output.get("no_change"))
     # As many and as long as the record keeps.
     protected = [clip(p, 300) for p in protected_of(output)][:20]
@@ -289,27 +284,28 @@ def _render_plan(output, profile, replan, passed, cut=None, most=MAX_PARTS):
             "Comment `/nexkit go` to implement this plan, or reply with changes and comment "
             "`/nexkit plan` to revise it."
         )
-    if cut:
-        parts += [
-            "",
-            f"NexKit cut each text of this plan longer than {cut} characters, marked […], to "
-            "fit GitHub's limit on a comment.",
-        ]
-    parts += ["", plan_data_record(output, passed)]
     return "\n".join(parts)
+
+
+def post_plan(gh, issue, output, profile=None, replan=False, passed=(), most=MAX_PARTS):
+    """Post the plan on `issue`: its first comment, then the comments that continue it, in
+    order. Returns the first comment."""
+    body, chunks = plan_comments(output, profile, replan, passed, most)
+    first = gh.comment(issue, body)
+    for number, chunk in enumerate(chunks, 2):
+        body = plan_part_body(first, number, len(chunks) + 1, chunk)
+        if len(body) > TEXT_LIMIT:
+            raise PublishError(f"Part {number} of the plan has {len(body)} characters.")
+        gh.comment(issue, body)
+    return first
 
 
 def publish_plan(gh, decision, result, context, cfg):
     profile = render_profile(result, cfg) if cfg["profiles"] else None
     passed = result.get("passed_since")
-    body = render_plan(
-        result["output"],
-        profile,
-        replan=bool(context.get("replan")),
-        passed=passed,
-        most=cfg["autopilot"]["max_parts"],
-    )
-    comment = gh.comment(decision["issue"], body)
+    replan = bool(context.get("replan"))
+    most = cfg["autopilot"]["max_parts"]
+    comment = post_plan(gh, decision["issue"], result["output"], profile, replan, passed, most)
     return {"published": True, "comment": comment.get("html_url")}
 
 

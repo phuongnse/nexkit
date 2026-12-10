@@ -37,7 +37,7 @@ from . import item_state
 from .checks import same_test, test_name
 from .config import SEVERITIES, after_workflow_names, autopilot_labels, watched_workflows
 from .github import DOWNLOAD_LIMIT, LOG_CUT, TRUSTED_ASSOCIATIONS, GitHubError, alerts_off
-from .progress import STATUS_CONTEXTS, StateMoved, save_state
+from .progress import STATUS_CONTEXTS, StateMoved, edit_run, save_state
 from .redact import Redactor
 from .route import (
     AFTER_RUN,
@@ -80,7 +80,6 @@ from .state import (
     run_action,
     run_comments,
     run_kinds,
-    with_run,
 )
 from .textutil import MAX_PARTS
 from .usage import PAUSE_WINDOW, iso, parse_iso, shown
@@ -1661,7 +1660,8 @@ def settle(gh, step):
     stale = step.get("stale")
     if not stale:
         return
-    for comment, run in run_comments(gh.comments(stale["number"])):
+    comments = gh.comments(stale["number"])
+    for comment, run in run_comments(comments):
         if comment["id"] != stale["comment"] or run.get("status") != RUNNING:
             continue
         run.update(status=FAILURE, outcome="lost", attention=REPORTLESS)
@@ -1673,7 +1673,7 @@ def settle(gh, step):
                 "GitHub's API rate limit stopped this run's report, and it has reset. NexKit "
                 "starts the command again."
             )
-        gh.update_comment(comment["id"], with_run(comment["body"], run, line))
+        edit_run(gh, stale["number"], comment, run, line, comments)
         if run.get("head"):
             for context in STATUS_CONTEXTS:
                 gh.set_status(
@@ -1692,7 +1692,8 @@ def pause_limited(gh, cfg, step, workflow, ref, now=None):
 
     now = now or datetime.now(UTC)
     stale, pause = step["stale"], step["pause"]
-    for comment, run in run_comments(gh.comments(stale["number"])):
+    comments = gh.comments(stale["number"])
+    for comment, run in run_comments(comments):
         if comment["id"] != stale["comment"] or run.get("status") != RUNNING:
             continue
         run.update(status=PAUSED, outcome="paused", limited=True, resume=pause)
@@ -1704,7 +1705,7 @@ def pause_limited(gh, cfg, step, workflow, ref, now=None):
         else:
             when = f"NexKit runs {again} after it resets, at"
         line = f"⏸️ GitHub's API rate limit stopped this run's report. {when} {shown(pause['at'])}."
-        gh.update_comment(comment["id"], with_run(comment["body"], run, line))
+        edit_run(gh, stale["number"], comment, run, line, comments)
         if run.get("head"):
             for context in STATUS_CONTEXTS:
                 gh.set_status(
@@ -4512,11 +4513,13 @@ def note_unrun(gh, step):
     here. The edit is the App's own comment's, as `settle` makes."""
     if not step.get("unrun_comment"):
         return
-    for comment, run in run_comments(gh.comments(step.get("pull") or step["number"])):
+    number = step.get("pull") or step["number"]
+    comments = gh.comments(number)
+    for comment, run in run_comments(comments):
         if comment["id"] != step["unrun_comment"] or run.get("unrun") == step["unrun"]:
             continue
         run.update(attention=step["reason"], unrun=step["unrun"])
-        gh.update_comment(comment["id"], with_run(comment["body"], run))
+        edit_run(gh, number, comment, run, comments=comments)
 
 
 def carry_out(gh, cfg, step, workflow, ref):

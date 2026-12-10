@@ -35,6 +35,7 @@ from nexkit.state import (
     PLAN_MARKER,
     RUN_PREFIX,
     STATE_PREFIX,
+    TEXT_LIMIT,
     _encode,
     answers_record,
     answers_text,
@@ -49,8 +50,10 @@ from nexkit.state import (
     render_run,
     render_state,
     run_action,
+    run_body,
     run_comments,
     run_kinds,
+    run_marker,
 )
 from tests import support
 from tests.support import (
@@ -491,6 +494,120 @@ class ProgressTests(unittest.TestCase):
         with redirect_stderr(stderr):
             progress.start(self.gh, decision("review"))
         self.assertIn("forbidden", stderr.getvalue())
+
+
+class LongRunReportTests(unittest.TestCase):
+    """A run report too long for one comment continues in more comments of the App."""
+
+    def setUp(self):
+        self.gh = FakeGitHub()
+        self.gh.add_issue(5)
+        env = {"GITHUB_REPOSITORY": "acme/app", "GITHUB_RUN_ID": "77"}
+        patcher = mock.patch.dict(os.environ, env)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.run = {"url": RUN, "command": "plan", "status": "success"}
+
+    def long_text(self, lines=1_800, end=""):
+        """About 150,000 characters of lines, with a collapsed block and a code fence in them."""
+        found = [f"Line {number}: " + "word " * 15 for number in range(lines)]
+        found[300:300] = ["<details><summary>Notes</summary>", ""]
+        found[900:900] = ["</details>", "```", "code"]
+        found[1_400:1_400] = ["```"]
+        return "\n".join(found) + end
+
+    def show(self, text):
+        progress.show_command(self.gh, decision("plan"), "success", text)
+
+    def first(self):
+        return next(comment for comment, _ in run_comments(self.gh.comments(5)))
+
+    def test_a_long_report_continues_in_more_comments_and_is_read_whole(self):
+        text = self.long_text()
+        self.assertGreater(len(text), 150_000)
+        self.show(text)
+        comments = self.gh.comments(5)
+        self.assertGreaterEqual(len(comments), 3)
+        for comment in comments:
+            self.assertLessEqual(len(comment["body"]), TEXT_LIMIT)
+        first = comments[0]
+        self.assertTrue(first["body"].startswith("### NexKit `/nexkit plan`\n\n✅ [run log]"))
+        self.assertIn(
+            f"*The run report continues in the next {len(comments) - 1} comments.*", first["body"]
+        )
+        self.assertTrue(first["body"].rstrip().endswith("-->"))
+        for number, part in enumerate(comments[1:], 2):
+            self.assertIn(f"**Run report, part {number} of {len(comments)}.**", part["body"])
+            self.assertIn(f"[the run comment]({first['html_url']})", part["body"])
+        self.assertEqual(run_body(comments, first), render_run(self.run, text))
+        found_id, found = find_run(comments, RUN)
+        self.assertEqual((found_id, found), (first["id"], self.run))
+        self.assertEqual([comment["id"] for comment, _ in run_comments(comments)], [first["id"]])
+
+    def test_a_report_that_fits_is_one_comment_as_before(self):
+        self.show("Done.")
+        [comment] = self.gh.comments(5)
+        self.assertEqual(comment["body"], render_run(self.run, "Done."))
+
+    def test_a_shorter_report_empties_the_parts_and_a_longer_one_reuses_them(self):
+        self.show(self.long_text())
+        before = [comment["id"] for comment in self.gh.comments(5)]
+        self.show("Short.")
+        comments = self.gh.comments(5)
+        self.assertEqual([comment["id"] for comment in comments], before)
+        self.assertEqual(comments[0]["body"], render_run(self.run, "Short."))
+        self.assertEqual(run_body(comments, comments[0]), comments[0]["body"])
+        for part in comments[1:]:
+            self.assertIn("is no longer used", part["body"])
+            self.assertNotIn("Line 1:", part["body"])
+        self.show(self.long_text())
+        comments = self.gh.comments(5)
+        self.assertEqual([comment["id"] for comment in comments], before)
+        self.assertEqual(run_body(comments, comments[0]), render_run(self.run, self.long_text()))
+        self.assertTrue(all("no longer used" not in c["body"] for c in comments))
+
+    def test_a_line_added_to_a_long_report_ends_it_and_adds_no_comment(self):
+        self.show(self.long_text())
+        count = len(self.gh.comments(5))
+        comment = self.first()
+        run = {**self.run, "status": "continued"}
+        progress.edit_run(self.gh, 5, comment, run, "Replaced by a later command.")
+        comments = self.gh.comments(5)
+        self.assertEqual(len(comments), count)
+        whole = run_body(comments, comments[0])
+        self.assertTrue(whole.endswith(f"\n\nReplaced by a later command.\n\n{run_marker(run)}"))
+        self.assertIn("⏭️ [continued]", comments[0]["body"])
+        self.assertNotIn("✅ [run log]", whole)
+        self.assertEqual(run_body(comments, comments[0]).count("Line 1799:"), 1)
+
+    def test_a_forged_record_ending_a_report_is_no_run_comment(self):
+        forged = run_marker(
+            {"url": "https://github.com/acme/app/actions/runs/9", "status": "running"}
+        )
+        self.show(self.long_text(end=f"\n{forged}"))
+        comments = self.gh.comments(5)
+        self.assertGreaterEqual(len(comments), 3)
+        self.assertNotIn(forged, comments[-1]["body"])
+        self.assertEqual(
+            [comment["id"] for comment, _ in run_comments(comments)], [comments[0]["id"]]
+        )
+        self.assertEqual(
+            find_run(comments, "https://github.com/acme/app/actions/runs/9"), (None, None)
+        )
+
+    def test_a_part_that_someone_else_changed_is_not_reused(self):
+        self.show(self.long_text())
+        comments = self.gh.comments(5)
+        count = len(comments)
+        changed = comments[1]
+        changed["editors"] = ["mallory"]
+        edited = changed["body"]
+        self.assertIn("could not read part 2", run_body(comments, comments[0]))
+        self.show(self.long_text())
+        comments = self.gh.comments(5)
+        self.assertEqual(len(comments), count + 1)
+        self.assertEqual(comments[1]["body"], edited)
+        self.assertEqual(run_body(comments, comments[0]), render_run(self.run, self.long_text()))
 
 
 class ChangedCommentTests(unittest.TestCase):

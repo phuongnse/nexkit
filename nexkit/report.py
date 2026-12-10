@@ -50,7 +50,6 @@ from .state import (
     read_state,
     round_questions,
     run_comments,
-    with_run,
 )
 from .textutil import TEXT_LIMIT, split_text
 from .usage import iso, parse_iso, shown
@@ -204,9 +203,10 @@ MAX_FINDINGS = 30
 MAX_FIXES = 5
 # What the review found for a checklist item a person decides, as the state keeps it.
 DECIDE_EVIDENCE = 1_000
-# The most characters of a reason's list of what a person decides. The run marker of a
-# round's comment holds the reason in base64, beside the round's text that lists the same,
-# and the comment fits GitHub's limit (`state.TEXT_LIMIT`).
+# The most characters of a reason's list of what a person decides. The reason stays within
+# the run marker of a round's first comment, in base64, and within the mention comment.
+# Neither continues in more comments, as a run report does (`state.run_comment_bodies`), so
+# an uncut list could push either past GitHub's limit (`state.TEXT_LIMIT`).
 LISTED_LIMIT = 12_000
 # How a failed review's reason fits in a commit status; GitHub allows 140 characters.
 STATUS_LIMIT = 140
@@ -2419,7 +2419,7 @@ def merge_waiting(gh, cfg, step, workflow, default_branch, now=None):
             run["attention"] = reason
         else:
             run.pop("attention", None)
-        gh.update_comment(comment["id"], with_run(comment["body"], run, text.strip()))
+        progress.edit_run(gh, pr, comment, run, text.strip())
         notify(gh, cfg, pr, reason)
         return f"#{pr}: {outcome}."
     return f"#{pr}: its round comment is gone."

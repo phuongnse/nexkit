@@ -29,7 +29,12 @@ from .state import (
     read_state,
     render_run,
     render_state,
+    run_body,
+    run_comment_bodies,
     run_comments,
+    run_part_body,
+    run_parts,
+    unused_run_part_body,
     with_run,
 )
 
@@ -204,9 +209,51 @@ def find_round(comments, decision):
     return comment_id, row
 
 
-def save_round(gh, pr, comment_id, row, text=""):
+def save_run(gh, number, comment_id, body, comments=None):
+    """Edit the run comment `comment_id` of item `number` to `body`, or post it when there is
+    none. A report too long for one comment continues in more comments of the App
+    (`state.run_comment_bodies`): the parts that the run already has are rewritten in
+    place, more are posted only when the report grew, and a part it no longer needs is
+    marked unused, so a run never has two sets. `comments` are the comments of `number`, read
+    again when None. Returns the id of the run comment."""
+    first, chunks = run_comment_bodies(body)
+    if comment_id:
+        posted = gh.update_comment(comment_id, first)
+        comments = gh.comments(number) if comments is None else comments
+        existing = run_parts(comments, comment_id)
+    else:
+        posted = gh.comment(number, first)
+        comment_id, existing = posted["id"], {}
+    if not chunks and not existing:
+        return comment_id
+    url = (posted or {}).get("html_url") or next(
+        (c.get("html_url") for c in comments or [] if c.get("id") == comment_id), ""
+    )
+    head = {"id": comment_id, "html_url": url}
+    count = len(chunks) + 1
+    texts = {part: run_part_body(head, part, count, chunk) for part, chunk in enumerate(chunks, 2)}
+    for part in existing.keys() - texts.keys():
+        texts[part] = unused_run_part_body(head, part)
+    for part, text in sorted(texts.items()):
+        old = existing.get(part)
+        if old is None:
+            gh.comment(number, text)
+        elif old.get("body") != text:
+            gh.update_comment(old["id"], text)
+    return comment_id
+
+
+def edit_run(gh, number, comment, run, line="", comments=None):
+    """Change the run comment `comment` of item `number` to `run`'s marker and status link,
+    with `line` added to its report, which is whole even when it continues in more comments.
+    `comments` are the comments of `number`, read when None."""
+    comments = gh.comments(number) if comments is None else comments
+    save_run(gh, number, comment["id"], with_run(run_body(comments, comment), run, line), comments)
+
+
+def save_round(gh, pr, comment_id, row, text="", comments=None):
     """Edit the round's comment, or post it when there is none (for example, deleted)."""
-    _save(gh, pr, comment_id, render_run(row, text))
+    save_run(gh, pr, comment_id, render_run(row, text), comments)
 
 
 # What `fit_state` shortens, in this order, until the state comment fits, once it has
@@ -405,10 +452,10 @@ def show_command(gh, decision, status, text="", comments=None, **fields):
     if decision.get("setup"):
         # Which setup an implement round's checks ran, for a round stopped in its checks.
         run["setup"] = decision["setup"]
-    _save(gh, issue, comment_id, render_run(run, text))
+    save_run(gh, issue, comment_id, render_run(run, text), comments)
 
 
-def replace_paused(gh, comments, why="Replaced by a later command.", recorded=True):
+def replace_paused(gh, number, comments, why="Replaced by a later command.", recorded=True):
     """Stop paused runs in `comments` from resuming and from showing ⏸️: a new command
     carries on from them. With `recorded` false, only runs without a resume record."""
     for comment, run in run_comments(comments):
@@ -416,7 +463,7 @@ def replace_paused(gh, comments, why="Replaced by a later command.", recorded=Tr
             continue
         run.pop("resume", None)
         run["status"] = CONTINUED
-        gh.update_comment(comment["id"], with_run(comment["body"], run, why))
+        edit_run(gh, number, comment, run, why, comments)
 
 
 def start(gh, decision):
@@ -426,12 +473,14 @@ def start(gh, decision):
     try:
         number = decision.get("pr") or decision["issue"]
         comments = gh.comments(number)
-        replace_paused(gh, comments)
+        replace_paused(gh, number, comments)
         if decision.get("pr"):
             # `/nexkit go` shows a pause of its pull request's review on the issue too; the
             # pull request's record resumes it. Paused issue commands keep their own record.
             why = f"Continued in pull request #{decision['pr']}."
-            replace_paused(gh, gh.comments(decision["issue"]), why, recorded=False)
+            replace_paused(
+                gh, decision["issue"], gh.comments(decision["issue"]), why, recorded=False
+            )
             description = f"NexKit {decision['action']} round in progress"
             for context in STATUS_CONTEXTS:
                 gh.set_status(decision["head"], context, "pending", description, run_url())
@@ -442,7 +491,7 @@ def start(gh, decision):
             row.update(
                 status=RUNNING, head=decision["head"], checks=None, verdict=None, tokens=None
             )
-            save_round(gh, decision["pr"], comment_id, row)
+            save_round(gh, decision["pr"], comment_id, row, comments=comments)
         else:
             show_command(gh, decision, RUNNING, comments=comments)
     except GitHubError as exc:

@@ -15,7 +15,7 @@ import re
 
 from .runlog import NO_DATA, agent_text, stage_agent, tokens_text
 from .schema import filled
-from .textutil import MAX_PARTS, clip, join_text
+from .textutil import MAX_PARTS, clip, join_text, split_text
 from .textutil import TEXT_LIMIT as TEXT_LIMIT
 
 ACTIONS_BOT = "github-actions[bot]"
@@ -52,6 +52,17 @@ PLAN_DATA = re.compile(r"\n*<!-- nexkit:plan-data ([A-Za-z0-9+/=]+) -->\s*\Z")
 PLAN_PART_PREFIX = "<!-- nexkit:plan-part "
 PLAN_PART = re.compile(r"<!-- nexkit:plan-part ([A-Za-z0-9+/=]+) -->\n")
 CONTINUES = re.compile(r"\n*\*The plan continues in the next \d+ comments?\.\*\s*\Z")
+# A run report too long for one comment continues the same way, in comments of NexKit's App
+# that start with this marker, which names the run comment and the part's number. The run
+# comment keeps its heading, its status link and its run marker, which ends it, and a line
+# says that it continues. The continuations hold no record.
+RUN_PART_PREFIX = "<!-- nexkit:run-part "
+RUN_PART = re.compile(r"<!-- nexkit:run-part ([A-Za-z0-9+/=]+) -->\n")
+RUN_CONTINUES = re.compile(r"\n*\*The run report continues in the next \d+ comments?\.\*\s*\Z")
+# The most comments that a run report takes, the run comment included.
+RUN_COMMENTS = 20
+# The id and link of a run comment as long as they can be, to size a continuation's header.
+RUN_PLACEHOLDER = {"id": 10**20 - 1, "html_url": "https://github.com/" + "x" * 281}
 # Answers that autopilot gave for the owner. Only where the marker ends NexKit's comment.
 ANSWERS_PREFIX = "<!-- nexkit:answers "
 ANSWERS = re.compile(r"\n*<!-- nexkit:answers ([A-Za-z0-9+/=]+) -->\s*\Z")
@@ -655,6 +666,121 @@ def run_comments(comments):
             match = RUN_PATTERN.search(comment.get("body", ""))
             if match:
                 yield comment, json.loads(base64.b64decode(match.group(1)))
+
+
+def run_part_marker(first_id, part, unused=False):
+    """The hidden marker that starts comment number `part` of a run report, the run comment
+    of which has the id `first_id`. `unused` says that the report no longer needs the part."""
+    data = {"run": first_id, "part": part, **({"unused": True} if unused else {})}
+    return _encode(RUN_PART_PREFIX, data)
+
+
+def run_part_body(first, part, parts, chunk):
+    """The comment that holds `chunk`, the text of comment number `part` of the `parts` that
+    the report of the run comment `first` has."""
+    return (
+        f"{run_part_marker(first['id'], part)}\n"
+        f"**Run report, part {part} of {parts}.** Continued from "
+        f"[the run comment]({first['html_url']}).\n\n{chunk}"
+    )
+
+
+def unused_run_part_body(first, part):
+    """The comment for part number `part` of the report of `first` when the report no longer
+    needs it: kept for a later, longer report to reuse."""
+    return (
+        f"{run_part_marker(first['id'], part, unused=True)}\n"
+        f"*This part of the [run report]({first['html_url']}) is no longer used.*"
+    )
+
+
+def run_continues(more):
+    """The line of a run comment that says its report continues in `more` comments."""
+    return f"*The run report continues in the next {more} comment{'s' if more != 1 else ''}.*"
+
+
+def _run_part(comment):
+    """(the record of the marker at the start of `comment`, the text after its header) when
+    NexKit's App wrote the comment and a run-part marker starts it, else None. The marker
+    counts only at the start: agent text cannot be there."""
+    if not by_bot(comment):
+        return None
+    body = (comment.get("body") or "").replace("\r\n", "\n")
+    match = RUN_PART.match(body)
+    if not match:
+        return None
+    try:
+        data = json.loads(base64.b64decode(match.group(1)))
+    except ValueError:
+        return None
+    if not isinstance(data, dict) or type(data.get("part")) is not int:
+        return None
+    rest = body[match.end() :]
+    return data, rest[rest.index("\n\n") + 2 :] if "\n\n" in rest else ""
+
+
+def run_parts(comments, first_id):
+    """{part number: comment} for the continuations of the run comment with the id
+    `first_id`: those that pass `bot_record` and whose marker names it, the first copy of
+    each number, since a write that was retried can post one twice. A part that someone else
+    changed is not among them."""
+    found = {}
+    for comment in comments:
+        part = _run_part(comment)
+        if part and part[0].get("run") == first_id and part[0]["part"] >= 2:
+            if bot_record(comment):
+                found.setdefault(part[0]["part"], comment)
+    return found
+
+
+def run_comment_bodies(body):
+    """(the run comment's body, the texts of the comments that continue it): `body`, a run
+    comment, as it is when it fits `TEXT_LIMIT`, else its start, a line that says it
+    continues and its run marker, with the rest of its text in as few comments as it takes
+    and none of it cut. A report whose status link and heading leave no room, or that would
+    take more than `RUN_COMMENTS`, stays as it is. The text is made marker-safe first: a
+    part can end with it, and agent text must not pass for a record there."""
+    match = RUN_PATTERN.search(body)
+    if len(body) <= TEXT_LIMIT or not match:
+        return body, []
+    marker = match.group(0).strip()
+    link = run_link(json.loads(base64.b64decode(match.group(1))))
+    content = inert_markers(body[: match.start()].rstrip())
+    at = content.find(link)
+    needs = max(at + len(link), 1_000) if at >= 0 else 1_000
+    count = max(2, -(-len(content) // TEXT_LIMIT))
+    while count <= RUN_COMMENTS:
+        end = f"\n\n{run_continues(count - 1)}\n\n{marker}"
+        room = TEXT_LIMIT - len(end)
+        if room < needs:
+            break
+        later = TEXT_LIMIT - len(run_part_body(RUN_PLACEHOLDER, count, count, ""))
+        chunks = split_text(content, later, room)
+        if len(chunks) == count:
+            return chunks[0] + end, chunks[1:]
+        count = max(count + 1, len(chunks))
+    return body, []
+
+
+def run_body(comments, comment):
+    """The whole report of the run comment `comment` as one body: its own body when no part
+    of `comments` continues it, else its start without the line that says it continues, then
+    each part's text in order, and its run marker. A part that is missing, or that someone
+    else changed, shows as a line that says so."""
+    parts = {
+        number: part
+        for number, found in run_parts(comments, comment["id"]).items()
+        if not (part := _run_part(found))[0].get("unused")
+    }
+    if not parts:
+        return comment["body"]
+    body = (comment.get("body") or "").replace("\r\n", "\n")
+    match = RUN_PATTERN.search(body)
+    head = RUN_CONTINUES.sub("", RUN_PATTERN.sub("", body))
+    missing = "*NexKit could not read part {} of this report.*"
+    texts = [parts[n][1] if n in parts else missing.format(n) for n in range(2, max(parts) + 1)]
+    text = join_text([head, *texts])
+    return f"{text}\n\n{match.group(0).strip()}" if match else text
 
 
 def run_action(run):

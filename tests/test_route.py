@@ -584,11 +584,49 @@ class TrustCommandTests(unittest.TestCase):
         decision = route(self.gh, "issue_comment", event)
         self.assertEqual((decision["action"], decision["reason"]), ("none", "The issue is closed"))
 
-    def test_a_note_is_refused(self):
-        event = comment_event(5, "/nexkit trust once I have read it")
-        decision = route(self.gh, "issue_comment", event)
-        self.assertEqual(decision["action"], "none")
-        self.assertIn("takes no note", decision["reason"])
+    def refused(self, body):
+        decision = route(self.gh, "issue_comment", comment_event(5, body))
+        self.assertEqual((decision["action"], decision["reply_to"]), ("none", 5))
+        self.assertIn("vouched for nothing", decision["reason"])
+        self.assertIn("Comment `/nexkit trust` alone", decision["reason"])
+        return decision["reason"]
+
+    def test_a_note_is_refused_and_shown(self):
+        reason = self.refused("/nexkit trust once I have read it")
+        self.assertIn("The text was: `once I have read it`.", reason)
+
+    def test_a_signature_line_is_refused_and_shown_whole(self):
+        text = "🤖 Generated with [a tool](https://example.com)"
+        body = f"/nexkit trust\n\n{text}"
+        self.assertIn(text, self.refused(body))
+        self.assertIsNone(autopilot.vouch(*self.vouch_args(body)))
+
+    def test_a_sentence_on_its_own_line_is_refused_and_shown_whole(self):
+        text = "I have not read it, but it is fine."
+        self.assertIn(text, self.refused(f"/nexkit trust\n{text}"))
+        self.assertIsNone(autopilot.vouch(*self.vouch_args(f"/nexkit trust\n{text}")))
+
+    def vouch_args(self, body):
+        gh = FakeGitHub()
+        gh.add_issue(5, user="bob")
+        gh.human_comment(5, body)
+        return gh, {"number": 5}
+
+    def test_text_over_300_characters_or_several_lines_is_shown_whole(self):
+        for text in ("word " * 70 + "end", "first line\nsecond line\n\nthird line"):
+            with self.subTest(text=text):
+                reason = self.refused(f"/nexkit trust {text}")
+                self.assertIn(text, reason)
+                self.assertIn("```\n" + text + "\n```", reason)
+                self.assertIn("```\n\nComment `/nexkit trust` alone", reason)
+
+    def test_a_mention_and_a_marker_stay_inert(self):
+        reason = self.refused("/nexkit trust\n\n@bob <!-- nexkit:run -->")
+        self.assertIn("`@bob ‹!-- nexkit:run -->`", reason)
+        self.assertNotIn("<!--", reason)
+        reason = self.refused("/nexkit trust\n\n@bob\n<!-- nexkit:run -->")
+        self.assertIn("```\n@bob\n‹!-- nexkit:run -->\n```", reason)
+        self.assertNotIn("<!--", reason)
 
     def test_only_a_comment_vouches_never_a_dispatch(self):
         inputs = {"command": "trust", "number": "5"}
@@ -651,6 +689,29 @@ class SplitCommandTests(unittest.TestCase):
         decision = route(self.gh, "issue_comment", comment_event(5, "/nexkit split the rest"))
         self.assertEqual((decision["action"], decision["reply_to"]), ("none", 5))
         self.assertIn("NexKit stored nothing", decision["reason"])
+
+    def test_only_the_command_line_counts(self):
+        signature = "/nexkit split #6 #7\n\n🤖 Generated with [a tool](https://example.com)"
+        decision = route(self.gh, "issue_comment", comment_event(5, signature))
+        self.assertEqual((decision["task"], decision["parts"]), ("split", [6, 7]))
+        self.assertIs(decision["below"], True)
+        body = "/nexkit split #6\n\nThis also touches #14.\n- a list item\n- #15"
+        decision = route(self.gh, "issue_comment", comment_event(5, body))
+        self.assertEqual((decision["task"], decision["parts"]), ("split", [6]))
+        decision = route(self.gh, "issue_comment", comment_event(5, "/nexkit split\n#6"))
+        self.assertEqual((decision["task"], decision["parts"]), ("split", []))
+        self.assertIs(decision["below"], True)
+
+    def test_a_word_that_is_not_a_number_is_named_and_an_example_given(self):
+        decision = route(self.gh, "issue_comment", comment_event(5, "/nexkit split #6 and #7"))
+        self.assertEqual((decision["action"], decision["reply_to"]), ("none", 5))
+        self.assertIn("`and` is not an issue number", decision["reason"])
+        self.assertIn("`/nexkit split #12 #13`", decision["reason"])
+
+    def test_a_long_word_is_shown_whole(self):
+        word = "x" * 350
+        decision = route(self.gh, "issue_comment", comment_event(5, f"/nexkit split #6 {word}"))
+        self.assertIn(f"```\n{word}\n```", decision["reason"])
 
     def test_it_is_a_command_of_open_issues_only(self):
         event = comment_event(6, "/nexkit split #7", on_pull=True)

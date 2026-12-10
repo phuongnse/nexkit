@@ -5661,6 +5661,13 @@ class StatedSplitTests(AutopilotCase):
         self.gh.human_comment(5, "/nexkit split #8", "olivia")
         self.assertEqual(self.stated(), (["8"], ""))
 
+    def test_only_the_command_line_is_read(self):
+        self.gh.human_comment(5, "/nexkit split #6\n\nThis also names #7.\n- #8")
+        self.assertEqual(self.stated(), (["6"], ""))
+        signature = "/nexkit split #6 #7\n\n🤖 Generated with [a tool](https://example.com)"
+        self.gh.human_comment(5, signature)
+        self.assertEqual(self.stated(), (["6", "7"], ""))
+
     def test_without_a_comment_nothing_is_stated(self):
         self.assertEqual(self.stated(), ([], ""))
         self.gh.human_comment(5, "Please split it #6")

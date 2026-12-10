@@ -2,6 +2,7 @@ import unittest
 from unittest import mock
 
 from nexkit import host, item_state
+from nexkit import route as route_module
 from nexkit.github import GitHubError
 from nexkit.maintain import (
     BRANCH_KEPT,
@@ -547,11 +548,54 @@ class AnswerSplitTests(unittest.TestCase):
         }
         return maintain(self.gh, decision, cfg or self.CFG)
 
+    def routed(self, body):
+        """`maintain` of what `route` decides for a writer's comment `body` on issue 1."""
+        comment = self.gh.human_comment(1, body)
+        event = {
+            "action": "created",
+            "issue": {"number": 1},
+            "comment": {
+                "id": comment["id"],
+                "body": body,
+                "user": {"login": "alice", "type": "User"},
+            },
+        }
+        decision = route_module.route(self.gh, "issue_comment", event)
+        self.assertEqual(decision["task"], "split")
+        return maintain(self.gh, decision, self.CFG)
+
     def replies(self):
         return [c["body"] for c in notes(self.gh, 1) if c["user"]["login"] == BOT_LOGIN]
 
     def doc(self):
         return item_state.read(self.gh, 1)[1]
+
+    def test_a_signature_below_the_command_is_not_read_and_the_reply_says_so(self):
+        self.close(5)
+        self.routed("/nexkit split #5 #6 #7\n\n🤖 Generated with [a tool](https://example.com)")
+        doc = self.doc()
+        self.assertEqual(doc["state"], "split")
+        self.assertEqual([p["item"] for p in doc["parts"]], ["5", "6", "7"])
+        [reply] = self.replies()
+        self.assertIn("@alice named #5, #6 and #7 as the parts of this issue", reply)
+        self.assertIn("NexKit read only the command's line, not the text below it.", reply)
+
+    def test_a_reply_without_text_below_does_not_mention_it(self):
+        self.split([5, 6])
+        [reply] = self.replies()
+        self.assertNotIn("below", reply)
+
+    def test_no_number_names_every_sub_issue(self):
+        self.split([])
+        [reply] = self.replies()
+        self.assertIn("named every sub-issue of this issue, #5, #6 and #7, as its parts", reply)
+
+    def test_a_refusal_also_says_when_text_below_was_not_read(self):
+        self.gh.add_issue(9)
+        self.routed("/nexkit split #9\n\nSee #5.")
+        [reply] = self.replies()
+        self.assertIn("#9 is not a sub-issue", reply)
+        self.assertIn("not the text below it.", reply)
 
     def test_a_number_that_is_not_a_sub_issue_stores_nothing_and_says_why(self):
         self.gh.add_issue(9)

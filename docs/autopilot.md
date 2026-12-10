@@ -281,7 +281,7 @@ An issue that autopilot leaves alone waits for a person, and `nexkit status` lis
 Autopilot then takes the issue at the next sweep, like one a writer opened. That covers an issue someone without write access opened, one from a workflow that `autopilot.trusted_workflows` does not list, or a part of an earlier release.
 
 - The comment is the record, read at each sweep. It counts only from someone with write access at that sweep, never from a bot, and only on the issue itself. The same comment from anyone else changes nothing, and NexKit says why.
-- The command takes no note. Words after it could say the opposite, so NexKit refuses it, and that comment vouches for nothing.
+- The command takes no note. Words after it, on its line or below, could say the opposite, so that comment vouches for nothing, and NexKit's reply shows the text, whole and inert, and asks for the command alone.
 - It covers the issue as the writer read it. An edit of its title or text by anyone but a writer or NexKit's App after the comment makes autopilot leave the issue alone again. `nexkit status` names who edited it. Commenting the command again vouches for the new text. A bot's edit counts too.
 - A sweep is not the only check. Each round that NexKit started looks for such an edit right after it reads the text, so its agent never acts on it. The round ends as `agent_untrusted`, or as `merge_untrusted` for a merge, and gives its automatic round back.
 

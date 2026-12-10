@@ -171,10 +171,11 @@ marked, untrusted text, and what they do never starts work.
 - **Only people with write, maintain or admin access start runs.** A command from anyone else runs
   nothing, and NexKit says why. Prompts include issue text from anyone, marked untrusted, but
   discussion and review feedback come only from people with write access.
-- **`/nexkit split` counts only from someone who can write now.** NexKit reads only issue numbers
-  from it and checks each against the sub-issues of the issue in this repository. It reads the
-  writer's latest such comment again at each part's end, skips bots, the App and the Actions bot,
-  and quotes nothing of it in a reply. A wrong or edited statement only keeps the parent open.
+- **`/nexkit split` counts only from someone who can write now.** NexKit reads only the issue
+  numbers on the command's own line, never the lines below it, and checks each against the
+  sub-issues of the issue in this repository. It reads the writer's latest such comment again at
+  each part's end, skips bots, the App and the Actions bot. A reply quotes only the first word of
+  the line that is not an issue number, shown inert as [Agent output](#agent-output) says. A wrong or edited statement only keeps the parent open.
 - **Fork pull requests are never NexKit pull requests,** and commands on them are refused. Only a
   writer's `/nexkit review` runs anything on a person's pull request, and only from a branch of
   this repository, which only writers can push to.

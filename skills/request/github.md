@@ -44,6 +44,9 @@ issue closes with them (leave out the numbers to take every sub-issue it has):
 gh issue comment <n> --body "/nexkit split #<a> #<b> #<c>"
 ```
 
+NexKit reads the numbers only from the line that holds the command, so put them on it. The lines
+below are a free comment that it does not read, and its reply says so.
+
 To list the open issues, which the check against every open issue reads:
 
 ```sh

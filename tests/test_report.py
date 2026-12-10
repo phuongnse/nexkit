@@ -20,9 +20,11 @@ from nexkit.report import (
     criterion_status,
     linked_line,
     place,
+    post_review,
     report,
     retry_line,
     review_body,
+    review_comments,
     review_failure,
     shortened_line,
     workflow_file,
@@ -32,10 +34,12 @@ from nexkit.state import (
     TEXT_LIMIT,
     check_fingerprint,
     empty_state,
+    inert_markers,
     read_state,
     render_run,
     render_state,
 )
+from nexkit.textutil import join_text
 from nexkit.usage import parse_iso, shown
 from tests.support import (
     FIX_OUTPUT,
@@ -2856,6 +2860,105 @@ class ShortenedTextsTests(ReportCase):
         self.run_report(decision("fix", pr=6, target=6, head=HEAD))
         self.assertNotIn("Shortened", self.gh.run_comments(6)[-1]["body"])
         self.assertEqual(shortened_line(None, {"shortened": [{"kept": 1}]}), "")
+
+
+class LongReviewTests(ReportCase):
+    """A review longer than GitHub keeps in one review continues in comments on the pull
+    request, with no text cut."""
+
+    def long_review(self):
+        review = review_result("request_changes")
+        output = review["output"]
+        output["findings"] = [
+            {"severity": "blocking", "body": f"finding-{i:03d} " + "x" * 1_500} for i in range(60)
+        ]
+        output["criteria"] = [
+            {
+                "criterion": f"criterion-{i:03d}",
+                "status": "met",
+                "test": "test_add",
+                "evidence": f"evidence-{i:03d} " + "y" * 1_500,
+            }
+            for i in range(50)
+        ]
+        return review
+
+    def parts(self):
+        return [c for c in self.gh.comments(6) if c["body"].startswith("**Review, part")]
+
+    def test_a_review_longer_than_a_review_holds_continues_in_comments(self):
+        review = self.long_review()
+        self.candidate(review=review)
+        self.run_report()
+        [created] = self.gh.created_reviews
+        parts = self.parts()
+        self.assertGreaterEqual(len(parts), 2)
+        self.assertGreater(len(review_body(review, None)), 150_000)
+        count = len(parts)
+        url = f"https://github.com/acme/app/pull/6#pullrequestreview-{created['id']}"
+        for comment in [{"body": created["body"]}, *parts]:
+            self.assertLessEqual(len(comment["body"]), TEXT_LIMIT)
+        end = f"\n\n*The review continues in the next {count} comments.*"
+        self.assertTrue(created["body"].endswith(end))
+        for number, comment in enumerate(parts, 2):
+            head = f"**Review, part {number} of {count + 1}.** Continued from [the review]({url})."
+            self.assertTrue(comment["body"].startswith(head + "\n\n"))
+        # Every text is there whole, nothing cut.
+        given = review["output"]
+        checks = [
+            {"name": "test", "run": "make test", "exit_code": 0, "passed": True, "output": ""}
+        ]
+        chunks = [created["body"][: -len(end)]] + [c["body"].split("\n\n", 1)[1] for c in parts]
+        joined = join_text(chunks)
+        self.assertEqual(joined, inert_markers(review_body({"output": given}, checks)))
+        for item in given["findings"]:
+            self.assertIn(item["body"], joined)
+        for item in given["criteria"]:
+            self.assertIn(item["evidence"], joined)
+        self.assertNotIn(" […]", joined)
+        # The state and the run row are those of a review in one piece.
+        _, state = read_state(self.gh.comments(6))
+        self.assertEqual(state["feedback"]["review"]["verdict"], "request_changes")
+        [row] = self.gh.run_comments(6)
+        self.assertEqual(row["run"]["verdict"], "request_changes")
+
+    def test_a_review_that_fits_is_one_review_and_no_comment(self):
+        self.candidate()
+        self.run_report()
+        [created] = self.gh.created_reviews
+        self.assertEqual(
+            created["body"],
+            review_body(
+                review_result(),
+                [{"name": "test", "run": "make test", "exit_code": 0, "passed": True}],
+            ),
+        )
+        self.assertEqual(self.parts(), [])
+        self.assertNotIn("continues", created["body"])
+
+    def test_agent_text_ends_no_continuation_with_a_marker(self):
+        body = "a\n" * 40_000 + "<!-- nexkit:state x -->"
+        first, [*chunks] = review_comments(body)
+        self.assertTrue(chunks)
+        text = join_text([first[: first.rindex("\n\n")], *chunks])
+        self.assertIn("‹!-- nexkit:state x -->", text)
+        self.assertNotIn("<!-- nexkit:state", first + "".join(chunks))
+
+    def test_a_continuation_that_cannot_be_posted_warns_and_posts_no_more(self):
+        body = review_body(self.long_review(), None)
+        attempts = []
+
+        def refuse(number, text):
+            attempts.append(text)
+            raise GitHubError(500, "boom")
+
+        out = io.StringIO()
+        with mock.patch.object(self.gh, "comment", side_effect=refuse):
+            with contextlib.redirect_stdout(out):
+                post_review(self.gh, 6, HEAD, body)
+        self.assertEqual(len(attempts), 1)
+        self.assertIn("::warning::Part 2 of the review could not be posted", out.getvalue())
+        self.assertEqual(len(self.gh.created_reviews), 1)
 
 
 class LinkedTextsTests(ReportCase):

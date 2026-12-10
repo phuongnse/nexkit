@@ -798,8 +798,12 @@ class FakeGitHub:
         return list(self.pr_review_comments[number])
 
     def create_review(self, number, commit_id, body):
-        self.created_reviews.append({"pr": number, "commit_id": commit_id, "body": body})
-        return {}
+        id_ = self._id()
+        self.created_reviews.append({"id": id_, "pr": number, "commit_id": commit_id, "body": body})
+        return {
+            "id": id_,
+            "html_url": f"https://github.com/{self.repository}/pull/{number}#pullrequestreview-{id_}",
+        }
 
     def merge(self, number, sha, method="squash"):
         if isinstance(self.merge_error, list):

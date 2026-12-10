@@ -60,6 +60,10 @@ The agent edits the working tree, and another job commits those edits. [Tokens a
 
 The App's writes start workflows: a merge starts `push` workflows, a pull request starts `pull_request` workflows, and a run it starts sends `workflow_run`, NexKit's own included. These runs find their work done or nothing to do. NexKit's comments start nothing, since `route` ignores bots, and its reviews are comments, never *Request changes*.
 
+A review longer than GitHub keeps in one (65,536 characters) is posted whole. Its start is the review, and it ends with a line that says how many comments continue it. The App posts the rest as comments on the pull request. Each starts with "Review, part k of n" and links the review, and no text is cut.
+
+A section or code block that a break falls inside is closed at the end of one part and opened again in the next. The statuses and the state comment are the same as for a short review, and the continuation comments hold no record. If one cannot be posted, the job warns and goes on, so the round still ends.
+
 ## What you see during a run
 
 This section says what a run writes on its issue or pull request. GitHub cannot show a live run, so NexKit updates the issue or pull request when a run starts and when it ends, and only `route` and `report` show progress between.

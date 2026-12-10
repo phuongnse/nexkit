@@ -10,7 +10,7 @@ import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from . import autopilot, progress, refusal
+from . import autopilot, progress, refusal, textutil
 from .checks import failing_signatures, recorded, skipped_line, skipped_names, with_skipped
 from .config import CONFIG_PATH, after_workflows
 from .github import GitHubError, dispatched_runs_url, run_url
@@ -797,10 +797,13 @@ def _with_finding(reason, agent):
     found = str(output.get("cause") or output.get("summary") or "").strip()
     if not reason or not found:
         return reason
-    found = autopilot.quoted(found, 300)
+    found = autopilot.quoted(found)
     if "\n" in reason:
         # After a list, as a paragraph of its own.
         return f"{reason}\n\nThe agent found: {found}"
+    if found.startswith("\n"):
+        # A block of its own, after a sentence.
+        return f"{textutil.ended(reason)}\n\nThe agent found: {found}"
     return f"{reason.rstrip('.')}; the agent found: {found}"
 
 
@@ -831,7 +834,17 @@ def _listed(intro, lines, where, room=LISTED_LIMIT):
 
 def _quoted_lines(items):
     """One list line per item, in a code span, whole."""
-    return [f"- {autopilot.quoted(item, None)}" for item in items]
+    return [f"- {textutil.inline(item)}" for item in items]
+
+
+def _decided_line(item, evidence):
+    """The list line of a checklist item that a person decides, with the evidence for it
+    whole: in a code span after it, or in a block under it."""
+    line = f"- {textutil.inline(item)}"
+    if not evidence:
+        return line
+    found = autopilot.quoted(evidence, indent=2)
+    return f"{line}:{'' if found.startswith(chr(10)) else ' '}{found}".rstrip()
 
 
 def _question_lines(items):
@@ -839,9 +852,9 @@ def _question_lines(items):
     person answers with."""
     lines = []
     for number, item in enumerate(questions(items), 1):
-        lines.append(f"{number}. {autopilot.quoted(item['question'], None)}")
+        lines.append(f"{number}. {textutil.inline(item['question'])}")
         lines += [
-            f"   - {autopilot.quoted(option, None)}{option_marks(item, option)}"
+            f"   - {textutil.inline(option)}{option_marks(item, option)}"
             for option in item["options"]
         ]
     return lines
@@ -885,11 +898,7 @@ def needs_person(
             )
             confirmed = " and confirm the criteria the review could not verify" * bool(confirm)
             evidence = evidence or {}
-            lines = [
-                f"- {autopilot.quoted(item, None)}"
-                + (f": {autopilot.quoted(evidence[item], None)}" if evidence.get(item) else "")
-                for item in decide
-            ]
+            lines = [_decided_line(item, evidence.get(item)) for item in decide]
             if confirm:
                 lines += ["", "The review could not verify these acceptance criteria:", ""]
                 lines += _quoted_lines(confirm)
@@ -952,14 +961,14 @@ def needs_person(
         why = "the agent ran out of time before it finished"
     elif outcome in ("agent_error", "publish_failed", "close_failed", "retry_failed"):
         if found.get("error"):
-            why += ": " + autopilot.quoted(found["error"], 200)
+            why += ": " + autopilot.quoted(found["error"])
     if outcome == "review_failed" and found.get("error"):
         if ACCESS_ERROR.search(found["error"]):
             do = "fix the review agent's secret, then comment `/nexkit review`"
             why = "the AI review could not sign in, and another try stops the same way"
-        why += ": " + autopilot.quoted(found["error"], 200)
+        why += ": " + autopilot.quoted(found["error"])
     if outcome == "needs_human":
-        failing = [autopilot.quoted(name, 60) for name in found.get("failing") or []]
+        failing = [textutil.inline(name) for name in found.get("failing") or []]
         what = []
         if failing:
             what.append(f"check{'s' if len(failing) > 1 else ''} {', '.join(failing[:5])} fail")
@@ -969,7 +978,7 @@ def needs_person(
             first = findings[0]
             where, line = place(first)
             where += f":{line}" if where and line else ""
-            at = f", the first at {autopilot.quoted(where, 120)}" if where else ""
+            at = f", the first at {textutil.inline(where)}" if where else ""
             what.append(f"the review has {len(findings)} blocking finding{plural}{at}")
         if what:
             why = " and ".join(what) + ", and no automatic fix rounds remain"
@@ -1193,7 +1202,7 @@ def _untrusted_stop(gh, cfg, decision, reason):
     try:
         stage_untrusted(gh, cfg, decision, reason, write=True)
     except (GitHubError, Refused) as error:
-        why = autopilot.quoted(str(error), 300)
+        why = autopilot.logged(error)
         number = decision["issue"]
         print(f"::warning::The state of #{number} does not hold the untrusted stop: {why}")
 
@@ -1256,7 +1265,7 @@ def _up_to_date(gh, cfg, decision, agent, message, workflow_ref, default_branch)
         answer = host.conflict_up_to_date(gh, cfg, decision, write=True)
     except host.Refused as error:
         number = decision["issue"]
-        why = autopilot.quoted(str(error), 300)
+        why = autopilot.logged(error)
         print(f"::warning::The state of #{number} does not hold the end of the round: {why}")
         answer, reason = None, host.refused_reason(error)
     if answer == "merge":
@@ -1275,7 +1284,7 @@ def _up_to_date(gh, cfg, decision, agent, message, workflow_ref, default_branch)
             message += f"\n\nNexKit could not start a review: {error}"
             why = (
                 "the round found nothing to merge and its checks and review did not pass this "
-                f"commit, and NexKit could not start a review: {autopilot.quoted(str(error), 200)}"
+                f"commit, and NexKit could not start a review: {autopilot.quoted(error)}"
             )
             reason = autopilot.person("comment `/nexkit review` on the pull request", why)
         else:
@@ -1506,7 +1515,7 @@ def merge_pull(gh, cfg, target, row, message, workflow, default_branch):
         message += f" NexKit did not merge it: it could not read #{number}: {exc}"
         found = (
             "comment `/nexkit review` on the pull request to try the merge again",
-            f"NexKit could not read #{number}: {autopilot.quoted(str(exc), 200)}",
+            f"NexKit could not read #{number}: {autopilot.quoted(exc)}",
         )
         return _guarded(gh, cfg, target, "merge_refused", message.strip(), found)
     if ended:
@@ -1633,7 +1642,10 @@ def _seen(gh, cfg, target, message, seen, expect):
         do, why = refused_parts(error)
         target["found"] = {"refused": (do, why)}
         unblocks = autopilot.person(do, why)
-        return "merge_refused", f"{message}\n\n**What unblocks it:** {unblocks}.".strip()
+        return (
+            "merge_refused",
+            f"{message}\n\n**What unblocks it:** {textutil.ended(unblocks)}".strip(),
+        )
     return None
 
 
@@ -1651,7 +1663,7 @@ def _merge_stored(gh, cfg, target):
         if end != "accepted":
             raise Refused(f"The engine answers {end!r} to a merge that went through.")
     except (GitHubError, Refused) as error:
-        why = autopilot.quoted(str(error), 300)
+        why = autopilot.logged(error)
         print(f"::warning::The state of #{target['issue']} does not hold the merge: {why}")
         return None, error
     return state, None
@@ -1666,7 +1678,7 @@ def _close_stored(gh, cfg, issue):
     try:
         close_done(gh, cfg, issue)
     except (GitHubError, Refused) as error:
-        why = autopilot.quoted(str(error), 300)
+        why = autopilot.logged(error)
         print(f"::warning::The close of #{issue} is not stored in its state: {why}")
 
 
@@ -1695,7 +1707,7 @@ def _parent_ends(gh, cfg, target, state, refused):
     except GitHubError as exc:
         return [f"Could not check the parent issue of #{issue}: {exc}"]
     except Refused as error:
-        why = autopilot.quoted(str(error), 300)
+        why = autopilot.quoted(error)
         line = (
             f"Left the parent issue of #{issue} as it is: NexKit's engine refused to decide: {why}"
         )
@@ -1763,7 +1775,7 @@ def _engine_refused(target, message, error):
     do, why = refused_parts(error)
     target["found"] = {"refused": (do, why)}
     unblocks = autopilot.person(do, why)
-    return "merge_refused", f"{message}\n\n**What unblocks it:** {unblocks}."
+    return "merge_refused", f"{message}\n\n**What unblocks it:** {textutil.ended(unblocks)}"
 
 
 def _refused(gh, cfg, target, row, message, exc, workflow, default_branch, after_move=False):
@@ -1814,7 +1826,7 @@ def _refused(gh, cfg, target, row, message, exc, workflow, default_branch, after
             do, why = refused_parts(error)
             target["found"] = {"refused": (do, why)}
             unblocks = autopilot.person(do, why)
-            return "merge_refused", f"{message}\n\n**What unblocks it:** {unblocks}."
+            return "merge_refused", f"{message}\n\n**What unblocks it:** {textutil.ended(unblocks)}"
         started = start_conflict_round(
             gh, pr, base, workflow, default_branch, limit, row=row, left=end == "fix"
         )
@@ -1852,7 +1864,7 @@ def _refused(gh, cfg, target, row, message, exc, workflow, default_branch, after
     if state != "behind" and (pending or unreported):
         if not _swept(gh, cfg, target["issue"]):
             line = "Required checks have not passed yet. Merge it once they pass."
-            names = ", ".join(autopilot.quoted(name, 60) for name in pending[:5])
+            names = ", ".join(textutil.inline(name) for name in pending[:5])
             target["found"] = {
                 "refused": (
                     "merge the pull request once its required checks pass",
@@ -1936,7 +1948,10 @@ def _refused(gh, cfg, target, row, message, exc, workflow, default_branch, after
             return _engine_refused(target, message, error)
         do, why = refusal.explain_safely(gh, target, exc)
     target["found"] = {"refused": (do, why)}
-    return "merge_refused", f"{message}\n\n**What unblocks it:** {autopilot.person(do, why)}."
+    return (
+        "merge_refused",
+        f"{message}\n\n**What unblocks it:** {textutil.ended(autopilot.person(do, why))}",
+    )
 
 
 def _not_up_to_date(state, base):
@@ -2138,7 +2153,7 @@ def _head_moved(gh, cfg, target, row, message, workflow, default_branch):
             "refused": (
                 "comment `/nexkit review` on the pull request",
                 "its branch moved after the round checked it, and NexKit could not start a "
-                f"review: {autopilot.quoted(unread, 200)}",
+                f"review: {autopilot.quoted(unread)}",
             )
         }
         return "merge_refused", f"{message}\n\nNexKit could not start a review: {unread}"
@@ -2185,7 +2200,10 @@ def _update_branch(gh, cfg, target, row, message, limit, workflow, default_branc
     except Refused as error:
         do, why = refused_parts(error)
         target["found"] = {"refused": (do, why)}
-        return "merge_refused", f"{message}\n\n**What unblocks it:** {autopilot.person(do, why)}."
+        return (
+            "merge_refused",
+            f"{message}\n\n**What unblocks it:** {textutil.ended(autopilot.person(do, why))}",
+        )
     updating = end == "update"
     why = update_branch(
         gh, target, row, limit, workflow, default_branch, before_review=save, left=updating
@@ -2198,7 +2216,7 @@ def _update_branch(gh, cfg, target, row, message, limit, workflow, default_branc
             do, why = refused_parts(error)
             target["found"] = {"refused": (do, why)}
             unblocks = autopilot.person(do, why)
-            return "merge_refused", f"{message}\n\n**What unblocks it:** {unblocks}."
+            return "merge_refused", f"{message}\n\n**What unblocks it:** {textutil.ended(unblocks)}"
     if why:
         target["found"] = {
             "refused": (
@@ -2506,7 +2524,7 @@ def _record_flaky_tests(gh, cfg, decision, pr, head, checks):
                 gh, cfg, where, name, decision["base"], known, tests, run, attempt, pull=pr
             )
     except GitHubError as exc:
-        print(f"::warning::Could not record flaky tests: {autopilot.quoted(str(exc), 300)}")
+        print(f"::warning::Could not record flaky tests: {autopilot.logged(exc)}")
     for line in lines:
         print(one_line(line))
     return lines
@@ -2904,7 +2922,7 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
         try:
             round_published(gh, cfg, decision, pr, head, agent, agent_ran, conflicting)
         except Refused as error:
-            why = autopilot.quoted(str(error), 300)
+            why = autopilot.logged(error)
             print(f"::warning::The state of #{decision['issue']} does not hold the round: {why}")
 
     def ended(given, now=None):

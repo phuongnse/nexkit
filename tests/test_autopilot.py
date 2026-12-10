@@ -912,7 +912,7 @@ class SweepTests(AutopilotCase):
         before = autopilot.find_record(self.gh.comments(5))[1]
         autopilot.note_refused(self.gh, 5, 77, refusal)
         record = autopilot.find_record(self.gh.comments(5))[1]
-        self.assertEqual(record, {**before, "refused": autopilot.quoted(refusal, 300)})
+        self.assertEqual(record, {**before, "refused": autopilot.quoted(refusal)})
         # The refused start starts once more, as it did, and its reason names the refusal.
         step = autopilot.assess(self.gh, self.cfg, self.gh.issues[5], {}, write=True)
         self.assertEqual((step["state"], step["command"]), ("start", "plan"))
@@ -938,13 +938,13 @@ class SweepTests(AutopilotCase):
         self.gh.add_pull(6, 5)
         autopilot.note_refused(self.gh, 6, 77, "No.")
         self.assertEqual(
-            autopilot.find_record(self.gh.comments(5))[1]["refused"], autopilot.quoted("No.", 300)
+            autopilot.find_record(self.gh.comments(5))[1]["refused"], autopilot.quoted("No.")
         )
         # A pull request on another branch has no issue to store it on.
         self.gh.add_pull(7, 5, branch="feature")
         autopilot.note_refused(self.gh, 7, 77, "Other.")
         self.assertEqual(
-            autopilot.find_record(self.gh.comments(5))[1]["refused"], autopilot.quoted("No.", 300)
+            autopilot.find_record(self.gh.comments(5))[1]["refused"], autopilot.quoted("No.")
         )
 
     def test_a_lost_command_whose_run_is_unknown_starts_after_lost_after_minutes(self):

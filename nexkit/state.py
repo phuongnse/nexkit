@@ -15,6 +15,7 @@ import re
 
 from .runlog import NO_DATA, agent_text, stage_agent, tokens_text
 from .schema import filled
+from .textutil import MARKER_OPENING as MARKER_OPENING
 from .textutil import MAX_PARTS, clip
 from .textutil import TEXT_LIMIT as TEXT_LIMIT
 
@@ -48,10 +49,6 @@ PLAN_DATA = re.compile(r"\n*<!-- nexkit:plan-data ([A-Za-z0-9+/=]+) -->\s*\Z")
 # Answers that autopilot gave for the owner. Only where the marker ends NexKit's comment.
 ANSWERS_PREFIX = "<!-- nexkit:answers "
 ANSWERS = re.compile(r"\n*<!-- nexkit:answers ([A-Za-z0-9+/=]+) -->\s*\Z")
-# What opens a NexKit marker in text that NexKit copies where no position pins its markers:
-# agent text on both sides of a plan's profile lines, a part's text after its marker, and
-# a finding that ends a comment.
-MARKER_OPENING = re.compile(r"<!--(?=\s*/?nexkit:)")
 
 RUNNING, SUCCESS, FAILURE, PAUSED = "running", "success", "failure", "paused"
 # A paused run whose command another run carries on: resumed, replaced by a later command,

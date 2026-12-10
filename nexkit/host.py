@@ -464,7 +464,7 @@ import os
 import re
 import time
 
-from . import autopilot, item_state, program, protocol, usage
+from . import autopilot, item_state, program, protocol, textutil, usage
 from . import config as configuration
 from .checks import failing_signatures
 from .github import TRUSTED_ASSOCIATIONS, GitHubError
@@ -641,7 +641,7 @@ def refused_reason(error, pull=None):
 
 def refused_parts(error, pull=None):
     """(do, why) of `refused_reason`."""
-    why = f"NexKit's engine refused to decide its next step: {autopilot.quoted(str(error), 300)}"
+    why = f"NexKit's engine refused to decide its next step: {autopilot.quoted(str(error))}"
     return (REFUSED_PULL_DO.format(pull=pull) if pull else REFUSED_DO), why
 
 
@@ -665,8 +665,8 @@ def command_refusal(gh, cfg, item, command, pull=None):
         state = doc.get("state")
         return refused_reason(f"{nothing} while the item is `{state}`" if state else nothing, pull)
     named = (
-        f"the {run.get('stage')} run {autopilot.quoted(run['id'])} for "
-        f"{autopilot.quoted(str(run.get('changeVersion') or '')[:7])}"
+        f"the {run.get('stage')} run {textutil.inline(run['id'])} for "
+        f"{textutil.inline(str(run.get('changeVersion') or '')[:7])}"
     )
     if run.get("started"):
         return autopilot.person(

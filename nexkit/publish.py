@@ -557,7 +557,7 @@ def store_round(gh, cfg, decision, result, outcome, out_dir):
             gh, cfg, decision, int(pr), head, result, ran, bool(outcome.get("conflicts"))
         )
     except (Refused, GitHubError, item_state.StateError, item_state.Moved) as error:
-        why = autopilot.quoted(str(error), 300)
+        why = autopilot.logged(error)
         print(f"::warning::The state of #{decision['issue']} does not hold the round: {why}")
         return False
 

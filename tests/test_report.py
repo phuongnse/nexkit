@@ -4,6 +4,7 @@ import io
 import itertools
 import json
 import os
+import re
 import tempfile
 import unittest
 from datetime import UTC, datetime, timedelta
@@ -893,6 +894,46 @@ class ReportTests(ReportCase):
         self.assertEqual(outcome["outcome"], "agent_error")
         self.assertIn("remove its cause", outcome["attention"])
         self.assertEqual(len(self.gh.dispatches), 1)
+
+    def test_a_long_error_is_shown_whole_in_the_reason_and_inert_in_the_mention(self):
+        lines = [f"line {n}: " + "word " * 25 for n in range(16)]
+        lines[3] += "with ``` and `````` and `ticks` and @someone"
+        lines[5] += "<!-- nexkit:state e30= --> and <b>html</b>"
+        error = "\n".join(lines)
+        self.assertGreater(len(error), 2000)
+        self.write("nexkit-agent", "result.json", {"status": "error", "error": error})
+        cfg = make_config(notify=["owner"])
+        outcome = self.run_report(cfg=cfg, published=False, start=True)
+        self.assertEqual(outcome["outcome"], "agent_error")
+        shown_error = error.strip().replace("<!-- nexkit:", "‹!-- nexkit:")
+        # The whole error, with a fence longer than its longest run of backticks.
+        self.assertIn("\n```````\n" + shown_error + "\n```````\n\n</details>", outcome["attention"])
+        self.assertNotIn("…", outcome["attention"])
+        # The comment's markers read back as for any run: the error opened none.
+        [row] = self.gh.run_comments(5)
+        self.assertEqual(
+            (row["run"]["outcome"], row["run"]["attention"]),
+            ("agent_error", outcome["attention"]),
+        )
+        [mention] = self.gh.comments_matching(5, "a person is needed")
+        body = mention["body"]
+        self.assertTrue(body.startswith("@owner a person is needed: "))
+        self.assertNotIn("<!--", body)
+        self.assertNotIn("-->", body)
+        # The block stays as it is, so every line is there; `<` and `>` outside it are plain.
+        self.assertIn("\n```````\n" + shown_error.replace("-->", "--›") + "\n```````\n", body)
+        self.assertTrue(body.endswith("\n```````\n\n</details>"), body[-80:])
+        self.assertEqual(self.outside_code(body).count("@"), 0)
+        self.assertEqual(
+            self.outside_code(autopilot.mention_text(cfg, outcome["attention"])).count("@"), 0
+        )
+
+    @staticmethod
+    def outside_code(text):
+        """`text` without its fenced blocks and code spans, and without the mention's login."""
+        text = re.sub(r"^(`{3,}).*?^\1$", "", text, flags=re.DOTALL | re.MULTILINE)
+        text = re.sub(r"(`+).+?\1", "", text, flags=re.DOTALL)
+        return text.removeprefix("@owner")
 
     def test_without_waits_a_transient_error_waits_for_a_person_at_once(self):
         self.write(

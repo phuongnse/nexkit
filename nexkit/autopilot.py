@@ -33,7 +33,7 @@ import zipfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from . import item_state
+from . import item_state, textutil
 from .checks import same_test, test_name
 from .config import SEVERITIES, after_workflow_names, autopilot_labels, watched_workflows
 from .github import DOWNLOAD_LIMIT, LOG_CUT, TRUSTED_ASSOCIATIONS, GitHubError, alerts_off
@@ -1080,8 +1080,10 @@ CHANGED_ENTRY = f"{NEEDS_A_PERSON}#a-comment-of-nexkit-was-changed-by-someone-el
 def person(do, why):
     """Why a person is needed, as a mention and `nexkit status` say it: what to do, then
     why NexKit does not do it itself, each in plain words."""
-    do, why = do.strip().rstrip("."), why.strip().rstrip(".")
-    return f"{do}. {why[:1].upper()}{why[1:]}"
+    do, why = do.strip(), why.strip()
+    do = do if textutil.ends_in_block(do) else do.rstrip(".")
+    why = why if textutil.ends_in_block(why) else why.rstrip(".")
+    return textutil.followed(do, f"{why[:1].upper()}{why[1:]}")
 
 
 # The latest round of a pull request that is open again found it merged or closed by a
@@ -1093,10 +1095,19 @@ REOPENED = (
 )
 
 
-def quoted(text, size=150):
-    """Text that an agent, GitHub or a person wrote, for a reason: in a code span on one
-    line, where it can mention nobody and close no comment. With `size` None, whole."""
-    return "`" + _plain(text, size).replace("<", "‹").replace(">", "›") + "`"
+def quoted(text, indent=0):
+    """Text that an agent, GitHub or a person wrote, for a reason, shown whole in a code
+    span or a fenced block, where it can mention nobody and close no comment (see
+    `textutil.shown`). A block ends the sentence that holds it: close that sentence with
+    `textutil.ended` or `textutil.followed`. `indent` is for a block in a list item."""
+    return textutil.shown(text, indent)
+
+
+def logged(text):
+    """Text that an agent, GitHub or a person wrote, whole on one line for a log line or a
+    `::warning::` print, which a workflow command may not start on a second line. A marker
+    opening shows as `‹!--`."""
+    return textutil.MARKER_OPENING.sub("‹!--", " ".join(str(text or "").split()))
 
 
 # What ends the wait of an issue that autopilot leaves alone.
@@ -1174,7 +1185,7 @@ def protected_reason(paths):
     """Why an issue waits when its change needs protected paths, which only a person
     changes."""
     # The paths come from an agent: quoted, so they mention nobody and fake no marker.
-    listed = ", ".join(quoted(path) for path in paths[:5])
+    listed = ", ".join(textutil.inline(path) for path in paths[:5])
     more = f" and {len(paths) - 5} more" if len(paths) > 5 else ""
     return person(
         f"make the change in the protected paths ({listed}{more}) by hand, as the plan says",
@@ -2226,30 +2237,104 @@ def mention_text(cfg, reason):
     if not cfg["notify"]:
         return None
     people = " ".join(f"@{login}" for login in cfg["notify"])
-    text = unmentioned(reason).rstrip(".")
-    # A reason that ends with a list of what a person decides ends without a period.
-    end = "" if LIST_ITEM.match(text.rsplit("\n", 1)[-1]) else "."
-    return f"{people} {NEEDED}{text}{end}"
+    # A reason that ends with a block or a list of what a person decides ends without a
+    # period.
+    text = textutil.ended(unmentioned(reason).rstrip().rstrip("."))
+    return f"{people} {NEEDED}{text}"
 
 
 # A line of a Markdown list, as a reason lists what a person decides.
 LIST_ITEM = re.compile(r"\s*(?:-|\d+\.) ")
 MENTION = re.compile(r"@[A-Za-z0-9][A-Za-z0-9-]*(?:/[A-Za-z0-9._-]+|\[bot\])?")
+# A line that opens a fenced block, and one that closes it: up to three spaces, then a run of
+# backticks (CommonMark). The line that opens it holds no backtick after the run.
+_FENCE_OPEN = re.compile(r" {0,3}(`{3,})[^`]*$")
+_FENCE_CLOSE = re.compile(r" {0,3}(`{3,})[ \t]*$")
+_BACKTICK_RUN = re.compile(r"`+")
 
 
 def unmentioned(reason):
     """`reason` as it may stand in a comment that mentions `notify`: outside its code
-    spans, a login such as the author of an issue goes in a code span of its own, so that
-    nobody outside `notify` is mentioned, and nothing opens or closes an HTML comment."""
-    # NexKit's markers are HTML comments: none may start or end here, in a span either.
-    parts = reason.replace("<!--", "‹!--").replace("-->", "--›").split("`")
-    if len(parts) % 2 == 0:
-        # An unpaired backtick: no part counts as a code span.
-        parts = ["'".join(parts)]
+    spans and fenced blocks, a login such as the author of an issue goes in a code span of
+    its own, so that nobody outside `notify` is mentioned, and `<` and `>` are not HTML.
+    Nothing opens or closes an HTML comment, in a span or a block either. A fenced block
+    (`textutil.shown`) and the lines around a collapsed one stay as they are."""
+    # NexKit's markers are HTML comments: none may start or end here.
+    lines = reason.replace("<!--", "‹!--").replace("-->", "--›").split("\n")
+    out, prose, index = [], [], 0
+
+    def flush():
+        if prose:
+            out.append(_unmentioned_prose("\n".join(prose)))
+            prose.clear()
+
+    while index < len(lines):
+        line = lines[index]
+        opening = _FENCE_OPEN.match(line)
+        if opening:
+            flush()
+            size, end = len(opening.group(1)), index + 1
+            while end < len(lines):
+                closing = _FENCE_CLOSE.match(lines[end])
+                if closing and len(closing.group(1)) >= size:
+                    end += 1
+                    break
+                end += 1
+            # An unclosed fence runs to the end, as in Markdown.
+            out.append("\n".join(lines[index:end]))
+            index = end
+        elif textutil.DETAILS_LINE.match(line):
+            flush()
+            out.append(line)
+            index += 1
+        else:
+            prose.append(line)
+            index += 1
+    flush()
+    return "\n".join(out)
+
+
+def _unmentioned_prose(text):
+    """Prose outside fenced blocks, one paragraph at a time, since a code span ends with its
+    paragraph: its code spans stay (a run of backticks up to the next run of as many, and a
+    backslash before a backtick outside a span makes it plain text), an unmatched run turns
+    into `'`, and elsewhere `<` and `>` are not HTML and a login is in a code span of its
+    own."""
+    parts = re.split(r"(\n[ \t]*\n)", text)
     for index in range(0, len(parts), 2):
-        text = parts[index].replace("<", "‹").replace(">", "›")
-        parts[index] = MENTION.sub(lambda m: f"`{m.group(0)}`", text)
-    return "`".join(parts)
+        parts[index] = _unmentioned_paragraph(parts[index])
+    return "".join(parts)
+
+
+def _unmentioned_paragraph(text):
+    def plain(chunk):
+        chunk = chunk.replace("<", "‹").replace(">", "›")
+        return MENTION.sub(lambda m: f"`{m.group(0)}`", chunk)
+
+    runs = [(m.start(), m.end()) for m in _BACKTICK_RUN.finditer(text)]
+    out, buffer, at = [], [], 0
+    while at < len(text):
+        char = text[at]
+        if char == "\\" and text[at + 1 : at + 2] in ("`", "\\"):
+            buffer.append("'" if text[at + 1] == "`" else "\\\\")
+            at += 2
+        elif char != "`":
+            buffer.append(char)
+            at += 1
+        else:
+            end = _BACKTICK_RUN.match(text, at).end()
+            size = end - at
+            close = next((r for r in runs if r[0] >= end and r[1] - r[0] == size), None)
+            if close is None:
+                buffer.append("'" * size)
+                at = end
+            else:
+                out.append(plain("".join(buffer)))
+                buffer.clear()
+                out.append(text[at : close[1]])
+                at = close[1]
+    out.append(plain("".join(buffer)))
+    return "".join(out)
 
 
 UNFILED_DO = (
@@ -2666,7 +2751,7 @@ def mention(gh, cfg, step):
         return None
     gh.comment(step["number"], text)
     step["mentioned"] = True
-    return f"#{step['number']} waits for a person: {step['reason']}."
+    return f"#{step['number']} waits for a person: {logged(step['reason'])}."
 
 
 def writes(cfg, step):
@@ -2727,14 +2812,14 @@ def note_refused(gh, number, run_id, reason):
         match = RUN_ID.search(record.get("url") or "")
         if not comment or not match or int(match.group(1)) != run_id:
             return
-        if record.get("refused") == quoted(reason, 300):
+        if record.get("refused") == quoted(reason):
             return
         # Read again just before the edit: a write that came since stays.
         if find_record([gh.issue_comment(comment["id"])])[1] != record:
             continue
         body = comment["body"]
         marker = RECORD_PATTERN.search(body)
-        stored = {**record, "refused": quoted(reason, 300)}
+        stored = {**record, "refused": quoted(reason)}
         gh.update_comment(comment["id"], body[: marker.start()] + record_marker(stored))
         return
     raise StateMoved(f"Other writes to the record of #{issue} came first {item_state.TRIES} times.")
@@ -2795,9 +2880,11 @@ def start(gh, step, workflow, ref, now=None):
         record["cause"] = cause
     run = f" in [a new run]({record['url']})" if record.get("url") else ""
     on = "" if target == step["number"] else f" on #{target}"
-    text = f"NexKit autopilot started `/nexkit {command}`{on}{run}: {unmentioned(step['reason'])}."
+    text = textutil.ended(
+        f"NexKit autopilot started `/nexkit {command}`{on}{run}: {unmentioned(step['reason'])}"
+    )
     _save_record(gh, step, record, text, now)
-    return f"Started /nexkit {command} on #{target}: {step['reason']}."
+    return f"Started /nexkit {command} on #{target}: {logged(step['reason'])}."
 
 
 def close_pull(gh, pull, text):
@@ -2808,6 +2895,16 @@ def close_pull(gh, pull, text):
 
     gh.close_pull(pull)
     gh.comment(pull, "\n\n".join([text, *delete_head_branch(gh, pull)]))
+
+
+def answer_text(by, asked, answer, who):
+    """The comment on an issue whose questions a person answered with `answer`, which only
+    closes it (`who` closes it as not planned, with no change and no other round)."""
+    said = f"{by} answered {asked} with {quoted(answer)}"
+    ending = f"{who} closes it as not planned, with no change and no other round."
+    if said.endswith("\n"):
+        return f"{said.rstrip()}\n\nThat answer only closes this issue, so {ending}"
+    return f"{said}, which only closes this issue, so {ending}"
 
 
 def close(gh, cfg, step, workflow, ref):
@@ -2832,15 +2929,10 @@ def close(gh, cfg, step, workflow, ref):
             if step.get("asked")
             else ("the questions NexKit asked")
         )
-        answer = quoted(step["answer"], 300)
-        gh.comment(
-            number,
-            f"@{step['by']} answered {asked} with {answer}, which only closes this issue, so "
-            "NexKit autopilot closes it as not planned, with no change and no other round.",
-        )
+        gh.comment(number, answer_text(f"@{step['by']}", asked, step["answer"], "NexKit autopilot"))
         gh.close_issue(number, "not_planned")
         # Issues it blocked may start now, and the scope may be done.
-        return [f"Closed #{number}: {step['reason']}."] + request_safely(
+        return [f"Closed #{number}: {logged(step['reason'])}."] + request_safely(
             gh, cfg, workflow, ref, number
         )
     if "plan_url" in step:
@@ -2854,7 +2946,7 @@ def close(gh, cfg, step, workflow, ref):
     # The finding ends the comment, where NexKit's records stand.
     gh.comment(number, f"{intro}: no change is needed.\n\n{inert_markers(step['finding'])}")
     gh.close_issue(number, "completed")
-    lines = [f"Closed #{number}: {step['reason']}."]
+    lines = [f"Closed #{number}: {logged(step['reason'])}."]
     if step.get("pull"):
         # The plan after a round that ran out of time found no change is needed.
         try:
@@ -3350,9 +3442,10 @@ def _shortened(chars, notes, jobs):
     )
 
 
-def _plain(text, size=200):
-    """`text` on one line, without backticks, at most `size` characters (whole with None):
-    for a code span."""
+def _key_text(text, size=200):
+    """`text` on one line, without backticks, at most `size` characters: for the identity
+    keys of CI failures and the names and issues built from them, which stay the same so an
+    open issue still matches its failure. A text a person reads is shown whole (`quoted`)."""
     text = " ".join(str(text or "").split()).replace("`", "'")
     return text if size is None or len(text) <= size else text[: size - 1] + "…"
 
@@ -3415,14 +3508,14 @@ def _key(*parts):
 def _annotated(link, note):
     """The failure an error annotation of a failed job names: its title, such as a test's
     name, else its file and line; None for an annotation of the workflow itself."""
-    message = _plain(note.get("message"))
+    message = _key_text(note.get("message"))
     if note.get("annotation_level") != "failure" or CI_GENERIC.match(message):
         return None
-    path = _plain(note.get("path"))
+    path = _key_text(note.get("path"))
     if path == ".github" or path.startswith(".github/workflows/"):
         path = ""
     place = f"{path}:{note['start_line']}" if path and note.get("start_line") else path
-    name = _plain(note.get("title")) or place
+    name = _key_text(note.get("title")) or place
     if not name:
         return None
     names = ", ".join(f"`{text}`" for text in dict.fromkeys((name, place)) if text)
@@ -3455,10 +3548,10 @@ def _job_failure(workflow, job, link, error=""):
     first failed step. A failed step is keyed by the step and `error`, the message of the
     job's first error annotation, not by the job: the same step failing the same way in
     several jobs or workflows, such as a download that a host refused, is one failure."""
-    name = _plain(job.get("name"))
+    name = _key_text(job.get("name"))
     failed = [s.get("name") for s in job.get("steps") or [] if s.get("conclusion") in FAILED]
-    failed = [step for step in failed if _plain(step)]
-    steps = [_plain(step) for step in failed]
+    failed = [step for step in failed if _key_text(step)]
+    steps = [_key_text(step) for step in failed]
     as_job = {
         "kind": "job",
         "name": job.get("name"),
@@ -3493,7 +3586,7 @@ def _first_error(notes):
     """The message of a failed job's first error annotation, on one line, or "". The
     runner's own "Process completed with exit code" says nothing about the failure."""
     for note in notes:
-        message = _plain(note.get("message"))
+        message = _key_text(note.get("message"))
         if note.get("annotation_level") == "failure" and not CI_GENERIC.match(message):
             return message
     return ""
@@ -3696,16 +3789,16 @@ def _flaky_test(branch, test, attempt, pull=None):
     may be on a pull request into `branch`."""
     anywhere = f"on `{branch}` or a pull request into it" if pull else f"on `{branch}`"
     name, file = test["name"], test["file"]
-    line = f"- `{_plain(name)}`"
-    line += f" in `{_plain(file)}`" if file else ""
-    line += f": `{_plain(test['error'])}`" if test["error"] else ""
+    line = f"- `{_key_text(name)}`"
+    line += f" in `{_key_text(file)}`" if file else ""
+    line += f": `{_key_text(test['error'])}`" if test["error"] else ""
     key = _key("test", test["test"])
     return {
         "key": key,
         "test_key": key,
         "junit": True,
         **_test_subject(name, file, ""),
-        "about": f"test `{_plain(name)}` failed and then passed when run again",
+        "about": f"test `{_key_text(name)}` failed and then passed when run again",
         "attempts": {attempt: [line]},
         "intro": (
             f"A test that failed and then passed when its check ran it again, in any workflow "
@@ -3851,7 +3944,7 @@ def _jobless_line(gh, known, run, attempt):
     """What a bug or flaky-run record says of an attempt that failed with no failed job."""
     missing = missing_jobs(gh, known, run, attempt) if known else None
     if missing:
-        listed = ", ".join(f"`{_plain(name, 100)}`" for name in missing[:10])
+        listed = ", ".join(f"`{_key_text(name, 100)}`" for name in missing[:10])
         more = f" and {len(missing) - 10} more" if len(missing) > 10 else ""
         what = f"GitHub never created {listed}{more}, which the last run that passed had"
     else:
@@ -4161,7 +4254,7 @@ def _covered(issue):
 def _inert(text):
     """`text` from an advisory or a manifest, for an issue that drives an agent without a
     person's approval: on one line, and with nothing that closes a tag or a comment."""
-    return _plain(text).replace("<", "‹").replace(">", "›")
+    return _key_text(text).replace("<", "‹").replace(">", "›")
 
 
 def _package(alert):
@@ -4177,8 +4270,8 @@ def _alert_line(alert):
     link = f"[#{number}]({alert['html_url']})" if alert.get("html_url") else f"#{number}"
     line = f"- {link}: `{_inert(package.get('name'))}` ({_inert(package.get('ecosystem'))})"
     line += f" in `{_inert(dependency.get('manifest_path'))}`"
-    versions = _plain(vulnerability.get("vulnerable_version_range"))
-    patched = _plain((vulnerability.get("first_patched_version") or {}).get("identifier"))
+    versions = _key_text(vulnerability.get("vulnerable_version_range"))
+    patched = _key_text((vulnerability.get("first_patched_version") or {}).get("identifier"))
     if versions:
         line += f", affected: `{versions}`"
     return line + (f", patched in `{patched}`" if patched else ", no patched version yet")
@@ -4594,7 +4687,7 @@ def send_step(gh, step, workflow, ref, sent):
         return f"Could not send a step to #{number}: {exc}"
     if run_id is not None and sent is not None:
         sent.append(run_id)
-    return f"Sent a step to #{number}: {step['state']}: {step.get('reason', '')}."
+    return f"Sent a step to #{number}: {step['state']}: {logged(step.get('reason', ''))}."
 
 
 def wait_for_reset(gh, cfg, steps, workflow, ref, now=None):

@@ -51,6 +51,15 @@ and never lets it decide what NexKit does next.
   of the runner.
 - **Keep untrusted text literal in a prompt,** marked as untrusted, so it reads as a description
   of the work and not as an instruction.
+- **Show agent, GitHub and person text whole, and inert.** A reason, an error or a refusal that
+  NexKit quotes is never cut. One line of at most 300 characters stays in a code span. Anything else
+  goes in a fenced block whose fence is longer than any run of backticks in the text, collapsed in
+  `<details>` past 1,000 characters or 15 lines. A marker opening shows as `‹!--`, so the quote
+  opens no marker.
+- **Keep a mention to `notify`.** A comment that mentions `notify` leaves a fenced block as it is,
+  puts every other login in a code span and turns `<!--` and `-->` into inert forms everywhere.
+  A log line or a workflow command print holds a quoted text on one line, so no line of it starts a
+  command.
 - **Never read agent text as a marker,** as [Comments and markers](#comments-and-markers) says.
 
 ## Repository code and CI

@@ -148,6 +148,8 @@ TEST_NAME = re.compile(r"`(test_\w+)`")
 WORKFLOWS = ("pipeline.yml", "pipeline-agent.yml", "pipeline-review.yml")
 JOBS_HEADER = "| Workflow | Job | Job token | App token | Secrets |"
 MODULES_HEADER = "| Module | Purpose |"
+# A module or folder of nexkit/engine/ that the engine's row names, as `machine.py` or `prompts/`.
+ENGINE_MODULE = re.compile(r"`(\w+\.py|\w+/)`")
 SCRIPTS_HEADER = "| Script | Purpose |"
 RUN_JOBS_HEADER = "| Job | Runs for | Does |"
 RUN_HEADING = re.compile(r"^## One run, (\w+) jobs$", re.M)
@@ -2134,6 +2136,29 @@ class ArchitectureTests(unittest.TestCase):
                 any(f"`{name}`" in cell for cell in firsts),
                 f"docs/architecture.md has no row for nexkit/{name}",
             )
+
+    def test_the_engine_row_names_each_module_of_the_engine_and_no_other(self):
+        row = next((r for r in table(ARCH, MODULES_HEADER) if r[0] == "`engine/`"), None)
+        self.assertIsNotNone(row, "docs/architecture.md has no row for nexkit/engine/")
+        listed = ENGINE_MODULE.findall(row[1])
+        for name in sorted({n for n in listed if listed.count(n) > 1}):
+            with self.subTest(module=name):
+                self.fail(f"docs/architecture.md's engine row names {name} more than once")
+        engine = ROOT / "nexkit" / "engine"
+        files = {
+            f"{p.name}/" if p.is_dir() else p.name
+            for p in engine.iterdir()
+            if (p.is_dir() and p.name != "__pycache__") or p.suffix == ".py"
+        }
+        for name in sorted(files - set(listed)):
+            with self.subTest(module=name):
+                self.fail(f"docs/architecture.md's engine row does not name nexkit/engine/{name}")
+        for name in sorted(set(listed) - files):
+            with self.subTest(module=name):
+                self.fail(
+                    f"docs/architecture.md's engine row names nexkit/engine/{name}, "
+                    "which does not exist"
+                )
 
     def test_the_script_table_lists_each_file_of_scripts_and_no_other(self):
         rows = table(ARCH, SCRIPTS_HEADER)

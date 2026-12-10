@@ -1,14 +1,19 @@
-"""Each wait of autopilot on whether to take an issue names a step that ends it. The test finds
-the waits from the code (`reasons.found`), checks them against its cases both ways, and follows
-the step of each case on the fake GitHub: a `/nexkit` command through `route`, or the change
-that the wait asks a person to make. A case fails when the step meets the same wait again.
+"""Each wait of autopilot on whether to take an issue, and on what follows a plan, names a step
+that ends it. The test finds the waits from the code (`reasons.found`), checks them against its
+cases both ways, and follows the step of each case on the fake GitHub: a `/nexkit` command through
+`route`, or the change that the wait asks a person to make. A case fails when the step meets the
+same wait again.
 """
 
+import os
 import unittest
+from unittest import mock
 
 from nexkit import autopilot, host, item_state
-from tests import reasons, test_autopilot, test_scenarios
-from tests.support import BOT_LOGIN, FakeGitHub, make_config
+from nexkit.state import render_run
+from nexkit.textutil import MAX_PARTS
+from tests import reasons, test_autopilot, test_host, test_scenarios
+from tests.support import BOT_LOGIN, FakeGitHub, make_config, plan_running
 from tests.test_route import ready_round
 
 PULL = 6
@@ -21,11 +26,31 @@ SCOPE = {
     ("autopilot", "_parent_step"),
     ("autopilot", "_assess"),
     ("autopilot", "_issue_outcome"),
+    ("autopilot", "failed_reason"),
+    ("autopilot", "protected_reason"),
+    ("autopilot", "split_refused"),
+    ("host", "_PlanView.waits"),
 }
-MODULE_KEYS = {("autopilot", "UNTRUSTED_REASON")}
+MODULE_KEYS = {
+    ("autopilot", "UNTRUSTED_REASON"),
+    ("autopilot", "REPEATED"),
+    ("autopilot", "CLOSE_UNFOUNDED"),
+    ("autopilot", "QUESTIONS_REASON"),
+}
 
 # The action that `route` decides for each command that a step names.
-STARTS = {"plan": "plan", "go": "implement", "trust": "maintain"}
+STARTS = {"plan": "plan", "go": "implement", "trust": "maintain", "split": "maintain"}
+
+# The steps of the waits that this test reaches, each of which a case must give.
+STEPS = (
+    autopilot.TRUST_DO,
+    autopilot.UNFILED_DO,
+    autopilot.CHANGED_DO,
+    autopilot.CHANGED_PULL_DO,
+    autopilot.SPLIT_DO,
+    autopilot.DEPTH_DO,
+    autopilot.TIMED_OUT_DO,
+)
 
 # The wait of each site, as (module, function, key, n): n counts the calls with that key in the
 # function, from 1. Each name is a method that sets up one cause, and the options are the ways
@@ -58,6 +83,40 @@ CASES = {
     ],
     ("autopilot", "UNTRUSTED_REASON", "TRUST_DO", 1): [
         ("vouch_voided", ("vouch for it",)),
+    ],
+    ("autopilot", "REPEATED", "<expr>", 1): [
+        ("asked_again", ("comment a new answer",)),
+    ],
+    ("autopilot", "CLOSE_UNFOUNDED", "<expr>", 1): [
+        ("close_recommended", ("another option", "the closing option")),
+    ],
+    ("autopilot", "QUESTIONS_REASON", "<expr>", 1): [
+        ("plan_questions", ("answer with `/nexkit plan`",)),
+    ],
+    ("autopilot", "failed_reason", "<expr>", 1): [
+        ("plan_failed", ("post it again",)),
+        ("go_failed", ("post it again",)),
+    ],
+    ("autopilot", "protected_reason", "<expr>", 1): [
+        ("protected_change", ("make it, then plan what is left",)),
+    ],
+    ("autopilot", "split_refused", "TIMED_OUT_DO", 1): [
+        ("timed_out_after_split", ("comment the cause",)),
+    ],
+    ("autopilot", "split_refused", "TIMED_OUT_DO", 2): [
+        ("timed_out_at_depth", ("comment the cause",)),
+    ],
+    ("host", "_PlanView.waits", "autopilot.DEPTH_DO", 1): [
+        ("too_deep", ("split it by hand",)),
+    ],
+    ("host", "_PlanView.waits", "autopilot.SPLIT_DO", 1): [
+        ("too_many_parts", ("split", "comment a smaller issue")),
+    ],
+    ("host", "_PlanView.waits", "autopilot.SPLIT_DO", 2): [
+        ("no_parts", ("split", "comment a smaller issue")),
+    ],
+    ("host", "_PlanView.waits", "autopilot.SPLIT_DO", 3): [
+        ("part_titles", ("split", "comment a smaller issue")),
     ],
 }
 
@@ -133,7 +192,7 @@ class CoverageTests(unittest.TestCase):
         )
 
 
-class WaitCases(test_autopilot.AutopilotCase):
+class WaitCases(test_autopilot.AnswerAndSplitCase):
     """One method for each case of `CASES`. It sets up the cause on a new fake GitHub and returns
     (the wait's reason, the step it names, what following the step gave) for an option."""
 
@@ -331,16 +390,233 @@ class WaitCases(test_autopilot.AutopilotCase):
         )
         return step["reason"], autopilot.TRUST_DO, followed
 
+    # -- the waits after a plan ---------------------------------------------------------
+
+    # The plan run's helpers of `test_host.HostCase`, which store the engine's answer to a plan.
+    plan = test_host.HostCase.plan
+    plan_stored = test_host.HostCase.plan_stored
+    part = test_autopilot.SplitTests.part
+    timed_out = test_autopilot.SplitTests.timed_out
+
+    def assess(self, number=5, write=False):
+        """Autopilot's step for issue `number`. With `write`, as a sweep does, the engine's answer
+        to what it read is stored."""
+        issue = self.gh.issue(number)
+        return autopilot._assess(self.gh, self.cfg, issue, {}, where=self.where(), write=write)
+
+    def plan_taken(self, number, plan, cfg=None, **run):
+        """As `test_host.HostCase.plan_taken`, with the issue's own title, so that the engine sees
+        parts that repeat it."""
+        fields = {"what": "start", "by": None, "note": "", "plan": None}
+        fields["title"] = self.gh.issue(number)["title"]
+        requested = host._event("requested", number, None, f"start-{number}-1", **fields)
+        result = {**host._result(number, plan, host.plan_data(plan), run), "action": None}
+        return test_host.stepped(self.gh, cfg or self.cfg, number, requested, result)
+
+    def stored_wait(self, reason, output=None, cfg=None):
+        """Issue 5 after a plan with the record `output`, whose stored state the engine left
+        waiting with `reason` (`test_host.person_needed`), and autopilot's step for it. The
+        engine keeps what it asked of an earlier plan (`asked`) from the plan."""
+        self.fresh()
+        self.cfg = cfg or self.cfg
+        self.issue(5)
+        self.plan_stored(5, output)
+        pending = [test_host.person_needed(reason)]
+        test_host.restate(self.gh, 5, state="awaitingApproval", pending=pending)
+        return self.assess()
+
+    def plan_questions(self, option):
+        step = self.stored_wait("question", {"questions": [test_host.ASKED]})
+        self.assertEqual(step["reason"], autopilot.QUESTIONS_REASON)
+        do = "answer the plan's questions with `/nexkit plan <answers>`"
+        return step["reason"], do, self.follow(step["reason"], only="plan")
+
+    def asked_again(self, option):
+        step = self.stored_wait("askedAgain", {"questions": [test_host.ASKED]})
+        self.assertEqual(step["reason"], autopilot.REPEATED)
+        do = "answer the questions in a comment, with what is new in them"
+
+        def answer(gh):
+            gh.human_comment(5, "Keep it, but only for a day.")
+
+        followed = self.follow(step["reason"], act=answer)
+        self.assertEqual(followed[-1][1]["state"], "start")
+        return step["reason"], do, followed
+
+    def close_recommended(self, option):
+        plan = {"questions": [{**test_host.ASKED, "recommended": 3}]}
+        step = self.stored_wait("closeRecommended", plan)
+        self.assertEqual(step["reason"], autopilot.CLOSE_UNFOUNDED)
+        do = "answer the questions: an answer that is the option to close the issue closes it"
+        answers = {"another option": "Keep it", "the closing option": "Close the issue"}
+        followed = self.follow(step["reason"], act=lambda gh: gh.human_comment(5, answers[option]))
+        ends = {"another option": "start", "the closing option": "close"}
+        self.assertEqual(followed[-1][1]["state"], ends[option])
+        return step["reason"], do, followed
+
+    def go_blocked(self, number):
+        """A plan, then a `/nexkit go` that stopped as blocked with nothing to answer and no
+        attention, as `test_host.AfterGoTest.blocked` leaves it."""
+        self.issue(number)
+        self.plan_stored(number)
+        self.runs += 1
+        url = f"https://github.com/acme/app/actions/runs/{self.runs}"
+        started = {"url": url, "command": "go", "status": "running"}
+        comment = self.gh.comment(number, render_run(started, "Running."))
+        ended = {**started, "status": "failure", "outcome": "agent_blocked"}
+        self.gh.update_comment(comment["id"], render_run(ended, "Done."))
+
+    def plan_failed(self, option):
+        # A plan that asks questions, then a `/nexkit plan` for the answers that failed.
+        self.stored_wait("question", {"questions": [test_host.ASKED]})
+        plan_running(self.gh, self.cfg, 5)
+        self.run_comment(5, "plan", status="failure", outcome="agent_error")
+        # The engine leaves a plan that failed `failed`, with no run pending.
+        test_host.restate(self.gh, 5, state="failed", pending=[])
+        step = self.assess()
+        self.assertEqual(step["reason"], autopilot.failed_reason("plan"))
+        do = "read the run's comment and log for why `/nexkit plan` failed, then post it again"
+        return step["reason"], do, self.follow(step["reason"], only="plan")
+
+    def go_failed(self, option):
+        self.fresh()
+        self.go_blocked(5)
+        # The sweep stores the engine's answer to the stop, which a command then needs.
+        self.assess(write=True)
+        step = self.assess()
+        self.assertEqual(step["reason"], autopilot.failed_reason("go"))
+        do = "read the run's comment and log for why `/nexkit go` failed, then comment"
+        return step["reason"], do, self.follow(step["reason"], only="plan")
+
+    def protected_change(self, option):
+        plan = {"questions": [test_host.ASKED], "protected_paths": ["a.yml"]}
+        step = self.stored_wait("handMadeChange", plan)
+        self.assertEqual(step["reason"], autopilot.protected_reason(["a.yml"]))
+        do = "make the change in the protected paths (`a.yml`) by hand, as the plan says, then"
+        return step["reason"], do, self.follow(step["reason"], only="plan")
+
+    # -- the waits after a plan that is too large ---------------------------------------
+
+    def too_deep(self, option):
+        step = self.stored_wait(
+            "splitDepth", {"too_large": True}, test_autopilot.pilot(max_depth=1)
+        )
+        depth = autopilot.DEPTH_REASON.format(depth=1)
+        self.assertEqual(step["reason"], autopilot.person(autopilot.DEPTH_DO, depth))
+
+        def split_by_hand(gh):
+            self.file_parts(gh, 6, 7)
+
+        followed = self.follow(step["reason"], act=split_by_hand)
+        return step["reason"], autopilot.DEPTH_DO, followed
+
+    def file_parts(self, gh, *numbers):
+        """Sub-issues of issue 5 that a writer filed by hand, with no marker of NexKit's."""
+        for number in numbers:
+            self.issue(number)
+            gh.parents[number] = 5
+
+    def split_wait(self, reason, why, plan, option):
+        """The wait of `reason` after a plan, and what the two ways out of `SPLIT_DO` give: the
+        parts filed by hand, then `/nexkit split`, or a comment that makes the issue smaller."""
+        step = self.stored_wait(reason, {"too_large": True, **plan})
+        self.assertEqual(step["reason"], autopilot.person(autopilot.SPLIT_DO, why))
+        if option == "split":
+            self.file_parts(self.gh, 6, 7)
+            followed = self.follow(step["reason"], only="split", act=lambda gh: None)
+        else:
+
+            def smaller(gh):
+                gh.issues[5]["body"] = "Only the parser."
+                gh.human_comment(5, "Made it smaller: only the parser.")
+
+            followed = self.follow(step["reason"], only="comment", act=smaller)
+        return step["reason"], autopilot.SPLIT_DO, followed
+
+    def too_many_parts(self, option):
+        many = [
+            {"title": f"Part {n}", "body": f"Do {n}.", "depends_on": []}
+            for n in range(1, MAX_PARTS + 2)
+        ]
+        most = self.cfg["autopilot"]["max_parts"]
+        why = f"its plan has {len(many)} parts again, and autopilot files at most {most}"
+        return self.split_wait("tooManyParts", why, {"split": many}, option)
+
+    def no_parts(self, option):
+        why = "its plan is too large for one session and suggests no parts again"
+        return self.split_wait("noParts", why, {}, option)
+
+    def part_titles(self, option):
+        same = [{"title": "Issue 5.", "body": "Do it.", "depends_on": []}]
+        why = "the parts of its plan are titled like the issue again"
+        return self.split_wait("partTitles", why, {"split": same}, option)
+
+    # -- the waits after a round that ran out of time -----------------------------------
+
+    def part_timed_out(self, number):
+        """The `/nexkit go` of issue `number` ran out of time, and its answer is stored as the
+        report stores it."""
+        self.timed_out(number, store=False)
+        decision = {"action": "implement", "issue": number}
+        agent = {"timed_out": True}
+        with mock.patch.dict(os.environ, {"GITHUB_RUN_ID": str(self.runs)}):
+            self.assertFalse(
+                autopilot.carries_on(self.gh, self.cfg, decision, "agent_error", agent)
+            )
+
+    def timed_out_after_split(self, option):
+        """Issue 5 asked for a split after its own time-out, and its part 6 ran out of time."""
+        self.fresh()
+        self.cfg = test_autopilot.pilot(answer="recommended")
+        self.issue(5)
+        self.posted_plan(5)
+        self.timed_out(5)
+        self.sweep()
+        self.posted_plan(5, too_large=True, split=test_autopilot.SplitTests.PARTS)
+        self.sweep()
+        self.sweep()
+        self.posted_plan(6)
+        self.part_timed_out(6)
+        self.sweep()
+        step = self.assess(6)
+        why = "a part of a split ran out of time again, after #5 asked for a split"
+        self.assertEqual(step["reason"], autopilot.person(autopilot.TIMED_OUT_DO, why))
+        followed = self.follow(step["reason"], only="plan", number=6)
+        return step["reason"], autopilot.TIMED_OUT_DO, followed
+
+    def timed_out_at_depth(self, option):
+        self.fresh()
+        self.cfg = test_autopilot.pilot(answer="recommended", max_depth=1)
+        self.issue(5)
+        self.part(6, 5)
+        self.posted_plan(6)
+        self.part_timed_out(6)
+        step = self.assess(6)
+        depth = autopilot.DEPTH_REASON.format(depth=1)
+        self.assertEqual(step["reason"], autopilot.person(autopilot.TIMED_OUT_DO, depth))
+        return (
+            step["reason"],
+            autopilot.TIMED_OUT_DO,
+            self.follow(step["reason"], only="plan", number=6),
+        )
+
     # -- the check ---------------------------------------------------------------------
 
     def test_each_step_of_each_wait_ends_it(self):
+        given = []
         for key, cases in CASES.items():
             for name, options in cases:
                 for option in options:
                     with self.subTest(wait=key, case=name, option=option):
-                        self.follow_option(name, option)
+                        given.append(self.follow_option(name, option))
+        # Each step of the waits that a case reaches is the text of at least one case's wait.
+        for step in STEPS:
+            text = step.split("{")[0].strip().rstrip(".")
+            with self.subTest(step=text):
+                self.assertTrue(any(text in reason for reason in given), "no case gives it")
 
     def follow_option(self, name, option):
+        """Follow the step of a case for `option`, and give the case's wait."""
         reason, do, followed = getattr(self, name)(option)
         do = do.strip().rstrip(".")
         self.assertTrue(reason.startswith(do), (reason, do))
@@ -352,6 +628,7 @@ class WaitCases(test_autopilot.AutopilotCase):
             else:
                 again = result["state"] == "waits" and result["reason"].startswith(do)
                 self.assertFalse(again, (step, result))
+        return reason
 
 
 if __name__ == "__main__":

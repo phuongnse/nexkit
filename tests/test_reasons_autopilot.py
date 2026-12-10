@@ -900,6 +900,11 @@ class WaitCases(test_autopilot.AnswerAndSplitCase):
                 for option in options:
                     with self.subTest(wait=key, case=name, option=option):
                         given.append(self.follow_option(name, option))
+        # Each step of the waits that a case reaches is the text of at least one case's wait.
+        for step in STEPS:
+            text = step.split("{")[0].strip().rstrip(".")
+            with self.subTest(step=text):
+                self.assertTrue(any(text in reason for reason in given), "no case gives it")
 
     def follow_option(self, name, option):
         """Follow the step of a case for `option`, and give the case's wait."""

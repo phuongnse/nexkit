@@ -33,6 +33,13 @@ class ShownTests(unittest.TestCase):
         self.assertEqual(shown(long), f"\n\n```\n{long}\n```\n\n")
         self.assertEqual(shown("a\nb"), "\n\n```\na\nb\n```\n\n")
 
+    def test_a_carriage_return_is_a_line_break_and_never_stays_in_a_span(self):
+        for text in ("x\r- @bob", "x\r\n- @bob", "x\ry"):
+            block = shown(text)
+            self.assertNotIn("\r", block)
+            self.assertTrue(block.startswith("\n\n```\n"), block)
+            self.assertEqual(outside_code(block).count("@"), 0, block)
+
     def test_the_fence_is_longer_than_any_run_of_backticks(self):
         text = "one ``````  six\n`` two\n```` four"
         block = shown(text)

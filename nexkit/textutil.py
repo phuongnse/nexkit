@@ -74,6 +74,8 @@ def shown(text, indent=0):
     `indent` spaces, for a list item. A block has a line break before and after it (a blank
     line, outside a list item), so the words around it stay outside it (see `ended`)."""
     text = MARKER_OPENING.sub("‹!--", str(text or "")).strip()
+    # GitHub reads a lone carriage return as a line break, so it must not stay in a span.
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
     if "\n" not in text and len(text) <= SPAN_LIMIT:
         return _span(text)
     lines = text.splitlines()

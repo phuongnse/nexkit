@@ -319,15 +319,13 @@ def plan_record(output, passed=(), comments=1):
     }
     if comments > 1:
         data["comments"] = comments
-    protected = [clip(p, 300) for p in protected_of(output)][:20]
+    protected = [(p or "").strip() for p in protected_of(output)][:20]
     if protected:
         data["protected_paths"] = protected
     finding = filled(output.get("no_change"))
     if finding:
         lines = passed_lines(passed)
-        data["no_change"] = clip(
-            "\n\n".join([finding, *(["\n".join(lines)] if lines else [])]), 3500
-        )
+        data["no_change"] = "\n\n".join([finding, *(["\n".join(lines)] if lines else [])])
     if data["too_large"]:
         split = output.get("split") or []
         # Every part the plan lists, or none when there are more than autopilot files:

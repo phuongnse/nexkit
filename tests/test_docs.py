@@ -74,6 +74,7 @@ STATE_PAGE = DOCS / "state.md"
 LOGS_PAGE = DOCS / "logs-and-artifacts.md"
 TROUBLESHOOTING_PAGE = DOCS / "troubleshooting.md"
 NEEDS_A_PERSON_PAGE = DOCS / "needs-a-person.md"
+AUTOPILOT_WAITS_PAGE = DOCS / "autopilot-waits.md"
 MENTIONS_HEADER = "| Outcome | `@owner a person is needed: …` | It also names |"
 STAGES = DOCS / "stages.md"
 SECURITY = DOCS / "security.md"
@@ -1485,6 +1486,13 @@ class MentionsTests(unittest.TestCase):
                         f"the section of docs/needs-a-person.md lacks the step of {cause.__name__}"
                         f"{' with a pull request' if pulled else ''}",
                     )
+
+
+class AutopilotWaitsTests(unittest.TestCase):
+    def test_the_waits_page_quotes_the_steps_of_a_continued_run_that_did_not_start(self):
+        text = AUTOPILOT_WAITS_PAGE.read_text()
+        self.assertIn(f'"{autopilot.UNSTARTED_DO}"', text)
+        self.assertIn(f'"{autopilot.UNSTARTED_PULL_DO.format(pull="N")}"', text)
 
 
 class CommandsTests(unittest.TestCase):

@@ -15,7 +15,7 @@ import re
 
 from .runlog import NO_DATA, agent_text, stage_agent, tokens_text
 from .schema import filled
-from .textutil import MAX_PARTS, clip
+from .textutil import MAX_PARTS, clip, join_text
 from .textutil import TEXT_LIMIT as TEXT_LIMIT
 
 ACTIONS_BOT = "github-actions[bot]"
@@ -45,6 +45,13 @@ PROFILE_TEXT_PATTERN = re.compile(
 # end of the plan comment, after everything the agent wrote.
 PLAN_DATA_PREFIX = "<!-- nexkit:plan-data "
 PLAN_DATA = re.compile(r"\n*<!-- nexkit:plan-data ([A-Za-z0-9+/=]+) -->\s*\Z")
+# A plan too long for one comment continues in more comments of NexKit's App. Each starts
+# with this hidden marker, which names the plan's first comment and its own number, and a
+# line for people. The first comment's record says how many comments the plan has, and a
+# line says that it continues.
+PLAN_PART_PREFIX = "<!-- nexkit:plan-part "
+PLAN_PART = re.compile(r"<!-- nexkit:plan-part ([A-Za-z0-9+/=]+) -->\n")
+CONTINUES = re.compile(r"\n*\*The plan continues in the next \d+ comments?\.\*\s*\Z")
 # Answers that autopilot gave for the owner. Only where the marker ends NexKit's comment.
 ANSWERS_PREFIX = "<!-- nexkit:answers "
 ANSWERS = re.compile(r"\n*<!-- nexkit:answers ([A-Za-z0-9+/=]+) -->\s*\Z")
@@ -173,10 +180,85 @@ def inert_markers(value):
     return MARKER_OPENING.sub("‹!--", value) if isinstance(value, str) else value
 
 
+def plan_part_marker(first_id, part, parts):
+    """The hidden marker that starts comment number `part` of the `parts` that a plan has,
+    the first comment of which has the id `first_id`."""
+    return _encode(PLAN_PART_PREFIX, {"plan": first_id, "part": part, "parts": parts})
+
+
+def plan_part_body(first, part, parts, chunk):
+    """The comment that holds `chunk`, the text of comment number `part` of `parts` of the
+    plan whose first comment is `first`."""
+    return (
+        f"{plan_part_marker(first['id'], part, parts)}\n"
+        f"**Plan, part {part} of {parts}.** Continued from [the plan]({first['html_url']}).\n\n"
+        f"{chunk}"
+    )
+
+
+def continues_line(more):
+    """The line of a plan's first comment that says it continues in `more` comments."""
+    return f"*The plan continues in the next {more} comment{'s' if more != 1 else ''}.*"
+
+
+def _plan_part(comment):
+    """(the record of the marker at the start of `comment`, the text after its header) when
+    NexKit's App wrote the comment and a plan-part marker starts it, else None. The marker
+    counts only at the start: agent text cannot be there."""
+    if not by_bot(comment):
+        return None
+    body = comment.get("body") or ""
+    match = PLAN_PART.match(body)
+    if not match:
+        return None
+    try:
+        data = json.loads(base64.b64decode(match.group(1)))
+    except ValueError:
+        return None
+    if not isinstance(data, dict) or type(data.get("part")) is not int:
+        return None
+    rest = body[match.end() :]
+    return data, rest[rest.index("\n\n") + 2 :] if "\n\n" in rest else ""
+
+
+def joined_plan(comments, first):
+    """The plan whose first comment is `first`, in a copy of `first` that holds the whole
+    plan: the comments of `comments` that continue it joined in its place, so every reader of
+    a plan reads one text. `first` itself when the plan has one comment. None when the
+    plan is incomplete: a continuation is missing, or someone other than NexKit's App
+    changed one (see `bot_record`), as when someone changed `first`."""
+    body = first.get("body") or ""
+    count = (plan_data(first) or {}).get("comments")
+    if type(count) is not int or count < 2:
+        return first
+    found = {}
+    for comment in comments:
+        part = _plan_part(comment)
+        if not part or part[0].get("plan") != first["id"]:
+            continue
+        if not bot_record(comment):
+            return None
+        # A write that was retried can post a part twice: the first copy counts.
+        found.setdefault(part[0]["part"], part[1])
+    if any(number not in found for number in range(2, count + 1)):
+        return None
+    record = PLAN_DATA.search(body).group(0).strip()
+    head = CONTINUES.sub("", PLAN_DATA.sub("", body))
+    text = join_text([head, *(found[number] for number in range(2, count + 1))])
+    return {**first, "body": f"{text}\n\n{record}"}
+
+
 def latest_plan(comments):
-    """The most recent plan comment posted by NexKit, or None."""
-    plans = [c for c in comments if bot_record(c) and c.get("body", "").startswith(PLAN_MARKER)]
-    return plans[-1] if plans else None
+    """The most recent plan posted by NexKit that is whole, or None. A plan that continues in
+    more comments is a copy of its first comment that holds all of its text (`joined_plan`);
+    one with a continuation that is missing or that someone else changed is skipped, as one
+    whose first comment someone changed is."""
+    for comment in reversed(comments):
+        if bot_record(comment) and (comment.get("body") or "").startswith(PLAN_MARKER):
+            plan = joined_plan(comments, comment)
+            if plan:
+                return plan
+    return None
 
 
 def _profile_record(comment):
@@ -205,11 +287,11 @@ def passed_lines(passed):
     return lines
 
 
-def plan_data_record(output, passed=()):
+def plan_data_record(output, passed=(), comments=1):
     """The hidden record at the end of a plan comment: its questions, whether it is too
     large and its split, the protected paths its change needs, and its finding when no
-    change is needed."""
-    return _encode(PLAN_DATA_PREFIX, plan_record(output, passed))
+    change is needed, and how many comments the plan has when it has more than one."""
+    return _encode(PLAN_DATA_PREFIX, plan_record(output, passed, comments))
 
 
 def protected_of(record):
@@ -220,12 +302,14 @@ def protected_of(record):
     return list(found or [])
 
 
-def plan_record(output, passed=()):
+def plan_record(output, passed=(), comments=1):
     """What the record of a plan comment holds of the plan `output` (`plan_data_record`)."""
     data = {
         "questions": questions(output.get("questions")),
         "too_large": bool(output.get("too_large")),
     }
+    if comments > 1:
+        data["comments"] = comments
     protected = [clip(p, 300) for p in protected_of(output)][:20]
     if protected:
         data["protected_paths"] = protected

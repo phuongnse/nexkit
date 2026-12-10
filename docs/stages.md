@@ -45,9 +45,13 @@ Files, signatures, commands: the detail the implementing agent needs.
 
 Empty sections are left out. The implementing agent and the reviewer receive the whole comment, including the implementation notes, but not the profile lines.
 
-The comment always fits GitHub's 65,536-character limit, with its record whole. A longer plan has each text that is too long cut to fit, marked `[…]`, and the comment says so. The texts cut are the summary, each bullet, decision, criterion and note, and each part's body. Questions and their options, part titles, checklist items and protected paths are never cut, and NexKit bounds each of them.
+A comment holds at most 65,536 characters on GitHub. A longer plan continues in more comments, and no text is cut. The first comment holds the plan's start, a line that says how many comments follow, and the record, which counts them. Each further comment says "Plan, part k of n", links the first comment, and holds the next part of the text.
 
-The record holds the same text, so the parts autopilot files are what the comment shows. A plan that does not fit even with each text cut to 500 characters is not posted: its run fails and a person decides.
+NexKit reads such a plan as one text, with every part joined: the agents, the reviewer, a re-plan and a plan that another issue links get the whole plan. A plan in one comment looks as it always did.
+
+A `<details>` block or a code block that a break falls in is closed at the end of one comment and opened again at the start of the next, so that each comment shows correctly. The comments show hidden lines that name what NexKit added there, and NexKit takes it out when it joins them.
+
+The continuation comments are NexKit's own: if one is missing, or someone other than NexKit's App changed one, NexKit skips the plan, as it skips a plan whose first comment someone changed ([Comments and markers](security.md#comments-and-markers)). A plan whose record alone leaves no room for its start in the first comment is not posted: its run fails and a person decides. Plans that earlier releases posted keep the `[…]` they were cut with.
 
 A plan for an issue that names CI runs gets the same [evidence of those runs](checks.md#evidence-from-ci-runs) as the implement round. So it starts from the cause the logs show.
 

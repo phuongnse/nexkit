@@ -36,6 +36,7 @@ from .state import (
     answers_text,
     bot_record,
     by_bot,
+    joined_plan,
     latest_plan,
     plan_text,
     read_state,
@@ -495,6 +496,13 @@ def _linked_comment(gh, comment_id):
     if not (_trusted(comment) or plan):
         return None, f"comment {comment_id}: not written by a collaborator"
     number = _issue_number(comment)
+    if plan:
+        # A plan that continues in more comments is read whole, or not at all.
+        comment = joined_plan(gh.comments(number), comment) if number else comment
+        if not comment:
+            return None, (
+                f"comment {comment_id}: a NexKit plan whose continuation is missing or was changed"
+            )
     where = f" on #{number}" if number else ""
     found = {
         "kind": "plan" if plan else "comment",
@@ -682,7 +690,7 @@ def fetch(gh, decision, stage, fix_result=None, results=None, ci=None, cfg=None,
             inputs["parts"] = earlier
         previous = {}
         if plan:
-            at = comments.index(plan)
+            at = next(i for i, c in enumerate(comments) if c["id"] == plan["id"])
             previous.update(text=plan_text(plan), before=len(entries(comments[:at])))
         if decision.get("previous_profile"):
             previous["profile"] = decision["previous_profile"]

@@ -12,17 +12,17 @@ This page is for people who use NexKit on a repository. After reading it, you ca
 
 This section says who acts around NexKit and what each one may change.
 
-- **The person who decides:** the people [`notify`](merges-and-waits.md#mentions) mentions when a run needs them. They answer questions that have no recommended option, and questions that come back after autopilot answered them. They decide each merge while `merge.auto` is off, confirm criteria that the review could not verify, and decide the checklist items that only a person decides. They make the changes NexKit may not make, to `.nexkit/`, the workflow and `protected_paths`, in pull requests they make by hand. [`/nexkit review`](stages.md#a-persons-pull-request) checks those on request. [Troubleshooting](needs-a-person.md#when-nexkit-waits-for-a-person) says what to do at each stop.
-- **A local agent session:** a Claude Code session with NexKit's plugin, working for the person who decides. It writes issues and their *blocked by* links with the `request` skill, comments on each plan as it is posted (see [Changing a plan](stages.md#change-a-plan)), reviews pull requests, and watches the work with the `status` skill. It steps in where autopilot stops, and asks the person who decides wherever the choice is theirs.
+- **The person who decides:** the people [`notify`](merges-and-waits.md#mentions) mentions when a run needs them. They answer questions that have no recommended option, and questions that come back after autopilot answered them. They decide each merge while `merge.auto` is off, confirm criteria that the review could not verify, and decide the checklist items only a person decides. They make the changes NexKit may not make, to `.nexkit/`, the workflow and `protected_paths`, in pull requests they make by hand. [`/nexkit review`](stages.md#a-persons-pull-request) checks those on request. [Troubleshooting](needs-a-person.md#when-nexkit-waits-for-a-person) says what to do at each stop.
+- **A local agent session:** a Claude Code session with NexKit's plugin, working for the person who decides. It writes issues and their *blocked by* links with the `request` skill, comments on each plan as it is posted (see [Changing a plan](stages.md#change-a-plan)), reviews pull requests, and watches the work with the `status` skill. It steps in where autopilot stops, and asks the person who decides where the choice is theirs.
 - **NexKit's agents** plan, implement, fix and review inside the pipeline. They read the repository's agent instructions, such as CLAUDE.md or AGENTS.md, and hold no token that can write.
 
 NexKit writes on GitHub only as the repository's [GitHub App](configuration.md#the-github-app), for the reasons in [D13](decisions/d13-the-pipeline-writes-as-the-app-and-maintenance-jobs-with-the-actions-token.md). Its [engine](engine.md) decides every step of the loop. The GitHub host observes GitHub, stores the state and shows people the engine's answers.
 
-NexKit carries the work on by itself, as [Autopilot](work-without-a-command.md#autopilot) and [Failure handling](failure-handling.md#failure-handling) say. So nobody needs to act until NexKit mentions `notify`, or `nexkit status` lists an item under *Needs a person*.
+NexKit carries the work on by itself, as [Autopilot](work-without-a-command.md#autopilot) and [Failure handling](failure-handling.md#failure-handling) say. Nobody acts until NexKit mentions `notify`, or `nexkit status` lists an item under *Needs a person*.
 
 ### Reviewing a pull request
 
-A person reviews a NexKit pull request before merging one that waits for them, and after NexKit merged one with `merge.auto`, opening an issue for anything wrong. Check that:
+A person reviews a NexKit pull request before merging one that waits for them, and after NexKit merged one with `merge.auto`. Open an issue for anything wrong. Check that:
 
 - The change does what the issue and its latest plan ask, with the changes commented since. What the pull request did outside the plan has a reason in its *Outside the plan* section.
 - The checks that the default branch requires are green. Rulesets and classic branch protection list them:
@@ -33,15 +33,13 @@ A person reviews a NexKit pull request before merging one that waits for them, a
   gh api repos/{owner}/{repo}/branches/<branch>/protection/required_status_checks --jq '.contexts[]'
   ```
 
-- Nothing in a protected path changed. NexKit rejects such a change from its agents, so this matters when someone pushed to the branch by hand.
+- Nothing in a protected path changed. NexKit rejects such a change from its agents, so check when someone pushed to the branch by hand.
 - When the change alters what `setup` downloads, the [`cache`](configuration.md#caches) entries change with it. They are in a protected path, so a person makes that change by hand.
-- An approved pull request whose review marked a criterion ❔ unverifiable does not merge by itself (see [Review](stages.md#review)). Check each criterion against the diff and the checks. If a test can show it, `/nexkit fix Add tests that show these criteria, so the review can verify them: <criteria>` lets the review verify it. If nothing can, the person who decides confirms it.
+- An approved pull request whose review marked a criterion ❔ unverifiable does not merge by itself (see [Review](stages.md#review)). Check each criterion against the diff and the checks. If a test can show it, `/nexkit fix Add tests that show these criteria, so the review can verify them: <criteria>` lets the review verify it. Otherwise the person who decides confirms it.
 
 ## One run, ten jobs
 
-This section says what each job does, so you can tell where a run stopped.
-
-Every command starts one run of [`pipeline.yml`](../.github/workflows/pipeline.yml). Jobs that do not apply are skipped. Other events run only `route` and `maintain` ([Work without a command](work-without-a-command.md#work-without-a-command)).
+This section says what each job does, so you can tell where a run stopped. Every command starts one run of [`pipeline.yml`](../.github/workflows/pipeline.yml). Jobs that do not apply are skipped. Other events run only `route` and `maintain` ([Work without a command](work-without-a-command.md#work-without-a-command)).
 
 | Job | Runs for | Does |
 |---|---|---|
@@ -56,15 +54,15 @@ Every command starts one run of [`pipeline.yml`](../.github/workflows/pipeline.y
 | `maintain` | issue and milestone events, pushes to the default branch, finished runs of other workflows, the schedule, a part's end, the `resume`, `autopilot` and `step` dispatches, paused work that came due, `/nexkit trust`, a writer's approval of a NexKit pull request and the merge after it, a writer's `/nexkit plan` or `/nexkit go` that picks the option that only closes the issue, a command on a pull request whose base branch already holds its change, and a command NexKit started that `route` refused | Work that follows an event, such as closing a parent or an [autopilot](work-without-a-command.md#autopilot) sweep, which also deletes the [branches of closed work](stages.md#branches-of-closed-work). Its tasks are in `TASKS` in `nexkit/maintain.py`. Runs no agent, and never checks out or executes repository code. |
 | `finish` | a command whose `report` did not finish | When `report` failed, was cancelled or lost its runner, and autopilot or `conflicts.auto_resolve` is on, starts a sweep that waits for the run to end, then handles the run comment ([autopilot](work-without-a-command.md#autopilot)) and the conflict round held back ([Resolving conflicts](work-without-a-command.md#resolving-conflicts)). With both off, it starts nothing, and a person decides. Not for a round stopped in its checks after the base branch moved, whose `report` and `finish` do not run. Runs no agent, and never checks out or executes repository code. |
 
-The agent edits the working tree, and another job commits those edits. [Tokens and secrets](architecture.md#tokens-and-secrets) says which job holds which token and secret, and why.
+The agent edits the working tree, and another job commits. [Tokens and secrets](architecture.md#tokens-and-secrets) says which job holds which token and secret, and why.
 
 The App's writes start workflows: a merge starts `push` workflows, a pull request starts `pull_request` workflows, and a run it starts sends `workflow_run`, NexKit's own included. These runs find their work done or nothing to do. NexKit's comments start nothing, since `route` ignores bots, and its reviews are comments, never *Request changes*.
 
 ## What you see during a run
 
-This section says what a run writes on its issue or pull request. GitHub cannot show a live run, so NexKit updates the issue or pull request when a run starts and when it ends, and only `route` and `report` show progress between.
+This section says what a run writes on its issue or pull request. GitHub cannot show a live run, so NexKit updates the issue or pull request when a run starts and when it ends. Only `route` and `report` show progress.
 
-Each run gets its own comment, which `route` posts and `report` edits with the outcome. Earlier runs keep their final state. `maintain` may later show ⏭️ `continued`, or mark a run that ended without a report as `lost`.
+Each run gets its own comment, which `route` posts and `report` edits with the outcome. Earlier runs keep their state. `maintain` may later show ⏭️ `continued`, or mark a run that ended without a report as `lost`.
 
 | When | Command on an issue (`plan`, `go`) | Round on a pull request (`fix`, `review`, automatic, *Request changes*) |
 |---|---|---|
@@ -77,7 +75,7 @@ Each run comment has a **Why:** line under its heading: the person and their com
 
 ### When a person is needed
 
-`report` decides from the run's outcome and the agents' structured output. It records the reason in the run comment's hidden marker, and with `notify` set it mentions the people in a new comment ([Mentions](merges-and-waits.md#mentions)). The reason says what to do and why NexKit does not do it itself ([What a mention says](needs-a-person.md#what-a-mention-says)).
+`report` decides from the run's outcome and the agents' structured output. It records the reason in the run comment's hidden marker, and with `notify` it mentions the people in a new comment ([Mentions](merges-and-waits.md#mentions)). The reason says what to do and why NexKit does not do it itself ([What a mention says](needs-a-person.md#what-a-mention-says)).
 
 | Run result | A person is needed |
 |---|---|
@@ -101,9 +99,7 @@ With autopilot on, its sweeps give the same answers for the issues in scope, and
 
 ### One run at a time
 
-[The GitHub host's page](github-host.md#take-and-store-events-one-at-a-time) says how runs take an item's events and send `step` runs.
-
-A work item is an issue with its NexKit pull request (`nexkit/issue-<n>`), or a person's pull request on its own, forks included. The `item` job names the item with `nexkit item`, and the run joins the group `nexkit-<item>`. If GitHub's API fails while `item` reads a pull request, the item is that pull request's own number.
+[The GitHub host's page](github-host.md#take-and-store-events-one-at-a-time) says how runs take an item's events and send `step` runs. A work item is an issue with its NexKit pull request (`nexkit/issue-<n>`), or a person's pull request on its own, forks included. The `item` job names the item with `nexkit item`, and the run joins the group `nexkit-<item>`. If GitHub's API fails while `item` reads a pull request, the item is that pull request's own number.
 
 Other comments do not wait in an item's queue. GitHub keeps one waiting run per group, so a newer command replaces a waiting one, also one posted while it waits behind a round. A command that never got 👀 did not run, so post it again.
 
@@ -135,15 +131,15 @@ A hidden marker in each run comment holds the run's URL, so `report` edits the c
 
 This section says what NexKit stores and where.
 
-All state is on GitHub. NexKit stores the plan comment (with profiles, a hidden record of its profile on the line after its marker), one NexKit comment per run, the commit statuses, one comment per round, the pull request's state comment, the item's `### NexKit state` comment, and, with autopilot, one record comment per issue it worked on.
+All state is on GitHub. NexKit stores the plan comment (with profiles, a hidden record of its profile on the line after its marker, which continues in more comments when it is long), one NexKit comment per run, the commit statuses, one comment per round, the pull request's state comment, the item's `### NexKit state` comment, and, with autopilot, one record comment per issue it worked on.
 
-Three Actions artifacts hold more state, and each can expire: the `nexkit-rate-limit` artifact of a run whose `report` a GitHub rate limit stopped, which a sweep reads, the `nexkit-checks` artifact of the run that the pull request's state comment names, which a fix round reads for its result files, and, with `parallel_checks`, the `nexkit-checks-<job>` artifacts of a stopped round. A run that finds one expired leaves that detail out and carries on. Run comments only show runs.
+Three Actions artifacts hold more state, and each can expire: the `nexkit-rate-limit` artifact of a run whose `report` a GitHub rate limit stopped, which a sweep reads, the `nexkit-checks` artifact of the run that the pull request's state comment names, which a fix round reads for its result files, and, with `parallel_checks`, the `nexkit-checks-<job>` artifacts of a stopped round. A run that finds one expired carries on without it.
 
 The pull request's state comment, edited in place, says how many automatic fix rounds were used. It holds a hidden JSON record of the latest feedback: the run that holds its checks' result files, and the checks that failed the same way before and after the last fix round.
 
 It also holds the `bug` issue that the pull request waits for, the last completed review (its commit and up to 30 of its findings: past 30, the blocking ones first, then the others in the reviewer's order, with how many were left out), and the recent fix rounds (summary, cause, note, the checks that still failed with their failure signatures and, after a merge, the files that had conflicts).
 
-Recorded text is clipped, and only the last five fix rounds are kept. A passed check keeps its name, command and exit code, not its output, which no prompt reads.
+Recorded text is clipped, and only the last five fix rounds are kept. A passed check keeps its name, command and exit code, not its output.
 
 The pull request's state comment always fits GitHub's 65,536 characters.
 
@@ -159,7 +155,7 @@ An item's state comment that the current schema refuses, or cannot be read, stop
 
 A writer edits the pull request's state comment, and autopilot's record comment, only while it still holds what the writer read ([D1](decisions/d1-state-lives-only-on-github.md)). When another write came first, the writer applies its own changes to the newer state and tries again, a few times: for the count of automatic fix rounds it adds its own difference, and for any other field it changed, its value wins. After the last try it fails and changes nothing. The check narrows the race without closing it, since GitHub has no compare-and-set.
 
-Run and round comments skip this check, so a write between a run's read and its edit can be lost. The item's state comment follows another rule: it is written only as the next revision of the one its writer read, and a stale write is refused ([Write the state comment](github-host.md#write-the-state-comment)).
+Run and round comments skip this check, so a write between a run's read and edit can be lost. The item's state comment follows another rule: it is written only as the next revision of the one its writer read, and a stale write is refused ([Write the state comment](github-host.md#write-the-state-comment)).
 
 Each run comment's hidden marker is machine-readable. It holds the command or round, its trigger, its status (running, success, failure, paused or continued) and its outcome, the agents of each stage, the reason a person is needed, the resume record of a paused run, and each `merge.after_workflows` run that an automatic merge started.
 

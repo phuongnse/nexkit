@@ -211,6 +211,8 @@ class ChecksTests(unittest.TestCase):
     def test_the_roadmap_rows_of_this_repository(self):
         rows = audit.roadmap_rows((ROOT / "docs/roadmap.md").read_text())
         self.assertEqual(rows[18], "Done")
+        # Review reopened, so its row is under way while its milestone is open.
+        self.assertEqual(rows[9], "Under way")
         # Engine and hosts reopened, so its row is under way while its milestone is open.
         self.assertEqual(rows[1], "Under way")
         # Commands and rounds is under way while its roadmap row says so.

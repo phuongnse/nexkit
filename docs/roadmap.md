@@ -15,7 +15,6 @@ milestone holds, and the labels of the rest, are in
 
 | Milestone | What it delivers | Since |
 | --- | --- | --- |
-| [Review](https://github.com/phuongnse/nexkit/milestone/9?closed=1) | An independent review of each round: findings, a status for each acceptance criterion, the repository's review checklist, and `/nexkit review` of a person's pull request | 1.0 |
 | [Checks](https://github.com/phuongnse/nexkit/milestone/10?closed=1) | `setup` and checks with caches, the paths a pull request changed, slow checks, parallel jobs and shards, result files, and skipping what has not changed | 1.0 |
 | [Fix rounds and CI failures](https://github.com/phuongnse/nexkit/milestone/11?closed=1) | Bounded automatic fix rounds and diagnosis rounds, CI evidence, and issues for CI failures and flaky runs on the default branch | 1.0 |
 | [Merge and conflicts](https://github.com/phuongnse/nexkit/milestone/12?closed=1) | Automatic merge and merges GitHub refused, conflict rounds, keeping a pull request up to date with its base, closing issues and parent issues after a merge | 1.9 |
@@ -30,6 +29,7 @@ milestone holds, and the labels of the rest, are in
 | Milestone | What it delivers | Status |
 | --- | --- | --- |
 | [Commands and rounds](https://github.com/phuongnse/nexkit/milestone/8) | `/nexkit plan`, `go` and `fix` and their rounds; publishing a change as a pull request; a comment for each run with its progress; the state comment; what an agent reads of its issue | Run comments that say why a run started, and edits that change a plan (#1359) |
+| [Review](https://github.com/phuongnse/nexkit/milestone/9) | An independent review of each round: findings, a status for each acceptance criterion, the repository's review checklist, and `/nexkit review` of a person's pull request | Follow-up work on the review |
 | [Engine and hosts](https://github.com/phuongnse/nexkit/milestone/1) | The loop's decisions in one engine that any host runs, as [The engine](engine.md) describes, and the GitHub host running only through it | Follow-up work on the engine and its hosts |
 | [Releases and upkeep](https://github.com/phuongnse/nexkit/milestone/17) | Release pull requests, runtime pin updates, docs sweeps, the docs audit, decisions, delivery rules, the review checklist, NexKit's own `.nexkit/config.json` and maintenance skills, and NexKit's own tests and CI: every change to how NexKit is built and kept that no other row names | Always open |
 

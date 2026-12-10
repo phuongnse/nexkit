@@ -183,6 +183,8 @@ NUMBERS = (
     "nineteen",
     "twenty",
 )
+# The paragraph of docs/state.md that lists the Actions artifacts that hold state.
+STATE_ARTIFACTS = re.compile(r"^(\w+) Actions artifacts hold more state(.*?)$", re.M)
 DECISIONS_HEADER = "| Decision | Title | Status |"
 WORD = re.compile(r"\S*\w\S*")
 RULES = re.compile(r"^## Rules\n(.*?)(?=^## |\Z)", re.M | re.S)
@@ -1158,6 +1160,35 @@ class OutcomesTests(unittest.TestCase):
         for name in sorted(listed - code):
             with self.subTest(status=name):
                 self.fail(f"docs/state.md lists run status {name}, which state.RUN_ICONS lacks")
+
+
+class StateArtifactsTests(unittest.TestCase):
+    def test_the_state_page_lists_each_artifact_that_holds_state_and_no_other(self):
+        group = checks.artifact_name("<group>")
+        self.assertTrue(
+            group.startswith(maintain.CHECK_PARTS),
+            "the parallel check artifacts no longer start with maintain.CHECK_PARTS",
+        )
+        code = {autopilot.RATE_LIMIT, checks.artifact_name(""), group}
+        match = STATE_ARTIFACTS.search(STATE_PAGE.read_text())
+        self.assertIsNotNone(
+            match,
+            "docs/state.md has no paragraph that starts 'Actions artifacts hold more state'",
+        )
+        listed = set(re.findall(r"`(nexkit-[\w<>-]+)`", match.group(2)))
+        self.assertTrue(listed, "docs/state.md names no artifact that holds state")
+        for name in sorted(code - listed):
+            with self.subTest(artifact=name):
+                self.fail(f"docs/state.md does not list artifact {name}, which the code defines")
+        for name in sorted(listed - code):
+            with self.subTest(artifact=name):
+                self.fail(f"docs/state.md lists artifact {name}, which the code does not define")
+        self.assertEqual(
+            match.group(1).lower(),
+            NUMBERS[len(code)],
+            f"docs/state.md says {match.group(1)} artifacts hold state, "
+            f"the code defines {len(code)}",
+        )
 
 
 # Loaded as tests/test_docs_audit.py loads it, since that module imports this one.

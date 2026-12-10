@@ -67,7 +67,7 @@ A person meets these outcomes in run comments and in `nexkit status --json`. [Wh
 | `already_on_base` | The base branch already holds the change, so NexKit closed the pull request and its issue as completed, without merging. See [A pull request brought up to date that changes nothing](base-branch.md#a-pull-request-brought-up-to-date-that-changes-nothing). |
 | `issue_closed` | The issue closed while its plan or `/nexkit go` ran, so NexKit published nothing. |
 | `merge_issue_closed` | The pull request is approved, but its issue is closed, so NexKit did not merge it. A person merges or closes it. |
-| `pull_closed` | A person merged or closed the approved pull request first, so NexKit did not merge it. Nobody is mentioned. Reopened, it waits for a person's approval or `/nexkit review`. |
+| `pull_closed` | A person merged or closed the approved pull request first, so NexKit did not merge it. Nobody is mentioned. Reopened, it waits for a person, who pushes a new commit and comments `/nexkit review`. |
 | `agent_untrusted` | Someone without write access edited a vouched issue, so the round ran no agent. A new `/nexkit trust` starts it again. It counts against `fix.max_auto_rounds`, and with none left the pull request waits for a person. It never counts against `conflicts.max_rounds`. See [Vouching for an issue](autopilot.md#vouching-for-an-issue). |
 | `merge_untrusted` | The same edit stopped a merge. A new `/nexkit trust` starts `/nexkit review`, which merges as usual. |
 | `person_reviewed` | `/nexkit review` checked a person's pull request and changed nothing on it. See [A person's pull request](stages.md#a-persons-pull-request). |

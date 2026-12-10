@@ -2489,7 +2489,8 @@ def stopped(gh, cfg, issue, run, record, start, comments, pull=None, pull_commen
     reason = (kinds.get("needPerson") or {}).get("reason")
     if pull:
         failed = autopilot.person(
-            f"read the last round's comment on #{pull} for why, then post its command again",
+            f"read the last round's comment on #{pull} for why, then comment `/nexkit plan "
+            "<changes>` on the issue to plan it anew",
             f"the last round of #{pull} failed",
         )
     else:

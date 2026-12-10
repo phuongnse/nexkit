@@ -41,6 +41,7 @@ from .state import (
     clip,
     conflict_names,
     empty_state,
+    inert_markers,
     option_marks,
     passed_checks,
     passed_lines,
@@ -51,7 +52,11 @@ from .state import (
     run_comments,
     with_run,
 )
+from .textutil import TEXT_LIMIT, split_text
 from .usage import iso, parse_iso, shown
+
+# The most comments that continue a review.
+REVIEW_COMMENTS = 20
 
 ICONS = {True: "✅", False: "❌"}
 # A check that NexKit did not run: no path it reads changed since it passed.
@@ -508,6 +513,59 @@ def review_body(review, checks, person=False):
         # GitHub renders Markdown inside <details> only after a blank line.
         lines += ["", "<details><summary>Evidence</summary>", *evidence, "", "</details>"]
     return "\n".join(lines)
+
+
+def review_continues(more):
+    """The line that ends a review's start when it continues in `more` comments."""
+    return f"*The review continues in the next {more} comment{'s' if more != 1 else ''}.*"
+
+
+def review_part_body(url, part, parts, chunk):
+    """The comment that holds `chunk`, the text of part number `part` of the `parts` that a
+    review has, linking the review at `url`. It holds no marker: nothing reads it back."""
+    return f"**Review, part {part} of {parts}.** Continued from [the review]({url}).\n\n{chunk}"
+
+
+def review_comments(body):
+    """(the start of the review, the texts of the comments that continue it): `body` as one
+    review when it fits `TEXT_LIMIT`, else its start, a line that says it continues and,
+    in as few comments as it takes, the rest, with no text cut. The continuation is a
+    comment of NexKit's App, where agent text must open no marker (`inert_markers`)."""
+    if len(body) <= TEXT_LIMIT:
+        return body, []
+    text = inert_markers(body)
+    # The header of a further comment, as long as it can be.
+    link = "https://github.com/" + "x" * 281
+    count = max(2, -(-len(text) // TEXT_LIMIT))
+    while count <= REVIEW_COMMENTS:
+        end = f"\n\n{review_continues(count - 1)}"
+        later = TEXT_LIMIT - len(review_part_body(link, count, count, ""))
+        chunks = split_text(text, later, TEXT_LIMIT - len(end))
+        if len(chunks) == count:
+            return chunks[0] + end, chunks[1:]
+        count = max(count + 1, len(chunks))
+    raise ValueError(f"The review would need more than {REVIEW_COMMENTS} comments.")
+
+
+def post_review(gh, pr, head, body):
+    """Post `body` as a review of `pr` at `head`. A review longer than GitHub keeps in one
+    is posted as its start, and the rest follows in comments on the pull request. A
+    comment that cannot be posted stops the rest and warns: the round still ends."""
+    first, chunks = review_comments(body)
+    review = gh.create_review(pr, head, first) or {}
+    if not chunks:
+        return
+    server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
+    url = review.get("html_url") or f"{server}/{os.environ.get('GITHUB_REPOSITORY', '')}/pull/{pr}"
+    for number, chunk in enumerate(chunks, 2):
+        try:
+            gh.comment(pr, review_part_body(url, number, len(chunks) + 1, chunk))
+        except GitHubError as exc:
+            print(
+                f"::warning::Part {number} of the review could not be posted: "
+                f"{autopilot.quoted(str(exc), 300)}"
+            )
+            return
 
 
 def workflow_file(workflow_ref):
@@ -2869,7 +2927,7 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
         failed = "" if review else review_failure(reviewed)[0]
         checks_ok, verdict = _set_statuses(gh, head, checks, review, url, failed, config_error)
     if given:
-        gh.create_review(pr, head, review_body({"output": given}, checks, person))
+        post_review(gh, pr, head, review_body({"output": given}, checks, person))
 
     row.update(
         head=head,

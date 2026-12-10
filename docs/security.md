@@ -132,6 +132,9 @@ hold:
   autopilot closes an issue with, NexKit writes `<!-- nexkit:` in it as `‹!-- nexkit:`. That
   covers all of a plan's agent text, so the plan text the agents read and the parts filed from a
   split show it so too.
+- **A review's continuation holds no record.** The App's comments that continue a review too long
+  for one GitHub review carry no marker of their own, and agent text in them is written the same
+  way, since it can end one.
 
 ## The Actions bot
 

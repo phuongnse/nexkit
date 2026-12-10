@@ -335,8 +335,7 @@ def summary(result, calls):
     if commands:
         marks = {True: "✗", False: "✓"}
         rows = [
-            f"{marks.get(call['is_error'], '…')} {one_line(call['command'])[:200]}"
-            for call in commands
+            f"{marks.get(call['is_error'], '…')} {one_line(call['command'])}" for call in commands
         ]
         lines += ["", f"**Commands run** ({len(commands)}; ✗ failed)", "", _block("\n".join(rows))]
     findings = output.get("findings") if result.get("stage") == "review" else None

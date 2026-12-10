@@ -33,7 +33,7 @@ from .state import (
     protected_of,
     questions,
 )
-from .textutil import split_text
+from .textutil import inline, split_text
 
 # How long `publish` waits before each further try of a push, a fetch or a GitHub API call
 # that failed on a server error, a rate limit or a dropped connection, in seconds. When
@@ -138,7 +138,7 @@ def question_lines(items):
 
 def _protected(paths):
     """The plan comment's lines about a change in protected paths."""
-    listed = ", ".join(f"`{path}`" for path in paths)
+    listed = ", ".join(inline(path) for path in paths)
     return [
         f"The change modifies protected paths, which NexKit's agents may not change: {listed}. "
         "A person makes that change by hand, as [the troubleshooting entry]"
@@ -198,8 +198,8 @@ def plan_comments(output, profile=None, replan=False, passed=(), most=MAX_PARTS)
 def _render_plan(output, profile, replan, passed, most=MAX_PARTS):
     """The plan of `render_plan` without its record."""
     finding = filled(output.get("no_change"))
-    # As many and as long as the record keeps.
-    protected = [clip(p, 300) for p in protected_of(output)][:20]
+    # As many as the record keeps.
+    protected = [(p or "").strip() for p in protected_of(output)][:20]
     record, text = profile or (None, None)
     parts = [PLAN_MARKER, *([record] if record else []), "## Plan", "", output["summary"].strip()]
     parts += ["", *([text, ""] if text else [])]

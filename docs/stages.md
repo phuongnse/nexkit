@@ -143,6 +143,8 @@ file:line references and assertions for each criterion, checklist item and previ
 </details>
 ```
 
+A finding or a piece of evidence is shown whole. One past the [collapse limit of a quoted text](security.md#agent-output) goes in a collapsed block under its list item, so the list stays short to read.
+
 The reviewer judges the code against the same requests the implementing agent followed. Its prompt has the plan, the issue and the discussion from collaborators on the issue and the pull request. That includes the notes on `/nexkit` commands, such as `/nexkit go Keep the old endpoint`. It also gets the *Outside the plan* section of the pull request description: what the implementing agent did that the plan did not ask for, and why.
 
 A deviation whose reason holds, such as a change a collaborator asked for while approving the plan, is not a finding. A deviation without a reason, or with one that the plan, the issue and the discussion do not support, is.

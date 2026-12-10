@@ -2052,6 +2052,18 @@ class AnswerTests(AnswerAndSplitCase):
                 self.assertNotIn(comments[-1]["id"], found)
                 self.assertEqual(len(found), 2)
 
+    def test_the_closing_comment_holds_a_long_finding_whole(self):
+        finding = ("8b9cb87 fixed it. " + "The last 20 runs passed. " * 160).strip()
+        self.assertGreater(len(finding), 4000)
+        self.issue(4)
+        self.posted_plan(4)
+        self.blocked(4, questions=[CLOSING], no_change=finding)
+        self.sweep()
+        self.assertEqual(self.gh.issues[4]["state"], "closed")
+        [comment] = self.gh.comments_matching(4, "NexKit autopilot closes this issue")
+        self.assertTrue(comment["body"].endswith(finding))
+        self.assertNotIn("[truncated]", comment["body"])
+
     def test_an_answer_that_only_closes_the_issue_closes_it_without_a_round(self):
         finding = "8b9cb87 fixed it; the last 20 runs passed."
         self.issue(4)

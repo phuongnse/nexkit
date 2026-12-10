@@ -2140,8 +2140,8 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(pipe.play(), [("plan", 5), *[("go", 5)] * 4])
         last = pipe.gh.run_comments(5)[-1]
         self.assertEqual(last["run"]["outcome"], "retry_failed")
-        self.assertIn("Transient errors so far:\n\n1. Claude stopped.", last["body"])
-        self.assertIn("\n4. Claude stopped.", last["body"])
+        self.assertIn("Transient errors so far:\n\n1. `Claude stopped.`", last["body"])
+        self.assertIn("\n4. `Claude stopped.`", last["body"])
         [mention] = pipe.gh.comments_matching(5, "a person is needed")
         self.assertIn("stopped on a transient error 4 times", mention["body"])
 

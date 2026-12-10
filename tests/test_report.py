@@ -485,6 +485,15 @@ class PersonsPullRequestTests(ReportCase):
         self.assertTrue(checks["description"].endswith("…"))
         self.assertIn(error, self.gh.run_comments(6)[-1]["body"])
 
+    def test_a_long_configuration_error_is_shown_whole_in_the_round_comment(self):
+        self.candidate()
+        error = "Configuration keys were renamed: " + "; ".join(["'a' is now 'b'"] * 140)
+        self.assertGreater(len(error), 2000)
+        self.report_person(config_error=error)
+        [row] = self.gh.run_comments(6)
+        self.assertIn(f"\n```\n{error}\n```\n", row["body"])
+        self.assertNotIn("[truncated]", row["body"])
+
     def test_a_configuration_error_holds_while_the_review_waits_for_the_usage_limit(self):
         self.candidate(review={"status": "paused", "error": "limit", "resets_at": None})
         self.report_person(config_error="Configuration must be a JSON object")
@@ -739,7 +748,7 @@ class ReportTests(ReportCase):
         outcome = self.run_report()
         self.assertEqual(outcome["outcome"], "ready")
         body = self.gh.run_comments(6)[-1]["body"]
-        self.assertIn(f"**Note from the implement agent:** {note}", body)
+        self.assertIn(f"**Note from the implement agent:** `{note}`", body)
         self.assertIn("so NexKit published the change and keeps the issue open", body)
         self.assertEqual(self.gh.issues[5]["state"], "open")
         self.assertFalse(self.gh.comments_matching(5, "No change is needed"))
@@ -794,8 +803,8 @@ class ReportTests(ReportCase):
         outcome = self.run_report(d=retry, cfg=cfg, published=False, start=True)
         self.assertEqual(outcome["outcome"], "retry_failed")
         self.assertIn(
-            "Transient errors so far:\n\n1. Claude stopped (success). API Error: 529 overloaded"
-            "\n2. Connection error",
+            "Transient errors so far:\n\n1. `Claude stopped (success). API Error: 529 overloaded`"
+            "\n2. `Connection error`",
             outcome["summary"],
         )
         self.assertEqual(len(self.gh.dispatches), 1)
@@ -851,7 +860,7 @@ class ReportTests(ReportCase):
         self.assertEqual(outcome["outcome"], "retry_failed")
         self.assertEqual(run["run"]["status"], "failure")
         self.assertNotIn("resume", run["run"])
-        numbered = "\n".join(f"{i}. {e}" for i, e in enumerate(errors, 1))
+        numbered = "\n".join(f"{i}. `{e}`" for i, e in enumerate(errors, 1))
         self.assertIn(f"Transient errors so far:\n\n{numbered}", run["body"])
         self.assertIn("stopped on a transient error 4 times", outcome["attention"])
         self.assertTrue(self.gh.comments_matching(5, "@olivia a person is needed"))
@@ -2207,7 +2216,7 @@ class ReportTests(ReportCase):
         self.assertEqual(state["fixes"][-1]["cause"], cause)
         self.assertNotIn("diagnose", self.next_round())
         text = self.gh.run_comments(6)[-1]["body"]
-        self.assertIn(f"**Cause found by the fix agent:** {cause}", text)
+        self.assertIn(f"**Cause found by the fix agent:** `{cause}`", text)
 
     def test_missing_review(self):
         self.candidate(review=False)
@@ -2254,7 +2263,7 @@ class ReportTests(ReportCase):
         self.candidate(review={"status": "error", "error": error})
         outcome = self.run_report()
         self.assertEqual(outcome["outcome"], "review_failed")
-        self.assertIn(f"The AI review did not complete: {error}", outcome["summary"])
+        self.assertIn(f"The AI review did not complete: `{error}`", outcome["summary"])
         self.assertIn("docs/troubleshooting.md", outcome["summary"])
         self.assertNotIn("to try again", outcome["summary"])
         round_comment = self.gh.run_comments(6)[-1]["body"]
@@ -2271,7 +2280,7 @@ class ReportTests(ReportCase):
         )
         outcome = self.run_report()
         self.assertIn(
-            "did not complete: Claude did not finish within 25 minutes.", outcome["summary"]
+            "did not complete: `Claude did not finish within 25 minutes.`", outcome["summary"]
         )
         self.assertIn("Comment `/nexkit review` to try again.", outcome["summary"])
         self.assertEqual(
@@ -2383,7 +2392,164 @@ class ReportTests(ReportCase):
         )
         outcome = self.run_report(published=False)
         self.assertEqual(outcome["outcome"], "agent_blocked")
-        self.assertTrue(self.gh.comments_matching(5, f"NexKit stopped during implement: {reason}"))
+        stopped = f"NexKit stopped during implement: `{reason}`"
+        self.assertTrue(self.gh.comments_matching(5, stopped))
+
+    def test_a_long_review_finding_is_shown_whole_in_a_collapsed_block_under_its_item(self):
+        body = "It breaks when the list is empty. " + "Check every branch. " * 250
+        finding = {"severity": "blocking", "file": "a.py", "line": 3, "body": body}
+        self.candidate(review=review_result("request_changes", [finding]))
+        self.run_report()
+        [review] = self.gh.created_reviews
+        text = review["body"]
+        self.assertGreater(len(body), 4000)
+        self.assertIn("- 🛑 Blocking (`a.py:3`):\n  <details><summary>1 line, ", text)
+        self.assertIn(f"\n  {body.strip()}\n", text)
+        self.assertNotIn("[truncated]", text)
+        # The state comment still reads back, with its own bound on the copy it keeps.
+        _, state = read_state(self.gh.comments(6))
+        self.assertEqual(state["last_review"]["verdict"], "request_changes")
+
+    def test_the_evidence_of_an_unmet_criterion_is_shown_whole_in_the_review(self):
+        evidence = "The test never calls the function. " + "See test_calc.py. " * 280
+        result = review_result()
+        result["output"]["criteria"] = [
+            {"criterion": "add works", "status": "unmet", "test": "", "evidence": evidence}
+        ]
+        self.candidate(review=result)
+        self.run_report()
+        [review] = self.gh.created_reviews
+        text = review["body"]
+        self.assertGreater(len(evidence), 4000)
+        finding = "- 🛑 Blocking:\n  <details><summary>"
+        self.assertIn(finding, text)
+        # In the finding, and in the Evidence block under the criterion.
+        self.assertEqual(text.count(evidence.strip()), 2)
+        self.assertIn("<details><summary>Evidence</summary>", text)
+        self.assertIn("- ❌ add works:\n  <details>", text)
+        self.assertNotIn("[truncated]", text)
+        _, state = read_state(self.gh.comments(6))
+        self.assertEqual(state["last_review"]["verdict"], "request_changes")
+
+    def test_a_long_agent_error_is_shown_whole_in_the_run_comment(self):
+        error = "The agent failed. " + "It read the file again. " * 220
+        self.assertGreater(len(error), 5000)
+        self.write("nexkit-agent", "result.json", {"status": "error", "error": error})
+        outcome = self.run_report(published=False, start=True)
+        self.assertEqual(outcome["outcome"], "agent_error")
+        [row] = self.gh.run_comments(5)
+        self.assertIn("NexKit stopped during implement:\n\n<details><summary>", row["body"])
+        self.assertIn(f"\n```\n{error.strip()}\n```\n", row["body"])
+        self.assertNotIn("[truncated]", row["body"])
+        self.assertEqual(row["run"]["outcome"], "agent_error")
+
+    def test_a_long_publish_error_is_shown_whole_in_the_run_comment(self):
+        error = "The push was refused. " + "Hook output follows. " * 100
+        self.write("nexkit-agent", "result.json", {"status": "done", "output": {}})
+        needs = {
+            "publish": {"outputs": {"result": json.dumps({"published": False, "error": error})}}
+        }
+        os.environ["GITHUB_RUN_ID"] = str(next(self.run_ids))
+        progress.start(self.gh, decision())
+        report(
+            self.gh,
+            decision(),
+            make_config(),
+            needs,
+            self.artifacts,
+            workflow_ref=WORKFLOW,
+            default_branch="main",
+        )
+        [row] = self.gh.run_comments(5)
+        self.assertIn(f"\n```\n{error.strip()}\n```\n", row["body"])
+
+    def test_a_long_review_error_is_shown_whole(self):
+        error = "The review agent stopped. " + "More detail. " * 150
+        self.candidate(review={"status": "error", "error": error})
+        outcome = self.run_report()
+        self.assertEqual(outcome["outcome"], "review_failed")
+        for text in (outcome["summary"], self.gh.run_comments(6)[-1]["body"]):
+            self.assertIn("The AI review did not complete:\n\n<details>", text)
+            self.assertIn(f"\n```\n{error.strip()}\n```\n", text)
+            self.assertNotIn("[truncated]", text)
+
+    def test_a_long_cause_and_a_long_note_are_shown_whole_in_the_round_comment(self):
+        cause = "The popup renders outside the modal. " * 60
+        self.fix_round("  ✘ 1 desk.spec.ts:50 › saves the ticket (1.0s)\n", "f" * 40, cause)
+        text = self.gh.run_comments(6)[-1]["body"]
+        self.assertIn("**Cause found by the fix agent:**\n\n<details>", text)
+        self.assertIn(f"\n```\n{cause.strip()}\n```\n", text)
+        self.assertNotIn("[truncated]", text)
+        # The copy that feeds later prompts keeps its bound.
+        _, state = read_state(self.gh.comments(6))
+        self.assertLess(len(state["fixes"][-1]["cause"]), len(cause))
+
+    def test_a_long_note_from_the_implement_agent_is_shown_whole(self):
+        note = "Nothing skipped. " + "Every planned change was made. " * 70
+        output = {"status": "done", "summary": "Fixed add.", "no_change": ""}
+        self.write(
+            "nexkit-agent",
+            "result.json",
+            {"status": "done", "tokens": TOKENS, "output": output, "no_change_note": note},
+        )
+        self.run_report()
+        body = self.gh.run_comments(6)[-1]["body"]
+        self.assertIn("**Note from the implement agent:**\n\n<details>", body)
+        self.assertIn(f"\n```\n{note.strip()}\n```\n", body)
+
+    def test_a_long_no_change_finding_is_shown_whole_in_the_run_comment(self):
+        finding = "Fixed by 8b9cb87. " + "The commit changed the same lines. " * 115
+        self.assertGreater(len(finding), 4000)
+        self.gh.add_issue(3)
+        self.gh.parents[5] = 3
+        cfg = make_config(close_parent_issues=True)
+        self.split_parent(cfg, 3)
+        output = {"status": "done", "summary": "Nothing to change.", "no_change": finding}
+        self.write(
+            "nexkit-agent", "result.json", {"status": "done", "no_change": True, "output": output}
+        )
+        needs = {
+            "publish": {"outputs": {"result": json.dumps({"published": False, "no_change": True})}}
+        }
+        os.environ["GITHUB_RUN_ID"] = str(next(self.run_ids))
+        self.gh.pulls[6]["state"] = self.gh.issues[6]["state"] = "closed"
+        progress.start(self.gh, decision())
+        self.forget_state()
+        self.store_round(decision(), cfg, published=False)
+        report(
+            self.gh,
+            decision(),
+            cfg,
+            needs,
+            self.artifacts,
+            workflow_ref=WORKFLOW,
+            default_branch="main",
+        )
+        [row] = self.gh.run_comments(5)
+        self.assertIn(finding.strip(), row["body"])
+        self.assertNotIn("[truncated]", row["body"])
+
+    def test_two_long_transient_errors_are_shown_whole_and_the_marker_keeps_the_error(self):
+        first = "Connection reset. " + "Retrying the request. " * 28
+        second = "Overloaded. " + "Try again later. " * 36
+        self.assertGreater(len(first), 600)
+        self.assertGreater(len(second), 600)
+        cfg = make_config(retry={"wait_minutes": [0, 0]}, notify=["olivia"])
+        self.write(
+            "nexkit-agent", "result.json", {"status": "error", "error": first, "transient": True}
+        )
+        self.run_report(d=decision(), cfg=cfg, published=False, start=True)
+        [run] = [c["run"] for c in self.gh.run_comments(5)]
+        self.assertEqual(run["transient_error"], first)
+        self.write(
+            "nexkit-agent", "result.json", {"status": "error", "error": second, "transient": True}
+        )
+        self.run_report(d=decision(retry=1), cfg=cfg, published=False, start=True)
+        body = self.gh.run_comments(5)[-1]["body"]
+        self.assertIn("Transient errors so far:\n\n1.\n   ```\n", body)
+        self.assertIn(f"\n   ```\n   {first.strip()}\n   ```", body)
+        self.assertIn(f"\n   ```\n   {second.strip()}\n   ```", body)
+        self.assertNotIn("[truncated]", body)
 
     def test_a_blocked_run_with_questions_and_no_blocker_lists_the_decisions(self):
         self.write(

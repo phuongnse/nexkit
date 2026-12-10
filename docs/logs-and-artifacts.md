@@ -64,8 +64,8 @@ Below it come the agent, with its runtime, provider, model and profile when prof
 a move to a [fallback agent](configuration.md#fallback-agents), a table gives each agent's run, with
 its model, result (`usage limit`, or `skipped` and why), duration and tokens when counted. Then come
 why the stage stopped, the files that conflicted in a fix round that merged the base branch, the
-files changed (including what the merge brought), each command the agent ran and whether it failed,
-and a review's findings.
+files changed (including what the merge brought), each command the agent ran, whole, and whether it
+failed, and a review's findings.
 
 With [`parallel_checks`](checks.md#parallel-checks), the `combine` job's summary shows the round's
 checks as a whole, from the Actions API and each `checks.json`. It gives the run's time so far, the

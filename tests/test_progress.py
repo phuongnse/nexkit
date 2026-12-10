@@ -281,7 +281,9 @@ class ProgressTests(unittest.TestCase):
         comments = self.bot_comments(5)
         self.assertEqual(len(comments), 1)
         self.assertIn("### NexKit `/nexkit go`\n\n❌ [run log]", comments[0]["body"])
-        self.assertIn("NexKit stopped during implement: Setup failed:\nlog", comments[0]["body"])
+        self.assertIn(
+            "NexKit stopped during implement:\n\n```\nSetup failed:\nlog\n```", comments[0]["body"]
+        )
         self.assertEqual(self.gh.reactions[-1], (9, "confused"))
 
     def test_each_issue_run_has_its_own_comment(self):

@@ -1181,21 +1181,25 @@ QUESTIONS_REASON = person(
 
 
 def failed_reason(command):
-    """Why an issue waits after its `/nexkit <command>` failed, when the run said no more."""
+    """Why an issue waits after its `/nexkit <command>` failed, when the run said no more. The
+    engine leaves an issue whose `/nexkit go` failed `failed`, which refuses another `/nexkit go`
+    until `/nexkit plan` plans the issue again."""
+    again = "comment `/nexkit plan`" if command == "go" else "post it again"
     return person(
-        f"read the run's comment and log for why `/nexkit {command}` failed, then post it again",
+        f"read the run's comment and log for why `/nexkit {command}` failed, then {again}",
         f"the last `/nexkit {command}` failed",
     )
 
 
 def protected_reason(paths):
     """Why an issue waits when its change needs protected paths, which only a person
-    changes."""
+    changes. Once the person made it, `/nexkit plan` plans what is left."""
     # The paths come from an agent: quoted, so they mention nobody and fake no marker.
     listed = ", ".join(quoted(path) for path in paths[:5])
     more = f" and {len(paths) - 5} more" if len(paths) > 5 else ""
     return person(
-        f"make the change in the protected paths ({listed}{more}) by hand, as the plan says",
+        f"make the change in the protected paths ({listed}{more}) by hand, as the plan says, then "
+        "comment `/nexkit plan` to plan what is left",
         "only a person changes protected paths",
     )
 

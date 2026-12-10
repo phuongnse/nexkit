@@ -1407,6 +1407,12 @@ def mention_texts():
         "plan with questions": (asked.split(":\n\n")[0],),
         "plan too large": (report.TOO_LARGE,),
         "plan finds no change": (report.NO_CHANGE_PLAN,),
+        "plan or round needs protected paths": (
+            autopilot.protected_reason(["x"]).split("(")[0],
+            autopilot.protected_reason(["x"]).split(")", 1)[1],
+        ),
+        # What autopilot says of a `/nexkit go` that failed and said no more.
+        "failed `/nexkit go`": (autopilot.failed_reason("go"),),
         "a recommended close": (autopilot.CLOSE_UNFOUNDED,),
         "`ready`, with `merge.auto` off": (report.READY,),
         "`paused`, not resumed": (report.PAUSED_REASON,),

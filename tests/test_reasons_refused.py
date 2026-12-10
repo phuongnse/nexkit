@@ -267,8 +267,7 @@ class CommandRefusalTests(Case):
                 for taken in (False, True):
                     with self.subTest(command=command, case=label, taken=taken):
                         reply = self.refusal(command, doc, taken)
-                        self.assertNotIn(f"`/nexkit {command}", reply)
-                        self.assertNotIn(f"`/nexkit {command}`", reply)
+                        self.assertNotIn(command, reasons.steps(reply))
 
     def test_a_go_with_nothing_pending_names_plan_and_plan_starts(self):
         reply = self.refusal("go")

@@ -3477,7 +3477,7 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(pipe.play(), [("plan", 5), ("go", 5), ("fix", 6)])
         self.assertEqual(pipe.played[-1][2], "recheck_failed")
         [mention] = pipe.gh.comments_matching(6, "a person is needed")
-        self.assertIn(cause.rstrip(".").replace("`", "'"), mention["body"])
+        self.assertIn(cause.rstrip("."), mention["body"])
 
     def round_ends(self):
         """Watch the ends of the rounds that `report` decides: the stored state of the item on
@@ -5067,7 +5067,7 @@ class ScenarioTests(unittest.TestCase):
         event = {"action": "created", "issue": {"number": 5}, "comment": went}
         decision, _ = self.routed(pipe.gh, pipe.cfg, event)
         self.assertEqual((decision["action"], decision["reply_to"]), ("none", 5))
-        self.assertIn("it starts nothing for '/nexkit go'", decision["reason"])
+        self.assertIn("it starts nothing for `/nexkit go`", decision["reason"])
         self.assertEqual(item_state.read(pipe.gh, 5)[1]["state"], "new")
         # A writer's `/nexkit plan` starts the plan.
         asked = pipe.gh.human_comment(5, "/nexkit plan", login="olivia", at="2026-01-02T00:00:02Z")
@@ -5901,7 +5901,7 @@ class LostAgentRunTest(unittest.TestCase):
     def test_a_refusal_with_nothing_pending_names_the_state(self):
         pipe = self.pipeline()
         reason = host.command_refusal(pipe.gh, pipe.cfg, 5, "fix", pull=6)
-        self.assertIn("while the item is 'ready'", reason)
+        self.assertIn("while the item is `ready`", reason)
         self.assertIn("/nexkit fix <instructions>", reason)
         self.assertNotIn("/nexkit plan", reason)
         self.assertNotIn("/nexkit go", reason)

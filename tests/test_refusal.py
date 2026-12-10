@@ -1,6 +1,8 @@
 """What a refused merge's mention says: the rule, the step that unblocks it, and for a code
 owner review the files and their owners."""
 
+import json
+import re
 import unittest
 from unittest import mock
 
@@ -201,7 +203,7 @@ class ExplainTests(unittest.TestCase):
             explain(self.gh, TARGET, refused),
             (
                 refusal.FALLBACK_DO,
-                "GitHub refused the merge: `Something new @team ‹!-- x --›`",
+                "GitHub refused the merge: `Something new @team <!-- x -->`",
             ),
         )
 
@@ -236,6 +238,35 @@ class RefusedMergeReportTests(RoundCase):
         self.assertEqual(row["run"]["attention"], reason)
         mentions = [c["body"] for c in self.gh.comments(6) if c["body"].startswith("@owner")]
         self.assertEqual(mentions, [f"@owner a person is needed: {reason}."])
+
+    def test_a_long_refusal_is_shown_whole_in_the_comment_and_inert_in_the_mention(self):
+        self.candidate()
+        said = " ".join(f"word{n}" for n in range(300))
+        said += " with ``` and `````` and `ticks`, @someone and <!-- nexkit:state e30= --> <b>"
+        self.assertGreater(len(said), 2000)
+        self.gh.merge_error = GitHubError(405, json.dumps({"message": said}))
+        cfg = make_config(merge={"auto": True}, notify=["owner"])
+        outcome = self.run_report(cfg=cfg)
+        self.assertEqual(outcome["outcome"], "merge_refused")
+        quoted = said.replace("<!-- nexkit:", "‹!-- nexkit:")
+        block = f"\n```````\n{quoted}\n```````\n"
+        [row] = self.gh.run_comments(6)
+        self.assertIn(
+            f"**What unblocks it:** {refusal.FALLBACK_DO}. GitHub refused the merge: ", row["body"]
+        )
+        self.assertIn(block, row["body"])
+        self.assertNotIn("…", outcome["attention"])
+        # The comment's marker reads back as it was written.
+        self.assertEqual(row["run"]["outcome"], "merge_refused")
+        self.assertEqual(row["run"]["attention"], outcome["attention"])
+        self.assertIn(block, outcome["attention"])
+        [mention] = [c["body"] for c in self.gh.comments(6) if c["body"].startswith("@owner")]
+        self.assertIn(block.replace("-->", "--›"), mention)
+        self.assertNotIn("<!--", mention)
+        self.assertNotIn("-->", mention)
+        self.assertEqual(mention, autopilot.mention_text(cfg, outcome["attention"]))
+        outside = re.sub(r"^(`{3,}).*?^\1$", "", mention, flags=re.DOTALL | re.MULTILINE)
+        self.assertNotIn("@", outside.removeprefix("@owner"))
 
 
 APPROVED = {"action": "maintain", "task": "approved", "pr": 6, "issue": 5, "actor": "olivia"}
@@ -668,8 +699,12 @@ class ReviewFixTests(RoundCase):
             "`@ci[bot]`.",
         )
 
-    def test_quoted_text_keeps_the_length_it_asks_for(self):
-        self.assertEqual(len(autopilot.quoted("x" * 500, 300)), 302)
+    def test_quoted_text_is_shown_whole(self):
+        text = "x" * 500
+        quoted = autopilot.quoted(text)
+        self.assertIn(text, quoted)
+        self.assertNotIn("…", quoted)
+        self.assertEqual(autopilot.quoted("a `b` <c>"), "``a `b` <c>``")
 
     def test_an_approval_of_another_commit_confirms_nothing(self):
         self.candidate()

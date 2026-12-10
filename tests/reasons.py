@@ -21,6 +21,8 @@ from tests import answers
 PERSON = "autopilot.person"
 HOST = "host"
 BASE = "Refused"
+# Where a reply to a refused command starts the reason that it quotes.
+REFUSAL_WHY = "NexKit's engine refused to decide its next step:"
 
 
 def refused_classes(sources):
@@ -123,6 +125,9 @@ def comment_event(number, body, login="olivia", on_pull=False, comment_id=7):
 def steps(reply):
     """What `reply` tells a person to do, in its order: each `/nexkit` command it names, and
     "delete" when it names deleting a comment."""
+    # The quoted refusal is shown as written, whole, so it may hold a command in backticks: it is
+    # not a step.
+    reply = reply.split(REFUSAL_WHY, 1)[0]
     named = re.findall(r"`/nexkit (\w+)", reply)
     return [*dict.fromkeys(named), *(["delete"] if re.search(r"\bdelete\b", reply) else [])]
 

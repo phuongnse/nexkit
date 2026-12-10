@@ -51,7 +51,7 @@ Every mention, and every reason under *Needs a person*, says what to do, why Nex
 
 Questions, checklist items and criteria to decide or confirm are listed whole, as the comment lists them, so a person decides from the mention alone. Only a list longer than `LISTED_LIMIT` (`nexkit/report.py`) characters ends early, at the end of a word. The mention then says so and names the comment that has the list whole. `nexkit status` gives the same reason, one item to a line.
 
-Text that an agent, GitHub or a person wrote is quoted in a code span on one line, and so is a login, such as an issue's author. So a mention reaches only `notify`. Autopilot's own reasons follow the same form, such as `opened by @someone, who cannot write to the repository`.
+Text that an agent, GitHub or a person wrote is quoted whole, in a code span when it is one short line, else in a fenced block ([Agent output](security.md#agent-output)). A login goes in a code span, so a mention reaches only `notify`. Autopilot reasons do too: `opened by @someone, who cannot write to the repository`.
 
 ### Publishing failed after `/nexkit go`
 

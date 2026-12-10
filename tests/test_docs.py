@@ -2603,6 +2603,11 @@ VALUES = (
     ("agents-and-profiles.md", f"one of {runtimes.SECRET_SLOTS} slots"),
     ("agents-and-profiles.md", f"at most {config.MAX_STAGE_MINUTES} minutes"),
     ("logs-and-artifacts.md", f"last {textutil.OUTPUT_TAIL:,} characters"),
+    ("security.md", f"at most {textutil.SPAN_LIMIT} characters"),
+    (
+        "security.md",
+        f"past {textutil.COLLAPSE_CHARS:,} characters or {textutil.COLLAPSE_LINES} lines",
+    ),
     ("logs-and-artifacts.md", f"at most {checks.RESULTS_LIMIT // 1_000_000} MB per round"),
     ("logs-and-artifacts.md", f"{checks.JOB_RESULTS_FLOOR // 1_000_000} MB per job"),
     ("logs-and-artifacts.md", f"values of {redact.MIN_LENGTH} characters or more"),

@@ -213,7 +213,7 @@ class CloseAnswerTests(unittest.TestCase):
         lines = maintain(gh, decision, make_config(), workflow="nexkit.yml", ref="main")
         self.assertEqual(
             lines,
-            ["Closed #5 as not planned: @olivia answered `Close the issue as not reproduced`."],
+            ["Closed #5 as not planned: @olivia answered Close the issue as not reproduced."],
         )
         self.assertEqual(
             (gh.issues[5]["state"], gh.issues[5]["state_reason"]), ("closed", "not_planned")
@@ -491,7 +491,7 @@ class ParentAsksTheEngineTests(unittest.TestCase):
         self.gh.issues[5].update(state="closed", state_reason="completed")
         with mock.patch.object(host, "part_ended", side_effect=host.Refused("no rule")):
             lines = close_parents(self.gh, self.CFG, 5)
-        self.assertEqual(lines, ["Left #1 as it is: NexKit's engine refused to decide: `no rule`"])
+        self.assertEqual(lines, ["Left #1 as it is: NexKit's engine refused to decide: no rule"])
         self.assertEqual(self.gh.issues[1]["state"], "open")
 
     def test_a_parent_with_more_sub_issues_than_a_state_holds_goes_by_the_parts_it_holds(self):

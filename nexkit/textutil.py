@@ -39,6 +39,88 @@ def fence(text, char="`"):
     return char * max([3, *(len(run) + 1 for run in runs)])
 
 
+# What opens a NexKit marker in text that NexKit copies where no position pins its markers:
+# agent text on both sides of a plan's profile lines, a part's text after its marker, a
+# finding that ends a comment, and every text that `shown` quotes.
+MARKER_OPENING = re.compile(r"<!--(?=\s*/?nexkit:)")
+# The longest one-line text that `shown` keeps in a code span, and what it collapses in
+# `<details>`: more characters or more lines than these.
+SPAN_LIMIT = 300
+COLLAPSE_CHARS = 1000
+COLLAPSE_LINES = 15
+# The two lines that `shown` writes around a block it collapses, so that `unmentioned`
+# knows them again.
+DETAILS_LINE = re.compile(
+    r"^\s*(?:<details><summary>[\d,]+ lines?, [\d,]+ characters</summary>|</details>)\s*$"
+)
+_CLOSING_FENCE = re.compile(r"\s*`{3,}\s*")
+_LIST_ITEM = re.compile(r"\s*(?:-|\d+\.) ")
+
+
+def _span(text):
+    """`text` in a code span whose ticks are one more than the longest run in it."""
+    runs = re.findall(r"`+", text)
+    ticks = "`" * (max((len(run) for run in runs), default=0) + 1)
+    pad = " " if text.startswith("`") or text.endswith("`") else ""
+    return f"{ticks}{pad}{text}{pad}{ticks}"
+
+
+def shown(text, indent=0):
+    """Text that an agent, GitHub or a person wrote, shown whole in a comment, where it can
+    mention nobody and close no comment. One line of at most SPAN_LIMIT characters goes in a
+    code span. Anything else goes in a fenced block on lines of its own, longer than any run
+    of backticks in the text, and inside `<details>` past COLLAPSE_CHARS characters or
+    COLLAPSE_LINES lines. A marker opening shows as `‹!--`. Every line of a block starts with
+    `indent` spaces, for a list item. A block has a line break before and after it (a blank
+    line, outside a list item), so the words around it stay outside it (see `ended`)."""
+    text = MARKER_OPENING.sub("‹!--", str(text or "")).strip()
+    # GitHub reads a lone carriage return as a line break, so it must not stay in a span.
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    if "\n" not in text and len(text) <= SPAN_LIMIT:
+        return _span(text)
+    lines = text.splitlines()
+    block = [fence(text), *lines, fence(text)]
+    if len(text) > COLLAPSE_CHARS or len(lines) > COLLAPSE_LINES:
+        count = f"{len(lines):,} line{'s' if len(lines) != 1 else ''}"
+        summary = f"<details><summary>{count}, {len(text):,} characters</summary>"
+        block = [summary, "", *block, "", "</details>"]
+    pad = " " * indent
+    # In a list item (`indent`) the block starts on the line after the item's marker, and a
+    # blank line before it would end the item.
+    edge = "\n" if indent else "\n\n"
+    return edge + "\n".join(pad + line if line else line for line in block) + edge
+
+
+def inline(text):
+    """`text` whole on one line in a code span, however long, for a name or a path in the
+    middle of a sentence, where a block would break the sentence. A marker opening shows as
+    `‹!--`."""
+    return _span(" ".join(MARKER_OPENING.sub("‹!--", str(text or "")).split()))
+
+
+def ends_in_block(text):
+    """Whether `text` ends in a fenced block, `<details>` or a list item: what follows it on
+    the same line would be read as part of it (after a closing fence, as code)."""
+    last = next((line for line in reversed(text.splitlines()) if line.strip()), "")
+    return bool(
+        _CLOSING_FENCE.fullmatch(last) or DETAILS_LINE.match(last) or _LIST_ITEM.match(last)
+    )
+
+
+def ended(text, end="."):
+    """`text` with `end` after it, unless it ends in a fenced block, `<details>` or a list
+    item (see `ends_in_block`), which ends the sentence by itself."""
+    text = text.rstrip()
+    return text if ends_in_block(text) else text + end
+
+
+def followed(text, more):
+    """`text` as a sentence, then `more`: on the same line, or after a blank line when
+    `text` ends in a block (see `ended`)."""
+    text = ended(text)
+    return f"{text}{chr(10) * 2 if ends_in_block(text) else ' '}{more}"
+
+
 def checklist_item(item):
     """The text of a `review.checklist` item: a string, or {"text", "person"}."""
     return item["text"] if isinstance(item, dict) else item

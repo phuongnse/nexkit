@@ -291,12 +291,29 @@ MUTANTS = {
         "old": """        if count >= (min(1, len(waits)) if once else len(waits)):""",
         "new": """        if count >= len(waits):""",
     },
-    # A person's lost work waits for a person, not a new start. The conformance suite and the
-    # walker see it.
+    # A person's lost work waits for a person, not a new start, unless the host says
+    # `startAgain`. The conformance suite and the walker see it.
     "lost-person-restarts": {
         "path": AGAIN_RULES,
-        "old": """        return action.get("by") != "person" and self.runs_here(action)""",
+        "old": """        return self.runs_here(action) and not waits""",
         "new": """        return self.runs_here(action)""",
+    },
+    # A host's `startAgain` changes nothing: a person's lost work waits for a person. The
+    # conformance suite and the walker see it.
+    "lost-person-start-again-ignored": {
+        "path": AGAIN_RULES,
+        "old": """ and not event.get("startAgain")""",
+        "new": "",
+    },
+    # A person's work that starts again after `startAgain` runs as the engine's, not theirs.
+    # The conformance suite and the walker see it.
+    "lost-person-restart-not-theirs": {
+        "path": AGAIN_RULES,
+        "old": """        if action.get("by") == "person":
+            # The host asked for it to start again: it is still the person's, so it runs as theirs.
+            again["person"] = True
+""",
+        "new": "",
     },
     # Lost work that a limit stopped waits for its reset, counting no loss, not as lost work
     # does. The conformance suite and the walker see it.

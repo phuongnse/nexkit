@@ -1,0 +1,94 @@
+{
+  "policies": {
+    "lostWaits": [
+      0,
+      30
+    ]
+  },
+  "state": {
+    "example": "ready"
+  },
+  "steps": [
+    {
+      "event": {
+        "kind": "changesRequested"
+      },
+      "state": "fixing",
+      "changed": true,
+      "actions": [
+        "runAgent"
+      ],
+      "expect": {
+        "pending.-1.by": "person",
+        "rounds.counted": 0
+      }
+    },
+    {
+      "event": {
+        "kind": "actionLost",
+        "action": "runAgent",
+        "startAgain": true
+      },
+      "state": "fixing",
+      "changed": true,
+      "actions": [
+        "runAgent"
+      ],
+      "expect": {
+        "again.lost": 1,
+        "pending.-1.by": "person",
+        "rounds.counted": 0
+      }
+    },
+    {
+      "event": {
+        "kind": "actionLost",
+        "action": "runAgent",
+        "startAgain": true
+      },
+      "state": "fixing",
+      "changed": true,
+      "actions": [
+        "wait"
+      ],
+      "expect": {
+        "again.lost": 2,
+        "again.person": true,
+        "waits.0.for": "time",
+        "rounds.counted": 0
+      }
+    },
+    {
+      "event": {
+        "kind": "tick",
+        "wait": "w10.1"
+      },
+      "state": "fixing",
+      "changed": true,
+      "actions": [
+        "runAgent"
+      ],
+      "expect": {
+        "waits": [],
+        "pending.-1.by": "person",
+        "rounds.counted": 0
+      }
+    },
+    {
+      "event": {
+        "kind": "actionLost",
+        "action": "runAgent",
+        "startAgain": true
+      },
+      "state": "failed",
+      "changed": true,
+      "actions": [
+        "cancel",
+        "needPerson"
+      ],
+      "expect": {
+        "attention.reason": "outage"
+      }
+    }
+  ]
+}

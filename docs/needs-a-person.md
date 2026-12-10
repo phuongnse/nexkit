@@ -195,6 +195,8 @@ NexKit downloads the evidence of the CI runs that an issue names (see [Evidence 
 
 The reason under *Needs a person* names who changed which comment of NexKit's, on the issue or on its pull request. Anyone with write access, and any token, can edit the App's comments. So NexKit reads a comment's markers only when, by its edit history, no one but the App ever changed it. While such a comment is there, autopilot starts, merges and fixes nothing for the item, since its state, run or answers records may not be NexKit's.
 
+Ticking or clearing a task-list checkbox, such as a plan's acceptance criterion, is no change: the comment stays NexKit's and the item goes on. Any other edit is one, and so is a revision whose text GitHub no longer shows.
+
 Read the comment and its history. Then either:
 
 - Delete the comment, which hands the item back to autopilot. A deleted pull request state comment starts the state again from nothing, including the count of automatic fix rounds, so check that `fix.max_auto_rounds` still bounds what you want. A deleted `### NexKit state` comment of an item is stored again by the item's next run, as a new work item, and nothing of the old one is kept. Until then, NexKit takes none of the item's comments, reviews or labels.

@@ -1040,6 +1040,62 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual({step["number"] for step in steps}, {"5"})
         self.assertTrue(pipe.gh.comments_matching(5, "NexKit autopilot finished milestone M1"))
 
+    def edit_plan_after_it_was_posted(self, edit):
+        """A pipeline in which a writer edits the plan comment of issue 5 as `edit` says, right
+        after NexKit posted it and before anything went on. Returns the pipeline."""
+
+        def script(pipe, inputs):
+            return plan() if inputs["command"] == "plan" else done()
+
+        pipe = Pipeline(self, config(), script)
+        pipe.issue(5)
+        autopilot.request(pipe.gh, "nexkit.yml", "main")
+        while not pipe.played:
+            pipe.drain_one()
+        self.assertEqual(pipe.played[0][:2], ("plan", 5))
+        # Only the sweep that follows the plan is waiting: no `go` has been sent yet.
+        waiting = [d["inputs"]["command"] for d in pipe.gh.dispatches[pipe.handled :]]
+        self.assertEqual(waiting, ["autopilot"])
+        [comment] = pipe.gh.comments_matching(5, "nexkit:plan")
+        written = comment["body"]
+        self.assertIn("- [ ] A test shows it.", written)
+        comment["body"] = edit(written)
+        # As `GitHub.comment_editors` reads the history of the two revisions.
+        comment["editors"] = state.record_editors(
+            [(BOT_LOGIN, written), ("olivia", comment["body"])]
+        )
+        return pipe
+
+    def test_a_writer_ticking_a_criterion_of_the_plan_leaves_autopilot_going(self):
+        pipe = self.edit_plan_after_it_was_posted(
+            lambda text: text.replace("- [ ] A test shows it.", "- [x] A test shows it.")
+        )
+        self.assertEqual(pipe.gh.comments_matching(5, "nexkit:plan")[0]["editors"], [BOT_LOGIN])
+        pipe.drain()
+        for _ in range(6):
+            pipe.later(timedelta(hours=7))
+            autopilot.request(pipe.gh, "nexkit.yml", "main")
+            pipe.drain()
+        self.assertEqual([(c, n) for c, n, _ in pipe.played], [("plan", 5), ("go", 5)])
+        self.assertEqual(pipe.gh.issues[5]["state"], "closed")
+        self.assertFalse(pipe.gh.comments_matching(5, "a person is needed"))
+
+    def test_a_writer_changing_other_text_of_the_plan_leaves_autopilot_waiting(self):
+        pipe = self.edit_plan_after_it_was_posted(
+            lambda text: text.replace("- [ ] A test shows it.", "- [x] A test shows nothing.")
+        )
+        self.assertEqual(
+            pipe.gh.comments_matching(5, "nexkit:plan")[0]["editors"], [BOT_LOGIN, "olivia"]
+        )
+        pipe.drain()
+        for _ in range(3):
+            pipe.later(timedelta(hours=7))
+            autopilot.request(pipe.gh, "nexkit.yml", "main")
+            pipe.drain()
+        self.assertEqual([(c, n) for c, n, _ in pipe.played], [("plan", 5)])
+        self.assertEqual(pipe.gh.issues[5]["state"], "open")
+        self.assertTrue(pipe.gh.comments_matching(5, "a person is needed"))
+
     def test_a_step_dispatch_that_never_ran_is_sent_again_by_a_later_sweep(self):
         def script(pipe, inputs):
             return plan() if inputs["command"] == "plan" else done()

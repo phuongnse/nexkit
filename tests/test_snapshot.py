@@ -674,8 +674,10 @@ class CommentEditorsTests(unittest.TestCase):
             second = found.comments(5)
         self.assertEqual(first[0]["editors"], ["mallory"])
         self.assertEqual(second[0]["editors"], ["mallory"])
-        query.assert_called_once()
-        self.assertEqual(query.call_args.args[1], {"ids": ["IC_1"]})
+        # One read of who edited it and one of its revisions, both made once.
+        self.assertEqual(query.call_count, 2)
+        self.assertEqual(query.call_args_list[0].args[1], {"ids": ["IC_1"]})
+        self.assertEqual(query.call_args_list[1].args[1], {"ids": ["IC_1"], "after": None})
 
     def test_a_comment_that_was_never_edited_causes_no_request(self):
         gh, found = self.snapshot()

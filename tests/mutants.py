@@ -842,6 +842,13 @@ MUTANTS = {
         "old": """            if part["state"] is None and item not in kept.values()""",
         "new": """            if item not in kept.values()""",
     },
+    # An end of an unlisted part during a revision is kept like one during a first split. The
+    # conformance suite sees it (the case of a revision that adds more parts than are listed).
+    "revision-keeps-an-unlisted-end": {
+        "path": EVENTS,
+        "old": """            if not creating or "drop" in creating[-1]:""",
+        "new": """            if not creating:""",
+    },
     # A revision's result replaces the list of parts, so it loses the parts the plan kept. The
     # conformance case sees it (its parts list).
     "revision-result-replaces-the-parts": {

@@ -418,13 +418,17 @@ class ReviseSplitTest(unittest.TestCase):
         self.assertEqual(new["parts"][-1], {"item": "46", "state": None})
 
     def test_an_unlisted_part_that_ends_during_a_revision_is_not_kept(self):
+        # Two parts are listed and the revision adds three, so that only the revision's own rule
+        # refuses the end: the count of the parts being made would let it in.
         plan = self.plan_of(
             {"title": "The schemas", "part": 43},
             {"title": "The step", "part": 44},
-            {"title": "The docs", "part": 45},
             {"title": "The tests"},
+            {"title": "The docs"},
+            {"title": "The more"},
         )
-        state = self.planned(plan)[0]
+        state = self.planned(plan, parts=("accepted", None))[0]
+        self.assertEqual(len(state["pending"][-1]["parts"]), 3)
         new, actions = self.go(state, {"kind": "partEnded", "part": "99", "state": "accepted"})
         self.assertEqual(actions, [])
         self.assertEqual(new["parts"], state["parts"])

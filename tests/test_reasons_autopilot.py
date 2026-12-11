@@ -181,6 +181,18 @@ def sites(found):
     return keys
 
 
+def covers(site):
+    """Whether this module covers the site of `reasons.found` (as `reasons.keyed` keys it): each
+    `person(` call of autopilot.py and of the host functions `HOST_WAITS`, and each `*_DO` step
+    of autopilot.py."""
+    module, function, kind, *_ = site
+    if kind == "do":
+        return module == "autopilot"
+    return kind == "person" and (
+        module == "autopilot" or (module == "host" and function in HOST_WAITS)
+    )
+
+
 def steps_of(found):
     """The text of each `*_DO` step of nexkit/autopilot.py in `found` (`reasons.found()`)."""
     return [

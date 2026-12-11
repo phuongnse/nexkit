@@ -36,6 +36,14 @@ PULL = 6
 MOVED = "d" * 40
 
 
+def covers(site):
+    """Whether this module covers the site of `reasons.found`: none. Its sites are the values
+    that report.py stores under "refused", which `reasons.found()` does not report, so no site
+    that it reports is its own. The `person(` and `*_DO` reasons of the code that these values
+    reach belong to the modules that cover them."""
+    return False
+
+
 def _pair(function, n):
     return ("report", function, "pair", n)
 

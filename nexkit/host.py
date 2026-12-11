@@ -701,10 +701,11 @@ def step(state, event, found_policies):
     return found
 
 
-def refused_reason(error, pull=None):
+def refused_reason(error, pull=None, at=None):
     """Why an issue waits whose next step the engine refused to decide. With `pull`, the number
-    of the issue's open NexKit pull request, what to do names that pull request."""
-    return autopilot.person(*refused_parts(error, pull))
+    of the issue's open NexKit pull request, what to do names that pull request. With `at`, a key
+    of `AT_STEPS`, it names the step of that place (`refused_parts`)."""
+    return autopilot.person(*refused_parts(error, pull, at))
 
 
 def refused_parts(error, pull=None, at=None):
@@ -727,10 +728,12 @@ def command_refusal(gh, cfg, item, command, pull=None):
     never names the command that it replies to, since that command started nothing.
 
     With `pull`, the number of the item's open NexKit pull request, it points to the pull
-    request's own commands, never to `/nexkit plan` or `/nexkit go`. Without it, a started run
-    is waited for. An autopilot sweep lets a run that has not started go. For a `go` with no run
-    pending, `/nexkit plan` plans the issue again. Otherwise the reply says to report a NexKit
-    issue (`Unfit`)."""
+    request's own steps, never to `/nexkit plan` or `/nexkit go`. With no run pending there, the
+    item is `accepting` or `checking`, where `/nexkit fix` and `/nexkit review` start nothing
+    again, so the reply names merging the pull request, or a push followed by `/nexkit review`
+    (`DECLINED_MERGE_DO`). Without a pull request, a started run is waited for, and an autopilot
+    sweep lets a run that has not started go. For a `go` with no run pending, `/nexkit plan` plans
+    the issue again. Otherwise the reply says to report a NexKit issue (`Unfit`)."""
     nothing = f"it starts nothing for `/nexkit {command}`"
     # Without a pull request, the reply names no `/nexkit` command that it did not choose.
     asked = f"`/nexkit {command}`" if pull else "this command"
@@ -744,7 +747,7 @@ def command_refusal(gh, cfg, item, command, pull=None):
     if run is None:
         found = f"{nothing} while the item is `{state}`" if state else nothing
         if pull:
-            return refused_reason(found, pull)
+            return refused_reason(found, pull, at=AT_MERGE)
         if command == "go":
             do = "comment `/nexkit plan` on the issue, which plans it again"
             return autopilot.person(do, refused_parts(found)[1])

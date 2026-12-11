@@ -6,9 +6,12 @@ follows the step that a reply names, on the fake GitHub.
 plays what a reply tells a person to do: each `/nexkit` command that it names as a writer's
 comment, and the deletion of the comments of the App that someone else changed, then autopilot's
 step for the item. A case passes its own `act` for a step that is no command, its own `now`, and
-the `where` of autopilot's scope. `tests/test_reasons_refused.py` uses them for the engine's
-refusals, `tests/test_reasons_autopilot.py` for autopilot's waits, and later parts of the same
-work use them for a run's mentions.
+the `where` of autopilot's scope. The reason tests use them: tests/test_reasons_refused.py for the
+engine's refusals, test_reasons_autopilot.py for autopilot's waits, test_reasons_outcomes.py for
+a run's mentions, test_reasons_merge_rules.py, test_reasons_engine_merge.py and
+test_reasons_merge_waits.py for the waits of a merge, and test_reasons_command.py for the reply to
+a command that starts nothing. Each of them defines `covers(site)`, and test_reasons_scope.py
+fails for a reason in `nexkit/` that none of them covers.
 """
 
 import ast
@@ -252,16 +255,19 @@ STARTS = {
     "trust": "maintain",
     "split": "maintain",
 }
-# What a reply says to do on GitHub, besides a command: "post the command again" is the stopped
-# run's own command, and each other step is one action on the fake GitHub.
-AGAIN = re.compile(r"\bpost (?:the|its) command again\b")
+# What a reply says to do on GitHub, besides a command: "post the command again" and "comment the
+# command again" are the stopped run's own command, and each other step is one action on the fake
+# GitHub.
+AGAIN = re.compile(r"\b(?:post|comment) (?:the|its) command again\b")
 ACTIONS = {
     "merge": re.compile(r"\bmerge (?:the pull request|it)\b"),
     "close-pull": re.compile(r"\bclose (?:the pull request|it)\b"),
     "close-issue": re.compile(r"\bclose the issue\b|\band its issue\b"),
     "approve": re.compile(r"\bapprove the pull request\b"),
     "delete-state": re.compile(r"\bdelete the `### NexKit state` comment\b"),
-    "push": re.compile(r"\bpush a (?:new )?commit to the pull request's branch\b"),
+    "push": re.compile(
+        r"\bpush a (?:new )?commit to (?:the pull request's|pull request #\d+'s) branch\b"
+    ),
     "merge-base": re.compile(
         r"\bmerge (?:the base branch|`[^`]+`) into (?:it|the pull request's branch)\b"
     ),

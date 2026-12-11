@@ -21,6 +21,17 @@ def commands(reply):
     return COMMAND.findall(reply)
 
 
+def covers(site):
+    """Whether this module covers the site of `reasons.found` (as `reasons.keyed` keys it): each
+    construction of a cause that `host.STEPS` gives a step, and each step of `host.py` that
+    `host.STEPS` holds. The steps at a merge are covered by tests/test_reasons_engine_merge.py."""
+    module, _, kind, key, *_ = site
+    if kind == "refused":
+        return key in {cause.__name__ for cause in host.STEPS}
+    steps = {step for pair in host.STEPS.values() for step in pair}
+    return module == "host" and kind == "do" and getattr(host, key, None) in steps
+
+
 class CauseTests(unittest.TestCase):
     def test_no_construction_in_the_code_is_a_plain_refused(self):
         sites = [site for site in reasons.found() if site[2] == "refused"]
@@ -289,11 +300,15 @@ class CommandRefusalTests(Case):
         self.assertNotIn("autopilot sweep", self.refusal("plan", doc, taken=False))
         self.assertIn("report a NexKit issue", self.refusal("plan", doc, taken=False))
 
-    def test_with_a_pull_request_the_reply_names_the_commands_of_the_pull_request(self):
+    def test_with_a_pull_request_the_reply_names_the_steps_of_the_pull_request(self):
+        # A pull request with no run pending is `accepting` or `checking`, where the engine starts
+        # no fix: the reply names the merge, or a push followed by a review. The cases that follow
+        # these steps are in tests/test_reasons_command.py.
         gh = self.item(PULL)
         reply = host.command_refusal(gh, self.cfg, 5, "fix", PULL)
-        self.assertEqual(reasons.steps(reply), ["fix", "review"])
-        self.assertStarts(self.each_step(self.item, reply, PULL), ["fix", "review"])
+        self.assertTrue(reply.startswith(host.DECLINED_MERGE_DO.format(pull=PULL)))
+        self.assertEqual(reasons.steps(reply), ["review"])
+        self.assertEqual(reasons.steps(reply, actions=True), ["review", "merge", "push"])
 
 
 if __name__ == "__main__":

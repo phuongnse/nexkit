@@ -90,7 +90,7 @@ Autopilot starts the commands for the open issues in scope, one step at a time. 
 2. For each issue it reads the markers of NexKit's run comments, the latest plan, the *blocked by* relationships, the labels in `autopilot.labels` and whether it has sub-issues. From these alone it decides: start a command, leave it to a run or pull request that carries it on, or leave it to a person.
 3. It sends a `step` for each issue whose step writes, in order, while fewer than `autopilot.max_parallel` issues are in progress. A `step` run carries it out in the issue's group and records each start. The sweep writes none itself. A `bug` issue about the default branch that pull requests wait for starts even at the limit. It starts nothing while few API calls are left ([details](autopilot.md#calls-left-of-githubs-api)). The sweep then waits for those runs to end, within a limit (`END_POLL` and `END_TRIES` in `maintain.py`).
 4. With `conflicts.auto_resolve`, it starts the conflict round of each open NexKit pull request that conflicts with its base branch (see [Resolving conflicts](#resolving-conflicts)). With autopilot off, sweeps do only this step and the next.
-5. It deletes the branches of closed work (see [Branches of closed work](stages.md#branches-of-closed-work)).
+5. It deletes the branches of closed work (see [Branches of closed work](merged-and-closed-work.md#branches-of-closed-work)).
 
 ### What starts a sweep
 

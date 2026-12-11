@@ -147,6 +147,7 @@ HOW_IT_WORKS = (
     "state.md",
     "logs-and-artifacts.md",
     "stages.md",
+    "merged-and-closed-work.md",
     "base-branch.md",
     "work-without-a-command.md",
     "ci-on-the-default-branch.md",
@@ -3001,7 +3002,7 @@ VALUES = (
         f"at most `autopilot.max_parts` parts, {WORD_PARTS} by default",
     ),
     ("base-branch.md", f"more than {checks.FAILED_TESTS_LIMIT} failing tests"),
-    ("stages.md", f"deletes up to {NUMBERS[maintain.STALE_BRANCHES]}"),
+    ("merged-and-closed-work.md", f"deletes up to {NUMBERS[maintain.STALE_BRANCHES]}"),
     ("configuration.md", f"At most {config.MAX_CACHES} entries"),
     (
         "configuration.md",

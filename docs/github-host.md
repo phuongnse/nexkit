@@ -91,7 +91,7 @@ state comment's cursor, oldest first, where the *Hold* row of [the table](#the-e
 says which hold-label changes count. Each has its stable id, so that it counts once ([Events and actions arrive
 more than once](engine-duties.md#events-and-actions-arrive-more-than-once)).
 
-A change of the title, the text or, with no open pull request, the plan comment (as `plan-edit`) is sent as `textChanged`, and its author's edit of their own comment as a `commented` event of a writer, only when its editor can write now, is neither NexKit's App nor another bot, and changes more than whitespace, Markdown formatting and task-list checkbox states.
+A change of the title, the text or the plan comment (as `plan-edit`; with an open pull request, only one made after it opened) is sent as `textChanged`, and its author's edit of their own comment as a `commented` event of a writer, only when its editor can write now, is neither NexKit's App nor another bot, and changes more than whitespace, Markdown formatting and task-list checkbox states.
 
 A plain comment is sent as `commented`, with the role `writer` when its author can write now, `reader` when a collaborator cannot, and `outside` otherwise. With an open pull request, only a writer's comment changes the requirements, and it gets 👀.
 

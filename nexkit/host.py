@@ -1314,9 +1314,14 @@ def _untaken(gh, cfg, number, comment, doc, comments):
             *autopilot.issue_changes(gh, number),
             *autopilot.comment_changes(gh, comments, after),
         ]
-        # A writer's change of the plan comment, while the item has no pull request: with one,
-        # it waits for a person as it does without a change to follow.
-        rewritten = None if pull else autopilot.plan_edit(gh, comments)
+        # A writer's change of the plan comment: while the item has a pull request, only one made
+        # after it opened, since an older one waits for a person as it does without a change to
+        # follow.
+        rewritten = (
+            autopilot.pull_plan_edit(gh, comments, pull)
+            if pull
+            else autopilot.plan_edit(gh, comments)
+        )
         changes += [rewritten] if rewritten else []
     sources = [
         one for one in _sources(gh, number, pull, comments, changes) if _newer(one, cursor, comment)
@@ -1759,19 +1764,21 @@ def requirements_round(gh, cfg, number, comments, write=False):
     return None
 
 
-def requirements_note(gh, number, comments, pull_comments, since):
+def requirements_note(gh, number, comments, pull_comments, since, pull):
     """(note, newest) of the change of requirements that began at `since`, the time that the
     state's `requirementsChanged` holds: the note of the fix round that carries it on, and
     `newest`, (login, link, what) of the latest change, such as ("alice", link, "edited the issue")
     or ("alice", link, "commented"), or None when none is found.
 
     The note holds, oldest first, what writers changed after `since`: the diffs of their edits of
-    the issue and of their own comments (`context.edit_notes`) and the texts of their plain
-    comments on the issue and the pull request, each with its author, and the link to a comment.
+    the issue and of their own comments (`context.edit_notes`), the diff of their edit of the plan
+    comment that they made after the pull request `pull` opened (`autopilot.pull_plan_edit`) and
+    the texts of their plain comments on the issue and the pull request, each with its author,
+    and the link to a comment.
     Each text is redacted, has its marker openings made inert and mentions no one, and the note
     is clipped to `HISTORY["note"]` characters. A comment counts when its author may write and is
     no bot (`autopilot._counts`) and it is no command."""
-    from .context import _history_text, edit_changes, edit_note
+    from .context import _history_text, edit_changes, edit_note, plan_edit_note
     from .redact import Redactor
     from .route import parse_command
     from .state import inert_markers
@@ -1785,6 +1792,12 @@ def requirements_note(gh, number, comments, pull_comments, since):
         what = f"edited {_edited_what(change)}"
         at = autopilot.parse_iso(change["at"])
         entries.append((at, change["name"], change["login"], link, what, entry["text"]))
+    rewritten = autopilot.pull_plan_edit(gh, comments, pull)
+    when = autopilot.parse_iso(rewritten["at"]) if rewritten else None
+    if rewritten and (limit is None or when >= limit):
+        link = _change_link(gh, number, rewritten)
+        text = plan_edit_note(rewritten)["text"]
+        entries.append((when, rewritten["name"], rewritten["login"], link, "edited the plan", text))
     for raw in [*comments, *pull_comments]:
         login = (raw.get("user") or {}).get("login") or ""
         posted = autopilot.parse_iso(raw.get("created_at"))

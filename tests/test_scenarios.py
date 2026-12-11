@@ -30,7 +30,7 @@ from nexkit import agent, autopilot, cli, host, item_state, progress, state
 from nexkit.checks import check_matrix
 from nexkit.github import GitHubError
 from nexkit.maintain import maintain, paused_runs, start_conflict_round, within_reach
-from nexkit.publish import issue_closed, publish_plan, revise_criteria, store_round
+from nexkit.publish import issue_closed, publish_plan, revise_plan, store_round
 from nexkit.report import report
 from nexkit.route import (
     CALLS,
@@ -657,7 +657,7 @@ class Pipeline:
         elif decision["action"] == "fix" and agent and agent["status"] == "done":
             published = {"published": True, "pr": decision["pr"], "head": self.head(decision["pr"])}
             # The publish job revises the plan's criteria right after it pushes the commit.
-            revise_criteria(self.gh, decision, written)
+            revise_plan(self.gh, decision, written)
         published.update(outcome.get("publish") or {})
         tip = self.gh.branch_sha("main")
         if published.get("head") and tip != start and not published.get("conflicts"):
@@ -1145,12 +1145,13 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(waiting, ["autopilot"])
         return self.rewrite_plan(pipe, edit, login, history)
 
-    def rewrite_plan(self, pipe, edit, login="olivia", history=None):
-        """`login` edits the newest plan comment of issue 5 as `edit` says, now, and GitHub
-        keeps the history (see `edit_plan_after_it_was_posted`). Returns the pipeline."""
+    def rewrite_plan(self, pipe, edit, login="olivia", history=None, criterion="A test shows it."):
+        """`login` edits the newest plan comment of issue 5, which lists `criterion`, as `edit`
+        says, now, and GitHub keeps the history (see `edit_plan_after_it_was_posted`). Returns
+        the pipeline."""
         [comment] = pipe.gh.comments_matching(5, "nexkit:plan")[-1:]
         written = comment["body"]
-        self.assertIn("- [ ] A test shows it.", written)
+        self.assertIn(f"- [ ] {criterion}", written)
         comment["body"] = edit(written)
         at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         comment["updated_at"] = at
@@ -2222,6 +2223,40 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(counted, [])
         self.assertEqual(item_state.read(pipe.gh, 5)[1]["state"], "ready")
         self.assertNotIn("requirementsChanged", item_state.read(pipe.gh, 5)[1])
+
+    def test_a_writers_edit_of_the_plan_while_its_pull_request_is_open_posts_a_new_plan(self):
+        revised = "A name has at most 200 characters."
+
+        def edit(pipe):
+            self.rewrite_plan(
+                pipe,
+                lambda text: text.replace("at most 100", "at most 200"),
+                criterion="A name has at most 100 characters.",
+            )
+
+        pipe, fixes, played, counted, (before, after) = self.carried_change(edit)
+        self.assertEqual(played, [("plan", 5), ("go", 5), ("fix", 6)])
+        [fix] = fixes
+        self.assertEqual(fix["auto"], "autopilot,requirements")
+        self.assertIn("+- [ ] A name has at most 200 characters.", fix["note"])
+        self.assertIn("`@olivia` Edited NexKit's plan comment", fix["note"])
+        plans = pipe.gh.comments_matching(5, "nexkit:plan")
+        self.assertEqual(len(plans), 2)
+        # The new comment is the App's own text, with the round's criteria and the writer named.
+        plan_comment = latest_plan(pipe.gh.comments(5))
+        self.assertEqual(plan_comment["id"], plans[-1]["id"])
+        self.assertTrue(state.bot_record(plan_comment))
+        self.assertIn(f"- [ ] {revised}", plan_comment["body"])
+        self.assertNotIn("at most 100 characters", plan_comment["body"])
+        link = plans[0]["html_url"]
+        self.assertIn(f"`@olivia`'s [change]({link}): 1 changed.", plan_comment["body"])
+        review = {"action": "review", "issue": 5, "pr": 6, "note": ""}
+        self.assertIn(revised, support.prompt_texts(pipe.gh, review, "review")["plan"])
+        [started] = pipe.gh.comments_matching(5, "NexKit autopilot started `/nexkit fix`")
+        self.assertIn("`@olivia` edited the plan while pull request #6 is open", started["body"])
+        self.assertEqual(pipe.gh.comments_matching(5, "a person is needed"), [])
+        self.assertEqual((before, after, counted), (before, before, []))
+        self.assertEqual(item_state.read(pipe.gh, 5)[1]["state"], "ready")
 
     def test_a_writers_comment_on_the_pull_request_carries_its_text_into_a_fix_round(self):
         text = "Allow names up to 200 characters, not 100."

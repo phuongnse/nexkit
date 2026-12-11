@@ -330,6 +330,89 @@ def _revision_line(gh, decision, counts):
     return f"{CRITERIA_REVISED}{who} {asked}: {', '.join(named)}.*"
 
 
+def _revised_list(output):
+    """The revised list of acceptance criteria that a fix round returned in `output`, each
+    criterion on one line with its marker openings made inert, or [] when it returned none."""
+    listed = output.get("acceptance_criteria")
+    if not isinstance(listed, list):
+        return []
+    new = [" ".join(item.split()) for item in inert_markers(listed) if isinstance(item, str)]
+    return [item for item in new if item]
+
+
+def _edited_after(gh, decision, comments, plan):
+    """The change that writers made to the plan comment of the issue's pull request, after it
+    opened, when it is newer than the latest whole plan `plan` (`autopilot.pull_plan_edit`), or
+    None: the edited comment is no record of NexKit's, and the plan before it is the older one."""
+    from .autopilot import pull_plan_edit
+
+    edited = pull_plan_edit(gh, comments, decision["pr"]) if decision.get("pr") else None
+    return edited if edited and (not plan or edited["comment"]["id"] > plan["id"]) else None
+
+
+def _dispatched(gh, decision):
+    """When the round was dispatched, as a time, or None: autopilot's record of the run, else
+    the run's own comment on the pull request."""
+    from .autopilot import parse_iso
+    from .github import run_url
+    from .progress import _autopilot_record
+    from .state import find_run
+
+    record = _autopilot_record(gh, decision)
+    if record:
+        return parse_iso(record.get("at"))
+    comments = gh.comments(decision["pr"])
+    comment_id, _ = find_run(comments, run_url())
+    found = next((c for c in comments if c["id"] == comment_id), None)
+    return parse_iso((found or {}).get("created_at"))
+
+
+def repost_plan(gh, decision, result):
+    """Post a new plan comment for a fix round that carried a writer's edit of the plan comment
+    onto the pull request (`requirements`, with the edit made after the pull request opened:
+    `autopilot.pull_plan_edit`), so that the plan is NexKit's record again and the review
+    reads it. The comment holds the App's own text that GitHub's edit history keeps, with its
+    markers, and never the edited text; its criteria are the round's revised list when that
+    differs, with the line that names the writer. Nothing is posted for an edit made after the
+    round was dispatched, whose text the round never read: the next round carries it on. Returns
+    whether it posted the comment."""
+    from .autopilot import parse_iso
+
+    if (
+        decision.get("action") != "fix"
+        or not decision.get("requirements")
+        or decision.get("person")
+        or not decision.get("pr")
+    ):
+        return False
+    issue = decision["issue"]
+    comments = gh.comments(issue)
+    edited = _edited_after(gh, decision, comments, latest_plan(comments))
+    if edited is None:
+        return False
+    dispatched = _dispatched(gh, decision)
+    if dispatched and parse_iso(edited["at"]) > dispatched:
+        return False
+    body = edited["before"]
+    new = _revised_list(result.get("output") or {})
+    if new and new != [box[3] for box in criteria_boxes([body])]:
+        rewritten = revised_criteria([body], new, "")
+        if rewritten is not None:
+            line = _revision_line(gh, decision, rewritten[1])
+            revised, _ = revised_criteria([body], new, line)
+            if len(revised[0]) > TEXT_LIMIT:
+                print(
+                    f"::warning::The revised criteria of #{issue}'s plan would pass the "
+                    f"{TEXT_LIMIT} characters of a comment, so the new plan keeps its criteria."
+                )
+            else:
+                body = revised[0]
+    if len(body) > TEXT_LIMIT:
+        return False
+    gh.comment(issue, body)
+    return True
+
+
 def revise_criteria(gh, decision, result):
     """Rewrite the *Acceptance criteria* of the issue's latest plan comment with the revised
     list that a fix round returned in `acceptance_criteria`, when a person's note started the
@@ -350,16 +433,16 @@ def revise_criteria(gh, decision, result):
         or not (decision.get("note") or "").strip()
     ):
         return False
-    listed = output.get("acceptance_criteria")
-    if not isinstance(listed, list):
-        return False
-    new = [" ".join(item.split()) for item in inert_markers(listed) if isinstance(item, str)]
-    new = [item for item in new if item]
+    new = _revised_list(output)
     if not new:
         return False
     issue = decision["issue"]
     comments = gh.comments(issue)
     plan = latest_plan(comments)
+    if _edited_after(gh, decision, comments, plan):
+        # The older whole plan is not the one that a writer's edit replaces: `repost_plan` posts
+        # the new one, or the edit waits for a round that carries it on.
+        return False
     first = next((c for c in comments if plan and c["id"] == plan["id"]), None)
     found = comments_of_plan(comments, first) if first else None
     if not found:
@@ -382,6 +465,14 @@ def revise_criteria(gh, decision, result):
         if body != old:
             gh.update_comment(comment["id"], body)
     return True
+
+
+def revise_plan(gh, decision, result):
+    """What a fix round that carries a request or a change of requirements does to the plan: a
+    new plan comment for a writer's edit of the plan comment (`repost_plan`), otherwise the
+    rewrite of the latest plan's criteria (`revise_criteria`), which never rewrites an older
+    whole plan for such an edit. Returns whether it wrote the plan."""
+    return repost_plan(gh, decision, result) or revise_criteria(gh, decision, result)
 
 
 def publish_plan(gh, decision, result, context, cfg):
@@ -597,7 +688,9 @@ def publish(gh, decision, result, context, cfg, repo, out_dir):
     pr = decision["pr"]
     if decision["action"] == "fix":
         try:
-            revise_criteria(gh, decision, result)
+            # A writer's edit of the plan comment gets a new plan comment, and an older whole
+            # plan is never rewritten for it.
+            revise_plan(gh, decision, result)
         except GitHubError as exc:
             # The commit is pushed: the round goes on with the plan's old criteria.
             print(f"::warning::The plan of #{decision['issue']} was not revised: {exc}")

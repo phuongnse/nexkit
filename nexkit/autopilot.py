@@ -1222,6 +1222,20 @@ def plan_edit(gh, comments):
     return writer_plan_edit(gh, newest)
 
 
+def pull_plan_edit(gh, comments, pull):
+    """The change that writers made to the newest plan comment (`plan_edit`) while the pull
+    request `pull` is open, or None: when there is none, or when it was made before the pull
+    request opened. Such an edit stays one for a person: a `/nexkit go` after it implemented the
+    older plan, and the state that `go` stored never takes it. It is None too when GitHub gives
+    no time for the edit or the pull request, or one that cannot be read."""
+    edit = plan_edit(gh, comments)
+    if edit is None:
+        return None
+    opened = parse_iso((gh.pull(pull) or {}).get("created_at"))
+    at = parse_iso(edit["at"])
+    return edit if opened and at and at >= opened else None
+
+
 def _continued(comments, plan):
     """Whether the plan comment `plan` continues in more comments among `comments`, as the
     records of their parts name it."""
@@ -2262,7 +2276,7 @@ def _requirements_step(gh, cfg, issue, pull, comments, pull_comments, start, wri
         return None
     state, _ = found
     since = state["requirementsChanged"]["since"]
-    note, newest = requirements_note(gh, issue["number"], comments, pull_comments, since)
+    note, newest = requirements_note(gh, issue["number"], comments, pull_comments, since, pull)
     login, link, what = newest or ("", "", "")
     who = f"`@{login}` {what}" if login else "a writer changed the requirements"
     reason = (
@@ -2798,6 +2812,11 @@ def _assess(gh, cfg, issue, open_pulls, now=None, where=None, write=False):
     # A plan comment that a writer edited, whose edit history is whole, is a change to plan
     # again with, not a comment to stop at: the newest plan comment then takes its place.
     replaced = replaced_plan_edits(gh, comments, pull)
+    if pull:
+        # One that was made after the pull request opened is carried onto it as any change of
+        # requirements (`_requirements_step`), so it stops nothing either.
+        carried = pull_plan_edit(gh, comments, pull)
+        replaced |= {carried["comment"]["id"]} if carried else set()
     changed = changed_comment([*(c for c in comments if c["id"] not in replaced), *pull_comments])
     if changed:
         do = CHANGED_PULL_DO.format(pull=pull) if pull else CHANGED_DO

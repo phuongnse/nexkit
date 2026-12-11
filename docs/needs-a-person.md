@@ -159,20 +159,20 @@ NexKit downloads the evidence of the CI runs that an issue names (see [Evidence 
 
 The reason under *Needs a person* names who changed which comment of NexKit's, on the issue or on its pull request. Anyone with write access, and any token, can edit the App's comments. So NexKit reads a comment's markers only when, by its edit history, no one but the App ever changed it. While such a comment is there, autopilot starts, merges and fixes nothing for the item, since its state, run or answers records may not be NexKit's.
 
-Ticking or clearing a task-list checkbox, such as a plan's acceptance criterion, is no change: the comment stays NexKit's and the item goes on. NexKit's own ticks after a review, which show the criteria it verified, change nothing either and start no run. Any other edit is one, and so is a revision whose text GitHub no longer shows.
+Ticking or clearing a task-list checkbox is no change: the comment stays NexKit's and the item goes on. NexKit's own ticks after a review, which show the criteria it verified, change nothing either and start no run. Any other edit is one, and so is a revision whose text GitHub no longer shows.
 
-With autopilot, a writer's edit of the latest plan comment beyond its checkboxes does not stop the item when `/nexkit go` has not started and no NexKit pull request is open. It is a change to plan again with, as a writer's comment after the plan is.
+With autopilot, a writer's edit of the latest plan comment beyond its checkboxes does not stop the item. It is a change to plan again with, as a writer's comment after the plan is, when `/nexkit go` has not started. An edit made after the NexKit pull request opened is carried onto it by one fix round ([Change a plan](stages.md#change-a-plan)).
 
-The re-plan's prompt shows a line diff from the text the App wrote to the edited text under *Since the last plan*, and the run comment names the editor and links the plan comment. The comment's markers still count for nothing, before and after the new plan comment replaces it. The App's text comes only from GitHub's edit history.
+The re-plan's prompt shows a line diff from the text the App wrote to the edited text under *Since the last plan*, and the run comment names the editor and links the plan comment. The comment's markers still count for nothing, before and after the new plan comment replaces it.
 
-A `/nexkit go` whose implement round has not begun when such an edit lands plans again instead.
+A `/nexkit go` whose implement round has not begun when such an edit lands plans again.
 
 Autopilot still waits for a person, as the rest of this section says, when:
 
 - someone without write access or a bot made the edit;
 - the edit history is incomplete, such as a revision whose text GitHub no longer shows, a first revision that is not the App's, or a history that does not end at the comment's text;
 - the plan continues in more comments, since the number of its comments is read from a marker that a changed comment cannot supply;
-- the issue's NexKit pull request is open;
+- the edit was made before the issue's NexKit pull request opened;
 - the stored state never took the edited plan's result, which happens only when the plan's report could not store its answer.
 
 Without autopilot nothing starts by itself, and `/nexkit plan` and `/nexkit go` treat the changed plan comment as below.

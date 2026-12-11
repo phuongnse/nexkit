@@ -1545,6 +1545,17 @@ class MentionsTests(unittest.TestCase):
                         f"the section of docs/needs-a-person.md lacks the step of {cause.__name__}"
                         f"{' with a pull request' if pulled else ''}",
                     )
+        # At a merge or at the update of a branch with the pull request open, the steps of
+        # `host.AT_STEPS` replace those of the cause.
+        for where, causes in host.AT_STEPS.items():
+            for cause, step in causes.items():
+                with self.subTest(cause=cause.__name__, at=where):
+                    self.assertIn(
+                        step.replace("{pull}", "N"),
+                        section,
+                        f"the section of docs/needs-a-person.md lacks the step of {cause.__name__}"
+                        f" at the {where} of a pull request",
+                    )
 
 
 class AutopilotWaitsTests(unittest.TestCase):

@@ -1788,7 +1788,8 @@ def _seen_by(pull, head, merged):
 def _seen(gh, cfg, target, message, seen, expect):
     """None when the engine ends the item as `expect` after the observation `seen` that the
     host made at the merge (`host.change_seen`); otherwise (outcome, message) for a person,
-    since the engine refused to decide."""
+    since the engine refused to decide. The step names the pull request's commands unless a
+    person merged it (`seen["merged"]`), since it is open otherwise."""
     from .host import Refused, Unfit, change_seen, refused_parts
 
     try:
@@ -1797,7 +1798,7 @@ def _seen(gh, cfg, target, message, seen, expect):
         if end != expect:
             raise Unfit(f"The engine answers {end!r}, not {expect!r}, to what the merge found.")
     except Refused as error:
-        do, why = refused_parts(error)
+        do, why = refused_parts(error, None if seen["merged"] else target["pr"], at="merge")
         target["found"] = {"refused": (do, why)}
         unblocks = autopilot.person(do, why)
         return (
@@ -1927,10 +1928,11 @@ def _engine_accept(gh, cfg, target, kind, text, before=(), at=None):
 
 
 def _engine_refused(target, message, error):
-    """The merge outcome when the engine refuses to decide what follows: a person does."""
+    """The merge outcome when the engine refuses to decide what follows: a person does. The pull
+    request is open or not known to be closed, so the step names its commands."""
     from .host import refused_parts
 
-    do, why = refused_parts(error)
+    do, why = refused_parts(error, target["pr"], at="merge")
     target["found"] = {"refused": (do, why)}
     unblocks = autopilot.person(do, why)
     return "merge_refused", f"{message}\n\n**What unblocks it:** {textutil.ended(unblocks)}"
@@ -1981,7 +1983,7 @@ def _refused(gh, cfg, target, row, message, exc, workflow, default_branch, after
             if end not in ("fix", "person"):
                 raise Unfit(f"The engine answers {end!r} to a conflict at the merge.")
         except Refused as error:
-            do, why = refused_parts(error)
+            do, why = refused_parts(error, pr, at="merge")
             target["found"] = {"refused": (do, why)}
             unblocks = autopilot.person(do, why)
             return "merge_refused", f"{message}\n\n**What unblocks it:** {textutil.ended(unblocks)}"
@@ -2078,7 +2080,7 @@ def _refused(gh, cfg, target, row, message, exc, workflow, default_branch, after
                 raise Unfit(f"The engine answers {end!r} to a conflict at the merge.")
             do, why = _not_up_to_date("dirty", base)
         except Refused as error:
-            do, why = refused_parts(error)
+            do, why = refused_parts(error, pr, at="merge")
     elif state == "behind":
         # Only without `conflicts.auto_resolve` does a refusal for this get here, whatever its
         # required checks report, and a person decides it (`host.accept_answer`).
@@ -2093,7 +2095,7 @@ def _refused(gh, cfg, target, row, message, exc, workflow, default_branch, after
                 raise Unfit(f"The engine answers {end!r} to a branch that is behind.")
             do, why = _not_up_to_date("behind", base)
         except Refused as error:
-            do, why = refused_parts(error)
+            do, why = refused_parts(error, pr, at="merge")
     else:
         from .host import Refused, Unfit
 
@@ -2239,7 +2241,7 @@ def _required_failed(gh, cfg, target, row, message, names, workflow, default_bra
         ends = required_failed(gh, cfg, target["issue"], pr, wait, write=True)
     except Refused as error:
         save()
-        target["found"] = {"refused": refused_parts(error)}
+        target["found"] = {"refused": refused_parts(error, pr, at="merge")}
         return "merge_refused", f"{message}\n\n{what}"
     if ends == "needs_human":
         save()
@@ -2356,7 +2358,7 @@ def _update_branch(gh, cfg, target, row, message, limit, workflow, default_branc
         if end not in ("update", "person"):
             raise Unfit(f"The engine answers {end!r} to a branch that is behind.")
     except Refused as error:
-        do, why = refused_parts(error)
+        do, why = refused_parts(error, pr, at="merge")
         target["found"] = {"refused": (do, why)}
         return (
             "merge_refused",
@@ -2371,7 +2373,7 @@ def _update_branch(gh, cfg, target, row, message, limit, workflow, default_branc
         try:
             update_failed(gh, cfg, target["issue"], pr, why, write=True)
         except Refused as error:
-            do, why = refused_parts(error)
+            do, why = refused_parts(error, pr, at="update")
             target["found"] = {"refused": (do, why)}
             unblocks = autopilot.person(do, why)
             return "merge_refused", f"{message}\n\n**What unblocks it:** {textutil.ended(unblocks)}"

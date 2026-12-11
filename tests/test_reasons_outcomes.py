@@ -10,7 +10,7 @@ that it no longer has.
 `REASONS` holds the cases of the other reasons of report.py, maintain.py and status.py, which are
 followed the same way. A second test reads the three modules for every `person(` call and `*_DO`
 step, and fails when one has no case in `SITES` or a case has no reason. The functions of the merge
-paths are named in `MERGE_PATHS` and left to a later test.
+paths are named in `MERGE_PATHS` and left to tests/test_reasons_engine_merge.py.
 """
 
 import json
@@ -791,9 +791,9 @@ SITES = {
 # The modules whose reasons the cases cover, and the kinds of site that count as a reason.
 MODULES = ("report", "maintain", "status")
 KINDS = ("person", "do")
-# The functions of the merge paths of report.py, whose reasons a later test covers with
-# refusal.py's steps, so that no case here does. Each must still hold a reason, so that this list
-# cannot go stale.
+# The functions of the merge paths of report.py, whose engine refusals
+# tests/test_reasons_engine_merge.py covers, so that no case here does. Each must still hold a
+# reason, so that this list cannot go stale.
 MERGE_PATHS = {
     ("report", "_seen"),
     ("report", "_engine_refused"),

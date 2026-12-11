@@ -534,6 +534,21 @@ DECLINED_PULL_DO = (
     "`/nexkit review` on it, which also checks a commit that you pushed to its branch, and "
     "report a NexKit issue with the refusal if that command is refused the same way"
 )
+# The same where the engine refused to decide what follows a merge that NexKit tried: the item
+# stays `accepting`, where `/nexkit fix` starts nothing and `/nexkit review` starts only after a
+# commit that a person pushed. A person merges the pull request, or pushes and asks for a review.
+DECLINED_MERGE_DO = (
+    "read why below, then merge the pull request yourself, or push a commit to the pull "
+    "request's branch and comment `/nexkit review` on pull request #{pull}, and report a NexKit "
+    "issue with the refusal if the review is refused the same way"
+)
+# The same where the engine refused the failed update of the branch: the item still holds the
+# update as pending, so a commit that a person pushes is not reviewed, and only a merge is left.
+DECLINED_UPDATE_DO = (
+    "read why below, then merge the pull request yourself, since no command carries pull request "
+    "#{pull} on while the item holds the update of its branch, and report a NexKit issue with "
+    "the refusal"
+)
 UNREAD_DO = (
     "once GitHub answers again and NexKit's configuration loads, carry the issue on with "
     "`/nexkit plan` or `/nexkit go`"
@@ -579,6 +594,13 @@ STEPS = {
     Unread: (UNREAD_DO, UNREAD_PULL_DO),
     Unfit: (UNFIT_DO, UNFIT_DO),
     Declined: (DECLINED_DO, DECLINED_PULL_DO),
+}
+# Where a refusal happened, when its step differs from its cause's (`refused_parts`): at the merge
+# of an open NexKit pull request, or at the update of its branch that the engine asked for.
+AT_MERGE, AT_UPDATE = "merge", "update"
+AT_STEPS = {
+    AT_MERGE: {Declined: DECLINED_MERGE_DO},
+    AT_UPDATE: {Declined: DECLINED_UPDATE_DO},
 }
 
 
@@ -685,13 +707,16 @@ def refused_reason(error, pull=None):
     return autopilot.person(*refused_parts(error, pull))
 
 
-def refused_parts(error, pull=None):
+def refused_parts(error, pull=None, at=None):
     """(do, why) of `refused_reason`: the step is that of the error's cause (`STEPS`), with an
     open NexKit pull request `pull` or without one. An error with no cause, such as a string, is
-    taken as `Declined`."""
+    taken as `Declined`. With `at`, a key of `AT_STEPS`, the engine refused at the merge of `pull`
+    or at the update of its branch, and a cause that has a step of its own there gives it."""
     why = f"NexKit's engine refused to decide its next step: {autopilot.quoted(str(error))}"
-    steps = next((found for cls, found in STEPS.items() if isinstance(error, cls)), None)
-    do = (steps or STEPS[Declined])[1 if pull else 0]
+    cause = next((cls for cls in STEPS if isinstance(error, cls)), Declined)
+    do = STEPS[cause][1 if pull else 0]
+    if pull and at:
+        do = AT_STEPS[at].get(cause, do)
     return do.format(pull=pull) if pull else do, why
 
 

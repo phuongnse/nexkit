@@ -44,6 +44,9 @@ class Plans:
         )
 
     def parts_ended(self):
+        if self.creating_parts():
+            # The host's answer names the parts, and decides the split's end then.
+            return
         parts = self.s["parts"]
         if not all(part["state"] for part in parts):
             return
@@ -121,9 +124,9 @@ class Plans:
                 self.start_plan()
             return
         if self.s["parts"] and self.revises_splits():
-            # A plan of an item that lists parts never files or changes them here: the item goes
-            # back to `split` and a person decides what the plan changes.
-            self.split_waits()
+            # A plan of an item that lists parts revises them (`revise_split`), or goes back to
+            # `split` for a person to decide, which the hold case above does too.
+            self.revise_split(output)
             return
         if self.p["planApproval"] != "autoWhenClean":
             self.plan_waits()
@@ -222,20 +225,96 @@ class Plans:
         )
         self.parts_ended()
 
-    def finished_createParts(self, result, action):
-        ended = {part["item"]: part["state"] for part in self.s["parts"]}
-        self.s["parts"] = [
-            {"item": part["item"], "state": ended.get(part["item"])}
-            for part in result["parts"][: MOST["split"]]
+    def revise_split(self, output):
+        """A new plan of an item that lists parts, as one `createParts`: the parts it adds, the
+        open parts it marks `changed` and the open parts it leaves out, which it drops. An entry
+        is a listed part when its `part` is a listed id not named before, whatever the agent
+        says, and any other entry is a new part. Parts that ended are never changed or dropped.
+        A plan that is not too large, names no parts, changes nothing, or would leave more than
+        `splitParts` parts that are not dropped, or more than `MOST['split']` listed, waits for
+        a person in `split` (`split_waits`)."""
+        plan = self.s["plan"]
+        listed = {part["item"]: part for part in self.s["parts"]}
+        raw = output.get("split", [])
+        if not plan["tooLarge"] or not raw or len(raw) > MOST["split"]:
+            # More entries than the most a split lists could not be listed with the parts.
+            self.split_waits()
+            return
+        ref = plan["text"]["ref"]
+        kept, added, change = {}, [], []
+        for key, entry in enumerate(raw, 1):
+            pid = str(entry.get("part", 0))
+            # The plan keeps each title clipped (`take_plan`).
+            title = plan["split"][key - 1]["title"]
+            body = {"name": f"part-{key}", "ref": ref}
+            if pid in listed and pid not in kept.values():
+                kept[key] = pid
+                if entry.get("changed") and listed[pid]["state"] is None:
+                    change.append({"item": pid, "title": title, "body": body})
+                continue
+            needs = sorted(set(entry.get("depends_on", [])))
+            added.append(
+                {
+                    "key": key,
+                    "title": title,
+                    "body": body,
+                    "needs": [need for need in needs if 0 < need < key and need not in kept],
+                    "needsItems": [kept[need] for need in needs if 0 < need < key and need in kept],
+                }
+            )
+        drop = [
+            {"item": item}
+            for item, part in listed.items()
+            if part["state"] is None and item not in kept.values()
         ]
+        if (
+            not (added or change or drop)
+            or len(listed) - len(drop) + len(added) > self.p["splitParts"]
+            or len(listed) + len(added) > MOST["split"]
+        ):
+            self.split_waits()
+            return
+        plan["approved"] = True
+        self.move("split")
+        self.do("createParts", parts=added, change=change, drop=drop)
+
+    def finished_createParts(self, result, action):
+        revision = "drop" in action
+        if revision:
+            # A revision keeps the listed parts and adds the new ones.
+            parts = self.s["parts"]
+            listed = {part["item"] for part in parts}
+            for part in result["parts"]:
+                if part["item"] not in listed and len(parts) < MOST["split"]:
+                    parts.append({"item": part["item"], "state": None})
+                    listed.add(part["item"])
+        else:
+            ended = {part["item"]: part["state"] for part in self.s["parts"]}
+            self.s["parts"] = [
+                {"item": part["item"], "state": ended.get(part["item"])}
+                for part in result["parts"][: MOST["split"]]
+            ]
         self.wait("parts")
         self.parts_ended()
-        if (
-            self.state == "split"
-            and self.waiting("parts")
-            and "waitingChange" in self.s
-            and not self.s["hold"]
-            and self.revises_splits()
-        ):
+        if self.state != "split" or not self.waiting("parts"):
+            return
+        if "waitingChange" in self.s and not self.s["hold"] and self.revises_splits():
             # A change that came while the parts were filed plans the item once.
             self.start_plan()
+        elif revision:
+            dropped = {drop["item"] for drop in action["drop"]}
+            open_ = {part["item"] for part in self.s["parts"] if part["state"] is None}
+            kept = list(
+                dict.fromkeys(
+                    part["item"]
+                    for part in result.get("kept", [])
+                    if part["item"] in dropped and part["item"] in open_
+                )
+            )
+            if kept:
+                self.need(
+                    "splitIncomplete",
+                    "The new plan drops parts that have an open change: "
+                    f"{', '.join(kept)}. A person decides whether to close them.",
+                    kept[0],
+                )

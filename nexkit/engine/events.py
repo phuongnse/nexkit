@@ -232,7 +232,10 @@ class Events:
             # A part may end before the result that names the parts arrives: keep its end.
             creating = [action for action in self.s["pending"] if action["kind"] == "createParts"]
             # No more ends than the parts being made, so the list stays within MOST.
-            if not creating or len(parts) >= min(len(creating[-1]["parts"]), MOST["split"]):
+            if not creating or "drop" in creating[-1]:
+                # A revision's answer lists its own added parts: an end of any other is not kept.
+                return False
+            if len(parts) >= min(len(creating[-1]["parts"]), MOST["split"]):
                 return False
             parts.append({"item": event["part"], "state": event["state"]})
             return True

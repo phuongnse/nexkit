@@ -134,6 +134,50 @@
     "protected": [],
     "no_change": ""
   },
+  "planRevise": {
+    "summary": "Close an issue that GitHub closed at the same moment.",
+    "changes": [
+      "Read the issue again after a failed close."
+    ],
+    "decisions": [
+      {
+        "decision": "Read once more, not in a loop",
+        "reason": "GitHub's close is done when it answers."
+      }
+    ],
+    "risks": [],
+    "acceptance_criteria": [
+      "A test shows the round says the issue is closed."
+    ],
+    "implementation_notes": [
+      "nexkit/report.py"
+    ],
+    "questions": [],
+    "too_large": true,
+    "split": [
+      {
+        "title": "The step, rewritten",
+        "body": "Part two, rewritten.",
+        "depends_on": [],
+        "part": 44,
+        "changed": true
+      },
+      {
+        "title": "The docs",
+        "body": "Part three.",
+        "depends_on": [
+          1
+        ],
+        "part": 0
+      }
+    ],
+    "revision": {
+      "started_over": false,
+      "changes": []
+    },
+    "protected": [],
+    "no_change": ""
+  },
   "planProtected": {
     "summary": "Close an issue that GitHub closed at the same moment.",
     "changes": [

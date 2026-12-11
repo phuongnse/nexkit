@@ -96,7 +96,7 @@
               "type": "string"
             },
             "ref": {
-              "$comment": "What the person decides on: the ref of the text that asked, for a question or an approval; null otherwise. A decision that names another changes nothing.",
+              "$comment": "What the person decides on: the ref of the text that asked, for a question or an approval, or the first kept part for `splitIncomplete` after a revision; null otherwise. A decision that names another changes nothing.",
               "type": [
                 "string",
                 "null"

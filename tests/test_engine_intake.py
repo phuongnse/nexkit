@@ -224,7 +224,8 @@ class ReviseSplitTest(unittest.TestCase):
         ended, actions = self.go(planning, {"kind": "partEnded", "part": "44", "state": "accepted"})
         self.assertEqual((ended["state"], actions), ("planning", []))
         self.assertEqual([part["state"] for part in ended["parts"]], ["accepted"] * 2 + [None])
-        new, actions = self.go(ended, finished(ended, FIXTURES["planSplit"]), self.POLICIES)
+        # A plan that is not too large cannot revise the split, so it goes back to `split`.
+        new, actions = self.go(ended, finished(ended, FIXTURES["plan"]), self.POLICIES)
         self.assertEqual((new["state"], actions), ("split", ["show", "needPerson"]))
         self.assertEqual(new["attention"]["reason"], "approval")
         self.assertEqual(new["attention"]["ref"], new["plan"]["text"]["ref"])
@@ -237,7 +238,7 @@ class ReviseSplitTest(unittest.TestCase):
         planning, _ = self.go(state, self.comment(), self.POLICIES)
         ended, _ = self.go(planning, {"kind": "partEnded", "part": "44", "state": "accepted"})
         self.assertEqual(ended["state"], "planning")
-        new, actions = self.go(ended, finished(ended, FIXTURES["planSplit"]), self.POLICIES)
+        new, actions = self.go(ended, finished(ended, FIXTURES["plan"]), self.POLICIES)
         self.assertEqual((new["state"], actions), ("accepted", ["show", "close"]))
         self.assertEqual(new["parts"], ended["parts"])
 
@@ -255,6 +256,199 @@ class ReviseSplitTest(unittest.TestCase):
         self.assertEqual(held["attention"]["reason"], "approval")
         released, actions = self.go(held, {"kind": "released"}, self.POLICIES)
         self.assertEqual((released["state"], actions), ("planning", ["cancel", "runAgent"]))
+
+    def plan_of(self, *entries):
+        """A plan that is too large, whose `split` is `entries` (each a title, with `part`,
+        `changed` and `depends_on` as given)."""
+        split = [{"body": "Text.", "depends_on": [], **entry} for entry in entries]
+        return {**copy.deepcopy(FIXTURES["planSplit"]), "split": split}
+
+    def planned(self, plan, parts=("accepted", None, None), policies=None):
+        """Plan the three-part split again with `plan` as the agent's result: the state after
+        the result, and the actions."""
+        state = example("split", parts=self.parts(*parts))
+        policies = policies or self.POLICIES
+        planning, _ = self.go(state, self.comment(), policies)
+        return self.go(planning, finished(planning, plan), policies)
+
+    def revision(self):
+        """The state after a plan that keeps 43 and 44, rewrites 44, drops 45 and adds one
+        part."""
+        plan = self.plan_of(
+            {"title": "The schemas", "part": 43},
+            {"title": "The step, rewritten", "part": 44, "changed": True},
+            {"title": "The docs", "depends_on": [2]},
+        )
+        return self.planned(plan)[0]
+
+    def test_a_new_plan_adds_changes_and_drops_the_parts_in_one_create_parts(self):
+        plan = self.plan_of(
+            {"title": "The schemas", "part": 43},
+            {"title": "The step, rewritten", "part": 44, "changed": True},
+            {"title": "The docs"},
+            {"title": "The tests", "depends_on": [2, 3]},
+        )
+        new, actions = self.planned(plan)
+        self.assertEqual((new["state"], actions), ("split", ["show", "createParts"]))
+        action = new["pending"][-1]
+        ref = new["plan"]["text"]["ref"]
+        self.assertEqual([part["key"] for part in action["parts"]], [3, 4])
+        self.assertEqual([part["needs"] for part in action["parts"]], [[], [3]])
+        self.assertEqual([part["needsItems"] for part in action["parts"]], [[], ["44"]])
+        self.assertEqual(action["parts"][0]["body"], {"name": "part-3", "ref": ref})
+        body = {"name": "part-2", "ref": ref}
+        self.assertEqual(
+            action["change"], [{"item": "44", "title": "The step, rewritten", "body": body}]
+        )
+        self.assertEqual(action["drop"], [{"item": "45"}])
+        self.assertTrue(new["plan"]["approved"])
+        self.assertEqual(new["parts"], self.parts("accepted", None, None))
+
+    def test_a_revision_always_names_change_and_drop(self):
+        plan = self.plan_of(
+            {"title": "The schemas", "part": 43},
+            {"title": "The step", "part": 44},
+            {"title": "The docs", "part": 45},
+            {"title": "The tests"},
+        )
+        new, actions = self.planned(plan)
+        self.assertEqual(actions, ["show", "createParts"])
+        action = new["pending"][-1]
+        self.assertEqual((action["change"], action["drop"]), ([], []))
+        self.assertEqual(len(action["parts"]), 1)
+
+    def test_an_ended_part_is_never_changed_or_dropped(self):
+        marked = self.plan_of(
+            {"title": "The schemas", "part": 43, "changed": True},
+            {"title": "The step", "part": 44},
+            {"title": "The docs", "part": 45},
+            {"title": "The tests"},
+        )
+        left_out = self.plan_of(
+            {"title": "The step", "part": 44},
+            {"title": "The docs", "part": 45},
+            {"title": "The tests"},
+        )
+        for plan in (marked, left_out):
+            new, actions = self.planned(plan)
+            self.assertEqual(actions, ["show", "createParts"])
+            action = new["pending"][-1]
+            for group in (action["change"], action["drop"]):
+                self.assertNotIn("43", [entry["item"] for entry in group])
+            self.assertEqual((action["change"], action["drop"]), ([], []))
+
+    def test_a_part_named_twice_or_unknown_is_a_new_part(self):
+        plan = self.plan_of(
+            {"title": "The schemas", "part": 43},
+            {"title": "Again", "part": 43, "changed": True, "depends_on": [1]},
+            {"title": "Unknown", "part": 99, "depends_on": [2]},
+            {"title": "The step", "part": 44},
+        )
+        new, _ = self.planned(plan)
+        action = new["pending"][-1]
+        self.assertEqual([part["key"] for part in action["parts"]], [2, 3])
+        self.assertEqual(action["parts"][0]["needsItems"], ["43"])
+        self.assertEqual(action["parts"][1]["needs"], [2])
+        self.assertEqual(action["drop"], [{"item": "45"}])
+        self.assertEqual(action["change"], [])
+
+    def test_a_plan_the_revision_refuses_waits_in_split_with_approval(self):
+        keep = [
+            {"title": "The schemas", "part": 43},
+            {"title": "The step", "part": 44},
+            {"title": "The docs", "part": 45},
+        ]
+        many = [{"title": f"Part {n}"} for n in range(11)]
+        refused = (
+            (FIXTURES["plan"], None),
+            (self.plan_of(), None),
+            (self.plan_of(*keep), None),
+            (self.plan_of(*keep, {"title": "One more"}), {**self.POLICIES, "splitParts": 3}),
+            (self.plan_of(*keep[:1], *many[:9]), None),
+        )
+        for plan, policies in refused:
+            new, actions = self.planned(plan, policies=policies)
+            self.assertEqual((new["state"], actions), ("split", ["show", "needPerson"]), plan)
+            self.assertEqual(new["attention"]["reason"], "approval")
+            self.assertEqual(new["parts"], self.parts("accepted", None, None))
+            self.assertNotIn("createParts", [action["kind"] for action in new["pending"]])
+            self.assertEqual([wait["for"] for wait in new["waits"]], ["parts"])
+
+    def test_a_kept_part_asks_a_person_and_the_split_stays(self):
+        state = self.revision()
+        result = {"parts": [{"key": 3, "item": "46"}], "kept": [{"item": "45"}]}
+        short = {"kind": "actionFinished", "action": "createParts", "result": result}
+        new, actions = self.go(state, short, self.POLICIES)
+        self.assertEqual((new["state"], actions), ("split", ["needPerson"]))
+        self.assertEqual(new["attention"]["reason"], "splitIncomplete")
+        self.assertEqual(new["attention"]["ref"], "45")
+        self.assertEqual(
+            new["parts"], self.parts("accepted", None, None) + [{"item": "46", "state": None}]
+        )
+        self.assertEqual([wait["for"] for wait in new["waits"]], ["parts"])
+
+    def test_a_notice_names_every_kept_part_and_only_a_dropped_open_one(self):
+        plan = self.plan_of({"title": "The schemas", "part": 43}, {"title": "The docs"})
+        state = self.planned(plan)[0]
+        kept = [{"item": "99"}, {"item": "45"}, {"item": "44"}, {"item": "45"}, {"item": "43"}]
+        result = {"parts": [{"key": 2, "item": "46"}], "kept": kept}
+        short = {"kind": "actionFinished", "action": "createParts", "result": result}
+        new, _ = self.go(state, short, self.POLICIES)
+        self.assertEqual(new["attention"]["ref"], "45")
+        self.assertIn("45, 44", new["attention"]["text"])
+        self.assertNotIn("43", new["attention"]["text"])
+        self.assertNotIn("99", new["attention"]["text"])
+        # A kept part that ended meanwhile gives no notice.
+        ended, _ = self.go(state, {"kind": "partEnded", "part": "45", "state": "dropped"})
+        result = {"parts": [{"key": 2, "item": "46"}], "kept": [{"item": "45"}]}
+        short = {"kind": "actionFinished", "action": "createParts", "result": result}
+        done, actions = self.go(ended, short, self.POLICIES)
+        self.assertIsNone(done["attention"])
+        self.assertNotIn("needPerson", actions)
+
+    def test_a_change_that_waited_for_a_revision_plans_before_the_notice(self):
+        state = self.revision()
+        noted, _ = self.go(state, self.comment(), self.POLICIES)
+        self.assertIn("waitingChange", noted)
+        result = {"parts": [{"key": 3, "item": "46"}], "kept": [{"item": "45"}]}
+        short = {"kind": "actionFinished", "action": "createParts", "result": result}
+        new, actions = self.go(noted, short, self.POLICIES)
+        self.assertEqual((new["state"], actions), ("planning", ["runAgent"]))
+        self.assertNotIn("waitingChange", new)
+        self.assertEqual(new["parts"][-1], {"item": "46", "state": None})
+
+    def test_an_unlisted_part_that_ends_during_a_revision_is_not_kept(self):
+        plan = self.plan_of(
+            {"title": "The schemas", "part": 43},
+            {"title": "The step", "part": 44},
+            {"title": "The docs", "part": 45},
+            {"title": "The tests"},
+        )
+        state = self.planned(plan)[0]
+        new, actions = self.go(state, {"kind": "partEnded", "part": "99", "state": "accepted"})
+        self.assertEqual(actions, [])
+        self.assertEqual(new["parts"], state["parts"])
+
+    def test_the_end_of_the_last_open_part_waits_for_a_revision_s_result(self):
+        plan = self.plan_of(
+            {"title": "The schemas", "part": 43},
+            {"title": "The step", "part": 44},
+            {"title": "The docs", "part": 45},
+            {"title": "The tests"},
+        )
+        state = self.planned(plan)[0]
+        one, _ = self.go(state, {"kind": "partEnded", "part": "44", "state": "accepted"})
+        two, actions = self.go(one, {"kind": "partEnded", "part": "45", "state": "accepted"})
+        self.assertEqual((two["state"], actions), ("split", []))
+        self.assertEqual([part["state"] for part in two["parts"]], ["accepted"] * 3)
+        result = {"parts": [{"key": 4, "item": "46"}], "kept": []}
+        short = {"kind": "actionFinished", "action": "createParts", "result": result}
+        done, actions = self.go(two, short, self.POLICIES)
+        # The added part is still open, so the split goes on waiting for it.
+        self.assertEqual((done["state"], actions), ("split", []))
+        self.assertEqual([wait["for"] for wait in done["waits"]], ["parts"])
+        ended, actions = self.go(done, {"kind": "partEnded", "part": "46", "state": "accepted"})
+        self.assertEqual((ended["state"], actions), ("accepted", ["close"]))
 
     def test_a_reopened_split_item_has_no_parts_and_its_next_plan_files_its_own(self):
         ended = self.parts("accepted", "accepted")

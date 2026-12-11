@@ -7,9 +7,11 @@ from pathlib import Path
 from unittest import mock
 
 from nexkit import autopilot, progress
+from nexkit.publish import post_plan, revise_criteria
 from nexkit.route import route
-from nexkit.state import empty_state, render_run, render_state, run_comments
+from nexkit.state import empty_state, latest_plan, render_run, render_state, run_comments
 from tests.support import BOT_LOGIN, FakeGitHub, make_config
+from tests.test_publish import PLAN
 from tests.test_route import comment_event, ready_round, reported
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -82,6 +84,45 @@ class AutopilotReasonTests(unittest.TestCase):
         progress.show_command(self.gh, decision, "running")
         [(comment, run)] = run_comments(self.gh.comments(5))
         return comment["body"], run
+
+    def test_a_requirements_round_names_the_writer_and_links_the_change_in_its_two_lines(self):
+        change = "https://github.com/acme/app/issues/6#issuecomment-31"
+        reason = (
+            "`@olivia` commented while pull request #6 is open, so a fix round carries the "
+            "change on and revises the plan's criteria"
+        )
+        fields = {"command": "fix", "target": 6, "auto": "autopilot,requirements"}
+        self.started(reason, cause=change, writer="olivia", **fields)
+        post_plan(self.gh, 5, {**PLAN, "acceptance_criteria": ["A name has at most 100."]})
+        decision = {
+            "action": "fix",
+            "issue": 5,
+            "pr": 6,
+            "note": "`@olivia` commented: allow 200.",
+            "autopilot": True,
+            "requirements": True,
+            "actor": BOT_LOGIN,
+        }
+        line = progress.started_by(self.gh, decision)
+        self.assertEqual(line, f"autopilot started it: {reason} ([what caused it]({change}))")
+        output = {"status": "done", "acceptance_criteria": ["A name has at most 200."]}
+        self.assertTrue(revise_criteria(self.gh, decision, {"status": "done", "output": output}))
+        body = latest_plan(self.gh.comments(5))["body"]
+        # The writer, not the App that dispatched the round, and the writer's change.
+        self.assertIn(f"`@olivia`'s [change]({change}): 1 changed.*", body)
+        self.assertNotIn(BOT_LOGIN, body)
+
+    def test_a_requirements_round_with_no_record_names_a_writer_and_another_autopilot_round_none(
+        self,
+    ):
+        post_plan(self.gh, 5, {**PLAN, "acceptance_criteria": ["A."]})
+        decision = {"action": "fix", "issue": 5, "pr": 6, "note": "Allow 200.", "autopilot": True}
+        output = {"status": "done", "acceptance_criteria": ["B."]}
+        result = {"status": "done", "output": output}
+        # Autopilot's own round, which carries no change of requirements, rewrites nothing.
+        self.assertFalse(revise_criteria(self.gh, decision, result))
+        self.assertTrue(revise_criteria(self.gh, {**decision, "requirements": True}, result))
+        self.assertIn("a writer's change", latest_plan(self.gh.comments(5))["body"])
 
     def test_the_run_comment_holds_the_reason_and_its_cause_from_the_record(self):
         cause = "https://github.com/acme/app/issues/5#issuecomment-31"

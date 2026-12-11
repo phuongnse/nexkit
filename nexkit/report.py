@@ -93,6 +93,7 @@ COMPLETED = {
     "merged",
     "merge_refused",
     "auto_fix",
+    "carry_on",
     "needs_human",
     "up_to_date",
     "conflict_fix",
@@ -3575,6 +3576,15 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
             message = (
                 f"Starting automatic fix round {state['auto_fixes']} of "
                 f"{cfg['fix']['max_auto_rounds']} for the failing checks and blocking findings."
+            )
+        elif ends == "carry_on":
+            # The engine stored the fix round that carries the change of requirements which came
+            # while this round ran. It is a person's round: nothing is counted, and autopilot's
+            # sweep starts it with the change as its note (`autopilot._requirements_step`).
+            outcome = "carry_on"
+            message = (
+                "The requirements changed while this round ran, so a fix round that carries the "
+                "change on and revises the plan's criteria starts next."
             )
         elif ends == "needs_human":
             outcome = "needs_human"

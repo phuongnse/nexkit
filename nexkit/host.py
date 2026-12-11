@@ -1112,7 +1112,11 @@ def _taken_event(gh, number, pull, comments, holds, one, taken=lambda: True, cha
     # The engine ignores what is not a collaborator's comment (`autopilot._commented_after`): an
     # author outside the repository's collaborators, and a command that is not taken as one.
     trusted = raw.get("author_association") in TRUSTED_ASSOCIATIONS and command is None
-    by = _person(login, "reader" if trusted else "outside")
+    # A collaborator who can write is a writer: with an open change, the engine counts a writer's
+    # comment as a change of requirements (`requirements_changed`). One who cannot write is a
+    # reader, which only plans again before `/nexkit go`.
+    role = "writer" if autopilot._counts(gh, login) else "reader"
+    by = _person(login, role if trusted else "outside")
     return _event("commented", number, at, name, by=by, text=text)
 
 
@@ -1288,12 +1292,14 @@ def take(gh, cfg, number, tries=item_state.TRIES, sleep=time.sleep):
         raise _edited(edited) from None
 
 
-def _take(gh, cfg, number, tries, sleep):
-    comment, doc = item_state.read(gh, number)
-    if doc is None:
-        return []
+def _untaken(gh, cfg, number, comment, doc, comments):
+    """The sources of work item `number` that its stored state, the document `doc` of the state
+    comment `comment`, has not taken yet, each with the event that it gives, oldest first, and the
+    policies that decide them (None when nothing is untaken). `comments` are the item's comments.
+    Only the newest change to the title or text counts: it holds the earlier ones, and the prompt
+    lists each of them from GitHub's history (`context.fetch`). A source that gives no event, or
+    an event that the schema refuses, is left out. It reads GitHub and stores nothing."""
     cursor = item_state.since(comment)
-    comments = gh.comments(number)
     pull = _pull(doc)
     # A person's own pull request is a work item too, but GitHub has no issue behind its
     # number for `issue_revisions`, and its text is not an issue's to edit.
@@ -1313,13 +1319,47 @@ def _take(gh, cfg, number, tries, sleep):
     sources = [
         one for one in _sources(gh, number, pull, comments, changes) if _newer(one, cursor, comment)
     ]
-    # Each run takes only the newest change to the title or text: the newest text holds the
-    # earlier ones, and the prompt lists each of them from GitHub's history (`context.fetch`).
+    # Each run takes only the newest change to the title or text.
     named = {change["name"] for change in changes}
     kinds = ("edit", "plan-edit", "issue-event")
     changed = [one for one in sources if one.name in named and one.kind in kinds]
     newest = changed[-1].cursor if changed else None
     holds = {name for name, does in autopilot.autopilot_labels(cfg).items() if does.get("hold")}
+    autopilot_takes = []
+
+    def takes_it():
+        """Whether autopilot takes the issue now, read once for this run, when a hold label was
+        added and for the policies of the events taken."""
+        if not autopilot_takes:
+            autopilot_takes.append(
+                autopilot.takes(cfg) and autopilot.taken(gh, cfg, gh.issue(number))
+            )
+        return autopilot_takes[0]
+
+    # An issue that autopilot does not take gets the policies without autopilot, whose rounds
+    # nobody carries on but a person.
+    found_policies = (
+        policies(cfg, item_profile(cfg, comments), taken=takes_it()) if sources else None
+    )
+    found = []
+    for one in sources:
+        if one in changed and one.cursor != newest:
+            continue
+        event = _taken_event(gh, number, pull, comments, holds, one, takes_it, changes)
+        if event is not None and protocol.check(event, "event.schema.json", "event"):
+            event = None
+        if event is not None:
+            found.append((one, event))
+    return found, found_policies
+
+
+def _take(gh, cfg, number, tries, sleep):
+    comment, doc = item_state.read(gh, number)
+    if doc is None:
+        return []
+    comments = gh.comments(number)
+    untaken, found_policies = _untaken(gh, cfg, number, comment, doc, comments)
+    pull = _pull(doc)
     closed = {}
 
     def is_closed(on):
@@ -1337,31 +1377,8 @@ def _take(gh, cfg, number, tries, sleep):
             heads[on] = gh.pull(on)["head"]["sha"]
         return heads[on]
 
-    autopilot_takes = []
-
-    def takes_it():
-        """Whether autopilot takes the issue now, read once for this run, when a hold label was
-        added and for the policies of the events taken."""
-        if not autopilot_takes:
-            autopilot_takes.append(
-                autopilot.takes(cfg) and autopilot.taken(gh, cfg, gh.issue(number))
-            )
-        return autopilot_takes[0]
-
-    # An issue that autopilot does not take gets the policies without autopilot, whose rounds
-    # nobody carries on but a person.
-    found_policies = (
-        policies(cfg, item_profile(cfg, comments), taken=takes_it()) if sources else None
-    )
     taken = []
-    for one in sources:
-        if one in changed and one.cursor != newest:
-            continue
-        event = _taken_event(gh, number, pull, comments, holds, one, takes_it, changes)
-        if event is not None and protocol.check(event, "event.schema.json", "event"):
-            event = None
-        if event is None:
-            continue
+    for one, event in untaken:
         if event["kind"] in ("requested", "changesRequested") and is_closed(one.on):
             # A command on a closed issue or pull request is refused before the engine is asked
             # (`route._decide`), so it never reaches the stored state: `take` only moves the
@@ -1396,7 +1413,12 @@ def _take(gh, cfg, number, tries, sleep):
         state, actions = item_state.apply(
             gh, number, answer, tries=tries, sleep=sleep, since=one.cursor
         )
-        if stored and (stored[0] or "waitingChange" in state):
+        # A writer's comment that comes while a change of requirements waits for its round or runs
+        # (`requirementsChanged`) is taken as a change too, though the engine records nothing new.
+        waits = "waitingChange" in state or (
+            "requirementsChanged" in state and stored and stored[1]["by"]["role"] == "writer"
+        )
+        if stored and (stored[0] or waits):
             _acknowledge(gh, stored[1])
         if stored and stored[0]:
             taken.append((stored[1], actions))
@@ -1407,8 +1429,9 @@ def _acknowledge(gh, event):
     """Add 👀 to the comment that the event `event` takes as a change: a `commented` event of a
     comment, new or edited, whose author is not `outside`. The caller adds it only after the
     engine's answer to the event is stored, when that answer changed the state or the state
-    holds a change that waits for a round (`waitingChange`), so a comment that changes nothing
-    gets none. `GitHub.react` gives a reaction once, however often it is called."""
+    holds a change that waits for a round (`waitingChange`), or a writer's comment while a change
+    of requirements stands (`requirementsChanged`), so a comment that changes nothing gets none.
+    `GitHub.react` gives a reaction once, however often it is called."""
     text = event.get("text") or {}
     if event["kind"] != "commented" or text.get("name") != "comment":
         return
@@ -1447,7 +1470,7 @@ def _closing_answer(gh, number, event, one, state):
     comment. Without it, the questions that wait would be answered by a new plan, and the
     writer's answer lost (`after_go`)."""
     asked = state.get("questions")
-    if event["kind"] != "commented" or event["by"]["role"] != "reader" or not asked:
+    if event["kind"] != "commented" or event["by"]["role"] not in ("reader", "writer") or not asked:
         return None
     picked = _picked(one.raw.get("body"), {"questions": asked["items"]})
     by = (one.raw.get("user") or {}).get("login") or ""
@@ -1687,6 +1710,103 @@ def decide(
     if with_changed:
         return state, answers[0][1], changed
     return state, answers[0][1]
+
+
+# The events that a writer's change of requirements is sent as: a change to the item's text, and
+# a comment. Only a writer's counts (`requirements_changed`).
+REQUIREMENT_EVENTS = ("textChanged", "commented")
+
+
+def requirements_round(gh, cfg, number, comments, write=False):
+    """(state, action) of the fix round that carries a writer's change of requirements onto work
+    item `number`'s open change, as the engine stored or would store it, or None when there is
+    none to start. `action` is the pending `fix` `runAgent` that the engine's `carry_requirements`
+    stores for a person: it has not started, is no automatic round and has an empty note, which a
+    writer's own `/nexkit fix <note>` never has (that round runs itself).
+
+    The sweep previews it (`write` False): the writer's `textChanged` and `commented` events that
+    the stored state has not taken yet are decided on the stored state, and nothing is stored. The
+    step run of the item's group, which `take` ran before (`write`), reads the stored state. Never
+    raises: an item whose state cannot be read, or that the engine refuses, has none."""
+    try:
+        comment, doc = stored(gh, cfg, number)
+        if comment is None or doc is None:
+            return None
+        state = doc
+        if not write:
+            untaken, found_policies = _untaken(gh, cfg, number, comment, doc, comments)
+            events = [
+                event
+                for _, event in untaken
+                if event["kind"] in REQUIREMENT_EVENTS and event["by"]["role"] == "writer"
+            ]
+            if events:
+                state, _ = decide_all(
+                    gh, cfg, number, events, found_policies=found_policies, write=False
+                )
+    except (Refused, GitHubError, item_state.StateError):
+        return None
+    if "requirementsChanged" not in state:
+        return None
+    fixing = (state.get("rounds") or {}).get("fixRound") or {}
+    if fixing.get("auto") is not False or fixing.get("note"):
+        return None
+    for action in state.get("pending") or []:
+        if action["kind"] == "runAgent" and action.get("stage") == "fix":
+            return None if action.get("started") else (state, action)
+    return None
+
+
+def requirements_note(gh, number, comments, pull_comments, since):
+    """(note, newest) of the change of requirements that began at `since`, the time that the
+    state's `requirementsChanged` holds: the note of the fix round that carries it on, and
+    `newest`, (login, link, what) of the latest change, such as ("alice", link, "edited the issue")
+    or ("alice", link, "commented"), or None when none is found.
+
+    The note holds, oldest first, what writers changed after `since`: the diffs of their edits of
+    the issue and of their own comments (`context.edit_notes`) and the texts of their plain
+    comments on the issue and the pull request, each with its author, and the link to a comment.
+    Each text is redacted, has its marker openings made inert and mentions no one, and the note
+    is clipped to `HISTORY["note"]` characters. A comment counts when its author may write and is
+    no bot (`autopilot._counts`) and it is no command."""
+    from .context import _history_text, edit_changes, edit_note
+    from .redact import Redactor
+    from .route import parse_command
+    from .state import inert_markers
+
+    redact = Redactor()
+    limit = autopilot.parse_iso(since)
+    entries = []
+    for change in edit_changes(gh, number, {"created_at": since}, comments):
+        entry = edit_note(change, redact)
+        link = _change_link(gh, number, change)
+        what = f"edited {_edited_what(change)}"
+        at = autopilot.parse_iso(change["at"])
+        entries.append((at, change["name"], change["login"], link, what, entry["text"]))
+    for raw in [*comments, *pull_comments]:
+        login = (raw.get("user") or {}).get("login") or ""
+        posted = autopilot.parse_iso(raw.get("created_at"))
+        if (
+            posted is None
+            or (limit and posted < limit)
+            or (raw.get("user") or {}).get("type") == "Bot"
+            or by_bot(raw)
+            or raw.get("author_association") not in TRUSTED_ASSOCIATIONS
+            or parse_command(raw.get("body"))[0]
+            or not autopilot._counts(gh, login)
+        ):
+            continue
+        link = raw.get("html_url") or ""
+        body = autopilot.unmentioned(inert_markers(redact(raw.get("body") or "")))
+        text = f"commented {link}:\n\n{body}".strip()
+        entries.append((posted, f"comment-{raw['id']:020d}", login, link, "commented", text))
+    entries.sort(key=lambda entry: entry[:2])
+    if not entries:
+        return "", None
+    note = "\n\n".join(f"`@{login}` {text}" for _, _, login, _, _, text in entries)
+    _, _, login, link, what, _ = entries[-1]
+    # The size that the engine keeps of a fix round's note.
+    return _history_text(note, "note"), (login, link, what)
 
 
 def ends_without_change(gh, cfg, number):
@@ -3303,13 +3423,15 @@ def _on_base(gh, cfg, item, observed, pull):
 
 # What `report` does after a round of a NexKit pull request, by what the engine answers: the
 # round is ready for a person, or merges, or a hold keeps its merge back; an automatic fix
-# round starts, waits for the base branch's failure to end, or a hold keeps it back; or a
-# person decides what still fails.
+# round starts, a fix round that carries a writer's change of requirements starts (`carry_on`),
+# the item waits for the base branch's failure to end, or a hold keeps it back; or a person
+# decides what still fails.
 ROUND_ENDS = (
     "ready",
     "merge",
     "held_merge",
     "auto_fix",
+    "carry_on",
     "ci_waiting",
     "held_fix",
     "needs_human",
@@ -3661,7 +3783,10 @@ def _round_end(answer, recheck):
     if state["state"] == "accepting" and state["hold"]:
         return "held_merge"
     if "runAgent" in kinds and kinds["runAgent"]["stage"] == "fix":
-        return "auto_fix"
+        person = kinds["runAgent"].get("by") == "person"
+        # A person's round counts no automatic round: it carries a writer's change of requirements
+        # that came while this round ran, which autopilot's sweep starts as it starts the first.
+        return "carry_on" if person and "requirementsChanged" in state else "auto_fix"
     if state["state"] == "fixing" and any(w["for"] == "baseFailure" for w in state["waits"]):
         return "ci_waiting"
     if state["state"] == "fixing" and state["hold"]:

@@ -2161,6 +2161,150 @@ class ScenarioTests(unittest.TestCase):
         review = {**decision, "action": "review"}
         self.assertIn(revised, support.prompt_texts(pipe.gh, review, "review")["plan"])
 
+    def carried_change(self, change):
+        """A writer's change while pull request 6 of issue 5 is open, made by `change(pipe)`: the
+        plan lists one criterion, the fix round that carries the change returns `revised`. Returns
+        (pipe, the fix runs' inputs, the played commands, the calls of `_count_round`, the stored
+        `rounds.counted` before and after the change)."""
+        revised = "A name has at most 200 characters."
+        fixes = []
+
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                return plan(acceptance_criteria=["A name has at most 100 characters."])
+            found = done()
+            if inputs["command"] == "fix":
+                fixes.append(inputs)
+                found["agent"]["output"] = {
+                    "status": "done",
+                    "summary": "Allowed 200.",
+                    "checks_run": [],
+                    "changes": [],
+                    "testing": "",
+                    "acceptance_criteria": [revised],
+                }
+            return found
+
+        pipe = Pipeline(self, config(merge={"auto": False}), script)
+        pipe.issue(5)
+        pipe.play()
+        self.assertEqual(item_state.read(pipe.gh, 5)[1]["state"], "ready")
+        before = item_state.read(pipe.gh, 5)[1]["rounds"]["counted"]
+        change(pipe)
+        with mock.patch.object(autopilot, "_count_round", wraps=autopilot._count_round) as counted:
+            played = pipe.play()
+        after = item_state.read(pipe.gh, 5)[1]["rounds"]["counted"]
+        return pipe, fixes, played, counted.call_args_list, (before, after)
+
+    def test_a_writers_edit_of_the_issue_while_its_pull_request_is_open_revises_the_plan(self):
+        def now():
+            return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        def edit(pipe):
+            pipe.gh.edit_issue(5, "Please add it.\nA name has at most 200 characters.", at=now())
+
+        revised = "A name has at most 200 characters."
+        pipe, fixes, played, counted, (before, after) = self.carried_change(edit)
+        self.assertEqual(played, [("plan", 5), ("go", 5), ("fix", 6)])
+        [fix] = fixes
+        self.assertEqual(fix["auto"], "autopilot,requirements")
+        self.assertIn("+A name has at most 200 characters.", fix["note"])
+        self.assertIn("`@alice`", fix["note"])
+        plan_comment = latest_plan(pipe.gh.comments(5))
+        self.assertIn(f"- [ ] {revised}", plan_comment["body"])
+        self.assertNotIn("at most 100 characters", plan_comment["body"])
+        issue_link = "https://github.com/acme/app/issues/5"
+        self.assertIn(f"`@alice`'s [change]({issue_link}): 1 changed.", plan_comment["body"])
+        review = {"action": "review", "issue": 5, "pr": 6, "note": ""}
+        self.assertIn(revised, support.prompt_texts(pipe.gh, review, "review")["plan"])
+        # A person's round: no automatic round is used up or counted.
+        self.assertEqual(before, after)
+        self.assertEqual(counted, [])
+        self.assertEqual(item_state.read(pipe.gh, 5)[1]["state"], "ready")
+        self.assertNotIn("requirementsChanged", item_state.read(pipe.gh, 5)[1])
+
+    def test_a_writers_comment_on_the_pull_request_carries_its_text_into_a_fix_round(self):
+        text = "Allow names up to 200 characters, not 100."
+        comments = []
+
+        def comment(pipe):
+            at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+            comments.append(pipe.gh.human_comment(6, text, login="olivia", at=at))
+
+        revised = "A name has at most 200 characters."
+        pipe, fixes, played, counted, (before, after) = self.carried_change(comment)
+        self.assertEqual(played, [("plan", 5), ("go", 5), ("fix", 6)])
+        [fix] = fixes
+        self.assertEqual(fix["auto"], "autopilot,requirements")
+        self.assertIn(f"`@olivia` commented {comments[0]['html_url']}", fix["note"])
+        self.assertIn(text, fix["note"])
+        plan_comment = latest_plan(pipe.gh.comments(5))
+        self.assertIn(f"- [ ] {revised}", plan_comment["body"])
+        self.assertIn(f"`@olivia`'s [change]({comments[0]['html_url']})", plan_comment["body"])
+        self.assertEqual((before, after, counted), (before, before, []))
+        # NexKit marked the comment as taken.
+        self.assertIn((comments[0]["id"], "eyes"), pipe.gh.reactions)
+        # The run comment says who changed what, links it and says that the criteria are revised.
+        # Autopilot's record says who changed what, links it and says that the criteria are revised.
+        [started] = pipe.gh.comments_matching(5, "NexKit autopilot started `/nexkit fix`")
+        self.assertIn("`@olivia` commented while pull request #6 is open", started["body"])
+        self.assertIn("revises the plan's criteria", started["body"])
+
+    def test_a_comment_of_a_reader_and_an_edit_of_the_app_start_no_fix_round(self):
+        def now():
+            return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        def reader(pipe):
+            pipe.gh.human_comment(6, "Allow 200 characters.", login="bob", at=now())
+
+        def app(pipe):
+            pipe.gh.edit_issue(5, "Please add it.\nAllow 200.", login=BOT_LOGIN, at=now())
+
+        for change in (reader, app):
+            pipe, fixes, played, counted, _ = self.carried_change(change)
+            self.assertEqual((played, fixes, counted), ([("plan", 5), ("go", 5)], [], []))
+            self.assertNotIn("requirementsChanged", item_state.read(pipe.gh, 5)[1])
+            self.assertEqual(pipe.gh.reactions, [])
+
+    def test_comments_that_come_while_a_carrying_round_runs_get_eyes_and_one_round_after_it(self):
+        late, fixes = [], []
+
+        def now():
+            return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        def comment(pipe, pull):
+            # The first comment starts a round of its own. The second comes while that round
+            # waits or runs, adds nothing to the state, and is carried on by one round after it.
+            for text in ("And 300 for admins.", "And 400 for owners."):
+                late.append(pipe.gh.human_comment(6, text, login="olivia", at=now()))
+
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                return plan(acceptance_criteria=["A name has at most 100 characters."])
+            found = done()
+            if inputs["command"] == "fix":
+                fixes.append(inputs)
+                if not late:
+                    found["meanwhile"] = comment
+            return found
+
+        pipe = Pipeline(self, config(merge={"auto": False}), script)
+        pipe.issue(5)
+        pipe.play()
+        pipe.gh.human_comment(6, "Allow 200 characters.", login="olivia", at=now())
+        played = pipe.play()
+        self.assertEqual(played[2:], [("fix", 6)] * 3)
+        for comment in late:
+            self.assertEqual(pipe.gh.reactions.count((comment["id"], "eyes")), 1)
+        # Each round is a person's, started as the change it carries: no automatic round counts.
+        self.assertEqual([f["auto"] for f in fixes], ["autopilot,requirements"] * 3)
+        self.assertIn("And 400 for owners.", fixes[-1]["note"])
+        self.assertNotIn("requirementsChanged", item_state.read(pipe.gh, 5)[1])
+        self.assertEqual(item_state.read(pipe.gh, 5)[1]["rounds"]["counted"], 0)
+        bodies = [c["body"] for c in pipe.gh.comments(6)]
+        self.assertTrue(all("Starting automatic fix round" not in body for body in bodies))
+        self.assertTrue(any("Automatic fix rounds used: 0." in body for body in bodies))
+
     def test_a_base_branch_move_starts_no_round_on_a_persons_pull_request(self):
         pipe = Pipeline(self, config(), lambda pipe, inputs: done())
         pull = self.persons_pull_request(pipe)

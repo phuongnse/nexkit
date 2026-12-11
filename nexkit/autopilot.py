@@ -2207,6 +2207,9 @@ def _pull_outcome(
     """The step for an issue whose NexKit pull request is open, from the outcome of its latest
     round that none of `_pull_step`'s first checks answered."""
     comment, latest = _meaningful(rounds)
+    carried = _requirements_step(gh, cfg, issue, pull, comments, pull_comments, start, write)
+    if carried:
+        return carried
     if latest.get("outcome") in (UNTRUSTED_ROUND, UNTRUSTED_MERGE):
         if not _vouched_again(gh, issue, comment):
             return _step(issue, "waits", latest.get("attention") or UNTRUSTED_REASON)
@@ -2241,6 +2244,41 @@ def _pull_outcome(
     if conflict:
         return _step(issue, "waits", conflict)
     return _step(issue, "active", f"pull request #{pull} is open")
+
+
+def _requirements_step(gh, cfg, issue, pull, comments, pull_comments, start, write=False):
+    """The step that starts the fix round carrying a writer's change of requirements onto the
+    open pull request `pull`, or None when none is to start. The engine decides it: it stores the
+    round for a writer's edit or plain comment (`host.requirements_round`), which the sweep
+    previews from the changes that the stored state has not taken yet and the step run reads from
+    what `take` stored. The round is `/nexkit fix` with the `auto` input `autopilot,requirements`,
+    and no `count`: it is a person's round, so `fix.max_auto_rounds` is not used up. Its note
+    holds what changed since the change began, and the record names its newest author and links
+    it."""
+    from .host import requirements_note, requirements_round
+
+    found = requirements_round(gh, cfg, issue["number"], comments, write=write)
+    if found is None:
+        return None
+    state, _ = found
+    since = state["requirementsChanged"]["since"]
+    note, newest = requirements_note(gh, issue["number"], comments, pull_comments, since)
+    login, link, what = newest or ("", "", "")
+    who = f"`@{login}` {what}" if login else "a writer changed the requirements"
+    reason = (
+        f"{who} while pull request #{pull} is open, so a fix round carries the change on and "
+        "revises the plan's criteria"
+    )
+    note = note or (
+        "A writer changed the issue or commented on it after the plan. Read the issue and its "
+        "discussion for what changed."
+    )
+    fields = {**start, "target": pull, "auto": f"{AUTO},requirements", "note": note}
+    if link:
+        fields["cause"] = link
+    if login:
+        fields["writer"] = login
+    return _step(issue, "start", reason, command="fix", **fields)
 
 
 def _released(gh, cfg, issue, pull, comment, run, pull_comments, start, now, write=False):
@@ -2777,6 +2815,8 @@ def _assess(gh, cfg, issue, open_pulls, now=None, where=None, write=False):
             "note": record.get("note") or "",
             "basis": current,
             **({"auto": record["auto"]} if record.get("auto") else {}),
+            # A round that carries a change of requirements keeps who changed what.
+            **{key: record[key] for key in ("writer", "cause") if record.get(key)},
         }
         what = f"the {command} that autopilot started did not run"
         if record.get("refused"):
@@ -3207,6 +3247,9 @@ def start(gh, step, workflow, ref, now=None):
     cause = _cause(gh, step)
     if cause:
         record["cause"] = cause
+    if step.get("writer"):
+        # Whose change a round carries on, for the line under its revised criteria.
+        record["writer"] = step["writer"]
     run = f" in [a new run]({record['url']})" if record.get("url") else ""
     on = "" if target == step["number"] else f" on #{target}"
     text = textutil.ended(

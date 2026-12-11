@@ -159,59 +159,65 @@ def _line_diff(before, after):
     return "\n".join(list(lines)[2:])
 
 
-def edit_notes(gh, number, plan, comments=()):
+def edit_changes(gh, number, plan, comments=()):
     """The changes that writers made to issue `number`'s title or text after the plan comment
     `plan` (`autopilot.issue_changes`), and the edits that authors made to their own comments
-    `comments` (`autopilot.comment_changes`), as discussion entries of the kind `note`, oldest
-    first. A text change shows as a line diff and a title change as the old and the new title.
-    What a person wrote is untrusted: each text is redacted and has its marker openings made
-    inert."""
-    redact = Redactor()
-
-    def safe(text):
-        return inert_markers(redact(text))
-
-    notes = []
+    `comments` (`autopilot.comment_changes`), oldest first. Only `plan["created_at"]` of `plan`
+    is read."""
     changes = [
         *issue_changes(gh, number, plan["created_at"]),
         *comment_changes(gh, comments, plan["created_at"]),
     ]
-    for change in sorted(changes, key=lambda found: (parse_iso(found["at"]), found["name"])):
-        before, after = change["before"], change["after"]
-        if change["what"] == "comment":
-            link = change["url"]
-            if before is None or after is None:
-                text = (
-                    f"Edited their comment {link}. GitHub did not give the text of this edit, so "
-                    "the comment's text in this prompt is the current one."
-                )
-            else:
-                diff = safe(_line_diff(before, after))
-                ticks = fence(diff)
-                text = f"Edited their comment {link}:\n\n{ticks}diff\n{diff}\n{ticks}"
-        elif change["what"] == "title":
-            old = safe(before) if isinstance(before, str) else "an earlier title"
-            new = safe(after) if isinstance(after, str) else "another title"
-            text = f'Changed the title from "{old}" to "{new}".'
-        elif before is None or after is None:
+    return sorted(changes, key=lambda found: (parse_iso(found["at"]), found["name"]))
+
+
+def edit_notes(gh, number, plan, comments=()):
+    """The changes of `edit_changes` as discussion entries of the kind `note`, oldest first. A
+    text change shows as a line diff and a title change as the old and the new title. What a
+    person wrote is untrusted: each text is redacted and has its marker openings made inert."""
+    redact = Redactor()
+    return [edit_note(change, redact) for change in edit_changes(gh, number, plan, comments)]
+
+
+def edit_note(change, redact):
+    """The discussion entry of the kind `note` for the change `change` (`edit_changes`), with
+    its texts passed through `redact`, a `Redactor`."""
+
+    def safe(text):
+        return inert_markers(redact(text))
+
+    before, after = change["before"], change["after"]
+    if change["what"] == "comment":
+        link = change["url"]
+        if before is None or after is None:
             text = (
-                "Edited the issue's text. GitHub did not give the text of this edit, so the "
-                "issue's text in this prompt is the current one."
+                f"Edited their comment {link}. GitHub did not give the text of this edit, so "
+                "the comment's text in this prompt is the current one."
             )
         else:
             diff = safe(_line_diff(before, after))
             ticks = fence(diff)
-            text = f"Edited the issue's text:\n\n{ticks}diff\n{diff}\n{ticks}"
-        notes.append(
-            {
-                "id": change["name"],
-                "author": change["login"],
-                "at": change["at"],
-                "kind": "note",
-                "text": text,
-            }
+            text = f"Edited their comment {link}:\n\n{ticks}diff\n{diff}\n{ticks}"
+    elif change["what"] == "title":
+        old = safe(before) if isinstance(before, str) else "an earlier title"
+        new = safe(after) if isinstance(after, str) else "another title"
+        text = f'Changed the title from "{old}" to "{new}".'
+    elif before is None or after is None:
+        text = (
+            "Edited the issue's text. GitHub did not give the text of this edit, so the "
+            "issue's text in this prompt is the current one."
         )
-    return notes
+    else:
+        diff = safe(_line_diff(before, after))
+        ticks = fence(diff)
+        text = f"Edited the issue's text:\n\n{ticks}diff\n{diff}\n{ticks}"
+    return {
+        "id": change["name"],
+        "author": change["login"],
+        "at": change["at"],
+        "kind": "note",
+        "text": text,
+    }
 
 
 def plan_edit_note(edit):

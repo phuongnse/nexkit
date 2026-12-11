@@ -310,12 +310,21 @@ def post_plan(gh, issue, output, profile=None, replan=False, passed=(), most=MAX
 def _revision_line(gh, decision, counts):
     """The line under a plan's revised criteria: who asked, the link to their comment or review
     and how many criteria changed, were added or dropped (state.CRITERIA_REVISED opens it)."""
-    from .progress import _own_link
+    from .progress import _autopilot_record, _own_link
 
-    actor = decision.get("actor")
+    if decision.get("requirements"):
+        # The App dispatched the round: autopilot's record of the run names the writer whose change
+        # it carries on, and links that change.
+        record = _autopilot_record(gh, decision) or {}
+        actor = record.get("writer")
+        link = _own_link(gh, record.get("cause"))
+        noun = "change"
+    else:
+        actor = decision.get("actor")
+        link = _own_link(gh, decision.get("comment_url") or decision.get("review_url"))
+        noun = "request"
     who = f"`@{actor}`'s" if actor else "a writer's"
-    link = _own_link(gh, decision.get("comment_url") or decision.get("review_url"))
-    asked = f"[request]({link})" if link else "request"
+    asked = f"[{noun}]({link})" if link else noun
     words = ("changed", "added", "dropped")
     named = [f"{count} {word}" for count, word in zip(counts, words, strict=True) if count]
     return f"{CRITERIA_REVISED}{who} {asked}: {', '.join(named)}.*"
@@ -327,15 +336,17 @@ def revise_criteria(gh, decision, result):
     round and the list differs from the plan's. Criteria it leaves word for word keep their
     ticks, the others start unticked, and a line under the list says who asked, with a link to
     their comment. The App edits its own comment, so it stays NexKit's record. A round with no
-    note, an automatic round, a person's pull request, a missing or empty list, or the same list
-    changes nothing. A rewrite that would pass a comment's size limit is not written. Returns
-    whether it wrote the plan."""
+    note, an automatic round, a round that autopilot started for another reason than a writer's
+    change of requirements (`requirements`), a person's pull request, a missing or empty list, or
+    the same list changes nothing. A rewrite that would pass a comment's size limit is not written.
+    Returns whether it wrote the plan."""
     output = result.get("output") or {}
     if (
         decision.get("action") != "fix"
         or decision.get("person")
         or decision.get("auto")
-        or decision.get("autopilot")
+        # Autopilot's own round revises nothing, except the one that carries a writer's change.
+        or (decision.get("autopilot") and not decision.get("requirements"))
         or not (decision.get("note") or "").strip()
     ):
         return False

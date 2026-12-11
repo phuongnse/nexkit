@@ -49,7 +49,7 @@ Every mention, and every reason under *Needs a person*, says what to do, why Nex
 | `paused`, not resumed | post the command again once the usage limit has reset. The agent hit its usage limit, and NexKit does not resume this run | |
 | `retry_waiting`, long past its time | post the command again, and check that NexKit's workflow has its `schedule` trigger. It was to run again after a transient error, and no run started it | the time it was to run |
 
-Without autopilot, these three say to delete the `### NexKit state` comment, or to push a commit to a pull request and comment `/nexkit review`.
+Without autopilot, the `agent_error`, `agent_failed` and `publish_failed` rows say to delete the `### NexKit state` comment, or to push a commit to a pull request and comment `/nexkit review`.
 
 Questions, checklist items and criteria to decide or confirm are listed whole, as the comment lists them, so a person decides from the mention alone. Only a list longer than `LISTED_LIMIT` (`nexkit/report.py`) characters ends early, at the end of a word. The mention then says so and names the comment that has the list whole. `nexkit status` gives the same reason, one item to a line.
 

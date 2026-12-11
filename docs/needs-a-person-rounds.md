@@ -1,6 +1,6 @@
 # When a round of a pull request stops
 
-This page is for a person whom NexKit mentioned about a round that stopped, or whom `nexkit status` lists under *Needs a person* for one. After it, you know what each such stop means and what to do.
+Read this page when a round on a pull request ran out of time, used up its automatic fix or conflict rounds, or needs a manual merge. Each section names one such stop, what it means and the step that carries the pull request on.
 
 For the other stops, see [When a person is needed](needs-a-person.md#when-nexkit-waits-for-a-person).
 

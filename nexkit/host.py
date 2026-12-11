@@ -1840,6 +1840,7 @@ def _newer_edit(said, edits):
 # What a person is told about a change that a writer or a collaborator made to an issue after its
 # plan (`change_notice`). `{who}` is `WHO_*`, `{link}` the link to the change, with its space.
 WHO_EDITED = "`@{login}` edited the issue"
+WHO_EDITED_COMMENT = "`@{login}` edited their comment"
 WHO_COMMENTED = "`@{login}` commented on the issue"
 WHO_UNKNOWN = "The issue changed"
 CHANGE_LINK = " ([what changed]({link}))"
@@ -1879,11 +1880,13 @@ CHANGE_SINCE_PLAN = {
 
 def _change_who(gh, number, said, edit):
     """(who, link) of the change that a notice names: the newest change after the plan, which
-    is `edit` (a change to the title or text) or else the newest comment of `said`, or no one
-    when GitHub shows none. The link is one on this repository's page, with its space."""
+    is `edit` (a change to the title or text, or an edit of a writer's own comment) or else the
+    newest comment of `said`, or no one when GitHub shows none. The link is one on this
+    repository's page, with its space."""
     if edit:
-        who = WHO_EDITED.format(login=edit["login"])
-        url = autopilot.issue_url(gh, number)
+        template = WHO_EDITED_COMMENT if edit["what"] == "comment" else WHO_EDITED
+        who = template.format(login=edit["login"])
+        url = _change_link(gh, number, edit)
     elif said:
         login = (said[-1].get("user") or {}).get("login")
         who = WHO_COMMENTED.format(login=login) if login else WHO_UNKNOWN
@@ -1898,9 +1901,9 @@ def change_notice(gh, cfg, number, comments, *, since=None, stage=None, reply=Fa
     """One line that says a change to issue `number` waits for a round or came after its plan,
     or "" when there is none to say. It is display only: the engine decides what a change starts
     (`on_textChanged`, `on_commented`), and nothing reads the line back. A change is a
-    collaborator's comment that is no command (`autopilot._commented_after`) or an edit of the
-    title or text that counts (`autopilot.edited_after`), after the comment `since` or, with
-    none, after the issue's latest plan.
+    collaborator's comment that is no command (`autopilot._commented_after`), an edit of the
+    title or text, or of a writer's own comment, that counts (`autopilot.changed_after`), after
+    the comment `since` or, with none, after the issue's latest plan.
 
     With `since`, the run comment of a `stage` round (`plan` or `implement`) of the issue, the
     line says that the newest change after it waits for the round to end, and what follows. With
@@ -1918,7 +1921,7 @@ def change_notice(gh, cfg, number, comments, *, since=None, stage=None, reply=Fa
             if not any(comment["id"] == since["id"] for comment in comments):
                 return ""
             said = autopilot._commented_after(comments, since)
-            edit = _newer_edit(said, autopilot.edited_after(gh, number, since))
+            edit = _newer_edit(said, autopilot.changed_after(gh, number, comments, since))
             if not said and not edit:
                 return ""
             who, link = _change_who(gh, number, said, edit)
@@ -1929,7 +1932,7 @@ def change_notice(gh, cfg, number, comments, *, since=None, stage=None, reply=Fa
         if plan is None:
             return ""
         said = autopilot._commented_after(comments, plan)
-        edit = _newer_edit(said, autopilot.edited_after(gh, number, plan))
+        edit = _newer_edit(said, autopilot.changed_after(gh, number, comments, plan))
         doc = None
         try:
             doc = stored(gh, cfg, number)[1]

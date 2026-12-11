@@ -125,7 +125,7 @@ hold:
   revisions: the text the App wrote, which the edit history gives, and the edited text reach the
   re-plan's prompt only as lines of a diff, redacted and with marker openings made inert.
 
-  NexKit reads the edit history only of the comments of bots that were edited, which needs only
+  NexKit reads the edit history of the comments of bots that were edited, which needs only
   the read access every job's token has. It reads the texts of the revisions only of a comment
   that someone other than the App edited. For a collaborator's comment that was edited after the
   cursor or the plan, it reads the whole history with its texts, to tell the author's edit from

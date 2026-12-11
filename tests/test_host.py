@@ -8809,6 +8809,36 @@ class ChangeNoticeTest(HostCase):
         self.assertIn("`@bob` commented on the issue after its plan", found)
         self.assertIn(f"[what changed]({said['html_url']})", found)
 
+    def comment_edited(self, login="alice"):
+        said = self.gh.human_comment(5, "Names have at most 200 characters.", login=login)
+        self.plan(5)
+        self.gh.edit_comment(said, "Names have at most 300 characters.", at="2099-01-01T00:00:00Z")
+        return said
+
+    def test_a_writer_s_edit_of_their_own_comment_after_the_plan_is_named_with_its_link(self):
+        said = self.comment_edited()
+        found = self.notice(reply=True)
+        self.assertTrue(found.startswith("`@alice` edited their comment after its plan"), found)
+        self.assertIn(f"[what changed]({said['html_url']})", found)
+        self.assertIn("`/nexkit plan` plans the issue again with the change.", found)
+
+    def test_a_round_says_that_an_edit_of_a_comment_waits_for_its_end(self):
+        said = self.gh.human_comment(5, "Names have at most 200 characters.", login="alice")
+        run = self.run_comment(5, "plan")
+        self.gh.edit_comment(said, "Names have at most 300 characters.", at="2099-01-01T00:00:00Z")
+        for stage in ("plan", "implement"):
+            found = self.notice(since=run, stage=stage)
+            self.assertTrue(
+                found.startswith("`@alice` edited their comment while this round ran ("), found
+            )
+            self.assertIn(f"[what changed]({said['html_url']})", found)
+            self.assertIn("The change waits for the round to end", found)
+
+    def test_an_edit_of_a_comment_by_someone_else_is_no_change_to_name(self):
+        said = self.comment_edited()
+        said["revisions"][-1] = ("bob", said["body"], "2099-01-01T00:00:00Z")
+        self.assertEqual(self.notice(reply=True), "")
+
     def test_a_waiting_change_that_the_host_cannot_name_still_says_the_issue_changed(self):
         self.plan(5)
         seed(self.gh, self.off, 5)

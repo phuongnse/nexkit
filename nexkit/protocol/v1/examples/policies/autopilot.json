@@ -10,5 +10,6 @@
   "answers": "recommended",
   "afterFailure": "replan",
   "splitParts": 10,
-  "splitDepth": 3
+  "splitDepth": 3,
+  "reviseSplits": false
 }

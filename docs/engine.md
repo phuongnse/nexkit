@@ -260,15 +260,17 @@ adapter's tests and the answers as what its adapter carries out.
   The change that raises it adds a step, which the engine runs before it checks the request, and
   keeps the old schema, which a host checks a stored document of that version against.
 
-  The state document is at schema version 3. Version 2 adds the optional `waitingChange`,
-  version 3 adds the optional `requirementsChanged`, so a valid version 1 or 2 document is a version
-  3 one apart from its version. The earlier schemas are kept as `nexkit/protocol/v1/state.1.json`
-  and `state.2.json`, and the step is `protocol.current_state`: it checks a document against its
+  The state document is at schema version 4. Version 2 adds the optional `waitingChange`,
+  version 3 adds the optional `requirementsChanged`, and version 4 adds the optional `reviseSplits`
+  under `policies`, so a valid version 1, 2 or 3 document is a version 4 one apart from its
+  version. The earlier schemas are kept as `nexkit/protocol/v1/state.1.json`, `state.2.json` and
+  `state.3.json`, and the step is `protocol.current_state`: it checks a document against its
   own schema and raises it one version at a time.
 
   The engine runs the step on the state of a `step` or `prompt` request, and NexKit's host when it
   reads a stored state comment. A document that breaks its own schema, such as a version 1 one that
-  holds `waitingChange` or a version 2 one that holds `requirementsChanged`, is refused.
+  holds `waitingChange`, a version 2 one that holds `requirementsChanged` or a version 3 one whose
+  policies hold `reviseSplits`, is refused.
 
   The engine and a host check any other document against the current schema, so a document of a
   version that no step leads from, a later one included, is refused and an engine rolled back never

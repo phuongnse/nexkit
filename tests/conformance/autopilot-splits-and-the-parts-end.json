@@ -2,7 +2,8 @@
   "policies": {
     "planApproval": "autoWhenClean",
     "accept": "autoWhenPassed",
-    "splits": true
+    "splits": true,
+    "reviseSplits": true
   },
   "steps": [
     {

@@ -1754,7 +1754,7 @@ class RefusedTest(HostCase):
     def test_an_unreadable_state_comment_leaves_its_item_to_a_person_and_holds_up_no_other(self):
         # A state document of a later schema, as an engine rolled back would find: it replaces
         # the stored one, and no second state comment is posted.
-        doc = {"schemaVersion": 3, "revision": 3, "item": "5", "newField": 1}
+        doc = {"schemaVersion": 5, "revision": 3, "item": "5", "newField": 1}
         data = base64.b64encode(json.dumps(doc).encode()).decode()
         stored, _ = item_state.read(self.gh, 5)
         self.gh.update_comment(stored["id"], f"### NexKit state\n\n{item_state.PREFIX}{data} -->")
@@ -3119,6 +3119,7 @@ class PoliciesTest(HostCase):
                 "splits": True,
                 "splitParts": 10,
                 "splitDepth": 3,
+                "reviseSplits": False,
                 "retryWaits": [15, 30, 60],
                 "lostWaits": [0, 30, 60, 120],
                 "budgets": {
@@ -3139,6 +3140,7 @@ class PoliciesTest(HostCase):
         found = host.policies(self.cfg | {"autopilot": {**self.cfg["autopilot"], "enabled": False}})
         found = (found["planApproval"], found["answers"], found["afterFailure"], found["splits"])
         self.assertEqual(found, ("person", "never", "person", False))
+        self.assertIs(host.policies(make_config())["reviseSplits"], False)
         cfg = make_config(
             merge={"auto": True},
             fix={"max_auto_rounds": 5},

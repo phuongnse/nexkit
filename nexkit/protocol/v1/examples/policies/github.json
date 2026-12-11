@@ -10,5 +10,6 @@
   "answers": "never",
   "afterFailure": "person",
   "splitParts": 10,
-  "splitDepth": 3
+  "splitDepth": 3,
+  "reviseSplits": false
 }

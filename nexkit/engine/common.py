@@ -60,7 +60,7 @@ UNTRUSTED = "An edit by someone without write access stopped it, and a writer vo
 # as each `default` (docs/engine-hosts.md#what-a-host-decides). Plans, accepts, conflicts and
 # failures wait for a person, and splits are off. Two fix rounds and three retries run
 # automatically. `parentEnd` ends a split parent once a part was accepted, since nothing is
-# left to do then.
+# left to do then. `reviseSplits` is off: the engine does not read it yet.
 DEFAULTS = {
     "planApproval": "person",
     "reviewAfterFailingChecks": "always",
@@ -79,15 +79,18 @@ DEFAULTS = {
     "budgets": {},
     "agents": {},
     "parentEnd": "whenPartAccepted",
+    "reviseSplits": False,
 }
 # The policies read as the host gives them at each step, even in a round that keeps the others
 # as it started with them: the state keeps none of the waits, the budgets or the agents, so a
 # change to one applies to the next run. A run's budget, agent, model and effort are read the
 # same way, so a lowered budget or another model applies to the next run.
 NOW = ("lostWaits", "budgets", "agents")
-# The policies a round keeps. A round never reads a parent's end: only a split parent does, and a
-# parent is never in a round.
-KEPT = tuple(name for name in DEFAULTS if name != "parentEnd" and name not in NOW)
+# The policies a round keeps. A round never reads a parent's end or `reviseSplits`: only a split
+# parent does, and a parent is never in a round.
+KEPT = tuple(
+    name for name in DEFAULTS if name not in ("parentEnd", "reviseSplits") and name not in NOW
+)
 # The states a conflict leads to under each conflict policy.
 CONFLICTS = {"person": ("ready",), "resolve": ("fixing", "ready"), "redo": ("working", "ready")}
 # The states where nothing runs that a conflict must wait for: it acts there at once. Checks of
@@ -198,7 +201,7 @@ class EngineError(ValueError):
 def blank(item):
     """The state document of a work item before its `created` event."""
     return {
-        "schemaVersion": 3,
+        "schemaVersion": 4,
         "revision": 0,
         "item": item,
         "itemKind": "change",

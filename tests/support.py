@@ -24,7 +24,7 @@ from nexkit.github import DOWNLOAD_LIMIT, GitHubError, log_end
 from nexkit.runtimes import RUNTIMES
 from nexkit.runtimes.base import Launch, Runtime
 from nexkit.runtimes.claude_code import ClaudeReader
-from nexkit.state import RUN_PATTERN, render_run, use_app
+from nexkit.state import RUN_FIELDS, RUN_PATTERN, render_run, use_app
 
 # The Claude agent that `nexkit init` declares.
 CLAUDE = {
@@ -599,7 +599,17 @@ class FakeGitHub:
                 found.append({**comment, "issue_url": url})
         return found[::-1]
 
+    @staticmethod
+    def _check_run_marker(body):
+        """Fail on a run marker that holds a field outside `state.RUN_FIELDS`."""
+        match = RUN_PATTERN.search(body)
+        if match:
+            unknown = sorted(set(json.loads(base64.b64decode(match.group(1)))) - RUN_FIELDS)
+            if unknown:
+                raise AssertionError(f"run marker with fields not in state.RUN_FIELDS: {unknown}")
+
     def comment(self, number, body):
+        self._check_run_marker(body)
         comment = {
             "id": self._id(),
             "body": body,
@@ -620,6 +630,7 @@ class FakeGitHub:
         return [(comment["user"]["login"], comment["body"], comment.get("created_at"))]
 
     def update_comment(self, comment_id, body):
+        self._check_run_marker(body)
         for comments in self.issue_comments.values():
             for comment in comments:
                 if comment["id"] == comment_id:

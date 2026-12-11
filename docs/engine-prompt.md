@@ -125,8 +125,15 @@ For the call's signature and its purity, see [The engine](engine.md#the-engine).
 - **Earlier rounds come from the state.** The fix and review prompts read the fix records and the
   last review from the request's `state`, and a request without one shows none. The newest fix
   record is the round a review follows, and `diff.merged` holds the merge of the base that it made.
-  The fix prompt shows the last review's blocking findings only when that review read the change's
-  current version, `change.version`. A host that does not keep the state builds one for each call from what it stores.
+  The last review holds the findings of the newest review and the previous findings that it marked
+  still open. A host that does not keep the state builds one for each call from what it stores.
+
+  The fix prompt of an automatic round shows the last review's blocking findings only when that
+  review read the change's current version, `change.version`. A fix round that a person started
+  (`rounds.fixRound.auto` false) shows every open finding of the last review, suggestions as well as
+  blocking ones, each with its severity. When that review read another version, the heading says
+  "of an earlier version", and the prompt tells the agent to check each finding against the current
+  code first. A state without `rounds.fixRound` keeps the rule of an automatic round.
 - **Limits.** The engine applies them: how much of each text and block a prompt keeps, how many
   comments, and in what order. A text that a prompt keeps only the start of, or leaves out, goes
   whole to a file in the folder that `texts` names, an absolute path outside the working tree, POSIX

@@ -438,6 +438,56 @@ class ProgramTest(unittest.TestCase):
         self.assertIn("request.event.depth must be at least 0", answer["error"])
 
 
+class LastReviewTest(unittest.TestCase):
+    def review(self, output):
+        """The answer to the end of the review that the `reviewing` example waits for."""
+        state = json.loads((EXAMPLES / "state" / "reviewing.json").read_text())
+        event = json.loads((EXAMPLES / "events" / "actionFinished.json").read_text())
+        run = state["pending"][0]
+        result = {
+            "tokens": None,
+            "limit": None,
+            "transient": False,
+            "noResult": False,
+            "error": None,
+            "session": None,
+            "changeVersion": None,
+            "timedOut": False,
+            "seconds": None,
+            "output": output,
+        }
+        event.update(item=state["item"], action=run["id"], result=result)
+        event["changeVersion"] = run["changeVersion"]
+        policies = json.loads((EXAMPLES / "policies" / "github.json").read_text())
+        answer = engine.answer(
+            {"protocol": 1, "call": "step", "state": state, "event": event, "policies": policies}
+        )
+        self.assertNotIn("error", answer)
+        return answer["state"]["rounds"]["lastReview"]
+
+    def test_the_last_review_keeps_the_previous_findings_it_marked_still_open(self):
+        output = json.loads((EXAMPLES / "results" / "review.json").read_text())
+        output["verdict"] = "request_changes"
+        output["findings"] = [{"severity": "blocking", "location": "a.py:3", "body": "New"}]
+        output["previous_findings"] = [
+            {"finding": text, "severity": severity, "resolution": resolution, "evidence": ""}
+            for text, severity, resolution in (
+                ("Open", "suggestion", "unresolved"),
+                ("Done", "blocking", "resolved"),
+                ("Kept", "blocking", "rejection_accepted"),
+            )
+        ]
+        last = self.review(output)
+        self.assertEqual(
+            last["findings"],
+            [
+                {"severity": "blocking", "location": "a.py:3", "body": "New"},
+                {"severity": "suggestion", "location": "", "body": "Open"},
+            ],
+        )
+        self.assertNotIn("leftOut", last)
+
+
 class CreatedBlockersTest(unittest.TestCase):
     def test_created_takes_at_most_size_blockers_and_refuses_them_on_a_review_only_item(self):
         event = {**created(), "item": "42"}

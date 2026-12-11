@@ -226,10 +226,18 @@ class Rounds:
 
     def keep_review(self, output):
         """Keep the review as the last one, for the prompts of the next review and fix
-        rounds: its findings with severity, location and body. All of them are kept up to the most,
-        else the blocking ones first, each group in the reviewer's order."""
+        rounds: its findings and the previous findings it marked still open, with severity,
+        location and body. All of them are kept up to the most, else the blocking ones first,
+        each group in the reviewer's order. A previous finding has no location, so it is general."""
         rounds = self.s["rounds"]
-        found = output["findings"]
+        found = [
+            *output["findings"],
+            *(
+                {"severity": item["severity"], "location": "", "body": item["finding"]}
+                for item in output.get("previous_findings") or []
+                if item.get("resolution") == "unresolved"
+            ),
+        ]
         kept = found
         if len(found) > MOST["findings"]:
             kept = sorted(found, key=lambda item: item["severity"] != "blocking")

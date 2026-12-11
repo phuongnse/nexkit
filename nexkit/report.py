@@ -2674,8 +2674,19 @@ def close_merged_issue(gh, issue, pr, sha):
     return True, [closed_line(issue, by_nexkit)]
 
 
+def _open_previous(review):
+    """The previous findings that the review marked still open, as findings. A previous
+    finding has only a short restatement, so its location is left empty (general)."""
+    return [
+        {"severity": item["severity"], "location": "", "body": item["finding"]}
+        for item in review.get("previous_findings") or []
+        if item.get("resolution") == "unresolved"
+    ]
+
+
 def _kept_findings(findings):
-    """The review's findings that the state comment keeps: all of them up to
+    """The findings that the state comment keeps, the review's own and the previous ones it
+    marked still open (the new ones first): all of them up to
     `MAX_FINDINGS`, else the blocking ones first and then the others, each group in the
     reviewer's order, so that no blocking finding is lost to suggestions written before it.
     The cut list leads with them, as the pull request review does."""
@@ -2686,7 +2697,8 @@ def _kept_findings(findings):
 
 def _record(state, decision, row, agent, review, checks):
     """Keep what the next review and the next fix rounds need: the last review's findings
-    and the recent fix rounds, each with the checks that still failed after it."""
+    and the previous findings it marked still open, and the recent fix rounds, each with
+    the checks that still failed after it."""
     # What the state keeps of a text bounds a copy that only feeds later prompts, as the
     # engine's HISTORY does (docs/state.md#state): the comments show each text whole.
     if decision["action"] == "fix":
@@ -2715,7 +2727,7 @@ def _record(state, decision, row, agent, review, checks):
             fixes[-1]["conflicts"] = (agent.get("conflicts") or [])[:MAX_FINDINGS]
         state["fixes"] = fixes
     if review:
-        findings = review.get("findings") or []
+        findings = [*(review.get("findings") or []), *_open_previous(review)]
         kept = _kept_findings(findings)
         state["last_review"] = {
             "round": row["round"],

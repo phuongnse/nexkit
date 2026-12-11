@@ -2797,6 +2797,56 @@ class ReportTests(ReportCase):
         feedback = prompt_texts(self.gh, decision, "fix")["feedback"]
         self.assertIn("`calc.py:2`: Wrong sign", feedback)
 
+    def test_a_finding_still_open_stays_in_the_state_until_a_review_resolves_it(self):
+        def previous(text, severity, resolution):
+            return {
+                "finding": text,
+                "severity": severity,
+                "resolution": resolution,
+                "evidence": "test_calc.py:5",
+            }
+
+        review = review_result("request_changes", [])
+        review["output"]["previous_findings"] = [
+            previous("Add docs", "suggestion", "unresolved"),
+            previous("Wrong sign", "blocking", "resolved"),
+            previous("Rename it", "suggestion", "rejection_accepted"),
+        ]
+        self.candidate(review=review)
+        self.run_report()
+        _, state = read_state(self.gh.comments(6))
+        self.assertEqual(
+            state["last_review"]["findings"],
+            [{"severity": "suggestion", "file": "", "line": 0, "body": "Add docs"}],
+        )
+        self.assertNotIn("left_out", state["last_review"])
+
+    def test_a_long_review_keeps_30_of_its_new_and_still_open_findings_blocking_first(self):
+        hints = [
+            {"severity": "suggestion", "file": "", "line": 0, "body": f"Hint {n}"}
+            for n in range(1, 26)
+        ]
+        review = review_result("request_changes", hints)
+        review["output"]["previous_findings"] = [
+            {
+                "finding": f"Open {n}",
+                "severity": "blocking" if n == 2 else "suggestion",
+                "resolution": "unresolved",
+                "evidence": "",
+            }
+            for n in range(1, 8)
+        ]
+        self.candidate(review=review)
+        self.run_report()
+        _, state = read_state(self.gh.comments(6))
+        last = state["last_review"]
+        bodies = [f["body"] for f in last["findings"]]
+        # The open blocking one leads, then the new findings, then the other open ones.
+        hints = [f"Hint {n}" for n in range(1, 26)]
+        expected = ["Open 2", *hints, "Open 1", "Open 3", "Open 4", "Open 5"]
+        self.assertEqual(bodies, expected)
+        self.assertEqual(last["left_out"], 2)
+
     def test_a_review_of_at_most_30_findings_is_recorded_whole_in_its_order(self):
         findings = [
             {"severity": "suggestion", "file": "", "line": 0, "body": f"Hint {n}"}

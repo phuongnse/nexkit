@@ -61,6 +61,8 @@ When the other files can merge first without breaking anything, the plan marks t
 
 Each acceptance criterion is something the review can verify from what it sees: a test in the change, or a project check's result on the candidate commit. Steps that only the implementing agent can run, such as running a test several times, putting the cause back or a manual probe, go to the implementation notes.
 
+After each review of a NexKit pull request, NexKit ticks the box of each criterion the review marked `met` and clears every other box, so the plan comment shows what the review verified. The boxes and the review's criteria match by position. When their counts differ, no box changes. The edit changes only the boxes, so the comment stays NexKit's record, and it starts no plan, round or merge.
+
 For a failure that happens only at times, the plan prefers a test that reproduces the cause on every run, such as one that forces the delay or the race. Repeated passes do not show that the cause is gone. A behaviour that no test or check can show is named under the risks, so a person knows to confirm it.
 
 A re-plan revises the latest plan. The agent gets that plan and the discussion since it. It keeps what nothing asks to change and applies what the discussion and the note ask for. Where the issue now differs from the plan, the issue wins. A note that asks for a plan from scratch, such as `/nexkit plan from scratch`, makes the agent plan again without the latest plan's choices. *Since the last plan* says which happened, and lists each decision, acceptance criterion or scope item that was added, changed or removed.
@@ -124,6 +126,7 @@ A criterion is `met` or `unmet` when the diff, its tests or the check results sh
 
 - An `unmet` criterion counts as changes requested, whatever the verdict. `nexkit/review` fails, and the criterion goes to the next fix round as a blocking finding. It starts an automatic fix round while `fix.max_auto_rounds` remain.
 - An approved round with an `unverifiable` criterion never merges by itself, even with `merge.auto` on. `nexkit/review` succeeds, so a person can merge by hand. The round's comment lists the criteria to confirm, and `notify` mentions its people.
+- After each review, NexKit ticks the plan's boxes of the criteria marked `met` and clears the others, as [the plan](#plan) describes. A tick starts nothing and decides nothing.
 - A [checklist item that a person decides](configuration.md#review-checklist) that is not met is no finding and starts no fix round. When nothing else blocks, the round ends `ready` without a merge. `nexkit/review` fails until a writer approves that commit. The approval accepts the items, turns the status green and, with `merge.auto`, merges the pull request.
 
 The pull request review starts with what a person must act on:

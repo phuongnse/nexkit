@@ -11,7 +11,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
-from nexkit import autopilot, cli, host, item_state, progress
+from nexkit import autopilot, cli, host, item_state, progress, publish, state
 from nexkit.github import GitHubError, run_url
 from nexkit.maintain import WAIT_INPUTS
 from nexkit.progress import trigger
@@ -45,6 +45,7 @@ from nexkit.state import (
 from nexkit.textutil import join_text
 from nexkit.usage import parse_iso, shown
 from tests.support import (
+    BOT_LOGIN,
     FIX_OUTPUT,
     IMPLEMENT_OUTPUT,
     FakeGitHub,
@@ -405,6 +406,168 @@ class MergeGuardTests(ReportCase):
         self.assertEqual(closed["id"], "closed-5-a3.1")
 
 
+CRITERIA = ["add works", "sub works", "mul works"]
+STATUSES = ["met", "unmet", "unverifiable"]
+
+
+def criteria_review(statuses=STATUSES):
+    """A review result with one criterion for each of `statuses`."""
+    result = review_result()
+    result["output"]["criteria"] = [
+        {"criterion": name, "status": status, "test": "test_it", "evidence": "it does"}
+        for name, status in zip(CRITERIA, statuses, strict=False)
+    ]
+    return result
+
+
+class PlanTicksTests(ReportCase):
+    """After a review, the plan comment's acceptance criteria show what it verified."""
+
+    def post_plan(self, items=CRITERIA, issue=5):
+        output = {"summary": "A plan.", "acceptance_criteria": items, "implementation_notes": ["x"]}
+        return publish.post_plan(self.gh, issue, output)
+
+    def ticks(self, comment):
+        return [ticked for _, _, ticked, _ in state.criteria_boxes([comment["body"]])]
+
+    def edit(self, comment, ticks):
+        """A writer's tick: the comment's boxes set as `ticks` says."""
+        boxes = state.criteria_boxes([comment["body"]])
+        comment["body"] = state.with_ticks(
+            comment["body"], {line: t for (_, line, _, _), t in zip(boxes, ticks, strict=True)}
+        )
+
+    def test_the_plan_ticks_exactly_the_met_criteria_and_clears_an_earlier_tick(self):
+        plan = self.post_plan()
+        # Someone ticked the third box, which the review cannot verify.
+        self.edit(plan, [False, False, True])
+        self.candidate(review=criteria_review())
+        self.run_report()
+        self.assertEqual(self.ticks(plan), [True, False, False])
+        self.assertEqual(state.latest_plan(self.gh.comments(5))["id"], plan["id"])
+
+    def test_a_review_that_requests_changes_ticks_its_met_criteria_too(self):
+        plan = self.post_plan()
+        self.candidate(review=criteria_review(["met", "met", "unmet"]))
+        self.run_report()
+        self.assertEqual(self.ticks(plan), [True, True, False])
+
+    def test_the_ticks_follow_each_review(self):
+        plan = self.post_plan()
+        self.candidate(review=criteria_review(["met", "met", "met"]))
+        self.run_report()
+        self.assertEqual(self.ticks(plan), [True, True, True])
+        self.candidate(review=criteria_review(["unmet", "met", "unverifiable"]))
+        self.run_report(decision("fix", pr=6, target=6, head=HEAD), stored=True)
+        self.assertEqual(self.ticks(plan), [False, True, False])
+
+    def test_a_different_count_changes_no_box(self):
+        plan = self.post_plan()
+        self.edit(plan, [False, True, False])
+        before = plan["body"]
+        self.candidate(review=criteria_review(["met", "met"]))
+        self.run_report()
+        self.assertEqual(plan["body"], before)
+        self.candidate(review=criteria_review())
+        self.post_plan(CRITERIA[:2])
+        self.run_report(decision("fix", pr=6, target=6, head=HEAD), stored=True)
+        self.assertEqual(plan["body"], before)
+
+    def test_a_plan_that_continues_in_more_comments_ticks_in_each(self):
+        items = [f"criterion number {i} holds for the whole thing here" for i in range(30)]
+        with mock.patch("nexkit.publish.TEXT_LIMIT", 1400):
+            first = self.post_plan(items)
+        parts = [c for c in self.gh.comments(5) if c["id"] != first["id"]]
+        self.assertEqual(len(parts), 1)
+        review = criteria_review()
+        review["output"]["criteria"] = [
+            {"criterion": item, "status": "met" if i % 2 else "unmet", "evidence": "x"}
+            for i, item in enumerate(items)
+        ]
+        self.candidate(review=review)
+        self.run_report()
+        boxes = state.criteria_boxes([first["body"], parts[0]["body"]])
+        self.assertEqual([ticked for _, _, ticked, _ in boxes], [i % 2 == 1 for i in range(30)])
+        self.assertEqual(state.latest_plan(self.gh.comments(5))["id"], first["id"])
+
+    def test_an_issue_without_a_plan_changes_nothing(self):
+        self.candidate()
+        self.assertEqual(self.run_report()["outcome"], "ready")
+        self.assertEqual(self.gh.comments_matching(5, "- [x]"), [])
+
+    def test_the_app_edit_leaves_the_comment_the_apps_record(self):
+        plan = self.post_plan()
+        old = plan["body"]
+        self.candidate(review=criteria_review())
+        self.run_report()
+        self.assertNotEqual(plan["body"], old)
+        self.assertEqual(state.unticked(old), state.unticked(plan["body"]))
+        # GitHub's history of the comment: the App wrote it, a writer ticked a box, the App
+        # ticked its own.
+        alice = state.with_ticks(old, {state.criteria_boxes([old])[2][1]: True})
+        plan["editors"] = state.record_editors(
+            [(BOT_LOGIN, old), ("alice", alice), (BOT_LOGIN, plan["body"])]
+        )
+        self.assertTrue(state.bot_record(plan))
+        self.assertEqual(state.latest_plan(self.gh.comments(5))["id"], plan["id"])
+
+    def test_a_github_error_is_a_warning_and_the_round_ends_as_before(self):
+        plan = self.post_plan()
+        old = plan["body"]
+        self.candidate(review=criteria_review(["met", "met", "unverifiable"]))
+        update = self.gh.update_comment
+
+        def refuse_the_plan(comment_id, body):
+            if comment_id == plan["id"]:
+                raise GitHubError(500, "boom\n::x::")
+            return update(comment_id, body)
+
+        with (
+            mock.patch.object(self.gh, "update_comment", side_effect=refuse_the_plan),
+            mock.patch("nexkit.report.print", create=True) as printed,
+        ):
+            outcome = self.run_report()
+        self.assertEqual(outcome["outcome"], "ready")
+        self.assertEqual(plan["body"], old)
+        warnings = [c.args[0] for c in printed.call_args_list if c.args]
+        [warning] = [w for w in warnings if "could not be ticked" in w]
+        self.assertTrue(warning.startswith("::warning::The plan's acceptance criteria"))
+        self.assertNotIn("\n", warning)
+
+    def test_a_carried_over_review_ticks_from_the_review_it_carries(self):
+        plan = self.post_plan()
+        sha = "a" * 40
+        stored = {
+            **empty_state(5),
+            "feedback": {"head": sha, "review": criteria_review()["output"]},
+        }
+        self.gh.comment(6, render_state(stored))
+        self.candidate(review={"stage": "review", "status": "carried", "carried": sha})
+        self.write("nexkit-review", "carry.json", {"from": sha, "carried": True, "why": ""})
+        carry = decision("review", pr=6, target=6, head=HEAD, carry_from=sha)
+        self.reopened(make_config(), carry)
+        outcome = self.run_report(d=carry, published=False)
+        self.assertEqual(outcome["outcome"], "ready")
+        self.assertEqual(self.ticks(plan), [True, False, False])
+
+    def test_a_carried_over_review_of_another_commit_changes_nothing(self):
+        plan = self.post_plan()
+        self.edit(plan, [False, True, False])
+        before = plan["body"]
+        sha = "a" * 40
+        stored = {
+            **empty_state(5),
+            "feedback": {"head": "b" * 40, "review": criteria_review()["output"]},
+        }
+        self.gh.comment(6, render_state(stored))
+        self.candidate(review={"stage": "review", "status": "carried", "carried": sha})
+        self.write("nexkit-review", "carry.json", {"from": sha, "carried": True, "why": ""})
+        carry = decision("review", pr=6, target=6, head=HEAD, carry_from=sha)
+        self.reopened(make_config(), carry)
+        self.run_report(d=carry, published=False)
+        self.assertEqual(plan["body"], before)
+
+
 class PersonsPullRequestTests(ReportCase):
     def setUp(self):
         super().setUp()
@@ -447,6 +610,15 @@ class PersonsPullRequestTests(ReportCase):
         self.assertEqual(self.gh.merged, [])
         self.assertEqual(self.gh.updated, [])
         self.assertEqual(self.gh.dispatches, [])
+
+    def test_the_plan_of_the_item_keeps_its_boxes(self):
+        # A person's pull request has no plan of NexKit's, whatever its criteria show.
+        output = {"summary": "A plan.", "acceptance_criteria": CRITERIA, "implementation_notes": []}
+        plan = publish.post_plan(self.gh, 6, output)
+        before = plan["body"]
+        self.candidate(review=criteria_review(["met", "met", "met"]))
+        self.assertEqual(self.report_person()["outcome"], "person_reviewed")
+        self.assertEqual(plan["body"], before)
 
     def test_failing_checks_start_no_fix_round_and_mention_nobody(self):
         self.candidate(checks_pass=False)

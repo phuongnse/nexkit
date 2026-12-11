@@ -1066,6 +1066,43 @@ class ScenarioTests(unittest.TestCase):
         )
         return pipe
 
+    def test_the_ticks_of_the_reviews_start_and_change_nothing_autopilot_would_not_do(self):
+        def play(statuses, ticking):
+            def script(pipe, inputs):
+                if inputs["command"] == "plan":
+                    return plan(acceptance_criteria=["A test shows it.", "Another shows it."])
+                found = done()
+                found["review"]["output"]["criteria"] = [
+                    {"criterion": name, "status": status, "evidence": "It does."}
+                    for name, status in zip(
+                        ("A test shows it.", "Another shows it."), statuses, strict=True
+                    )
+                ]
+                return found
+
+            pipe = Pipeline(self, config(), script)
+            pipe.issue(5)
+            with contextlib.nullcontext() if ticking else mock.patch("nexkit.report.tick_plan"):
+                pipe.play()
+            [plan_comment] = pipe.gh.comments_matching(5, "nexkit:plan")
+            boxes = state.criteria_boxes([plan_comment["body"]])
+            runs = [(d["workflow"], d["inputs"]) for d in pipe.gh.dispatches]
+            return pipe, [ticked for _, _, ticked, _ in boxes], runs
+
+        for statuses, merged in ((("met", "met"), True), (("met", "unverifiable"), False)):
+            with self.subTest(statuses):
+                pipe, ticks, runs = play(statuses, ticking=True)
+                plain, unticked, plain_runs = play(statuses, ticking=False)
+                self.assertEqual(ticks, [status == "met" for status in statuses])
+                self.assertEqual(unticked, [False, False])
+                self.assertEqual(pipe.played, plain.played)
+                self.assertEqual(pipe.gh.merged, plain.gh.merged)
+                self.assertEqual(runs, plain_runs)
+                self.assertEqual(bool(pipe.gh.merged), merged)
+                # The edit of the plan comment was the App's own.
+                [plan_comment] = pipe.gh.comments_matching(5, "nexkit:plan")
+                self.assertTrue(state.bot_record(plan_comment))
+
     def test_a_writer_ticking_a_criterion_of_the_plan_leaves_autopilot_going(self):
         pipe = self.edit_plan_after_it_was_posted(
             lambda text: text.replace("- [ ] A test shows it.", "- [x] A test shows it.")

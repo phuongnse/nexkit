@@ -129,6 +129,23 @@ def keyed(sites):
     return sorted(keyed_sites)
 
 
+def calls_of(name, modules=("report",), sources=None):
+    """Each call of the function `name` (a bare name or the attribute of a bare name, as `f(...)`
+    or `host.f(...)`) in the functions of `modules` in `sources` (default the modules of
+    `nexkit/`), as (module, qualname, "call", name, n), where n counts the calls before it in
+    the same function, in line order, from 0."""
+    sources = sources or answers.real_sources()
+    index = answers.Index(sources)
+    sites = []
+    for function in index.functions.values():
+        if function.module not in modules:
+            continue
+        for node in function.nodes:
+            if isinstance(node, ast.Call) and _name(node.func) == name:
+                sites.append((function.module, function.qualname, "call", name, node.lineno))
+    return keyed(sites)
+
+
 def _texts(node):
     """The constant parts of a string expression: `value` for a text, each part of an f-string, or
     None for any other expression."""

@@ -4,10 +4,10 @@ merge's step in `target["found"]["refused"]`, which becomes the `merge_refused` 
 `host.refused_parts` are the engine refusals that tests/test_reasons_engine_merge.py follows, and
 the one that comes from `refusal.explain_safely` is a rule that tests/test_reasons_merge_rules.py
 follows. This module follows the others, which `LOCAL` lists as cases: NexKit could not read the
-issue, no conflict round started, required checks that have not passed on an issue that autopilot's
-sweeps do not look at, a conflict or a branch that is behind with `conflicts.auto_resolve` off or a
-conflict that GitHub could not report, a moved head whose review could not start, and a branch that
-NexKit did not update.
+issue, the requirements changed since the review, no conflict round started, required checks
+that have not passed on an issue that autopilot's sweeps do not look at, a conflict or a branch
+that is behind with `conflicts.auto_resolve` off or a conflict that GitHub could not report, a
+moved head whose review could not start, and a branch that NexKit did not update.
 
 Each case sets up its cause on the fake GitHub, runs the round's report, which gives the
 `merge_refused` mention, and checks that the mention starts with the step of its site. It then
@@ -21,6 +21,7 @@ table no longer has.
 """
 
 import unittest
+from datetime import UTC, datetime, timedelta
 from unittest import mock
 
 from nexkit import report, status
@@ -84,6 +85,14 @@ class MergeWaitCase(OutcomeCase):
             "nexkit.autopilot.edited_after_vouch", side_effect=GitHubError(502, "down")
         )
         return self.waited(config(merge={"auto": True}), patched=unread)
+
+    def requirements_changed(self):
+        """A writer edited the issue after the review, and no round carried the change on, with no
+        autopilot to start one."""
+        self.candidate()
+        at = (datetime.now(UTC) + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        self.gh.edit_issue(5, "Please add it.\nA name has at most 200 characters.", at=at)
+        return self.waited(config_off(merge={"auto": True}))
 
     def no_round(self):
         """A conflict, with `conflicts.auto_resolve` on and its rounds used up: the engine hands
@@ -181,6 +190,13 @@ LOCAL = {
         [["review"]],
         None,
     ),
+    "the requirements changed since the review": (
+        "requirements_changed",
+        "comment `/nexkit fix <the change>` on pull request #6 to carry the change of requirements "
+        "onto it",
+        [["fix"]],
+        None,
+    ),
     "no conflict round started": (
         "no_round",
         FIX,
@@ -241,6 +257,7 @@ LOCAL = {
 # the same words.
 WHY = {
     "the issue could not be read": "NexKit could not read #5",
+    "the requirements changed since the review": "NexKit merges no pull request before a fix round",
     "no conflict round started": "NexKit started no round to resolve it: ",
     "required checks wait on an issue the sweeps do not look at": "autopilot's sweeps",
     "a conflict, with auto_resolve off": "with `conflicts.auto_resolve` off NexKit starts no",
@@ -260,6 +277,9 @@ _STORED = "stored", "refused"
 SITES = {
     ("report", "_seen", *_STORED, 0): {"calls": [_call("_seen", "refused_parts", 0)]},
     ("report", "_guarded", *_STORED, 0): {"cases": ["the issue could not be read"]},
+    ("report", "_requirements_guard", *_STORED, 0): {
+        "cases": ["the requirements changed since the review"]
+    },
     ("report", "_engine_refused", *_STORED, 0): {
         "calls": [_call("_engine_refused", "refused_parts", 0)]
     },
@@ -370,7 +390,7 @@ class MergeWaitTests(MergeWaitCase):
 
     def test_each_stored_site_has_an_entry_and_each_entry_a_site(self):
         self.assertEqual(set(WHY), set(LOCAL))
-        self.assertEqual(len(reasons.stored_refusals()), 12)
+        self.assertEqual(len(reasons.stored_refusals()), 13)
         self.assertEqual(problems(SITES, LOCAL), CLEAN)
 
     def test_each_call_of_an_entry_is_followed_by_a_case_of_its_own_test(self):

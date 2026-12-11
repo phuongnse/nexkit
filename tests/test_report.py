@@ -21,6 +21,7 @@ from nexkit.report import (
     apply_criteria,
     criterion_status,
     linked_line,
+    needs_person,
     place,
     post_review,
     report,
@@ -404,6 +405,59 @@ class MergeGuardTests(ReportCase):
         self.assertEqual((event["kind"], event["action"]), ("actionFinished", "a2.1"))
         self.assertEqual(event["result"], {"accepted": True, "refusal": None, "text": ""})
         self.assertEqual(closed["id"], "closed-5-a3.1")
+
+    def stored(self):
+        return item_state.read(self.gh, 5)[1]
+
+    def change_after_the_review(self, login="alice"):
+        """A writer's edit of the issue after the stored `accept`, which no run has taken."""
+        at = (datetime.now(UTC) + timedelta(minutes=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        self.gh.edit_issue(5, "Please add it.\nA name has at most 200 characters.", login, at)
+
+    def test_a_change_of_requirements_after_the_review_stops_the_merge(self):
+        self.change_after_the_review()
+        outcome, text, _ = self.merge()
+        self.assertEqual((outcome, self.gh.merged), ("merge_refused", []))
+        self.assertIn("the requirements changed since the review", text)
+        doc = self.stored()
+        self.assertIn("requirementsChanged", doc)
+        self.assertEqual(doc["state"], "ready")
+        self.assertEqual(doc["attention"]["reason"], "accept")
+        self.assertFalse([a for a in doc["pending"] if a["kind"] == "accept"])
+        found = {"pull": True, **self.target["found"]}
+        person = needs_person(outcome, self.cfg, found=found)
+        self.assertIn("/nexkit fix", person)
+
+    def test_a_change_of_requirements_that_autopilot_takes_is_carried_on_by_a_fix_round(self):
+        self.cfg = make_config(
+            autopilot={"enabled": True, "answer": "recommended", "scope": None},
+            merge={"auto": True},
+        )
+        self.gh.issues[5]["user"] = {"login": "alice"}
+        store_pending(self.gh, self.cfg, 5, 6, HEAD)
+        self.change_after_the_review()
+        outcome, text, _ = self.merge()
+        self.assertEqual((outcome, self.gh.merged), ("carry_on", []))
+        self.assertIn("the requirements changed since the review", text)
+        self.assertIn("carries the change on", text)
+        doc = self.stored()
+        self.assertIn("requirementsChanged", doc)
+        [run] = [a for a in doc["pending"] if a["kind"] == "runAgent"]
+        self.assertEqual((run["stage"], run["by"]), ("fix", "person"))
+        self.assertIsNone(needs_person(outcome, self.cfg, found={"pull": True}))
+
+    def test_a_pull_request_with_no_change_of_requirements_still_merges(self):
+        # A comment of someone who cannot write changes no requirements.
+        at = (datetime.now(UTC) + timedelta(minutes=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        self.gh.human_comment(5, "Allow 200 characters.", login="reader", at=at)
+        outcome, _, _ = self.merge()
+        self.assertEqual(outcome, "merged")
+        self.assertEqual(len(self.gh.merged), 1)
+
+    def test_a_merge_goes_on_when_the_events_cannot_be_taken(self):
+        with mock.patch.object(host, "take", side_effect=host.Refused("no")):
+            outcome, _, _ = self.merge()
+        self.assertEqual(outcome, "merged")
 
 
 CRITERIA = ["add works", "sub works", "mul works"]

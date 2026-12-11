@@ -82,7 +82,7 @@ Later edits of the run, such as its outcome, ⏭️ `continued` or a resume, rew
 
 Each run comment has a **Why:** line under its heading: the person and their command or review, linked; autopilot's reason and its cause; or an automatic round's kind. Logins sit in code spans, and the redacted line, shown whole on one line, opens no marker ([Agent output](security.md#agent-output)).
 
-An issue's run comment can also have a **Change:** line under **Why:**, when the issue changed after its plan ([Change a plan](stages.md#change-a-plan)). A plan or implement round's comment says that a writer's edit of the issue, or a collaborator's comment, came while the round ran, links it, and says that the change waits for the round to end and what follows.
+An issue's run comment can also have a **Change:** line under **Why:**, when the issue changed after its plan ([Change a plan](stages.md#change-a-plan)). A plan or implement round's comment says that a writer's edit of the issue, or a collaborator's comment, came while the round ran, links it, and says that the change waits for the round to end and what follows. The same line can sit under **Why:** in a fix or review round's comment on the pull request, when a writer changed the requirements while the round ran, and says what carries the change on.
 
 A `/nexkit go` on an issue that autopilot does not take, and that a writer changed after its plan, says that the round implements the plan as it was and how to carry the change on. The line is display only, redacted and shown whole on one line like **Why:**, and nothing reads it back.
 

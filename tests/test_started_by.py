@@ -230,7 +230,7 @@ class AutopilotReasonTests(unittest.TestCase):
         self.assertEqual(again.count("<!-- nexkit:run"), 1)
         self.assertIn("**Change:** `@bob` said ‹!--", again)
         self.assertEqual(again.count("**Change:**"), 1)
-        # A run with no change shows no line, and a pull request's round shows none.
+        # A run with no change shows no line.
         self.assertNotIn("Change:", render_run({"command": "go", "status": "running"}))
 
     def test_a_change_line_stays_when_the_run_comment_is_shown_again(self):
@@ -397,6 +397,20 @@ class PersonsCommandTests(unittest.TestCase):
         self.assertEqual(
             render_run({**row, "status": "running"}).splitlines()[2], f"**Why:** {why}"
         )
+
+    def test_a_rounds_change_line_shows_under_its_reason_and_stays_when_it_is_saved_again(self):
+        decision = {"action": "fix", "issue": 5, "pr": 6, "started_by": "A reason"}
+        decision["changed"] = progress.sanitised("`@bob` commented <!-- nexkit:run x --> @carol")
+        _, row = progress.find_round([], decision)
+        self.assertEqual(row["changed"], decision["changed"])
+        lines = render_run({**row, "status": "running"}).splitlines()
+        self.assertEqual(lines[2], "**Why:** A reason")
+        self.assertTrue(lines[4].startswith("**Change:** `@bob` commented ‹!--"), lines[4])
+        self.assertEqual(lines[5], "")
+        self.assertEqual(render_run({**row, "status": "running"}).count("<!-- nexkit:run"), 1)
+        # A round with no change shows no line.
+        _, plain = progress.find_round([], {"action": "fix", "issue": 5, "pr": 6})
+        self.assertNotIn("Change:", render_run({**plain, "status": "running"}))
 
     def test_a_request_for_changes_names_the_reviewer_and_links_the_review(self):
         decision = {

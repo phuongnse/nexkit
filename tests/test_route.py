@@ -1425,6 +1425,14 @@ class RouteTests(unittest.TestCase):
         decision = route(self.gh, "workflow_dispatch", event, inputs, cfg=self.cfg)
         self.assertEqual((decision["auto"], decision["conflicts"]), (True, True))
         self.assertEqual(auto_input(decision, resume=True), "conflicts,resume")
+        inputs["auto"] = "autopilot,requirements"
+        decision = route(self.gh, "workflow_dispatch", event, inputs, cfg=self.cfg)
+        # A person's round: never automatic, so nothing counts it, and it carries on as it began.
+        kinds = (decision["auto"], decision["autopilot"], decision["requirements"])
+        self.assertEqual(kinds, (False, True, True))
+        self.assertEqual(auto_input(decision), "autopilot,requirements")
+        self.assertEqual(auto_input(decision, resume=True), "autopilot,requirements,resume")
+        self.assertEqual(auto_input(decision, retry=1), "autopilot,requirements,retry")
         inputs["auto"] = "true,retry"
         decision = route(self.gh, "workflow_dispatch", event, inputs, cfg=self.cfg)
         self.assertEqual((decision["auto"], decision["retry"]), (True, True))

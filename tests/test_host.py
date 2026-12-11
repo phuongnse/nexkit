@@ -1190,6 +1190,16 @@ class TakeTest(TestCase):
         )
         self.assertFalse(self.state()["hold"])
 
+    def test_a_plain_comment_is_a_writers_when_its_author_can_write_and_a_readers_when_not(self):
+        gh = self.gh
+        said = gh.human_comment(42, "Allow 200 characters.", at=LATER)
+        asked = gh.human_comment(6, "Why not a cache?", login="bob", at=LATER)
+        outsider = gh.human_comment(6, "Me too.", login="eve", association="NONE", at=LATER)
+        by = {e["id"]: e["by"] for e in self.taken_events()}
+        self.assertEqual(by[f"comment-{said['id']}"], {"id": "alice", "role": "writer"})
+        self.assertEqual(by[f"comment-{asked['id']}"], {"id": "bob", "role": "reader"})
+        self.assertEqual(by[f"comment-{outsider['id']}"], {"id": "eve", "role": "outside"})
+
     def test_a_writer_s_command_a_remark_a_review_and_a_hold_label_each_give_an_event(self):
         gh = self.gh
         plan = gh.comment(42, f"{PLAN_MARKER}\n## Plan\n\nAdd it.")
@@ -3879,6 +3889,20 @@ class AfterRoundTest(RoundCase):
         self.assertEqual(second["event"]["result"]["output"]["verdict"], "approve")
         self.assertEqual(second["policies"]["fixRounds"], 2)
         self.assertEqual(self.gh.dispatches[-1]["inputs"]["command"], "fix")
+
+    def test_a_person_s_fix_round_that_carries_a_change_of_requirements_ends_as_carry_on(self):
+        fix = {"kind": "runAgent", "stage": "fix"}
+        state = {"state": "fixing", "hold": False, "waits": [], "requirementsChanged": {}}
+        own = {"state": state, "actions": [{**fix, "by": "person"}]}
+        self.assertEqual(host._round_end(own, False), "carry_on")
+        # The engine's own automatic round has no person, and a change that no record names
+        # is no change of requirements: both stay automatic rounds.
+        self.assertEqual(host._round_end({"state": state, "actions": [fix]}, False), "auto_fix")
+        plain = {k: v for k, v in state.items() if k != "requirementsChanged"}
+        self.assertEqual(
+            host._round_end({"state": plain, "actions": [{**fix, "by": "person"}]}, False),
+            "auto_fix",
+        )
 
     def test_each_end_the_engine_answers_is_carried_out(self):
         for ends, expected in (

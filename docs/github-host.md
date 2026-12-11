@@ -1,6 +1,6 @@
 # The GitHub host
 
-This page is for people who change `nexkit/host.py` or a job of the GitHub host. After reading it, you know how GitHub carries out the engine's work: its words, policies and settings, its runner, what only GitHub shows, and how an item's runs take and store events. [Runners, policies and hosts](engine-hosts.md) holds what any host gives the engine.
+This page is for people who change `nexkit/host.py` or a job of the GitHub host. After reading it, you know how GitHub carries out the engine's work: its words, policies and settings, and how an item's runs take and store events. [GitHub's runner and what it observes](github-host-runner.md) and [Runners, policies and hosts](engine-hosts.md) hold the rest.
 
 ## The engine's words on GitHub
 
@@ -37,7 +37,7 @@ This section maps the engine's words onto GitHub.
 | State for `prompt` | Built from the pull request's state comment |
 | Stopped | Stops a run for an agent it may not run, a change already on the base branch, or checks that the base branch's move stopped |
 | Session limit | `stages.*.timeout_minutes`, the seconds one session may run |
-| Runner | The agent job runs `agent.run_action` on the action that `agent.action_for` builds from the configuration, as [GitHub's runner](#githubs-runner) says |
+| Runner | The agent job runs `agent.run_action` on the action that `agent.action_for` builds from the configuration, as [GitHub's runner](github-host-runner.md#githubs-runner) says |
 | One event at a time | One concurrency group for each issue, which takes each event of the item in turn, as [Take and store events one at a time](#take-and-store-events-one-at-a-time) says |
 | One writer of the state | The item's concurrency group is the state comment's only writer, which stands for the compare-and-set, as [Take and store events one at a time](#take-and-store-events-one-at-a-time) says |
 
@@ -74,28 +74,6 @@ The GitHub host sets each policy and its own settings as follows. The first colu
 | Usage limits (`limit`, `limited`) | `limit` and its `reset` follow `usage_limit.*`, and the reset is null when `usage_limit.resume` is off. `limited` is always empty, since a usage limit pauses only the run that met it. |
 | Item budget (`budgets.item`) | None |
 
-## GitHub's runner
-
-The agent job builds each stage's action from the configuration with `agent.action_for`, and
-`agent.run_action` runs it. Before any agent starts, it refuses an action that does not fit the
-protocol, or that names another agent, model, effort or access than the configuration gives the
-stage. The engine's `runAgent` names those values because the host fills the `agents` policy from
-the configuration, with the profile of the item's latest plan. For the plan stage they are null when
-there are profiles, since triage chooses the profile in the plan job.
-
-The runner is Claude Code, behind the `Runtime` and `Provider` classes in `nexkit/runtimes/`. It
-saves its result as `run.json`, beside the stage's `result.json`. Its session and change version are
-null: the publish job makes the commit, and nothing asks the same session again.
-
-## What the GitHub host observes
-
-Only GitHub shows these facts, so the host gives them to the engine as they are, and the engine decides from them.
-
-- Which reset a usage limit gives, and what counts as a lost run. The count of losses is the stored one.
-- Whether a pull request conflicts, is behind or is acceptable, which [the table above](#the-engines-words-on-github) reads from GitHub's state.
-- A hold label, a fork, a writer's vouch, an edit after a vouch, a person's own pull request and an unknown command.
-- Parts that were never filed as sub-issues, and an implement round that still runs.
-
 ## Take and store events one at a time
 
 This section covers how a run in an item's group takes its events and stores the engine's answers.
@@ -113,6 +91,8 @@ says which hold-label changes count. Each has its stable id, so that it counts o
 more than once](engine-duties.md#events-and-actions-arrive-more-than-once)).
 
 A change of the title, the text or, with no open pull request, the plan comment (as `plan-edit`) is sent as `textChanged`, and its author's edit of their own comment as a `commented` event of a writer, only when its editor can write now, is neither NexKit's App nor another bot, and changes more than whitespace, Markdown formatting and task-list checkbox states.
+
+A plain comment is sent as `commented`, with the role `writer` when its author can write now, `reader` when a collaborator cannot, and `outside` otherwise. With an open pull request, only a writer's comment changes the requirements, and it gets 👀.
 
 The text of each revision comes from GitHub's edit history. A run takes only the newest change of the title or text, and the re-plan's prompt lists each change under *Since the last plan*. An edit waits for the next run or the sweep: NexKit adds no `edited` trigger.
 
@@ -180,6 +160,10 @@ neither its result nor a comment after the plan, and the newest change after the
 state has not taken: a collaborator's comment, or a writer's change of the issue, its plan comment or a comment.
 The re-plan's run comment names who edited and links it. An item whose stored state holds nothing to carry out waits for a person.
 
+### Carry out a change of requirements
+
+The step run takes the events, stores that round and starts it as `/nexkit fix` with the `auto` input `autopilot,requirements`, and nothing counts it. The note holds the diffs of edits and the plain comments of writers since the first change it carries, each with its author, redacted, with markers inert, clipped as a fix round's note is (`host.requirements_note`). Autopilot's record names the newest author and links the change. A change that comes while it runs gets one round after it (`carry_on`).
+
 ### Store a round's publish, checks and review
 
 The publish job of an implement or fix round stores its agent's result and then the publish result of a commit that does not conflict, as one write right after it pushes the commit, each only while the stored state has that action pending, so that the state waits for the round's checks on the published head. The round's `report` finds it stored and sends nothing again, or stores it when the publish job could not. A conflicting commit's publish result is sent by the decision about the conflict (`host.round_published`).
@@ -211,6 +195,8 @@ The engine's answer is one of four: an `accept` action, which `merge.auto` and a
 ### Preview without storing
 
 The sweep, `nexkit status`, the run in `resume`, the push run, the hourly schedule and another item's merge only preview the engine's answers and store nothing, and an item with no state comment stores nothing from them. The sweep keeps the time of its first wait for required checks in the stored state. The `autopilot`, `resume` and `approved-N` groups are groups of their own, and no run in them takes an item's events (`nexkit/templates/workflow.yml`).
+
+With an open pull request, the sweep also sends the engine a writer's `textChanged` and `commented` events that the state has not taken, to see whether it would store the fix round that carries the change on (`host.requirements_round`).
 
 ### Send a `step` into the item's group
 

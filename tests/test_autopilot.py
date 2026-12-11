@@ -823,6 +823,22 @@ class SweepTests(AutopilotCase):
         self.assertEqual(self.started(), [("plan", 5), ("go", 5)])
         self.assertEqual(len(self.gh.comments_matching(5, "NexKit autopilot started")), 1)
 
+    def test_a_lost_start_keeps_the_writer_and_the_change_it_carries(self):
+        # A fix round that carries a change of requirements names who changed what. When its
+        # start never ran, the start again names them too, so the run comment and the
+        # plan's revision line still say whose change it was.
+        self.issue(5)
+        self.sweep()
+        self.plan_started(5)
+        first = datetime.now(UTC) + timedelta(hours=7)
+        step = autopilot.assess(self.gh, self.cfg, self.gh.issues[5], {}, now=first, write=True)
+        step = {**step, "writer": "olivia", "cause": "https://x/y#c1"}
+        autopilot.start(self.gh, step, "nexkit.yml", "main", now=first)
+        later = first + timedelta(hours=2)
+        again = autopilot.assess(self.gh, self.cfg, self.gh.issues[5], {}, now=later, write=True)
+        self.assertEqual(again["state"], "start")
+        self.assertEqual((again["writer"], again["cause"]), ("olivia", "https://x/y#c1"))
+
     def test_a_command_that_never_ran_starts_again_later_each_time_then_waits(self):
         self.issue(5)
         self.sweep()

@@ -175,13 +175,18 @@ def _unread(number, exc):
 # started, `retry` for the first run again after a transient error and `retry:N` for the
 # N-th (see `retry.wait_minutes`), `carry` for the review after NexKit brought an approved
 # pull request up to date with its base branch, which carries the approval over when the
-# change is the same. Several are joined with commas.
+# change is the same, and `requirements` for the fix round that carries a writer's change of
+# requirements onto the pull request. Several are joined with commas.
 RESUME = "resume"
 RETRY = "retry"
 RETRY_KIND = re.compile(r"retry(?::(\d{1,2}))?")
 CARRY = "carry"
 # Also the `command` of the dispatch that starts an autopilot sweep.
 AUTOPILOT = "autopilot"
+# The `auto` kind of the fix round that autopilot starts to carry a writer's change of requirements
+# onto a pull request: it is a person's round, and it revises the plan's criteria
+# (`publish.revise_criteria`).
+REQUIREMENTS = "requirements"
 # The `command` of the dispatch that carries out one issue's step, sent by a sweep or an approval.
 STEP = "step"
 # The note of a `step` that carries out a writer's approval, and how route reads it: the
@@ -239,6 +244,7 @@ def auto_input(decision, resume=False, retry=0):
     run again after a transient error; otherwise as the run again the decision was."""
     kinds = ["conflicts" if decision.get("conflicts") else "true"] if decision.get("auto") else []
     kinds += [AUTOPILOT] if decision.get(AUTOPILOT) else []
+    kinds += [REQUIREMENTS] if decision.get(REQUIREMENTS) else []
     kinds += [RESUME] if resume else []
     number = int(retry or decision.get(RETRY) or 0)
     kinds += [retry_kind(number)] if number else []
@@ -613,7 +619,11 @@ def _route(gh, event_name, event, inputs, cfg, taken, problem=None):
         decision["actor"] = sender
         if decision["action"] not in ("none", "maintain"):
             decision.update(
-                {kind: True for kind in ("conflicts", "resumed", AUTOPILOT) if kind in kinds}
+                {
+                    kind: True
+                    for kind in ("conflicts", "resumed", AUTOPILOT, REQUIREMENTS)
+                    if kind in kinds
+                }
             )
             if retry_number(kinds):
                 # Which run again after a transient error this is, for the next wait.

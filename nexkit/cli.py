@@ -387,8 +387,12 @@ def cmd_route(args):
         decision = {"action": "none", "reason": f"Nothing to do: {keys} off", "reply_to": reply}
     print(json.dumps(decision, indent=2))
     if decision["action"] == "none" and decision.get("reply_to"):
+        reason = decision["reason"]
+        if loaded and not problem:
+            # Without autopilot, the reply says when the issue changed since its plan.
+            reason += _change_notice(gh, loaded, decision["reply_to"], reply=True)
         try:
-            gh.comment(decision["reply_to"], decision["reason"])
+            gh.comment(decision["reply_to"], reason)
         except GitHubError as exc:
             print(f"Could not reply: {exc}", file=sys.stderr)
     if decision.get("also_reply"):
@@ -412,6 +416,10 @@ def cmd_route(args):
         return 0
     # The run comment says why the run started; no GitHub read here stops the run.
     decision["started_by"] = progress.started_by(gh, decision)
+    if decision["action"] == "implement" and not decision.get("pr") and loaded:
+        # A `/nexkit go` implements the plan as it was: without autopilot, its run comment says
+        # when the issue changed after that plan.
+        decision["changed"] = _change_notice(gh, loaded, decision["issue"])
     progress.start(gh, decision)
     _show_skipped(decision)
     # Each stage may run on its agent and then on each fallback in turn.
@@ -455,6 +463,20 @@ def cmd_route(args):
         review_secrets=configuration.secret_names([cfg], ["review"]),
     )
     return 0
+
+
+def _change_notice(gh, cfg, number, reply=False):
+    """What `host.change_notice` says about issue `number`, after a blank line for a reply,
+    or "" when it says nothing or GitHub cannot be read: no GitHub read here stops the run."""
+    from . import host
+    from .github import GitHubError
+
+    try:
+        notice = host.change_notice(gh, cfg, number, gh.comments(number), reply=reply)
+    except GitHubError as exc:
+        print(f"::warning::Could not look for a change to #{number}: {exc}", file=sys.stderr)
+        return ""
+    return f"\n\n{notice}" if notice and reply else notice
 
 
 def _show_skipped(decision):

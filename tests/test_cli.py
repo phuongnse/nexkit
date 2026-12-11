@@ -20,6 +20,7 @@ from nexkit.runtimes import DECLARED_SECRETS, RUNTIMES, SECRET_SLOTS
 from nexkit.state import (
     ACTIONS_BOT,
     BOT_LOGINS,
+    PLAN_MARKER,
     by_bot,
     check_fingerprint,
     empty_state,
@@ -28,6 +29,7 @@ from nexkit.state import (
 )
 from tests.support import (
     APP,
+    BOT_LOGIN,
     CLAUDE,
     PROFILES,
     FakeClaude,
@@ -38,6 +40,7 @@ from tests.support import (
 )
 from tests.test_agent import CONTEXT, FIX_DONE
 from tests.test_host import ACCEPT_ATTENTION, round_stored
+from tests.test_route import stored_plan
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -1407,6 +1410,57 @@ class PipelineCommandTests(unittest.TestCase):
 
         self.assertEqual(self.gh.reactions, [(3, "eyes")])
         self.assertEqual(len(self.gh.run_comments(5)), 1)
+
+    def planned(self):
+        """Issue 5 as its plan run left it: the plan comment and the stored state after it."""
+        plan = self.gh.comment(5, f"{PLAN_MARKER}\n## Plan\n\nAdd it.")
+        stored_plan(self.gh, self.config(), 5, plan)
+
+    def plan_then_edit(self):
+        """A plan of issue 5, and a writer's edit of the issue after it."""
+        self.planned()
+        self.gh.edit_issue(5, "Please add it, with a cache.", at="2099-01-01T00:00:00Z")
+
+    def test_a_go_after_an_edit_says_in_its_run_comment_that_the_issue_changed_since_its_plan(self):
+        self.plan_then_edit()
+        event = {
+            "action": "created",
+            "issue": {"number": 5},
+            "comment": {"id": 3, "body": "/nexkit go", "user": {"login": "alice", "type": "User"}},
+        }
+        out = self.run_route("issue_comment", event)
+        self.assertEqual(out["action"], "implement")
+        [comment] = self.gh.run_comments(5)
+        self.assertIn("**Change:** `@alice` edited the issue after its plan", comment["body"])
+        self.assertIn("this round implements the plan as it was", comment["body"])
+        self.assertIn("`/nexkit plan`", comment["body"])
+        self.assertEqual(comment["run"]["changed"][:19], "`@alice` edited the")
+
+    def test_a_go_on_an_issue_that_did_not_change_has_no_change_line(self):
+        self.planned()
+        event = {
+            "action": "created",
+            "issue": {"number": 5},
+            "comment": {"id": 3, "body": "/nexkit go", "user": {"login": "alice", "type": "User"}},
+        }
+        self.run_route("issue_comment", event)
+        [comment] = self.gh.run_comments(5)
+        self.assertNotIn("Change:", comment["body"])
+        self.assertNotIn("changed", comment["run"])
+
+    def test_a_reply_after_an_edit_says_that_the_issue_changed_and_how_to_plan_again(self):
+        self.plan_then_edit()
+        event = {
+            "action": "created",
+            "issue": {"number": 5},
+            "comment": {"id": 3, "body": "/nexkit fix x", "user": {"login": "alice"}},
+        }
+        self.run_route("issue_comment", event)
+        [reply] = [c for c in self.gh.comments(5) if c["user"]["login"] == BOT_LOGIN][-1:]
+        self.assertIn("\n\n`@alice` edited the issue after its plan", reply["body"])
+        self.assertTrue(
+            reply["body"].endswith("`/nexkit plan` plans the issue again with the change.")
+        )
 
     def test_route_allows_for_the_setup_timeout(self):
         event = {

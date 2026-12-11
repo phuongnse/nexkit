@@ -179,15 +179,15 @@ class ExplainTests(unittest.TestCase):
                 ],
                 {},
                 {},
-                "allow squash merges in the repository's settings, or merge the pull request "
-                "yourself",
+                "allow squash merges in the repository's settings, then approve the pull request, "
+                "which NexKit then merges, or merge it yourself",
             ),
             (
                 [],
                 {},
                 {"allow_squash_merge": False},
-                "allow squash merges in the repository's settings, or merge the pull request "
-                "yourself",
+                "allow squash merges in the repository's settings, then approve the pull request, "
+                "which NexKit then merges, or merge it yourself",
             ),
         ]
         for rules, state, settings, do in cases:

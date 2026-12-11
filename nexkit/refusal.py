@@ -308,7 +308,8 @@ def explain(gh, target, exc):
         )
     if not _squash_allowed(gh, rules) or "squash" in lowered:
         return (
-            "allow squash merges in the repository's settings, or merge the pull request yourself",
+            "allow squash merges in the repository's settings, then approve the pull request, "
+            f"which {MERGES}, or merge it yourself",
             "NexKit merges by squashing, which this repository does not allow",
         )
     return FALLBACK_DO, f"GitHub refused the merge: {quoted(said)}"

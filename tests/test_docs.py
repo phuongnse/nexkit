@@ -188,6 +188,9 @@ NUMBERS = (
 )
 # The paragraph of docs/state.md that lists the Actions artifacts that hold state.
 STATE_ARTIFACTS = re.compile(r"^(\w+) Actions artifacts hold more state(.*?)$", re.M)
+STATE_MARKERS_HEADER = "| Record | Where | Markers |"
+# A marker as the code writes or matches it: its name follows `<!-- nexkit:` or `<!-- /nexkit:`.
+MARKER_NAME = re.compile(r"<!-- /?nexkit:([a-z][a-z-]*)")
 DECISIONS_HEADER = "| Decision | Title | Status |"
 WORD = re.compile(r"\S*\w\S*")
 RULES = re.compile(r"^## Rules\n(.*?)(?=^## |\Z)", re.M | re.S)
@@ -1192,6 +1195,26 @@ class StateArtifactsTests(unittest.TestCase):
             f"docs/state.md says {match.group(1)} artifacts hold state, "
             f"the code defines {len(code)}",
         )
+
+
+class StateMarkersTests(unittest.TestCase):
+    def test_the_state_page_lists_each_marker_the_code_defines_and_no_other(self):
+        code = {
+            name
+            for path in sorted((ROOT / "nexkit").rglob("*.py"))
+            for name in MARKER_NAME.findall(path.read_text())
+        }
+        self.assertTrue(code, "nexkit/ defines no marker")
+        rows = table(STATE_PAGE, STATE_MARKERS_HEADER)
+        self.assertTrue(rows, "docs/state.md has no table of records and their markers")
+        # Only the last cell holds markers, so names in the other cells do not count.
+        listed = {name for row in rows for name in re.findall(r"`nexkit:([a-z-]+)`", row[-1])}
+        for name in sorted(code - listed):
+            with self.subTest(marker=name):
+                self.fail(f"docs/state.md does not list marker {name}, which the code defines")
+        for name in sorted(listed - code):
+            with self.subTest(marker=name):
+                self.fail(f"docs/state.md lists marker {name}, which the code does not define")
 
 
 # Loaded as tests/test_docs_audit.py loads it, since that module imports this one.

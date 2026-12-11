@@ -1140,13 +1140,19 @@ def plan_edit(gh, comments):
     one."""
     plans = [c for c in comments if _plan_shaped(c)]
     newest = max(plans, key=lambda c: c["id"], default=None)
-    if newest is None or not changed_by(newest):
+    if newest is None or not changed_by(newest) or _continued(comments, newest):
         return None
+    return writer_plan_edit(gh, newest)
+
+
+def _continued(comments, plan):
+    """Whether the plan comment `plan` continues in more comments among `comments`, as the
+    records of their parts name it."""
     for comment in comments:
         part = _plan_part(comment)
-        if part and part[0].get("plan") == newest["id"]:
-            return None
-    return writer_plan_edit(gh, newest)
+        if part and part[0].get("plan") == plan["id"]:
+            return True
+    return False
 
 
 def replaced_plan_edits(gh, comments, pull=None):
@@ -1161,7 +1167,9 @@ def replaced_plan_edits(gh, comments, pull=None):
     return {
         c["id"]
         for c in found
-        if (not pull or c["id"] < newest["id"]) and writer_plan_edit(gh, c) is not None
+        if (not pull or c["id"] < newest["id"])
+        and not _continued(comments, c)
+        and writer_plan_edit(gh, c) is not None
     }
 
 

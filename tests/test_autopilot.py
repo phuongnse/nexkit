@@ -5637,6 +5637,17 @@ class PlanEditTests(AutopilotCase):
         self.gh.comment(5, part)
         self.assertIsNone(autopilot.plan_edit(self.gh, self.gh.comments(5)))
 
+    def test_an_edited_plan_that_continues_in_more_comments_waits_for_a_person(self):
+        self.issue(5)
+        comment = self.edited()
+        self.gh.comment(5, state.plan_part_body(comment, 2, 2, "More."))
+        # Neither the change nor the replacement of the changed comment applies to it.
+        self.assertEqual(autopilot.replaced_plan_edits(self.gh, self.gh.comments(5)), set())
+        step = autopilot._assess(self.gh, self.cfg, self.gh.issue(5), {})
+        self.assertEqual(step["state"], "waits")
+        self.assertIn(autopilot.CHANGED_ENTRY, step["reason"])
+        self.assertIn("@olivia changed a comment of NexKit's", step["reason"])
+
     def test_a_newer_plan_replaces_the_edited_one(self):
         self.issue(5)
         self.edited()

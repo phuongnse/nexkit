@@ -192,6 +192,20 @@ NUMBERS = (
     "nineteen",
     "twenty",
 )
+# The ordinal words of the starts that the pages count, as `last_start()` gives them.
+ORDINALS = (
+    "zeroth",
+    "first",
+    "second",
+    "third",
+    "fourth",
+    "fifth",
+    "sixth",
+    "seventh",
+    "eighth",
+    "ninth",
+    "tenth",
+)
 # The paragraph of docs/state.md that lists the Actions artifacts that hold state.
 STATE_ARTIFACTS = re.compile(r"^(\w+) Actions artifacts hold more state(.*?)$", re.M)
 STATE_MARKERS_HEADER = "| Record | Where | Markers |"
@@ -2709,6 +2723,12 @@ def restart_delays():
     return ", ".join(str(m) for m in minutes[:-1]) + f" and {minutes[-1]} minutes"
 
 
+def last_start():
+    """The start after which a command that never ran waits for a person, as the pages word
+    it: the first start and one more for each wait of autopilot.AGAIN, so 'fifth'."""
+    return ORDINALS[len(autopilot.AGAIN) + 1]
+
+
 def artifact_days(name=None):
     """The `retention-days` of the pipeline workflows' artifacts, as the page words them: one
     value, or all of them when they differ, which no page says. With `name`, of that
@@ -2925,8 +2945,10 @@ VALUES = (
     ),
     ("engine-prompt.md", f"the most parts it asks for, or {prompt.MAX_PARTS} without it"),
     ("engine-hosts.md", f"which is {prompt.MAX_PARTS} when the host sends none"),
-    ("work-without-a-command.md", f"{restart_delays()} after its last start"),
-    ("failure-handling.md", f"{restart_delays()} after its last start"),
+    ("work-without-a-command.md", f"then {restart_delays()} after its last start"),
+    ("work-without-a-command.md", f"When the {last_start()} start does not run either"),
+    ("failure-handling.md", f"then {restart_delays()} after its last start"),
+    ("failure-handling.md", f"The {last_start()} that does not run waits for a person"),
     ("failure-handling.md", f"its first {checks.SIGNATURE_LIMIT} characters"),
     (
         "autopilot.md",
@@ -2976,6 +2998,15 @@ VALUES = (
     ("engine.md", f"names at most {LIMIT} ways"),
     ("engine.md", f"listens on `{serve.HOST}:{serve.PORT}`"),
     ("engine-duties.md", f"the ids of the {machine.RECENT} latest events"),
+)
+# The values that pages outside docs/ repeat, by their path from the repository root.
+ROOT_VALUES = (
+    ("skills/setup/automation.md", f"then {restart_delays()} after its last start"),
+    ("skills/setup/automation.md", f"After the {last_start()} start, the issue waits for a person"),
+    (
+        "skills/setup/automation.md",
+        f'`"lost_after_minutes"`, {config.DEFAULTS["autopilot"]["lost_after_minutes"]} by default',
+    ),
 )
 # The redaction list of the logs page: its heading, and the regex that finds the words of its first
 # bullet. Its other bullets name the token shapes and the passwords, each in a code span.
@@ -3210,13 +3241,13 @@ class LayoutTests(unittest.TestCase):
 
 class ValuesTests(unittest.TestCase):
     def test_each_value_a_page_repeats_is_its_constant(self):
-        for name, phrase in VALUES:
-            with self.subTest(page=name, phrase=phrase):
+        pages = [(f"docs/{name}", DOCS / name, phrase) for name, phrase in VALUES]
+        pages += [(name, ROOT / name, phrase) for name, phrase in ROOT_VALUES]
+        for shown, path, phrase in pages:
+            with self.subTest(page=shown, phrase=phrase):
                 # Lines are wrapped, so the page is compared with its spaces made one each.
-                text = " ".join((DOCS / name).read_text().split())
-                self.assertIn(
-                    phrase, text, f"docs/{name} does not say {phrase!r}, the code's value"
-                )
+                text = " ".join(path.read_text().split())
+                self.assertIn(phrase, text, f"{shown} does not say {phrase!r}, the code's value")
 
 
 class RedactionTests(unittest.TestCase):

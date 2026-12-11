@@ -826,14 +826,35 @@ MUTANTS = {
         "new": """        if not self.revises_splits():
 """,
     },
-    # A new plan of a split item skips the fallback, so it files its parts again as new ones.
-    # The conformance suite sees it (the case's third step).
+    # A new plan of a split item skips the revision and its fallback, so it files its parts
+    # again as new ones. The conformance suite sees it (the case's third step).
     "replan-of-split-files-parts": {
         "path": PLANS,
         "old": """        if self.s["parts"] and self.revises_splits():
-            # A plan of an item that lists parts never""",
+            # A plan of an item that lists parts revises""",
         "new": """        if False:
-            # A plan of an item that lists parts never""",
+            # A plan of an item that lists parts revises""",
+    },
+    # A revision drops an ended part too. The engine tests see it (an ended part is never
+    # changed or dropped).
+    "revision-drops-an-ended-part": {
+        "path": PLANS,
+        "old": """            if part["state"] is None and item not in kept.values()""",
+        "new": """            if item not in kept.values()""",
+    },
+    # An end of an unlisted part during a revision is kept like one during a first split. The
+    # conformance suite sees it (the case of a revision that adds more parts than are listed).
+    "revision-keeps-an-unlisted-end": {
+        "path": EVENTS,
+        "old": """            if not creating or "drop" in creating[-1]:""",
+        "new": """            if not creating:""",
+    },
+    # A revision's result replaces the list of parts, so it loses the parts the plan kept. The
+    # conformance case sees it (its parts list).
+    "revision-result-replaces-the-parts": {
+        "path": PLANS,
+        "old": """        revision = "drop" in action""",
+        "new": """        revision = False""",
     },
 }
 

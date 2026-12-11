@@ -1,5 +1,5 @@
 {
-  "note": "A writer's comment on a split item plans it again with its parts kept. A reader's comment starts nothing. The new plan waits for a person in split, and the parts' ends still count.",
+  "note": "A writer's comment on a split item plans it again with its parts kept. A reader's comment starts nothing. A new plan that cannot revise the split (this one is not too large) waits for a person in split, and the parts' ends still count.",
   "policies": {
     "planApproval": "autoWhenClean",
     "splits": true,
@@ -39,7 +39,7 @@
       "event": {
         "kind": "actionFinished",
         "action": "runAgent",
-        "result": "@agent:planSplit"
+        "result": "@agent:plan"
       },
       "state": "split",
       "changed": true,

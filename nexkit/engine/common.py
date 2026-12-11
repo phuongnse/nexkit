@@ -61,7 +61,8 @@ UNTRUSTED = "An edit by someone without write access stopped it, and a writer vo
 # failures wait for a person, and splits are off. Two fix rounds and three retries run
 # automatically. `parentEnd` ends a split parent once a part was accepted, since nothing is
 # left to do then. `reviseSplits` is off. When on, a writer's change to a split item plans it
-# again, and the new plan waits for a person in `split`.
+# again, and the new plan adds, changes and drops its parts, or waits for a person in `split`
+# when it cannot.
 DEFAULTS = {
     "planApproval": "person",
     "reviewAfterFailingChecks": "always",

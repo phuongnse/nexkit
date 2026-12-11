@@ -194,7 +194,7 @@ Three things sit beside the state, never in place of it:
   - a refused accept or a conflict (`acceptRefused`, about the change version for a conflict, and
     for required checks that did not pass in time);
   - fix rounds used up (`roundsUsedUp`);
-  - a split not complete (`splitIncomplete`);
+  - a split not complete, or dropped parts that the host kept open (`splitIncomplete`, about the first kept part);
   - a round blocked (`blocked`);
   - a step failed, or an item ran out of tokens or time (`failed`);
   - an implement round with no change failed on an error (`roundFailed`);

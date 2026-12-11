@@ -1,0 +1,86 @@
+{
+  "note": "A writer's comment on a split item plans it again, and a new plan that is too large revises its parts in one createParts: it adds a part, changes the open part it marks changed and drops the open part it leaves out. The accepted part, which the plan leaves out too, is neither changed nor dropped. A dropped part that the host kept open asks a person with splitIncomplete.",
+  "policies": {
+    "planApproval": "autoWhenClean",
+    "splits": true,
+    "reviseSplits": true
+  },
+  "state": {
+    "example": "split",
+    "set": {
+      "parts": [
+        {
+          "item": "43",
+          "state": "accepted"
+        },
+        {
+          "item": "44",
+          "state": null
+        },
+        {
+          "item": "45",
+          "state": null
+        }
+      ]
+    }
+  },
+  "steps": [
+    {
+      "event": {
+        "kind": "commented"
+      },
+      "state": "planning",
+      "changed": true,
+      "actions": [
+        "runAgent"
+      ]
+    },
+    {
+      "event": {
+        "kind": "actionFinished",
+        "action": "runAgent",
+        "result": "@agent:planRevise"
+      },
+      "state": "split",
+      "changed": true,
+      "actions": [
+        "show",
+        "createParts"
+      ],
+      "expect": {
+        "pending.1.change.0.item": "44",
+        "pending.1.drop.0.item": "45",
+        "pending.1.parts.0.needsItems.0": "44"
+      }
+    },
+    {
+      "event": {
+        "kind": "actionFinished",
+        "action": "createParts",
+        "result": {
+          "parts": [
+            {
+              "key": 2,
+              "item": "46"
+            }
+          ],
+          "kept": [
+            {
+              "item": "45"
+            }
+          ]
+        }
+      },
+      "state": "split",
+      "changed": true,
+      "actions": [
+        "needPerson"
+      ],
+      "expect": {
+        "attention.reason": "splitIncomplete",
+        "attention.ref": "45",
+        "parts.3.item": "46"
+      }
+    }
+  ]
+}

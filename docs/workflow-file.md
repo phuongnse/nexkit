@@ -9,7 +9,7 @@ start NexKit, and how to upgrade the file's refs.
 
 | Trigger | Starts NexKit for |
 |---|---|
-| `issue_comment` | A comment that starts with `/nexkit`, on an issue or a pull request. |
+| `issue_comment` | A comment that starts with `/nexkit`, on an issue or a pull request, and, for `merge.auto`, a person's edit of a plan comment of NexKit's: the `item` job's `if:` lets through only an edit by a sender that is not a bot, of a comment that starts with the plan's marker, and the edit joins the group `nexkit-criteria-<issue>`. See [Merging after a writer's tick](work-without-a-command.md#merging-after-a-writers-tick). |
 | `pull_request_review` | A writer's *Request changes* review, or an approval that merges a pull request GitHub refused to merge, on a `nexkit/` branch. See [Merge after a person's part](merges-and-waits.md#merge-after-a-persons-part). |
 | `issues` | A closed issue (for `close_parent_issues` and `autopilot`), and an opened, reopened, milestoned, labelled or unlabelled issue (for `autopilot`). |
 | `milestone` | A closed milestone (for `autopilot`, when the next one comes into scope). |

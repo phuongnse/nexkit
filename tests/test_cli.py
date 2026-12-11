@@ -512,7 +512,9 @@ class InitDoctorTests(unittest.TestCase):
             "(github.event_name == 'issues' && github.event.action != 'closed')) && "
             "'autopilot' || (github.event_name == 'pull_request_review' && "
             "github.event.review.state == 'approved') && format('approved-{0}', "
-            "github.event.pull_request.number) || needs.item.outputs.item || "
+            "github.event.pull_request.number) || (github.event_name == 'issue_comment' && "
+            "github.event.action == 'edited') && format('criteria-{0}', "
+            "github.event.issue.number) || needs.item.outputs.item || "
             "github.event_name }}\n"
         )
         self.assertIn("\n    " + group, text.split("\n  nexkit:\n", 1)[1])
@@ -669,6 +671,34 @@ class InitDoctorTests(unittest.TestCase):
         cfg["merge"] = {"auto": False}
         path.write_text(json.dumps(cfg))
         self.assertFalse(any("approval" in m for _, m in scaffold.doctor(self.root)))
+
+    def test_doctor_checks_that_an_edit_of_the_plan_reaches_nexkit_with_merge_auto(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            cli.main(["init", "--repo", str(self.root), "--check", "test=true"])
+        path = self.root / ".nexkit/config.json"
+        cfg = json.loads(path.read_text())
+        cfg["merge"] = {"auto": True}
+        path.write_text(json.dumps(cfg))
+        ok = (True, "A writer's tick of the criteria the review could not verify can merge")
+        self.assertIn(ok, scaffold.doctor(self.root))
+        workflow = self.root / ".github/workflows/nexkit.yml"
+        text = workflow.read_text()
+        # A workflow from before the edit run listens to new comments only.
+        self.assertIn("types: [created, edited]", text)
+        workflow.write_text(text.replace("types: [created, edited]", "types: [created]"))
+        findings = scaffold.doctor(self.root)
+        self.assertNotIn(ok, findings)
+        self.assertTrue(
+            any("does not pass an edit of a comment" in m for k, m in findings if not k)
+        )
+        # Without the group, the edit would replace a command that waits on the issue.
+        workflow.write_text(text.replace("format('criteria-{0}', ", "format('{0}', "))
+        findings = scaffold.doctor(self.root)
+        self.assertNotIn(ok, findings)
+        self.assertTrue(any("an edit of a plan comment a group" in m for k, m in findings if not k))
+        cfg["merge"] = {"auto": False}
+        path.write_text(json.dumps(cfg))
+        self.assertFalse(any("edit of a" in m for _, m in scaffold.doctor(self.root)))
 
     def test_doctor_checks_the_schedule_that_resumes_paused_runs(self):
         with contextlib.redirect_stdout(io.StringIO()):
@@ -3084,6 +3114,28 @@ class WorkItemGroupTests(unittest.TestCase):
             self.assertEqual(self.comment(11, "/nexkit fix", on_pull=True), "nexkit-11")
         self.assertIn("::warning::GitHub answered 502 reading #11", out.getvalue())
 
+    def test_an_edit_of_a_plan_comment_has_a_group_of_its_own(self):
+        edited = {
+            "action": "edited",
+            "issue": {"number": 5},
+            "comment": {"id": 1, "body": "<!-- nexkit:plan -->\n- [x] a"},
+            "sender": {"login": "olivia", "type": "User"},
+        }
+        # Never the issue's group, where it would replace a command that waits.
+        self.assertEqual(self.group_of("issue_comment", edited), "nexkit-criteria-5")
+        self.assertIsNone(route.queue_item(self.gh, "issue_comment", edited))
+        self.assertEqual(
+            route.queue_item(self.gh, "issue_comment", {**edited, "action": "created"}), 5
+        )
+        # The step that merges the confirmation runs in the issue's queue.
+        inputs = {
+            "command": "step",
+            "number": "5",
+            "note": "criteria 11 " + "a" * 40,
+            "auto": "false",
+        }
+        self.assertEqual(self.group_of("workflow_dispatch", {"inputs": inputs}), "nexkit-5")
+
     def test_a_resume_step_joins_the_group_of_its_item(self):
         inputs = {"command": "step", "number": "11", "note": "resume 99", "auto": "false"}
         self.assertEqual(self.group_of("workflow_dispatch", {"inputs": inputs}), "nexkit-5")
@@ -3129,6 +3181,21 @@ class WorkItemGroupTests(unittest.TestCase):
                 "a step of an approval",
                 "workflow_dispatch",
                 {"inputs": {**step, "number": "11", "note": "approval 11 3"}},
+            ),
+            (
+                "a step of a confirmation of criteria",
+                "workflow_dispatch",
+                {"inputs": {**step, "number": "5", "note": "criteria 11 " + "a" * 40}},
+            ),
+            (
+                "an edit of a plan comment",
+                "issue_comment",
+                {
+                    "action": "edited",
+                    "issue": {"number": 5},
+                    "comment": {**comment, "body": "<!-- nexkit:plan -->"},
+                    "sender": {"login": "alice", "type": "User"},
+                },
             ),
             (
                 "a sweep",

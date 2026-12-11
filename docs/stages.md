@@ -71,7 +71,7 @@ A writer can tick a criterion the review marked `unverifiable`, to confirm it. N
 - a tick of a criterion whose text changed after the tick;
 - a tick on a criterion the review marked `met`, `unmet` or anything else.
 
-A writer who clears a tick withdraws the confirmation. The tick merges nothing yet: a person still approves the pull request.
+A writer who clears a tick withdraws the confirmation. With `merge.auto` on, the tick that leaves every criterion the review could not verify confirmed on the current head merges a `ready` pull request that has no checklist item for a person to decide, as an approval does. A writer approves the pull request instead when the round has such items, when the head moved or when a criterion is still unconfirmed. The tick works only in a repository whose [workflow file](workflow-file.md#workflow-file) passes edits of NexKit's plan comments through.
 
 For a failure that happens only at times, the plan prefers a test that reproduces the cause on every run, such as one that forces the delay or the race. Repeated passes do not show that the cause is gone. A behaviour that no test or check can show is named under the risks, so a person knows to confirm it.
 
@@ -136,7 +136,7 @@ A criterion is `met` or `unmet` when the diff, its tests or the check results sh
 
 - An `unmet` criterion counts as changes requested, whatever the verdict. `nexkit/review` fails, and the criterion goes to the next fix round as a blocking finding. It starts an automatic fix round while `fix.max_auto_rounds` remain.
 - An approved round with an `unverifiable` criterion never merges by itself, even with `merge.auto` on. `nexkit/review` succeeds, so a person can merge by hand. The round's comment lists the criteria to confirm, and `notify` mentions its people.
-- After each review, NexKit ticks the plan's boxes of the criteria marked `met` and clears the others, as [the plan](#plan) describes. A writer's tick of an `unverifiable` criterion stays on the current head, and NexKit clears every other tick. A tick starts nothing and decides nothing.
+- After each review, NexKit ticks the plan's boxes of the criteria marked `met` and clears the others, as [the plan](#plan) describes. A writer's tick of an `unverifiable` criterion stays on the current head, and NexKit clears every other tick. Only a writer's tick that completes the confirmations can merge the pull request, as [the plan](#plan) describes. Any other tick starts nothing and decides nothing.
 - A [checklist item that a person decides](configuration.md#review-checklist) that is not met is no finding and starts no fix round. When nothing else blocks, the round ends `ready` without a merge. `nexkit/review` fails until a writer approves that commit. The approval accepts the items, turns the status green and, with `merge.auto`, merges the pull request.
 
 The pull request review starts with what a person must act on:

@@ -36,7 +36,7 @@ A person reviews a NexKit pull request before merging one that waits for them, a
 - Nothing in a protected path changed. NexKit rejects such a change from its agents, so this matters when someone pushed to the branch by hand.
 - When the change alters what `setup` downloads, the [`cache`](configuration.md#caches) entries change with it. They are in a protected path, so a person makes that change by hand.
 - An approved pull request whose review marked a criterion ❔ unverifiable does not merge by itself (see [Review](stages.md#review)). Check each criterion against the diff and the checks. If a test can show it, `/nexkit fix Add tests that show these criteria, so the review can verify them: <criteria>` lets the review verify it. If nothing can, the person who decides confirms it.
-- The ticked boxes of the acceptance criteria in the plan show what the AI review verified: each `met` criterion is ticked and every other box is cleared after each review. They are NexKit's own edits, so they start nothing. A writer's tick of a criterion the review marked `unverifiable` stays ticked on the current head, and NexKit clears every other tick. The tick merges nothing: a person still approves the pull request.
+- The ticked boxes of the acceptance criteria in the plan show what the AI review verified: each `met` criterion is ticked and every other box is cleared after each review. They are NexKit's own edits, so they start nothing. A writer's tick of a criterion the review marked `unverifiable` stays ticked on the current head, and NexKit clears every other tick. Under `merge.auto`, a tick that completes the confirmations can merge the pull request: see [Merging after a writer's tick](work-without-a-command.md#merging-after-a-writers-tick).
 
 ## One run, ten jobs
 
@@ -124,9 +124,10 @@ Other comments do not wait in an item's queue. GitHub keeps one waiting run per 
 | `nexkit-autopilot` | sweeps, and the issue and milestone events that bring issues into scope | no |
 | `nexkit-resume` | the run that waits for paused commands, and for the reset of the App's API calls | no |
 | `nexkit-approved-<pr>` | an approval of a pull request | no |
+| `nexkit-criteria-<issue>` | a person's edit of a plan comment of NexKit's | no |
 | One group per other event | the schedule, a push, a finished workflow run and the like | no |
 
-A resume, an approval, a part's end and a sweep each send a `step` dispatch into the group of the item they act on, so its commands and rounds keep their order. [Resuming after the reset](usage-limits.md#resuming-after-the-reset), [Merging after an approval](work-without-a-command.md#merging-after-an-approval), [Parent issues](merges-and-waits.md#parent-issues) and [Step runs](work-without-a-command.md#step-runs) say what each run does.
+A resume, an approval, a writer's tick of the plan's criteria, a part's end and a sweep each send a `step` dispatch into the group of the item they act on, so its commands and rounds keep their order. [Resuming after the reset](usage-limits.md#resuming-after-the-reset), [Merging after an approval](work-without-a-command.md#merging-after-an-approval), [Parent issues](merges-and-waits.md#parent-issues) and [Step runs](work-without-a-command.md#step-runs) say what each run does.
 
 A resume's `step` does nothing when its command is no longer paused or not yet due, and a resume sent twice starts the command once. Approve again if the merge did not come, since a waiting command can replace the approval's `step`. A part's end that a waiting command replaces reaches the parent's stored state at its next decision, and a parent with no `### NexKit state` comment stores nothing.
 

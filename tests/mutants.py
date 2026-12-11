@@ -62,6 +62,40 @@ MUTANTS = {
 """,
         "new": "",
     },
+    # A plan result that arrives while a change waits is acted on, so the outdated plan is approved
+    # (`waiting`). The conformance suite and the walker see it.
+    "plan-result-ignores-waiting-change": {
+        "path": PLANS,
+        "old": "        if self.change_waits():\n",
+        "new": "        if False:\n",
+    },
+    # A change that would plan an item during a hold plans it, instead of waiting for the release
+    # (`waiting`). The conformance suite and the walker see it.
+    "hold-plans-instead-of-recording": {
+        "path": EVENTS,
+        "old": """        if self.s["hold"]:
+            return self.hold_change()
+        self.start_plan()
+""",
+        "new": """        self.start_plan()
+""",
+    },
+    # The end of a hold resumes an item whose change waited, with no plan. The conformance suite
+    # and the walker see it.
+    "release-ignores-waiting-change": {
+        "path": EVENTS,
+        "old": "        if not self.plan_on_release():\n",
+        "new": "        if True:\n",
+    },
+    # An implement round that fails with an error ends as before, while a change waits. The
+    # conformance suite sees it.
+    "implement-error-ignores-waiting-change": {
+        "path": AGAIN_RULES,
+        "old": """            if stage == "implement" and self.follow_change():
+                return
+""",
+        "new": "",
+    },
     # A fix round held back, or waiting for the base branch, starts only while `fixRounds`
     # allows it. The conformance suite and the walker see it.
     "held-round-ignores-fixRounds": {
@@ -413,8 +447,7 @@ MUTANTS = {
     "failure-comment-ignored": {
         "path": EVENTS,
         "old": """        if self.fails_for_nothing():
-            self.start_plan()
-            return True
+            return self.plan_or_hold() or answered
         if self.unstarted_go(person_go) is not None:""",
         "new": """        if self.unstarted_go(person_go) is not None:""",
     },

@@ -1,0 +1,75 @@
+{
+  "policies": {
+    "planApproval": "autoWhenClean"
+  },
+  "steps": [
+    {
+      "event": {
+        "kind": "created"
+      },
+      "state": "new",
+      "changed": true
+    },
+    {
+      "event": {
+        "kind": "requested",
+        "what": "plan"
+      },
+      "state": "planning",
+      "changed": true
+    },
+    {
+      "event": {
+        "kind": "held"
+      },
+      "state": "planning",
+      "changed": true,
+      "actions": []
+    },
+    {
+      "event": {
+        "kind": "commented",
+        "by": {
+          "id": "rita",
+          "role": "reader"
+        }
+      },
+      "state": "planning",
+      "changed": true,
+      "actions": [],
+      "expect": {
+        "waitingChange.since": "2026-11-23T15:01:11Z"
+      }
+    },
+    {
+      "event": {
+        "kind": "actionFinished",
+        "action": "runAgent",
+        "result": "@agent:plan"
+      },
+      "state": "awaitingApproval",
+      "changed": true,
+      "actions": [
+        "show",
+        "needPerson"
+      ],
+      "expect": {
+        "waitingChange.since": "2026-11-23T15:01:11Z"
+      }
+    },
+    {
+      "event": {
+        "kind": "released"
+      },
+      "state": "planning",
+      "changed": true,
+      "actions": [
+        "cancel",
+        "runAgent"
+      ],
+      "absent": [
+        "waitingChange"
+      ]
+    }
+  ]
+}

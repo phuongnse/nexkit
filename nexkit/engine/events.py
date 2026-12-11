@@ -163,8 +163,32 @@ class Events:
         if not self.s["hold"]:
             return False
         self.s["hold"] = False
-        self.resume()
+        if not self.plan_on_release():
+            self.resume()
         return True
+
+    def plan_on_release(self):
+        """A change that waited during the hold starts its one plan, on an item with no change
+        under automatic approval: it replaces the engine's own go that has not begun and plans
+        an item that waits for a person's approval or answers, or that failed for nothing
+        (`fails_for_nothing`) or, after a blocked or failed implement round, under automatic
+        approval. A go that a person asked for runs, and any other failure waits for a person.
+        Whether it planned."""
+        if "waitingChange" not in self.s or self.s["change"]:
+            return False
+        auto = self.p["planApproval"] == "autoWhenClean"
+        if self.unstarted_go() is not None:
+            self.start_plan()
+            self.s["rounds"]["started"] = max(self.s["rounds"]["started"] - 1, 0)
+            return True
+        reason = (self.s["attention"] or {}).get("reason")
+        if (self.state == "awaitingApproval" and auto) or (
+            self.state == "failed"
+            and (self.fails_for_nothing() or (auto and reason in ("blocked", "roundFailed")))
+        ):
+            self.start_plan()
+            return True
+        return False
 
     def take_stated(self, event):
         """Take the split that a writer stated, when the item can: it waits with no change and
@@ -279,26 +303,60 @@ class Events:
 
     def record_change(self):
         """A change during a plan or implement round on an item with no change waits, once, with
-        the time of the first (`waitingChange`). Nothing starts from it. Whether it recorded."""
+        the time of the first (`waitingChange`). Whether it recorded: the plan it asks for starts
+        when the round ends (`follow_change`) or the hold is released (`plan_on_release`)."""
         if self.state not in ("planning", "working") or self.s["change"]:
             return False
+        return self.hold_change()
+
+    def hold_change(self):
+        """Record a change that waits, once, with the time of the first. Whether it was new."""
         if "waitingChange" in self.s:
             return False
         self.s["waitingChange"] = {"since": self.at}
         return True
 
+    def change_waits(self):
+        """Whether a waiting change plans its item, once a plan result or a round's end, or a
+        hold's release, lets it: automatic approval, and no change that the item has."""
+        return (
+            "waitingChange" in self.s
+            and self.p["planApproval"] == "autoWhenClean"
+            and not self.s["change"]
+        )
+
+    def follow_change(self):
+        """A waiting change starts its one plan, which clears it, unless a hold is on. Whether it
+        did. The plan comes from a person's change, never from the round's error or block."""
+        if not self.change_waits() or self.s["hold"]:
+            return False
+        self.start_plan()
+        return True
+
+    def plan_or_hold(self):
+        """What a change that asks for a plan does: with a hold on it only waits, and `released`
+        plans it (`plan_on_release`). Whether the state changed."""
+        if self.s["hold"]:
+            return self.hold_change()
+        self.start_plan()
+        return True
+
     def follow_person(self, person_go):
         """What a comment or a writer's edit does (`on_commented`). With `person_go`, an edit
         also replaces a go that a person asked for, not only the engine's own. A change that
-        cancels nothing during a plan or implement round is recorded (`record_change`)."""
+        cancels nothing during a plan or implement round is recorded (`record_change`). A change
+        that would plan the item during a hold is recorded too (`plan_or_hold`), and a go that
+        it would cancel runs on."""
         answered = "answers" in self.s["asked"]
         self.forget_answers()
-        if self.round_commented():
-            return True
+        done = self.round_commented()
+        if done is not None:
+            return done or answered
         if self.fails_for_nothing():
-            self.start_plan()
-            return True
+            return self.plan_or_hold() or answered
         if self.unstarted_go(person_go) is not None:
+            if self.s["hold"]:
+                return self.hold_change() or answered
             self.start_plan()
             self.s["rounds"]["started"] = max(self.s["rounds"]["started"] - 1, 0)
             return True
@@ -313,8 +371,7 @@ class Events:
             or plan["approved"]
         ):
             return answered
-        self.start_plan()
-        return True
+        return self.plan_or_hold() or answered
 
     def on_blockerClosed(self, event):
         """An item that blocks this one ended, or the blocker for a failure of the
@@ -547,17 +604,17 @@ class Events:
         """A person's comment on the questions of a round that wait, with automatic approval.
         On an item with no change, questions the engine could not answer are planned again,
         since the round stopped where the plan did not say what the comment says; questions
-        it answered once in a row are answered again, since a person acted.
-        Whether it did either."""
+        it answered once in a row are answered again, since a person acted. During a hold the
+        plan only waits (`plan_or_hold`). None when it did neither, else whether the state
+        changed."""
         if self.p["planApproval"] != "autoWhenClean":
-            return False
+            return None
         if self.round_waits("question") and not self.s["change"]:
-            self.start_plan()
-            return True
+            return self.plan_or_hold()
         if self.round_waits("askedAgain"):
             self.answer_round(False)
             return True
-        return False
+        return None
 
     def approved_accept(self, event, reason):
         """A person's approval of a change that waits for its accept: under `autoWhenPassed` it

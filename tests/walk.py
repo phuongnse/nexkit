@@ -95,7 +95,10 @@ INVARIANTS = {
     "it plans, once; with a change it starts one automatic fix round, counted, or waits for the "
     "end of a hold, or for a person when no round is left; a stopped merge runs its checks",
     "waiting": "a change during a plan or implement round on an item with no change waits once "
-    "with its first time, and a plan run or a final state ends it",
+    "with its first time, and a plan run or a final state ends it; with automatic approval, no "
+    "hold and no change it starts exactly one plan when the plan's result or an implement round "
+    "that published no change ends, instead of approving, splitting or closing; a hold only "
+    "records the change that would plan, and a step issues at most one plan run",
     "start": "a `requested` start starts work only on an item that waits to start, with no hold "
     "and no blocker wait, and on a free `new` item it starts exactly one plan run",
     "accept-conflict": "a merge refused for a conflict starts a conflict round only under "
@@ -882,6 +885,34 @@ class Walker:
             and state["waitingChange"] != new["waitingChange"]
         ):
             flag("waiting", "a later change moved the time of the first", info)
+        planned = [a for a in actions if a["kind"] == "runAgent" and a["stage"] == "plan"]
+        if len(planned) > 1:
+            flag("waiting", "a step issued more than one plan run", info)
+        if (
+            state is not None
+            and event["kind"] == "actionFinished"
+            and "waitingChange" in state
+            and not state["hold"]
+            and not state["change"]
+            and {**self.defaults, **eff}["planApproval"] == "autoWhenClean"
+            and any(a["kind"] == "show" and a["what"] == "plan" for a in actions)
+        ):
+            # The plan did not hold the change that waited: one new plan, and nothing else.
+            if len(planned) != 1:
+                flag("waiting", "a plan result with a waiting change did not start one plan", info)
+            if any(a["kind"] in ("createParts", "close") for a in actions) or any(
+                a["kind"] == "runAgent" and a["stage"] != "plan" for a in actions
+            ):
+                flag("waiting", "a plan result with a waiting change went on to its work", info)
+        if (
+            state is not None
+            and event["kind"] in ("commented", "textChanged")
+            and state["hold"]
+            and new["hold"]
+            and (state["attention"] or {}).get("reason") != "askedAgain"
+            and planned
+        ):
+            flag("waiting", "a comment or an edit planned an item under a hold", info)
         attention = new["attention"] or {}
         for action in new["pending"]:
             if action["kind"] == "needPerson":
@@ -973,7 +1004,11 @@ class Walker:
                 "textChanged": ("decides", "writer"),
             }.get(event["kind"], ())
             if replans and heard and event["by"]["role"] in heard:
-                if new["state"] != "planning":
+                if state["hold"]:
+                    # A hold only records the change, which `released` plans.
+                    if new["state"] == "planning" or "waitingChange" not in new:
+                        flag("after-failure", "a held failed item did not record the change", info)
+                elif new["state"] != "planning":
                     flag("after-failure", "a comment or an edit did not plan a failed item", info)
         # parent-end
         if event["kind"] == "partEnded" and state is not None and state["state"] == "split":

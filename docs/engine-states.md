@@ -38,7 +38,7 @@ A failing check or review sends the item to `fixing` first.
 | `split` | The parts carry the work | `accepted`, `dropped` |
 | `noChange` | Nothing needs to change | `new`, when a person reopens it |
 | `dropped` | A person ended the work | `new`, when a person reopens it |
-| `failed` | A step failed, or a budget ran out. The change is kept, and a person decides, except on a merge or an emptied change | `planning` when a person asks, when a writer vouches after an untrusted stop, or when the failure policy plans an item with no change again; `fixing` and `checking` only when a person asks, or a writer vouches after an untrusted stop; `ready` when a writer vouches and no automatic fix round is left; `split` on an item with no change, when a part of a split that a writer stated ends; `dropped` |
+| `failed` | A step failed, or a budget ran out. The change is kept, and a person decides, except on a merge or an emptied change | `planning` when a person asks, when a writer vouches after an untrusted stop, when the failure policy plans an item with no change again, or when a hold ends while a change waits; `fixing` and `checking` only when a person asks, or a writer vouches after an untrusted stop; `ready` when a writer vouches and no automatic fix round is left; `split` on an item with no change, when a part of a split that a writer stated ends; `dropped` |
 
 ### Plans and questions
 
@@ -50,8 +50,9 @@ A failing check or review sends the item to `fixing` first.
   - A person's comment on a plan that waits, on an item with no change, plans it again, since the plan did not hold what the comment says. So does an edit of the item's text by a `writer` or `decides` person, which acts as a comment does in every case below. An edit by a `reader` or `outside` person changes nothing.
   - A person's comment while a clean plan's change has not begun, on an item with no change, cancels that change and plans again. The cancelled round counts nothing. Once `actionStarted` reports the run began, a comment or an edit cancels nothing. The same holds for a comment on a bare request for a plan, on a change a person asked for, or on one that ran again after an error or a loss. A host that never reports the start plans again on such a comment until the run's result.
   - An edit of the item's text by a `writer` or `decides` person, unlike a comment, also cancels a go that a person asked for while its run has not begun, and plans again. The cancelled round counts nothing. A go that ran again after an error or a loss stays.
-  - A change that comes during a plan round, or during an implement round that it did not cancel, on an item with no change, is recorded in the state's optional `waitingChange` with the time it came. A change is a writer's edit or a comment from anyone but `outside`. This holds whatever the approval policy, a hold or a usage limit's wait. A later change keeps the first time, and its step changes nothing.
-  - Every plan run the engine issues clears `waitingChange`, and a move into a final state ends it. Nothing starts from it: a plan's result that comes while a change waits is approved, split or closed as any other, and a host may say that the item changed since its plan.
+  - A change that comes during a plan round, or during an implement round that it did not cancel, on an item with no change, is recorded in the state's optional `waitingChange` with the time it came. A change is a writer's edit or a comment from anyone but `outside`. This holds whatever the approval policy, a hold or a usage limit. A later change keeps the first time.
+  - Every plan run clears `waitingChange`, and a move into a final state ends it. Under `autoWhenClean`, with no hold and no change, a waiting change starts one plan, so several changes cost one. It starts when a plan's result arrives, shown and not approved, split or closed, or when an implement round ends blocked, with no change, a refused publish or an error. A usage limit or transient stop keeps it, and under `person` nothing starts.
+  - During a hold, a change that would plan the item only records `waitingChange`, and a plan's result waits for a person.
 - **A writer's answer closes the item.** A writer's answer that picks the option that only closes the item drops it under either policy, with no agent run. With a change, the answer goes to the next plan. Any other answer, to a plan's questions or a round's, plans the item again. A person may answer a plan's questions whatever attention the plan names first.
 - **A round that stops as blocked.** An implement or fix round that asks questions waits in `awaitingApproval` and keeps them. One whose change needs paths only a person changes waits for that person (`handMadeChange`), whatever it asks. One that neither asks nor needs such paths fails, for a person.
   - Under `afterFailure` `replan`, a person's comment, a writer's edit, or the end of the blocking item, plans again an item with no change.
@@ -228,6 +229,9 @@ Three things sit beside the state, never in place of it:
   wait for the hold to end, and then start again. The round the conflict policy would start waits
   too, whatever rounds are left, with nothing running: the policy applies, with its count, once the
   hold ends. In `ready` and `accepting` it applies when the hold ends.
+
+  A hold's end may start one plan when a change waits on an item with no change
+  ([Events](engine-events.md#events)).
 - **Wait:** the next step waits for something named: a request to start (`start`), a time, such as
   after a transient stop (`time`), a usage limit's reset (`usageLimit`), a blocking item
   (`blocker`), the parts of a split (`parts`), a base branch's failure (`baseFailure`), which waits

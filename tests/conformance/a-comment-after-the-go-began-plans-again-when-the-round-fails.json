@@ -1,0 +1,92 @@
+{
+  "policies": {
+    "planApproval": "autoWhenClean"
+  },
+  "steps": [
+    {
+      "event": {
+        "kind": "created"
+      },
+      "state": "new",
+      "changed": true
+    },
+    {
+      "event": {
+        "kind": "requested",
+        "what": "plan"
+      },
+      "state": "planning",
+      "changed": true
+    },
+    {
+      "event": {
+        "kind": "actionFinished",
+        "action": "runAgent",
+        "result": "@agent:plan"
+      },
+      "state": "working",
+      "changed": true,
+      "actions": [
+        "show",
+        "runAgent"
+      ]
+    },
+    {
+      "event": {
+        "kind": "actionStarted",
+        "action": "runAgent"
+      },
+      "state": "working",
+      "changed": true,
+      "actions": [],
+      "expect": {
+        "pending.1.started": true
+      }
+    },
+    {
+      "event": {
+        "kind": "actionStarted",
+        "action": "runAgent",
+        "id": "e4"
+      },
+      "state": "working",
+      "changed": false,
+      "actions": []
+    },
+    {
+      "event": {
+        "kind": "actionStarted",
+        "action": "runAgent"
+      },
+      "state": "working",
+      "changed": false,
+      "actions": []
+    },
+    {
+      "event": {
+        "kind": "commented"
+      },
+      "state": "working",
+      "changed": true,
+      "actions": [],
+      "expect": {
+        "waitingChange.since": "2026-11-23T15:01:11Z"
+      }
+    },
+    {
+      "event": {
+        "kind": "actionFinished",
+        "action": "runAgent",
+        "result": "@error"
+      },
+      "state": "planning",
+      "changed": true,
+      "actions": [
+        "runAgent"
+      ],
+      "absent": [
+        "waitingChange"
+      ]
+    }
+  ]
+}

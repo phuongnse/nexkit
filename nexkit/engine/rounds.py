@@ -88,9 +88,14 @@ class Rounds:
         # Whether the engine's answers started this round, with no person acting since.
         again = "answers" in self.s["asked"]
         self.forget_answers()
-        if output["status"] == "blocked":
+        blocked = output["status"] == "blocked"
+        found = stage == "implement" and filled(output.get("no_change")) and not self.s["change"]
+        if stage == "implement" and (blocked or found) and self.follow_change():
+            # A change that came meanwhile plans the item again, whatever this round found.
+            return
+        if blocked:
             self.blocked(output, number, stage, again)
-        elif stage == "implement" and filled(output.get("no_change")) and not self.s["change"]:
+        elif found:
             self.move("noChange")
             self.close("completed", {"name": "noChange", "ref": number})
         else:
@@ -247,6 +252,8 @@ class Rounds:
 
     def finished_publish(self, result, action):
         if result["change"] is None:
+            if action["stage"] == "implement" and self.follow_change():
+                return
             reason = self.failure_reason()
             self.move("failed")
             self.need(reason, result["refused"] or "The change could not be published.")

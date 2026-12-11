@@ -119,7 +119,7 @@
       "type": "boolean"
     },
     "waitingChange": {
-      "$comment": "A change (a writer's edit or a comment from anyone but `outside`) that came during a plan or implement round on an item with no change: `since` is the time of the first. A later change keeps it, every plan run clears it, and a final state ends it. Nothing starts from it yet, so a host can say that the item changed since its plan. Left out when there is none.",
+      "$comment": "A change (a writer's edit or a comment from anyone but `outside`) that came during a plan or implement round on an item with no change: `since` is the time of the first. A later change keeps it, every plan run clears it, and a final state ends it. Under automatic approval with no hold it starts one plan, when the plan's result arrives, when an implement round ends without publishing a change, or when a hold ends. Otherwise it stays, so a host can say that the item changed since its plan. Left out when there is none.",
       "x-since": "1.5",
       "type": "object",
       "properties": {

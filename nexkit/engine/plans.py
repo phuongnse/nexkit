@@ -90,9 +90,10 @@ class Plans:
         }
 
     def finished_plan(self, output, number):
-        """What follows a plan. With automatic
-        approval: a plan that is too large is split, or planned once more for what a split
-        needs; one that finds no change ends the item; one that needs paths only a person
+        """What follows a plan. A change that came while it ran (`change_waits`) ends it: the plan
+        is shown and one new plan holds the change, or waits for a person under a hold. Otherwise,
+        with automatic approval: a plan that is too large is split, or planned once more for what
+        a split needs; one that finds no change ends the item; one that needs paths only a person
         changes waits; questions are answered by the `answers` policy, at most once in a row,
         or wait; and a clean plan starts the change. Otherwise a person decides every plan,
         one that finds no change too, since the engine closes an item by itself only with
@@ -107,6 +108,15 @@ class Plans:
         self.take_plan(output, {"name": "plan", "ref": number})
         plan = self.s["plan"]
         self.do("show", what="plan", text=plan["text"])
+        if self.change_waits():
+            # The plan did not hold the change that came meanwhile: it is shown, not approved,
+            # split or closed. One new plan holds the change, or waits for a person under a
+            # hold, which `released` ends. The engine's answers do not carry on to it.
+            if self.s["hold"]:
+                self.plan_waits()
+            else:
+                self.start_plan()
+            return
         if self.p["planApproval"] != "autoWhenClean":
             self.plan_waits()
         elif (

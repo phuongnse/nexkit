@@ -1182,6 +1182,132 @@ class ReportTests(ReportCase):
         self.assertEqual(outcome["outcome"], "agent_error")
         self.assertIn("`setup` fails the same way on each try", outcome["attention"])
 
+    def behind_setup(self, auto_resolve=True, **conflicts):
+        """A fix round of pull request 6 whose `setup` failed on a head behind `main`: its
+        configuration, its decision and its report's outcome."""
+        cfg = make_config(notify=["olivia"], conflicts={"auto_resolve": auto_resolve, **conflicts})
+        d = decision("fix", pr=6, target=6, head=HEAD, auto=True, note="Merge main.")
+        self.gh.compares[(self.gh.branch_sha("main"), HEAD)] = {"behind_by": 1}
+        self.setup_failure(
+            "09:00:00 restoring in 3s\n/runner/_work/b/b/App.csproj: NU1903 advisory\n"
+        )
+        return cfg, d
+
+    def stored_state(self, cfg):
+        return host.stored(self.gh, cfg, 5)[1]
+
+    def test_a_setup_failure_on_a_head_behind_its_base_updates_it_and_runs_the_fix_again(self):
+        cfg, d = self.behind_setup()
+        outcome = self.run_report(d=d, cfg=cfg, published=False, start=True)
+        self.assertEqual(outcome["outcome"], "retry")
+        self.assertEqual(self.gh.updated, [(6, HEAD)])
+        [dispatch] = self.gh.dispatches
+        self.assertEqual(
+            {k: dispatch["inputs"][k] for k in ("command", "number", "note")},
+            {"command": "fix", "number": "6", "note": "Merge main."},
+        )
+        self.assertEqual(dispatch["inputs"]["auto"], "true,retry")
+        body = self.gh.run_comments(6)[-1]["body"]
+        self.assertIn(
+            f"`setup` failed on `{HEAD[:7]}`, which is behind `main`: NexKit merged `main` into "
+            "the branch through GitHub's update-branch call and runs `/nexkit fix` again on "
+            f"`{'e' * 7}`.",
+            body,
+        )
+        self.assertNotIn("registry or mirror", body)
+        self.assertNotIn("did not update", body)
+        row = self.gh.run_comments(6)[-1]["run"]
+        self.assertTrue(row["updated_branch"])
+        self.assertEqual(row["setup_updated"], "e" * 40)
+        state = self.stored_state(cfg)
+        self.assertEqual(state["rounds"]["updates"], 1)
+        self.assertEqual(state["again"]["transient"], 1)
+        self.assertEqual(state["change"]["version"], "e" * 40)
+
+    def test_a_setup_failure_that_repeats_on_the_updated_head_asks_a_person(self):
+        cfg, d = self.behind_setup()
+        self.run_report(d=d, cfg=cfg, published=False, start=True)
+        dispatches = len(self.gh.dispatches)
+        again = {**d, "head": "e" * 40, "retry": 1}
+        self.gh.compares[(self.gh.branch_sha("main"), "e" * 40)] = {"behind_by": 1}
+        self.setup_failure(
+            "12:01:02 restoring in 1.5s\n/home/runner/work/a/a/App.csproj: NU1903 advisory\n"
+        )
+        outcome = self.run_report(d=again, cfg=cfg, published=False, stored=True)
+        self.assertEqual(outcome["outcome"], "agent_error")
+        self.assertIn("`setup` fails the same way on each try", outcome["attention"])
+        # Only autopilot's own sweep follows, never the fix command.
+        later = [d["inputs"]["command"] for d in self.gh.dispatches[dispatches:]]
+        self.assertNotIn("fix", later)
+        self.assertEqual(self.gh.updated, [(6, HEAD)])
+
+    def test_a_setup_failure_on_a_head_that_conflicts_with_its_base_is_not_updated(self):
+        cfg, d = self.behind_setup()
+        self.gh.pulls[6]["mergeable"] = False
+        outcome = self.run_report(d=d, cfg=cfg, published=False, start=True)
+        self.assertEqual(outcome["outcome"], "retry_waiting")
+        self.assertEqual(self.gh.updated, [])
+        body = self.gh.run_comments(6)[-1]["body"]
+        self.assertIn(
+            f"`{HEAD[:7]}` is behind `main`, but NexKit did not update it: it conflicts", body
+        )
+        self.assertIn("A registry or mirror may have been down", body)
+        self.assertEqual(self.stored_state(cfg)["rounds"].get("updates", 0), 0)
+        self.assertNotIn("updated_branch", self.gh.run_comments(6)[-1]["run"])
+
+    def test_a_setup_failure_whose_update_github_refuses_gets_the_first_wait(self):
+        cfg, d = self.behind_setup()
+        refusal = GitHubError(422, "merge conflict between base and head")
+        with mock.patch.object(self.gh, "update_branch", side_effect=refusal):
+            outcome = self.run_report(d=d, cfg=cfg, published=False, start=True)
+        self.assertEqual(outcome["outcome"], "retry_waiting")
+        body = self.gh.run_comments(6)[-1]["body"]
+        self.assertIn("but NexKit did not update it: GitHub refused the update:", body)
+        self.assertIn("merge conflict between base and head", body)
+        self.assertIn("A registry or mirror may have been down", body)
+        self.assertEqual(self.stored_state(cfg)["rounds"].get("updates", 0), 0)
+        self.assertNotIn("updated_branch", self.gh.run_comments(6)[-1]["run"])
+
+    def test_a_setup_failure_whose_head_does_not_move_gets_the_first_wait(self):
+        cfg, d = self.behind_setup()
+        with (
+            mock.patch.object(self.gh, "update_branch"),
+            mock.patch("nexkit.report.time.sleep"),
+        ):
+            outcome = self.run_report(d=d, cfg=cfg, published=False, start=True)
+        self.assertEqual(outcome["outcome"], "retry_waiting")
+        self.assertIn("the head did not move", self.gh.run_comments(6)[-1]["body"])
+
+    def test_a_setup_failure_on_a_behind_head_with_auto_resolve_off_is_not_updated(self):
+        cfg, d = self.behind_setup(auto_resolve=False)
+        outcome = self.run_report(d=d, cfg=cfg, published=False, start=True)
+        self.assertEqual(outcome["outcome"], "retry_waiting")
+        self.assertEqual(self.gh.updated, [])
+        body = self.gh.run_comments(6)[-1]["body"]
+        self.assertIn("but NexKit did not update it: `conflicts.auto_resolve` is off.", body)
+
+    def test_a_setup_failure_with_no_update_left_is_not_updated(self):
+        cfg, d = self.behind_setup(max_rounds=1)
+        progress.start(self.gh, d)
+        self.store_round(d, cfg, HEAD, False)
+        read = item_state.read(self.gh, 5)
+        doc = copy.deepcopy(read[1])
+        doc["rounds"]["updates"] = 1
+        doc["revision"] += 1
+        assert item_state.write(self.gh, 5, doc, read)
+        outcome = self.run_report(d=d, cfg=cfg, published=False)
+        self.assertEqual(outcome["outcome"], "retry_waiting")
+        self.assertEqual(self.gh.updated, [])
+        self.assertIn("updates are used up", self.gh.run_comments(6)[-1]["body"])
+
+    def test_a_setup_failure_on_a_head_that_is_not_behind_names_no_update(self):
+        cfg, d = self.behind_setup()
+        self.gh.compares[(self.gh.branch_sha("main"), HEAD)] = {"behind_by": 0}
+        outcome = self.run_report(d=d, cfg=cfg, published=False, start=True)
+        self.assertEqual(outcome["outcome"], "retry_waiting")
+        self.assertEqual(self.gh.updated, [])
+        self.assertNotIn("did not update", self.gh.run_comments(6)[-1]["body"])
+
     def test_a_setup_failure_says_a_registry_may_be_down_and_not_that_the_error_looks_transient(
         self,
     ):

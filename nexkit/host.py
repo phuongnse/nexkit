@@ -151,6 +151,12 @@ stop's result answers, the `again.transient` count that the runs again are count
 stored state is not held already, as the engine ignores a second one. A transient stop of publish
 goes as a transient stop of the stage's agent. A reset stays the host's to give.
 
+A fix round whose `setup` command stopped on a head that GitHub shows behind its base branch is
+sent with that observation, and the engine may answer an update of the branch instead of a run
+again (`stage_transient` with `behind` and `setup`): the host carries it out and sends its result
+(`setup_updated`, called by `report._setup_update`), and the engine answers the fix again on the
+new head, or the first wait of `retry.wait_minutes` when GitHub refused the update.
+
 It decides what follows an untrusted edit that stopped the implement or fix round of a `/nexkit go`
 or a fix command before its agent started (`stage_untrusted`, called by `report._untrusted_stop`):
 the host sends the stop, which only it sees from who edited the issue, as an `untrusted` result of
@@ -385,11 +391,11 @@ first plan (`first_plan`), after a writer's vouch (`vouched`), at a merge (`requ
 `accept_answer`, `checks_waited`, `refusal_cleared`, `update_failed`, `change_seen`), after a
 blocked or failed `/nexkit go` (`after_go`, `round_carried_on`), after a stopped or timed-out round
 (`stopped`, `stop_carried_on`), at a usage limit, a transient error or an untrusted edit
-(`stage_limited`, `stage_transient`, `stage_untrusted`), when a resume comes due (`resumes`), for a
-lost command (`lost_again`), on a person's command (`command`), on a closing command
-(`closing_command`, which carries out the `close` that `take` stored, or previews when nothing was
-taken, and the `maintain` job closes), on an approval (`approved`: the `step` run of the item's
-group stores it, and the approval's own run in `approved-N` previews), at an item's end and a
+(`stage_limited`, `stage_transient`, `setup_updated`, `stage_untrusted`), when a resume comes due
+(`resumes`), for a lost command (`lost_again`), on a person's command (`command`), on a closing
+command (`closing_command`, which carries out the `close` that `take` stored, or previews when
+nothing was taken, and the `maintain` job closes), on an approval (`approved`: the `step` run of the
+item's group stores it, and the approval's own run in `approved-N` previews), at an item's end and a
 parent's end (`no_change_found`, `on_base_found`, `part_ended`, as above) and about a pull request's
 rounds read the item's stored state document (`stored`: the document in its state comment, or the
 created state in memory when it has none) and send their event through `decide`, or their events in
@@ -4542,7 +4548,9 @@ def stage_limited(gh, cfg, decision, reset, label=None, write=False):
     raise Unfit(f"The engine answers {sorted(kinds)} after a usage limit, which it cannot do.")
 
 
-def stage_transient(gh, cfg, decision, now, error, label=None, write=False):
+def stage_transient(
+    gh, cfg, decision, now, error, label=None, write=False, behind=None, setup=False
+):
     """What follows the transient stop of the agent of `decision`, a plan, implement or fix
     stage, or of its publish, which goes as the same stop, at `now` (`report._retry`), as the
     engine decides it: `("now", count)` to run it
@@ -4551,24 +4559,75 @@ def stage_transient(gh, cfg, decision, now, error, label=None, write=False):
     from the stored `again.transient`. It decides on the stored state alone, on its pending
     agent run, and sends `held` first only when the state is not held. With `write`, which the
     `report` of the item's group passes, the answer is stored (`decide_all`). Raises
-    `Refused`."""
+    `Refused`.
+
+    `setup` marks a fix run that stopped in its `setup` command. With it, `behind`, when given,
+    is `{"conflicts": bool}` for a head that GitHub shows behind its base branch: it is sent
+    first as an observation of the head, and the engine may answer an update of the branch
+    instead of a run again (`setup_updated` carries it out). The answer is then `("update",)`.
+    Without `behind`, nothing is observed, which is a head that is not behind."""
     number = decision["issue"]
     version = _stage_version(decision)
     result = {**AGENT, "changeVersion": version, "output": None, "transient": True}
     result["error"] = str(error)
+    if setup:
+        result["setup"] = True
     fields = {"changeVersion": version, "result": result}
     finished = _event("actionFinished", number, usage.iso(now), _run_event_id(), **fields)
+    rows = [finished]
+    if behind is not None:
+        pr = decision["pr"]
+        seen = {"changeId": str(pr), "version": version, "conflicts": bool(behind["conflicts"])}
+        seen.update(merged=False, empty=False, behind=True)
+        name = f"setup-{pr}-{version}-{_run_event_id()}"
+        rows.insert(0, _event("changeObserved", number, usage.iso(now), name, **seen))
     state, answers = decide_all(
         gh,
         cfg,
         number,
-        _hold_row(number, label, finished),
+        _hold_row(number, label, *rows),
         pull=decision.get("pr"),
         action=("runAgent", decision["action"]),
         write=write,
     )
     actions = [action for _, found in answers for action in found]
+    if any(action["kind"] == "updateChange" for action in actions):
+        return ("update",)
     return _transient_answer(state, actions, decision["action"])
+
+
+def setup_updated(gh, cfg, decision, head, why=None, write=False):
+    """What follows the update of the branch of the fix round of `decision`, which the engine
+    asked for after the round's `setup` stopped on a head behind its base (`stage_transient`
+    answered `("update",)`), as it decides it (`report._setup_update`): `head` is the pull
+    request's new head, or `why` GitHub's refusal, or the words that the head did not move, with
+    `head` None. The result answers the `updateChange` that the stored state holds as pending,
+    with its id and change version. The answer is `("now", count)` for the fix to run again on
+    the new head at once, `("later", until, count)` or `("failed",)` after a refusal, as
+    `stage_transient` says. It decides on the stored state alone. `write` stores the answer
+    (`decide_all`). Raises `Refused`, also when the stored state holds no pending
+    `updateChange`, and then stores nothing."""
+    number, pr, old = decision["issue"], decision["pr"], _stage_version(decision)
+
+    def row(state):
+        pending = _pending_action(state, "updateChange")
+        if why is None:
+            moved = {"changeId": str(pr), "version": str(head), "conflicts": False}
+            moved.update(merged=False, empty=False)
+            result = {"change": {"id": str(pr), "version": str(head)}, "refused": None}
+            result["observed"] = moved
+        else:
+            result = {"change": None, "refused": str(why), "observed": None}
+        fields = {
+            "action": pending["id"],
+            "changeVersion": pending.get("changeVersion"),
+            "result": result,
+        }
+        return [_event("actionFinished", number, None, f"setup-update-{pr}-{old}", **fields)]
+
+    state, answers = decide_all(gh, cfg, number, row, pull=pr, write=write)
+    actions = [action for _, found in answers for action in found]
+    return _transient_answer(state, actions, "fix")
 
 
 def stage_untrusted(gh, cfg, decision, text, write=False):

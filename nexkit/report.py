@@ -23,11 +23,14 @@ from .config import CONFIG_PATH, after_workflows
 from .github import GitHubError, dispatched_runs_url, run_url
 from .maintain import (
     ON_BASE_FAILED_NEED,
+    UPDATE_TRIES,
+    UPDATE_WAIT,
     close_on_base,
     close_or_find_closed,
     close_parents_safely,
     closed_line,
     delete_head_branch,
+    is_behind,
     is_conflicting,
     reach,
     resolve_conflicts,
@@ -1423,12 +1426,15 @@ def retry_line(result, again=None, total=1):
     return line
 
 
-def _retrying(gh, cfg, decision, result, error, again, message):
+def _retrying(gh, cfg, decision, result, error, again, message, line=None, before=None):
     """(outcome, message, fields) of a run whose command runs again after a transient
     error, as `_retry` started it or made it wait. The fields go into its marker: its
-    error, for the next run's list, and what it started or waits to start."""
+    error, for the next run's list, and what it started or waits to start. `line` replaces the
+    line that says why it runs again (the update of a head behind its base, `_setup_line`), and
+    `before` goes in front of it (why the head was not updated, `_not_updated`)."""
     total = len(cfg["retry"]["wait_minutes"])
-    message = f"{message}\n\n{retry_line(result, again, total)}"
+    line = line or retry_line(result, again, total)
+    message = f"{message}\n\n{textutil.followed(before, line) if before else line}"
     errors = [*_earlier_errors(gh, decision), error]
     if len(errors) > 1:
         message += f"\n\n{errors_text(errors)}"
@@ -1441,13 +1447,97 @@ def _retrying(gh, cfg, decision, result, error, again, message):
     return "retry", message, {**fields, "next": again}
 
 
-def _retried(gh, decision, error, message):
+def _retried(gh, decision, error, message, before=None):
     """The message of a run that stopped on a transient error with no run again left, with
-    every error of the command's runs so far."""
+    every error of the command's runs so far, and `before`, why a head behind its base was not
+    updated."""
+    if before:
+        message += f"\n\n{before}"
     errors = [*_earlier_errors(gh, decision), error]
     if len(errors) > 1:
         message += f"\n\n{errors_text(errors)}"
     return message
+
+
+def _setup_behind(gh, decision):
+    """`{"conflicts": bool}` when the head of the pull request of a fix round whose `setup`
+    stopped is behind its base branch, with whether GitHub shows it conflicting, else None: a
+    head that is not behind, or that GitHub cannot say about. One read, no wait: an unknown
+    state counts as no conflict, and GitHub refuses the update of a head that conflicts."""
+    pr, head = decision["pr"], decision.get("head")
+    if not head:
+        return None
+    try:
+        if not is_behind(gh, gh.branch_sha(decision["base"]), head):
+            return None
+        pull = gh.pull(pr)
+    except GitHubError:
+        return None
+    dirty = pull.get("mergeable") is False or pull.get("mergeable_state") == "dirty"
+    return {"conflicts": dirty}
+
+
+def _setup_update(gh, decision):
+    """(new head, None) after GitHub's update-branch call brought the head of the pull request
+    of `decision` up to date with its base, or (None, why) when GitHub refused or the head did
+    not move. No review starts: the fix round runs again."""
+    pr, old = decision["pr"], decision["head"]
+    try:
+        gh.update_branch(pr, old)
+        for _ in range(UPDATE_TRIES):
+            head = gh.pull(pr)["head"]["sha"]
+            if head != old:
+                return head, None
+            time.sleep(UPDATE_WAIT)
+    except GitHubError as error:
+        return None, str(error)
+    return None, "the head did not move"
+
+
+def _setup_line(decision, new):
+    """What NexKit did after a `setup` failure on a head behind its base: it updated the head
+    and runs the fix again on the new one."""
+    old, base, command = decision["head"][:7], decision["base"], progress.COMMANDS["fix"]
+    return (
+        f"`setup` failed on `{old}`, which is behind `{base}`: NexKit merged `{base}` into the "
+        "branch through GitHub's update-branch call and runs "
+        f"`/nexkit {command}` again on `{new[:7]}`."
+    )
+
+
+def _not_updated(gh, cfg, decision, behind, why, label):
+    """Why NexKit did not update a head behind its base after a `setup` failure, for the round's
+    comment: in the order of what stops it."""
+    old, base = decision["head"][:7], decision["base"]
+    conflicts = cfg["conflicts"]
+    if behind["conflicts"]:
+        reason = f"it conflicts with `{base}`"
+    elif why:
+        reason = f"GitHub refused the update: {autopilot.quoted(why)}"
+    elif not conflicts["auto_resolve"]:
+        reason = "`conflicts.auto_resolve` is off"
+    elif _updates_used(gh, cfg, decision) >= conflicts["max_rounds"]:
+        reason = f"its `conflicts.max_rounds` ({conflicts['max_rounds']}) updates are used up"
+    elif label == UNREAD_HOLD:
+        reason = "it could not read whether a label holds the issue"
+    elif label:
+        reason = f"a label holds the issue (`{label}`)"
+    elif int(decision.get("retry") or 0) > 0:
+        reason = "the command already ran again after an error"
+    else:
+        reason = "the engine asked for no update"
+    return textutil.ended(f"`{old}` is behind `{base}`, but NexKit did not update it: {reason}")
+
+
+def _updates_used(gh, cfg, decision):
+    """How many updates of the branch from its base the item's stored state counts."""
+    from .host import Refused, stored
+
+    try:
+        _, doc = stored(gh, cfg, decision["issue"])
+    except Refused:
+        return 0
+    return int(((doc or {}).get("rounds") or {}).get("updates") or 0)
 
 
 def _untrusted_stop(gh, cfg, decision, reason):
@@ -2860,6 +2950,8 @@ def report(gh, decision, cfg, needs, artifacts, *, workflow_ref, default_branch)
         "questions",
         "transient_error",
         "setup_failure",
+        "updated_branch",
+        "setup_updated",
         "next",
         "no_change",
         "protected_paths",
@@ -3023,7 +3115,7 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
         if failure:
             outcome, message = failure
             fields = {}
-            repeated = False
+            repeated, signature = False, None
             if action in ("implement", "fix"):
                 signature = _setup_signature(agent)
                 repeated = _repeated_setup(gh, decision, signature)
@@ -3034,6 +3126,11 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
             error = _transient(decision, agent, publish, needs)
             command = progress.COMMANDS[action]
             now, refused, failed, again = datetime.now(UTC), None, False, None
+            behind, label, updated, why = None, None, None, None
+            if error and action == "fix" and decision.get("pr") and signature and not repeated:
+                # A `setup` failure on a head behind its base: the engine hears it and may ask
+                # for the update of the branch, which the base may have fixed the failure in.
+                behind = _setup_behind(gh, decision)
             if error:
                 # The engine decides when the stage runs again, and when a person does, after a
                 # stop of the agent or of publish alike.
@@ -3041,7 +3138,20 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
 
                 try:
                     label = _held(gh, cfg, decision["issue"])
-                    answer = host.stage_transient(gh, cfg, decision, now, error, label, write=True)
+                    answer = host.stage_transient(
+                        gh,
+                        cfg,
+                        decision,
+                        now,
+                        error,
+                        label,
+                        write=True,
+                        behind=behind,
+                        setup=behind is not None,
+                    )
+                    if answer == ("update",):
+                        updated, why = _setup_update(gh, decision)
+                        answer = host.setup_updated(gh, cfg, decision, updated, why, write=True)
                 except host.Refused as exc:
                     refused = host.refused_reason(exc)
                 else:
@@ -3056,12 +3166,19 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
                             default_branch,
                             answer,
                         )
+            before = None
+            if behind is not None and not (again and updated):
+                before = _not_updated(gh, cfg, decision, behind, why, label)
             if again:
+                line = _setup_line(decision, updated) if updated else None
                 outcome, message, fields = _retrying(
-                    gh, cfg, decision, agent, error, again, message
+                    gh, cfg, decision, agent, error, again, message, line, before
                 )
+                if updated:
+                    fields = {**fields, "updated_branch": True, "setup_updated": updated}
             elif failed:
-                outcome, message = "retry_failed", _retried(gh, decision, error, message)
+                outcome = "retry_failed"
+                message = _retried(gh, decision, error, message, before)
             elif repeated:
                 message += (
                     "\n\n`setup` failed the same way as on the run before, so NexKit does not run "

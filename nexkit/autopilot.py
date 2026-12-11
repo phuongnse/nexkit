@@ -2722,6 +2722,20 @@ def unfiled(gh, number, subs):
     return f"its plan lists {planned} parts, but it has {len(subs)} sub-issues"
 
 
+def revision_carried_out(gh, number):
+    """Whether autopilot carried out the revision of the split of `number` that its latest plan
+    asks for: its split record on the parent, which `revise` saves after the edits, the new
+    parts and the closes, is not older than that plan. Without a plan or such a record, the
+    revision still waits for the parent's own `revise` step."""
+    comments = gh.comments(number)
+    plan = latest_plan(comments)
+    record = find_record(comments)[1]
+    if not plan or record.get("command") != "split":
+        return False
+    posted, filed = parse_iso(plan.get("created_at")), parse_iso(record.get("at"))
+    return bool(posted and filed and filed >= posted)
+
+
 def changed_comment(comments):
     """Why NexKit stops acting on an item whose newest changed comment of the App is in
     `comments`, or "" when none is: who changed it, and where. A comment that lost its

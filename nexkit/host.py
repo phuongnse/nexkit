@@ -4613,7 +4613,10 @@ def part_ended(gh, cfg, parent, subs, part, state, write=False):
     (`autopilot._part_of`), by number, matched to the action's part keys in order. For a
     revision (`createParts` with `drop`), which `parts_revised` reports as soon as it is carried
     out, the keys go only to the sub-issues that the stored parts do not list, and `kept` holds
-    the dropped parts that are still open: the engine keeps them as the parent's open parts.
+    the dropped parts that are still open: the engine keeps them as the parent's open parts. A
+    revision that autopilot has not carried out, which its split record newer than the latest
+    plan shows (`autopilot.revision_carried_out`), answers `stays` with nothing sent or stored,
+    so that the parent's own `revise` step files its parts and closes its dropped ones first.
 
     The host guards two facts that no event carries, only in the direction of keeping the parent
     open (D10). A sub-issue other than `part` that GitHub shows open and the stored `parts` do
@@ -4660,6 +4663,12 @@ def part_ended(gh, cfg, parent, subs, part, state, write=False):
         and str(sub["number"]) not in listed
     ]
     if unlisted:
+        return "stays"
+    if revising and not autopilot.revision_carried_out(gh, parent):
+        # A revision that is stored but not carried out yet, such as when this part ended just
+        # after the re-plan or the parent's `revise` step was replaced, files nothing and
+        # closes nothing. Reporting it now would give the engine no added parts and every open
+        # dropped part as kept, so the parent's own step carries it out first.
         return "stays"
     if doc["state"] == "accepted":
         return "close"

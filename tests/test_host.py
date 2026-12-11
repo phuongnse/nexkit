@@ -64,7 +64,7 @@ from tests.support import (
     store_fields,
     store_pending,
 )
-from tests.test_autopilot import AutopilotCase, pilot, plan_output
+from tests.test_autopilot import AutopilotCase, legacy_plan, pilot, plan_output
 from tests.test_item_state import CREATED
 from tests.test_item_state import step as engine_step
 from tests.test_report import (
@@ -7578,22 +7578,46 @@ class PartEndedTest(RoundCase):
         )
         self.assertEqual([a["kind"] for a in doc["pending"]], ["close"])
 
-    def test_a_revision_still_pending_maps_the_added_keys_to_the_new_sub_issues_and_keeps_open_ones(
-        self,
-    ):
+    def revision_pending(self, record_at=None):
+        """Parent 1 with parts 20, 21 and 22 listed and a revision that drops 21 and adds one,
+        which is 23, stored as pending after a new plan. With `record_at`, autopilot's split
+        record on the parent is saved at that time, as `revise` does after it carried it out."""
         seed(self.gh, self.cfg, 1)
         body = "<!-- nexkit:part 1 -->\nDo it."
         for number in (20, 21, 22, 23):
             self.gh.add_issue(number, body=body, user=BOT_LOGIN)
             self.gh.parents[number] = 1
-        # Parts 20, 21 and 22 were listed; the revision drops 21 and adds one, which is 23.
         added = {"key": 2, "title": "New", "needs": [], "body": {"name": "part-2", "ref": "r"}}
         making = {"id": "a1.1", "kind": "createParts", "next": None, "parts": [added]}
         making.update(change=[], drop=[{"item": "21"}])
         wait = {"id": "w1.1", "for": "parts", "until": None, "on": None}
         listed = [{"item": str(n), "state": None} for n in (20, 21, 22)]
         restate(self.gh, 1, state="split", pending=[making], parts=listed, waits=[wait])
+        legacy_plan(self.gh, 1, parts=3)
+        if record_at:
+            step = {"number": 1, "basis": [0, 0]}
+            record = {"command": "split", "target": 1, "parts": [23]}
+            autopilot._save_record(self.gh, step, record, "NexKit revised the split.", record_at)
         self.close(22)
+
+    def test_a_revision_that_is_pending_but_not_carried_out_answers_stays_and_stores_nothing(self):
+        # The parent's `revise` step has not run: no record of autopilot's is newer than the plan.
+        for record_at in (None, datetime(2025, 1, 1, tzinfo=UTC)):
+            with self.subTest(record_at=record_at):
+                self.revision_pending(record_at)
+                before = item_state.read(self.gh, 1)
+                with mock.patch.object(host, "step") as step:
+                    self.assertEqual(self.ended(22, write=True), "stays")
+                step.assert_not_called()
+                self.assertEqual(item_state.read(self.gh, 1), before)
+                self.assertEqual([a["kind"] for a in before[1]["pending"]], ["createParts"])
+                self.setUp()
+
+    def test_a_revision_still_pending_maps_the_added_keys_to_the_new_sub_issues_and_keeps_open_ones(
+        self,
+    ):
+        # Parts 20, 21 and 22 were listed; the revision drops 21 and adds one, which is 23.
+        self.revision_pending(datetime(2030, 1, 1, tzinfo=UTC))
         with mock.patch.object(host, "step", wraps=host.step) as step:
             # The engine asks a person about the kept part (`splitIncomplete`).
             self.assertEqual(self.ended(22, write=True), "person")

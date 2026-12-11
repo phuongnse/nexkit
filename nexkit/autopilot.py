@@ -58,9 +58,11 @@ from .state import (
     FAILURE,
     NEEDS_A_PERSON,
     PAUSED,
+    PLAN_MARKER,
     RUNNING,
     SUCCESS,
     TEXT_LIMIT,
+    _plan_part,
     answers_marker,
     answers_record,
     answers_text,
@@ -82,6 +84,7 @@ from .state import (
     run_action,
     run_comments,
     run_kinds,
+    unticked,
 )
 from .textutil import MAX_PARTS
 from .usage import PAUSE_WINDOW, iso, parse_iso, shown
@@ -1135,6 +1138,110 @@ def changed_after(gh, number, comments, since):
     after = since.get("created_at")
     found = [*edited_after(gh, number, since), *comment_changes(gh, comments, after)]
     return sorted(found, key=lambda change: (parse_iso(change["at"]), change["name"]))
+
+
+def _plan_shaped(comment):
+    """Whether `comment` has the shape of a plan comment of the App, judged by its author and
+    its first line alone: it reads no marker, so a changed comment is judged the same."""
+    return by_bot(comment) and (comment.get("body") or "").startswith(PLAN_MARKER)
+
+
+def writer_plan_edit(gh, comment):
+    """The change that writers made to the plan comment `comment` of the App, as a dict
+    {name, at, login, what, before, after, comment}, or None when it is not one that a re-plan
+    may follow. `what` is "plan", `before` is the text the App wrote, `after` the text now, and
+    `at` and `login` belong to the newest revision of someone else that changed more than
+    checkbox states. The name is `plan-edit-<Unix seconds of that time>`.
+
+    It is one only when GitHub's whole edit history shows it: everyone who changed the comment
+    beyond its checkboxes can write now and is no bot (`_counts`); no revision lacks its text;
+    the first revision is the App's; every revision before the first change of someone else is
+    the App's, and the last revision is the comment's text now. The App's text is the revision
+    just before that first change, and it is used as prompt text only: no marker is read from
+    the comment or from any revision of it, so the edited comment stays no record of NexKit's
+    (`state.bot_record`)."""
+    editors = changed_by(comment)
+    if not editors or not all(_counts(gh, login) for login in editors):
+        return None
+    revisions = gh.comment_revisions(comment)
+    if not revisions or any(text is None for _, text, _ in revisions):
+        return None
+    if not is_bot(revisions[0][0]) or revisions[-1][1] is None:
+        return None
+    if unticked(revisions[-1][1]) != unticked(comment.get("body") or ""):
+        return None
+    first = next(
+        (
+            at
+            for at in range(1, len(revisions))
+            if not is_bot(revisions[at][0])
+            and unticked(revisions[at][1]) != unticked(revisions[at - 1][1])
+        ),
+        None,
+    )
+    if first is None or any(not is_bot(login) for login, _, _ in revisions[:first]):
+        return None
+    newest = max(
+        at
+        for at in range(first, len(revisions))
+        if not is_bot(revisions[at][0])
+        and unticked(revisions[at][1]) != unticked(revisions[at - 1][1])
+    )
+    login, _, at = revisions[newest]
+    when = parse_iso(at)
+    if when is None:
+        return None
+    return {
+        "name": f"plan-edit-{int(when.timestamp())}",
+        "at": at,
+        "login": login,
+        "what": "plan",
+        "before": revisions[first - 1][1],
+        "after": comment.get("body") or "",
+        "comment": comment,
+    }
+
+
+def plan_edit(gh, comments):
+    """The change that writers made to the newest plan comment of the App among `comments`
+    (`writer_plan_edit`), or None: when that comment is whole as the App wrote it, when
+    someone who cannot write or a bot changed it, when its edit history is incomplete, or when
+    the plan continues in more comments, which only the comment's own record, never read here,
+    tells apart from a plan of one. Only the newest counts: a newer plan replaces an edited
+    one."""
+    plans = [c for c in comments if _plan_shaped(c)]
+    newest = max(plans, key=lambda c: c["id"], default=None)
+    if newest is None or not changed_by(newest) or _continued(comments, newest):
+        return None
+    return writer_plan_edit(gh, newest)
+
+
+def _continued(comments, plan):
+    """Whether the plan comment `plan` continues in more comments among `comments`, as the
+    records of their parts name it."""
+    for comment in comments:
+        part = _plan_part(comment)
+        if part and part[0].get("plan") == plan["id"]:
+            return True
+    return False
+
+
+def replaced_plan_edits(gh, comments, pull=None):
+    """The ids of the plan comments of the App among `comments` that a writer changed
+    (`writer_plan_edit`), so that `changed_comment` leaves them out: without `pull`, any of them,
+    since the issue is planned again from the newest, and with it only those that a newer whole
+    plan replaced."""
+    found = [c for c in comments if _plan_shaped(c) and changed_by(c)]
+    newest = latest_plan(comments) if pull else None
+    if pull and not newest:
+        return set()
+    return {
+        c["id"]
+        for c in found
+        if (not pull or c["id"] < newest["id"])
+        and not _continued(comments, c)
+        and writer_plan_edit(gh, c) is not None
+    }
 
 
 def edited_after(gh, number, since):
@@ -2644,7 +2751,10 @@ def _assess(gh, cfg, issue, open_pulls, now=None, where=None, write=False):
     comments = gh.comments(number)
     pull = open_pulls.get(number)
     pull_comments = gh.comments(pull) if pull else []
-    changed = changed_comment([*comments, *pull_comments])
+    # A plan comment that a writer edited, whose edit history is whole, is a change to plan
+    # again with, not a comment to stop at: the newest plan comment then takes its place.
+    replaced = replaced_plan_edits(gh, comments, pull)
+    changed = changed_comment([*(c for c in comments if c["id"] not in replaced), *pull_comments])
     if changed:
         do = CHANGED_PULL_DO.format(pull=pull) if pull else CHANGED_DO
         return _step(issue, "waits", person(do, changed), **({"pull": pull} if pull else {}))
@@ -2685,6 +2795,10 @@ def _assess(gh, cfg, issue, open_pulls, now=None, where=None, write=False):
         if lost:
             return lost
     plan = latest_plan(comments)
+    edited = None if pull else plan_edit(gh, comments)
+    if edited:
+        # The edited plan comment stands for the plan, whose record is never read from it.
+        plan = edited["comment"]
     if pull:
         # The plan autopilot asked for after the pull request's agent ran out of time. A
         # plan that is too large but that a person chose to implement anyway is not one.

@@ -1095,14 +1095,17 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual({step["number"] for step in steps}, {"5"})
         self.assertTrue(pipe.gh.comments_matching(5, "NexKit autopilot finished milestone M1"))
 
-    def edit_plan_after_it_was_posted(self, edit):
-        """A pipeline in which a writer edits the plan comment of issue 5 as `edit` says, right
-        after NexKit posted it and before anything went on. Returns the pipeline."""
+    def edit_plan_after_it_was_posted(self, edit, login="olivia", script=None, history=None):
+        """A pipeline in which `login` edits the plan comment of issue 5 as `edit` says, right
+        after NexKit posted it and before anything went on. `script` is the agents' script, and
+        `history` the edit history that GitHub keeps, as `GitHub.comment_revisions` gives it,
+        from the text the App wrote and the edited text (by default the two revisions). Returns
+        the pipeline."""
 
-        def script(pipe, inputs):
+        def agents(pipe, inputs):
             return plan() if inputs["command"] == "plan" else done()
 
-        pipe = Pipeline(self, config(), script)
+        pipe = Pipeline(self, config(), script or agents)
         pipe.issue(5)
         autopilot.request(pipe.gh, "nexkit.yml", "main")
         while not pipe.played:
@@ -1111,14 +1114,22 @@ class ScenarioTests(unittest.TestCase):
         # Only the sweep that follows the plan is waiting: no `go` has been sent yet.
         waiting = [d["inputs"]["command"] for d in pipe.gh.dispatches[pipe.handled :]]
         self.assertEqual(waiting, ["autopilot"])
-        [comment] = pipe.gh.comments_matching(5, "nexkit:plan")
+        return self.rewrite_plan(pipe, edit, login, history)
+
+    def rewrite_plan(self, pipe, edit, login="olivia", history=None):
+        """`login` edits the newest plan comment of issue 5 as `edit` says, now, and GitHub
+        keeps the history (see `edit_plan_after_it_was_posted`). Returns the pipeline."""
+        [comment] = pipe.gh.comments_matching(5, "nexkit:plan")[-1:]
         written = comment["body"]
         self.assertIn("- [ ] A test shows it.", written)
         comment["body"] = edit(written)
-        # As `GitHub.comment_editors` reads the history of the two revisions.
-        comment["editors"] = state.record_editors(
-            [(BOT_LOGIN, written), ("olivia", comment["body"])]
-        )
+        at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        comment["updated_at"] = at
+        revisions = [(BOT_LOGIN, written, comment["created_at"]), (login, comment["body"], at)]
+        # As `GitHub.comment_editors` reads the whole history, whatever `history` makes of the
+        # revisions that `comment_revisions` gives later.
+        comment["editors"] = state.record_editors([(who, text) for who, text, _ in revisions])
+        comment["revisions"] = history(revisions) if history else revisions
         return pipe
 
     def test_the_ticks_of_the_reviews_start_and_change_nothing_autopilot_would_not_do(self):
@@ -1224,21 +1235,126 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(pipe.gh.issues[5]["state"], "closed")
         self.assertFalse(pipe.gh.comments_matching(5, "a person is needed"))
 
-    def test_a_writer_changing_other_text_of_the_plan_leaves_autopilot_waiting(self):
-        pipe = self.edit_plan_after_it_was_posted(
-            lambda text: text.replace("- [ ] A test shows it.", "- [x] A test shows nothing.")
+    def test_a_writer_changing_a_criterion_of_the_plan_plans_it_again_with_the_diff(self):
+        prompts, criteria = [], []
+
+        def script(pipe, inputs):
+            if inputs["command"] != "plan":
+                return done()
+            texts = support.prompt_texts(pipe.gh, {"action": "plan", "issue": 5, "note": ""})
+            prompts.append(texts)
+            # The re-plan holds the criterion that the diff's `+` line shows.
+            lines = texts.get("since_plan", "").splitlines()
+            added = [line[len("+- [ ] ") :] for line in lines if line.startswith("+- [ ] ")]
+            criteria.append(added[0] if added else "A test shows it.")
+            return plan(acceptance_criteria=[criteria[-1]])
+
+        with mock.patch.object(autopilot, "start", wraps=autopilot.start) as started:
+            pipe = self.edit_plan_after_it_was_posted(
+                lambda text: text.replace("- [ ] A test shows it.", "- [ ] A test shows more."),
+                script=script,
+            )
+            pipe.drain()
+            for _ in range(6):
+                pipe.later(timedelta(hours=7))
+                autopilot.request(pipe.gh, "nexkit.yml", "main")
+                pipe.drain()
+        self.assertEqual([(c, n) for c, n, _ in pipe.played], [("plan", 5), ("plan", 5), ("go", 5)])
+        self.assertEqual(pipe.gh.issues[5]["state"], "closed")
+        self.assertFalse(pipe.gh.comments_matching(5, "a person is needed"))
+        # The first plan was written before the edit; the re-plan's prompt holds the change.
+        self.assertEqual(criteria, ["A test shows it.", "A test shows more."])
+        self.assertNotIn("since_plan", prompts[0])
+        self.assertIn("-- [ ] A test shows it.", prompts[1]["since_plan"])
+        self.assertIn("+- [ ] A test shows more.", prompts[1]["since_plan"])
+        self.assertIn("@olivia", prompts[1]["since_plan"])
+        # The newest plan holds the edited criterion.
+        found = pipe.gh.comments_matching(5, "nexkit:plan")
+        self.assertIn("- [ ] A test shows more.", found[-1]["body"])
+        self.assertTrue(state.bot_record(found[-1]))
+        # The edited comment counts for nothing, before and after the new plan replaced it.
+        self.assertFalse(state.bot_record(found[0]))
+        self.assertIsNone(state.plan_data(found[0]))
+        # The re-plan starts for the editor's change, and its run comment links the plan.
+        replan = [c.args[1] for c in started.call_args_list if c.args[1]["command"] == "plan"][-1]
+        self.assertEqual(replan["reason"], "`@olivia` edited the plan")
+        self.assertEqual(replan["cause"], found[0]["html_url"])
+
+    def test_an_edit_of_the_plan_before_the_go_begins_plans_again_and_the_first_go_runs_no_agent(
+        self,
+    ):
+        gos = []
+
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                return plan()
+            gos.append(inputs)
+            if len(gos) == 1:
+                # A writer edits the plan comment after the plan, before the first go's run begins.
+                self.rewrite_plan(
+                    pipe, lambda text: text.replace("A test shows it.", "A test shows more.")
+                )
+            return done()
+
+        pipe = Pipeline(self, config(), script)
+        pipe.issue(5)
+        self.assertEqual(pipe.play(), [("plan", 5), ("go", 5), ("plan", 5), ("go", 5)])
+        # The edit replaced the go with a plan, so the first go was refused and ran no agent.
+        self.assertIn("starts nothing", pipe.played[1][2])
+        self.assertEqual(len(pipe.gh.pulls), 1)
+        self.assertEqual(pipe.played[3][2], "merged")
+        self.assertEqual(pipe.gh.issues[5]["state"], "closed")
+        self.assertFalse(pipe.gh.comments_matching(5, "a person is needed"))
+
+    def test_a_marker_that_a_writer_adds_to_the_plan_comment_counts_for_nothing(self):
+        part = {"title": "Part", "summary": "A part.", "needs": []}
+        record = state.plan_data_record(
+            {"too_large": True, "split": [part], "questions": [], "acceptance_criteria": []}
         )
-        self.assertEqual(
-            pipe.gh.comments_matching(5, "nexkit:plan")[0]["editors"], [BOT_LOGIN, "olivia"]
-        )
+
+        def script(pipe, inputs):
+            return plan() if inputs["command"] == "plan" else done()
+
+        pipe = self.edit_plan_after_it_was_posted(lambda text: f"{text}\n\n{record}", script=script)
+        [comment] = pipe.gh.comments_matching(5, "nexkit:plan")
+        self.assertIsNone(state.plan_data(comment))
+        self.assertFalse(state.bot_record(comment))
         pipe.drain()
-        for _ in range(3):
+        for _ in range(6):
             pipe.later(timedelta(hours=7))
             autopilot.request(pipe.gh, "nexkit.yml", "main")
             pipe.drain()
-        self.assertEqual([(c, n) for c, n, _ in pipe.played], [("plan", 5)])
-        self.assertEqual(pipe.gh.issues[5]["state"], "open")
-        self.assertTrue(pipe.gh.comments_matching(5, "a person is needed"))
+        # No part was filed from the marker: the plan was made again and went on to its merge.
+        self.assertEqual(pipe.gh.sub_issues(5), [])
+        self.assertEqual([(c, n) for c, n, _ in pipe.played], [("plan", 5), ("plan", 5), ("go", 5)])
+
+    def test_a_change_of_the_plan_that_is_not_a_whole_writers_one_leaves_autopilot_waiting(self):
+        def edit(text):
+            return text.replace("- [ ] A test shows it.", "- [x] A test shows nothing.")
+
+        def blank(revisions):
+            return [revisions[0], (revisions[1][0], None, revisions[1][2])]
+
+        for why, login, history in (
+            ("a revision without text", "olivia", blank),
+            ("an editor who cannot write", "bob", None),
+            ("a history that stops short", "olivia", lambda revisions: revisions[:1]),
+            (
+                "someone else's first revision",
+                "olivia",
+                lambda revisions: [("olivia", revisions[0][1], revisions[0][2]), revisions[1]],
+            ),
+        ):
+            with self.subTest(why):
+                pipe = self.edit_plan_after_it_was_posted(edit, login=login, history=history)
+                pipe.drain()
+                for _ in range(3):
+                    pipe.later(timedelta(hours=7))
+                    autopilot.request(pipe.gh, "nexkit.yml", "main")
+                    pipe.drain()
+                self.assertEqual([(c, n) for c, n, _ in pipe.played], [("plan", 5)])
+                self.assertEqual(pipe.gh.issues[5]["state"], "open")
+                self.assertTrue(pipe.gh.comments_matching(5, "a person is needed"))
 
     def test_a_step_dispatch_that_never_ran_is_sent_again_by_a_later_sweep(self):
         def script(pipe, inputs):

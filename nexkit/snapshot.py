@@ -550,6 +550,11 @@ class Snapshot:
                     self._known[("editors", number)] = True
         return self._known_or("comments", number, "comments")
 
+    def comment_revisions(self, comment):
+        # Its argument is a comment, which no key of `_once` can hold. A comment whose history
+        # `comment_editors` read gives it back without a call.
+        return self._gh.comment_revisions(comment)
+
     def parent_issue(self, number):
         if self.loaded and ("parent", number) in self._known:
             parent = self._known[("parent", number)]

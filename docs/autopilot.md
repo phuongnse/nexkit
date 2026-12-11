@@ -46,7 +46,7 @@ This table gives the outcome for each state of an open issue in scope, at each s
 | Plan has no questions and is not too large | Starts `/nexkit go`. |
 | Plan's change needs protected paths (`protected`) | Nothing: a person makes the change by hand, and `notify` is mentioned. |
 | Plan finds that no change is needed (`no_change`) | Closes the issue as completed, with the finding and the run that passed since. |
-| Collaborators commented, or a writer edited the issue's title or text or their own comment, after the plan | Starts `/nexkit plan` again, so the plan holds their changes. An edit by someone who cannot write, by a bot, or that changes only whitespace, Markdown formatting or checkboxes starts nothing. |
+| Collaborators commented, or a writer edited the issue's title or text, their comment or the plan comment, after the plan | Starts `/nexkit plan` again with their changes. An edit by someone who cannot write, by a bot, or that changes only whitespace, Markdown formatting or checkboxes starts nothing, and a plan comment with an incomplete edit history waits for a person. |
 | Plan is too large and suggests a split | Creates the parts as sub-issues, in order, and closes the open pull request as superseded (see [Parts of a split](#parts-of-a-split)). |
 | Plan has questions, all with a recommended option | With `answer: "recommended"`: posts the answers and starts `/nexkit plan` again. |
 | Blocked `/nexkit go` or fix round, all with a recommended option | With `answer: "recommended"`: posts the answers and starts `/nexkit go` or `/nexkit fix` with them. |

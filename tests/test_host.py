@@ -46,6 +46,7 @@ from nexkit.state import (
     profile_record,
     questions,
     read_state,
+    record_editors,
     render_run,
     render_state,
     run_comments,
@@ -2060,6 +2061,64 @@ class DecideTest(HostCase):
         self.assertEqual((step["state"], step["command"]), ("start", "plan"))
         self.assertEqual(step["reason"], "`@alice` edited the issue after the plan")
         self.assertEqual(step["cause"], "https://github.com/acme/app/issues/5")
+
+    def edited_plan(self, number):
+        """The plan comment of issue `number`, after a writer edited it, as GitHub keeps it."""
+        comment = self.gh.comments_matching(number, "nexkit:plan")[-1]
+        written = comment["body"]
+        comment["body"] = written.replace("Add it.", "Add it, quickly.")
+        revisions = [
+            (BOT_LOGIN, written, comment["created_at"]),
+            ("olivia", comment["body"], "2026-01-02T00:00:00Z"),
+        ]
+        comment["editors"] = record_editors([(who, text) for who, text, _ in revisions])
+        comment["revisions"] = revisions
+        return comment
+
+    def after_edited_plan(self, number, comment, **options):
+        comments = self.gh.comments(number)
+        return host.after_plan(
+            self.gh,
+            self.cfg,
+            self.gh.issues[number],
+            comment,
+            self.PLAN_RUN,
+            {},
+            self.START,
+            comments,
+            **options,
+        )
+
+    def test_a_writer_s_edit_of_the_plan_comment_is_sent_once_and_names_the_editor_and_the_plan(
+        self,
+    ):
+        self.issue(6)
+        self.plan_stored(6, {}, url=self.PLAN_RUN["url"])
+        comment = self.edited_plan(6)
+        seen, spy = self.spied()
+        with mock.patch.object(host, "step", spy):
+            step = self.after_edited_plan(6, comment, write=True)
+        [(_, event, _)] = seen
+        self.assertEqual(event["kind"], "textChanged")
+        self.assertEqual(event["by"], {"id": "olivia", "role": "writer"})
+        self.assertEqual(event["text"], {"name": "plan", "ref": str(comment["id"])})
+        self.assertEqual(event["id"], "plan-edit-1767312000")
+        self.assertEqual((step["state"], step["command"]), ("start", "plan"))
+        # The reason names the editor, and the step's cause links the plan comment.
+        self.assertEqual(step["reason"], "`@olivia` edited the plan")
+        self.assertEqual(step["cause"], comment["html_url"])
+        # The stored state has taken the edit now: it is not sent again.
+        with mock.patch.object(host, "step", spy):
+            again = self.after_edited_plan(6, comment, write=True)
+        self.assertEqual(len(seen), 1)
+        self.assertEqual((again["reason"], again["cause"]), (step["reason"], step["cause"]))
+
+    def test_an_edited_plan_whose_own_result_was_never_stored_waits_for_a_person(self):
+        # The plan's report could not store its answer: sending it needs the plan's record,
+        # which a changed comment no longer holds.
+        comment = self.edited_plan(5)
+        with self.assertRaises(host.Unfit):
+            self.after_edited_plan(5, comment, write=True)
 
     def test_an_edit_by_a_reader_after_the_plan_is_not_sent(self):
         self.gh.edit_issue(5, "Please add it, quickly.", login="bob", at="2026-01-02T00:00:00Z")

@@ -984,8 +984,9 @@ def _sources(gh, number, pull, comments, changes=()):
     """The `_Source`s of work item `number`, whose change is the pull request `pull`, oldest
     first, in the order the cursor keeps: its comments (`comments`) and those of its pull
     request, the reviews of the pull request, the item's issue events and the changes that count
-    (`changes`, from `autopilot.issue_changes` and `autopilot.comment_changes`): a change of the
-    item's text is an `edit` and an author's change of their own comment a `comment-edit`, each
+    (`changes`, from `autopilot.issue_changes`, `autopilot.comment_changes` and
+    `autopilot.plan_edit`): a change of the item's text is an `edit`, an author's change of their
+    own comment a `comment-edit` and a writer's change of its plan comment a `plan-edit`, each
     named by no number of GitHub's, so the Unix second of its time is its number."""
     found = [("comment", raw, number) for raw in comments]
     if pull:
@@ -994,8 +995,8 @@ def _sources(gh, number, pull, comments, changes=()):
     found += [("issue-event", raw, number) for raw in gh.issue_events(number)]
     for change in changes:
         raw = {"id": int(change["name"].rpartition("-")[2]), "created_at": change["at"]}
-        if change["what"] == "text":
-            found.append(("edit", raw, number))
+        if change["what"] in ("text", "plan"):
+            found.append(("plan-edit" if change["what"] == "plan" else "edit", raw, number))
         elif change["what"] == "comment":
             found.append(("comment-edit", raw, number))
     sources = []
@@ -1017,22 +1018,24 @@ def _newer(one, cursor, stored):
     if cursor:
         return one.place > item_state.order(cursor)
     at = stored.get("created_at") or NO_TIME
-    if one.at == at and one.kind in ("edit", "comment-edit"):
+    if one.at == at and one.kind in ("edit", "plan-edit", "comment-edit"):
         return True
     return one.at > at or (one.at == at and one.kind == "comment" and one.raw["id"] > stored["id"])
 
 
 def _edit_event(number, change):
     """The event of the change `change` that counts: `textChanged` for a change to an item's
-    title or text (`autopilot.issue_changes`), and `commented` for an author's edit of their own
-    comment (`autopilot.comment_changes`), which counts as a new comment, from a writer, with
-    the comment as its text."""
+    title or text (`autopilot.issue_changes`) or to its plan comment (`autopilot.plan_edit`),
+    and `commented` for an author's edit of their own comment (`autopilot.comment_changes`),
+    which counts as a new comment, from a writer, with the comment as its text."""
     if change["what"] == "comment":
         text = {"name": "comment", "ref": str(change["comment"])}
         by = _person(change["login"], "writer")
         return _event("commented", number, change["at"], change["name"], by=by, text=text)
-    name = "title" if change["what"] == "title" else "body"
-    text = {"name": name, "ref": str(number)}
+    if change["what"] == "plan":
+        text = {"name": "plan", "ref": str(change["comment"]["id"])}
+    else:
+        text = {"name": "title" if change["what"] == "title" else "body", "ref": str(number)}
     return _event(
         "textChanged",
         number,
@@ -1060,9 +1063,8 @@ def _taken_event(gh, number, pull, comments, holds, one, taken=lambda: True, cha
     raw, name, at = one.raw, one.name, one.at
     user = raw.get("user") or {}
     login = user.get("login") or ""
-    if one.kind in ("edit", "comment-edit") or (
-        one.kind == "issue-event" and raw.get("event") == "renamed"
-    ):
+    renamed = one.kind == "issue-event" and raw.get("event") == "renamed"
+    if one.kind in ("edit", "plan-edit", "comment-edit") or renamed:
         return next((_edit_event(number, c) for c in changes if c["name"] == name), None)
     if one.kind == "issue-event":
         label = (raw.get("label") or {}).get("name")
@@ -1298,13 +1300,18 @@ def _take(gh, cfg, number, tries, sleep):
             *autopilot.issue_changes(gh, number),
             *autopilot.comment_changes(gh, comments, after),
         ]
+        # A writer's change of the plan comment, while the item has no pull request: with one,
+        # it waits for a person as it does without a change to follow.
+        rewritten = None if pull else autopilot.plan_edit(gh, comments)
+        changes += [rewritten] if rewritten else []
     sources = [
         one for one in _sources(gh, number, pull, comments, changes) if _newer(one, cursor, comment)
     ]
     # Each run takes only the newest change to the title or text: the newest text holds the
     # earlier ones, and the prompt lists each of them from GitHub's history (`context.fetch`).
     named = {change["name"] for change in changes}
-    changed = [one for one in sources if one.name in named and one.kind in ("edit", "issue-event")]
+    kinds = ("edit", "plan-edit", "issue-event")
+    changed = [one for one in sources if one.name in named and one.kind in kinds]
     newest = changed[-1].cursor if changed else None
     holds = {name for name, does in autopilot.autopilot_labels(cfg).items() if does.get("hold")}
     closed = {}
@@ -1737,9 +1744,15 @@ def after_plan(gh, cfg, issue, plan, run, record, start, comments, pull=None, wr
     number, data = issue["number"], plan_data(plan)
     said = [] if pull else autopilot._commented_after(comments, plan)
     edits = [] if pull else autopilot.changed_after(gh, number, comments, plan)
-    # The newest change after the plan, a comment, an edit of the issue's title or text or an
-    # author's edit of their own comment: the engine is sent that one, since it holds the earlier
-    # ones.
+    rewritten = None if pull else autopilot.plan_edit(gh, comments)
+    if rewritten and rewritten["comment"]["id"] == plan["id"]:
+        # A writer's edit of the plan comment itself, which `plan_data` reads nothing of.
+        edits = sorted([*edits, rewritten], key=lambda change: usage.parse_iso(change["at"]))
+    else:
+        rewritten = None
+    # The newest change after the plan, a comment, an edit of the issue's title or text, an
+    # author's edit of their own comment or an edit of the plan: the engine is sent that one,
+    # since it holds the earlier ones.
     edit = _newer_edit(said, edits)
     picked = _picked(said[-1].get("body"), data) if said and not edit else None
     result_id = _run_event_id(run.get("url"))
@@ -1761,6 +1774,10 @@ def after_plan(gh, cfg, issue, plan, run, record, start, comments, pull=None, wr
             events.append(_result(number, plan, data, run, change))
         if edit:
             if edit["name"] not in seen:
+                if edit is rewritten and running and result_id not in seen:
+                    # The plan's own result needs its record, which this never reads from a
+                    # comment that someone changed.
+                    raise Unfit("The edited plan's own result was never stored.")
                 events.append(_edit_event(number, edit))
         elif said and event_id("comment", said[-1]) not in seen:
             asked = (state.get("attention") or {}).get("ref") or str(plan["id"])
@@ -1786,17 +1803,26 @@ def after_plan(gh, cfg, issue, plan, run, record, start, comments, pull=None, wr
 
 
 def _change_link(gh, number, change):
-    """The link to what the change `change` changed: the comment that its author edited, or
-    issue `number`, whose title or text it changed."""
+    """The link to what the change `change` changed: the comment that its author edited, the
+    plan comment, or issue `number`, whose title or text it changed."""
     if change["what"] == "comment":
         return change["url"]
+    if change["what"] == "plan":
+        return change["comment"].get("html_url") or autopilot.issue_url(gh, number)
     return autopilot.issue_url(gh, number)
 
 
 def _edited_what(change):
     """What `change`, an edit that counts, edited, as a run comment's reason says it: "the
-    issue", or "their comment" when its author edited their own comment."""
-    return "their comment" if change["what"] == "comment" else "the issue"
+    issue", "the plan", or "their comment" when its author edited their own comment."""
+    return {"comment": "their comment", "plan": "the plan"}.get(change["what"], "the issue")
+
+
+def edit_reason(edit):
+    """Why a plan starts again for the change `edit` (`autopilot.changed_after`,
+    `autopilot.plan_edit`): who edited what."""
+    after = "" if edit["what"] == "plan" else " after the plan"
+    return f"`@{edit['login']}` edited {_edited_what(edit)}{after}"
 
 
 def _newer_edit(said, edits):
@@ -2014,7 +2040,7 @@ class _PlanView:
             # Neither a comment nor an edit after the plan: a change that came while the plan ran.
             reason, cause = "the issue changed while its plan ran, so autopilot plans again", {}
             if self.edit:
-                reason = f"`@{self.edit['login']}` edited {_edited_what(self.edit)} after the plan"
+                reason = edit_reason(self.edit)
                 cause = {"cause": self.link}
             elif self.said:
                 said = self.said[-1]
@@ -4748,16 +4774,18 @@ def _replaced_reason(gh, number):
     reason = "collaborators commented after the plan"
     comments = gh.comments(number)
     plan = latest_plan(comments)
+    rewritten = autopilot.plan_edit(gh, comments)
+    if rewritten and not (plan and plan["id"] > rewritten["comment"]["id"]):
+        plan = rewritten["comment"]
+    else:
+        rewritten = None
     if plan:
-        edit = _newer_edit(
-            autopilot._commented_after(comments, plan),
-            autopilot.changed_after(gh, number, comments, plan),
-        )
+        edits = autopilot.changed_after(gh, number, comments, plan)
+        if rewritten:
+            edits = sorted([*edits, rewritten], key=lambda change: usage.parse_iso(change["at"]))
+        edit = _newer_edit(autopilot._commented_after(comments, plan), edits)
         if edit:
-            return (
-                f"`@{edit['login']}` edited {_edited_what(edit)} after the plan",
-                {"cause": _change_link(gh, number, edit)},
-            )
+            return edit_reason(edit), {"cause": _change_link(gh, number, edit)}
     return reason, {}
 
 

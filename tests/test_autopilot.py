@@ -5547,6 +5547,130 @@ class ChangedCommentTests(AutopilotCase):
         self.assertNotIn(autopilot.CHANGED_ENTRY, step["reason"])
 
 
+class PlanEditTests(AutopilotCase):
+    """A writer's edit of the plan comment is a change to plan again with, when GitHub's whole
+    edit history shows it (`autopilot.writer_plan_edit`, `autopilot.plan_edit`)."""
+
+    WRITTEN = f"{PLAN_MARKER}\n## Plan\n\n### Acceptance criteria\n\n- [ ] It works."
+    EDITED = WRITTEN.replace("It works.", "It works fast.")
+
+    def edited(self, revisions=None, body=None, number=5):
+        """The newest plan comment of issue `number`, edited as `revisions` says, as
+        `GitHub.comment_editors` reads it: `editors` are those of the standard history."""
+        standard = [
+            (BOT_LOGIN, self.WRITTEN, "2026-01-01T00:00:00Z"),
+            ("olivia", self.EDITED, "2026-01-02T00:00:00Z"),
+        ]
+        comment = self.gh.comment(number, body or self.EDITED)
+        comment["editors"] = state.record_editors([(who, text) for who, text, _ in standard])
+        comment["revisions"] = standard if revisions is None else revisions
+        return comment
+
+    def test_a_writer_s_change_gives_the_text_the_app_wrote_and_the_edited_text(self):
+        self.issue(5)
+        comment = self.edited()
+        change = autopilot.plan_edit(self.gh, self.gh.comments(5))
+        self.assertEqual(change["name"], "plan-edit-1767312000")
+        self.assertEqual((change["login"], change["what"]), ("olivia", "plan"))
+        self.assertEqual((change["before"], change["after"]), (self.WRITTEN, self.EDITED))
+        self.assertEqual(change["at"], "2026-01-02T00:00:00Z")
+        self.assertIs(change["comment"], comment)
+        # It reads no marker: the edited comment is still no record of NexKit's.
+        self.assertFalse(state.bot_record(comment))
+        self.assertIsNone(state.plan_data(comment))
+
+    def test_the_newest_change_names_the_edit_and_the_first_gives_the_app_s_text(self):
+        self.issue(5)
+        again = self.EDITED.replace("fast", "faster")
+        revisions = [
+            (BOT_LOGIN, self.WRITTEN, "2026-01-01T00:00:00Z"),
+            ("olivia", self.EDITED, "2026-01-02T00:00:00Z"),
+            (BOT_LOGIN, self.EDITED.replace("[ ]", "[x]"), "2026-01-03T00:00:00Z"),
+            ("alice", again, "2026-01-04T00:00:00Z"),
+        ]
+        comment = self.edited(revisions, body=again)
+        comment["editors"] = [BOT_LOGIN, "olivia", "alice"]
+        change = autopilot.plan_edit(self.gh, self.gh.comments(5))
+        self.assertEqual((change["login"], change["at"]), ("alice", "2026-01-04T00:00:00Z"))
+        self.assertEqual(change["before"], self.WRITTEN)
+
+    def test_a_plan_no_one_changed_or_that_only_ticks_changed_gives_none(self):
+        self.issue(5)
+        plain = self.gh.comment(5, self.WRITTEN)
+        self.assertIsNone(autopilot.plan_edit(self.gh, self.gh.comments(5)))
+        plain["editors"] = [BOT_LOGIN]
+        self.assertIsNone(autopilot.plan_edit(self.gh, self.gh.comments(5)))
+
+    def test_a_history_that_does_not_show_a_writer_s_change_gives_none(self):
+        self.issue(5)
+        first = (BOT_LOGIN, self.WRITTEN, "2026-01-01T00:00:00Z")
+        second = ("olivia", self.EDITED, "2026-01-02T00:00:00Z")
+        for why, revisions in (
+            ("a revision without text", [first, ("olivia", None, second[2])]),
+            ("the history stops short", [first]),
+            ("another text now", [first, ("olivia", self.EDITED + " more", second[2])]),
+            ("someone else's first revision", [("olivia", *first[1:]), second]),
+            ("a writer before the change", [first, ("olivia", self.WRITTEN, "x"), second]),
+        ):
+            with self.subTest(why):
+                self.gh.issue_comments[5].clear()
+                self.edited(revisions)
+                self.assertIsNone(autopilot.plan_edit(self.gh, self.gh.comments(5)))
+
+    def test_an_editor_who_cannot_write_or_a_bot_gives_none(self):
+        self.issue(5)
+        for editor in ("bob", "dependabot[bot]", "", "nobody"):
+            with self.subTest(editor):
+                self.gh.issue_comments[5].clear()
+                revisions = [
+                    (BOT_LOGIN, self.WRITTEN, "2026-01-01T00:00:00Z"),
+                    (editor, self.EDITED, "2026-01-02T00:00:00Z"),
+                ]
+                comment = self.edited(revisions)
+                comment["editors"] = [BOT_LOGIN, editor]
+                self.assertIsNone(autopilot.plan_edit(self.gh, self.gh.comments(5)))
+
+    def test_a_plan_that_continues_in_more_comments_gives_none(self):
+        self.issue(5)
+        comment = self.edited()
+        part = state.plan_part_body(comment, 2, 2, "More.")
+        self.gh.comment(5, part)
+        self.assertIsNone(autopilot.plan_edit(self.gh, self.gh.comments(5)))
+
+    def test_an_edited_plan_that_continues_in_more_comments_waits_for_a_person(self):
+        self.issue(5)
+        comment = self.edited()
+        self.gh.comment(5, state.plan_part_body(comment, 2, 2, "More."))
+        # Neither the change nor the replacement of the changed comment applies to it.
+        self.assertEqual(autopilot.replaced_plan_edits(self.gh, self.gh.comments(5)), set())
+        step = autopilot._assess(self.gh, self.cfg, self.gh.issue(5), {})
+        self.assertEqual(step["state"], "waits")
+        self.assertIn(autopilot.CHANGED_ENTRY, step["reason"])
+        self.assertIn("@olivia changed a comment of NexKit's", step["reason"])
+
+    def test_a_newer_plan_replaces_the_edited_one(self):
+        self.issue(5)
+        self.edited()
+        self.gh.comment(5, self.WRITTEN)
+        self.assertIsNone(autopilot.plan_edit(self.gh, self.gh.comments(5)))
+
+    def test_an_edited_plan_stops_the_item_only_without_a_whole_writer_s_history(self):
+        self.issue(5)
+        comment = self.edited()
+        found = lambda pull=None: autopilot.replaced_plan_edits(  # noqa: E731
+            self.gh, self.gh.comments(5), pull
+        )
+        self.assertEqual(found(), {comment["id"]})
+        # With an open pull request the edit waits, unless a newer whole plan replaced it.
+        self.assertEqual(found(6), set())
+        newer = self.gh.comment(5, self.WRITTEN)
+        self.assertEqual(found(6), {comment["id"]})
+        self.assertEqual(autopilot.latest_plan(self.gh.comments(5))["id"], newer["id"])
+        comment["revisions"] = comment["revisions"][:1]
+        self.assertEqual(found(), set())
+        self.assertEqual(found(6), set())
+
+
 class RateLimitRecordTests(unittest.TestCase):
     """`_rate_limit` reads the record of a GitHub rate limit that stopped a run's `report`,
     and trusts it only from that job, after it started."""

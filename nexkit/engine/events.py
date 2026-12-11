@@ -258,18 +258,28 @@ class Events:
         return True
 
     def on_textChanged(self, event):
-        return False
+        """An edit of an item's text by a person who writes (`writer` or `decides`) acts as a
+        comment does (`follow_person`), and also replaces a go that a person asked for whose
+        run the host has not reported begun. An edit by anyone else changes nothing."""
+        if event["by"]["role"] not in WRITERS:
+            return False
+        return self.follow_person(True)
 
     def on_commented(self, event):
         """A person's comment: the engine may answer the next plan's questions again, and with
         automatic approval a plan that waits for a person on an item with no change is
         planned again, since the plan did not hold what the comment says. So is the engine's
         own go on such an item whose run the host has not reported begun (`actionStarted`): the
-        cancelled round counts nothing.
+        cancelled round counts nothing. A go that a person asked for stays.
         An item that failed for nothing is planned again
         under `afterFailure` `replan` (`fails_for_nothing`)."""
         if event["by"]["role"] == "outside":
             return False
+        return self.follow_person(False)
+
+    def follow_person(self, person_go):
+        """What a comment or a writer's edit does (`on_commented`). With `person_go`, an edit
+        also replaces a go that a person asked for, not only the engine's own."""
         answered = "answers" in self.s["asked"]
         self.forget_answers()
         if self.round_commented():
@@ -277,7 +287,7 @@ class Events:
         if self.fails_for_nothing():
             self.start_plan()
             return True
-        if self.unstarted_go() is not None:
+        if self.unstarted_go(person_go) is not None:
             self.start_plan()
             self.s["rounds"]["started"] = max(self.s["rounds"]["started"] - 1, 0)
             return True
@@ -494,9 +504,10 @@ class Events:
             and self.p["afterFailure"] == "replan"
         )
 
-    def unstarted_go(self):
+    def unstarted_go(self, person_go=False):
         """The engine's own implement run that a clean plan's automatic approval started and
-        whose run the host has not reported begun, or None."""
+        whose run the host has not reported begun, or None. With `person_go`, a run that a
+        person asked for counts too."""
         plan = self.s["plan"]
         if (
             self.state != "working"
@@ -513,7 +524,7 @@ class Events:
                 for action in self.s["pending"]
                 if action["kind"] == "runAgent"
                 and action["stage"] == "implement"
-                and "by" not in action
+                and (person_go or "by" not in action)
                 and not action.get("started")
             ),
             None,

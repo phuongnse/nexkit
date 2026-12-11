@@ -161,6 +161,22 @@ The reason under *Needs a person* names who changed which comment of NexKit's, o
 
 Ticking or clearing a task-list checkbox, such as a plan's acceptance criterion, is no change: the comment stays NexKit's and the item goes on. NexKit's own ticks after a review, which show the criteria it verified, change nothing either and start no run. Any other edit is one, and so is a revision whose text GitHub no longer shows.
 
+With autopilot, a writer's edit of the latest plan comment beyond its checkboxes does not stop the item when `/nexkit go` has not started and no NexKit pull request is open. It is a change to plan again with, as a writer's comment after the plan is.
+
+The re-plan's prompt shows a line diff from the text the App wrote to the edited text under *Since the last plan*, and the run comment names the editor and links the plan comment. The comment's markers still count for nothing, before and after the new plan comment replaces it. The App's text comes only from GitHub's edit history.
+
+A `/nexkit go` whose implement round has not begun when such an edit lands plans again instead.
+
+Autopilot still waits for a person, as the rest of this section says, when:
+
+- someone without write access or a bot made the edit;
+- the edit history is incomplete, such as a revision whose text GitHub no longer shows, a first revision that is not the App's, or a history that does not end at the comment's text;
+- the plan continues in more comments, since the number of its comments is read from a marker that a changed comment cannot supply;
+- the issue's NexKit pull request is open;
+- the stored state never took the edited plan's result, which happens only when the plan's report could not store its answer.
+
+Without autopilot nothing starts by itself, and `/nexkit plan` and `/nexkit go` treat the changed plan comment as below.
+
 A writer's tick of a criterion the review could not verify stays ticked on the current head, and NexKit clears every other tick at its next edit. Under `merge.auto`, the last confirming tick merges the pull request, as [the section on criteria the review could not verify](#an-approved-pull-request-has-criteria-the-review-could-not-verify) says. With `merge.auto` off, a tick changes nothing by itself.
 
 Read the comment and its history. Then either:

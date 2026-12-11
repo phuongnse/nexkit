@@ -564,17 +564,23 @@ class GitHub:
 
     def _revision_editors(self, comment):
         """`state.record_editors` of `comment`'s whole edit history with its texts, or None
-        when GitHub's answer is incomplete, so that everyone who edited it counts."""
+        when GitHub's answer is incomplete, so that everyone who edited it counts. The history
+        stays on the comment as `revisions`, which `comment_revisions` gives back without another
+        call."""
         revisions = self.comment_revisions(comment)
         if revisions is None:
             return None
+        comment["revisions"] = revisions
         return state.record_editors([(login, text) for login, text, _ in revisions])
 
     def comment_revisions(self, comment):
         """`comment`'s whole edit history as a list of (login, text, edited_at), oldest first,
         or None when GitHub's answer is incomplete. A bot's login has the `[bot]` suffix that
         REST gives it. `text` is None when GitHub gives none. A comment that was never edited
-        has one revision, its own text, and costs no call."""
+        has one revision, its own text, and costs no call, as does a comment whose history
+        `comment_editors` read already."""
+        if comment.get("revisions"):
+            return list(comment["revisions"])
         if comment.get("updated_at") == comment.get("created_at") or not comment.get("node_id"):
             login = (comment.get("user") or {}).get("login") or ""
             return [(login, comment.get("body") or "", comment.get("created_at"))]

@@ -21,6 +21,7 @@ from .autopilot import (
     in_repository,
     issue_changes,
     part_of_parent,
+    plan_edit,
     vouch,
 )
 from .checks import RESULTS_DIR, failing_signatures, results_limit
@@ -191,6 +192,28 @@ def edit_notes(gh, number, plan):
             }
         )
     return notes
+
+
+def plan_edit_note(edit):
+    """The discussion entry of the kind `note` for the change `edit` that writers made to the
+    plan comment (`autopilot.plan_edit`): the lines that the edit changed in the text the App
+    wrote, as a diff. The App's text and the edited text are untrusted prompt text: markers and
+    other HTML comments are left out before the diff, which is redacted and has its marker
+    openings made inert. No marker of either text is read."""
+    redact = Redactor()
+    diff = inert_markers(
+        redact(
+            _line_diff(HTML_COMMENT.sub("", edit["before"]), HTML_COMMENT.sub("", edit["after"]))
+        )
+    )
+    ticks = fence(diff)
+    return {
+        "id": edit["name"],
+        "author": edit["login"],
+        "at": edit["at"],
+        "kind": "note",
+        "text": f"Edited NexKit's plan comment:\n\n{ticks}diff\n{diff}\n{ticks}",
+    }
 
 
 def _at(entry):
@@ -696,6 +719,9 @@ def fetch(gh, decision, stage, fix_result=None, results=None, ci=None, cfg=None,
     issue = gh.issue(decision["issue"])
     comments = gh.comments(decision["issue"])
     plan = latest_plan(comments)
+    # A plan comment that a writer edited, newer than the latest whole plan: the new plan holds
+    # the edit, and the text the App wrote stands for the plan before it.
+    rewritten = plan_edit(gh, comments) if stage == "plan" and not decision.get("pr") else None
     on_item = entries(comments)
     inputs = {
         "item": {
@@ -742,13 +768,18 @@ def fetch(gh, decision, stage, fix_result=None, results=None, ci=None, cfg=None,
         if earlier:
             inputs["parts"] = earlier
         previous = {}
+        if rewritten:
+            plan = rewritten["comment"]
         if plan:
             at = next(i for i, c in enumerate(comments) if c["id"] == plan["id"])
             before = len(entries(comments[:at]))
-            previous.update(text=plan_text(plan), before=before)
-            # What writers changed in the issue's title or text since the plan, among what was
-            # said since it.
-            since = sorted([*on_item[before:], *edit_notes(gh, decision["issue"], plan)], key=_at)
+            text = plan_text({"body": rewritten["before"]}) if rewritten else plan_text(plan)
+            previous.update(text=text, before=before)
+            # What writers changed in the issue's title or text since the plan, or in the plan
+            # comment itself, among what was said since it.
+            notes = edit_notes(gh, decision["issue"], plan)
+            notes += [plan_edit_note(rewritten)] if rewritten else []
+            since = sorted([*on_item[before:], *notes], key=_at)
             inputs["discussion"]["item"] = [*on_item[:before], *since]
         if decision.get("previous_profile"):
             previous["profile"] = decision["previous_profile"]

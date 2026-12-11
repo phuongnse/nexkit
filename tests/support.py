@@ -609,6 +609,13 @@ class FakeGitHub:
         self._touch(number)
         return comment
 
+    def comment_revisions(self, comment):
+        """The edit history of `comment` as (login, text, edited_at), oldest first: its
+        `revisions` when a test sets them, else one revision, as its author wrote it."""
+        if "revisions" in comment:
+            return list(comment["revisions"])
+        return [(comment["user"]["login"], comment["body"], comment.get("created_at"))]
+
     def update_comment(self, comment_id, body):
         for comments in self.issue_comments.values():
             for comment in comments:

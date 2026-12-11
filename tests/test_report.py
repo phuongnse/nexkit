@@ -446,6 +446,69 @@ class PlanTicksTests(ReportCase):
         self.assertEqual(self.ticks(plan), [True, False, False])
         self.assertEqual(state.latest_plan(self.gh.comments(5))["id"], plan["id"])
 
+    def tick_as(self, plan, login, ticks, at="2026-01-02T00:00:00Z"):
+        """`login` ticks the boxes of `plan` as `ticks` says, at `at`, after the App wrote it."""
+        old = plan["body"]
+        self.edit(plan, ticks)
+        plan["revisions"] = [
+            (BOT_LOGIN, old, "2026-01-01T00:00:00Z"),
+            (login, plan["body"], at),
+        ]
+
+    def fix_round(self):
+        """A review in a fix round whose comment, posted when it started, is on pull request 6
+        from 2026-01-01T00:00:00Z."""
+        self.candidate(review=criteria_review())
+        self.run_report(decision("fix", pr=6, target=6, head=HEAD), stored=True)
+
+    def test_a_writers_tick_of_an_unverifiable_criterion_stays_ticked(self):
+        self.gh.roles["olivia"] = "write"
+        plan = self.post_plan()
+        self.tick_as(plan, "olivia", [False, False, True])
+        self.fix_round()
+        # The review met the first, and the writer confirmed the third. The second is unmet.
+        self.assertEqual(self.ticks(plan), [True, False, True])
+
+    def test_a_writers_tick_made_before_the_round_started_is_cleared(self):
+        self.gh.roles["olivia"] = "write"
+        plan = self.post_plan()
+        self.tick_as(plan, "olivia", [False, False, True], at="2025-12-31T00:00:00Z")
+        self.fix_round()
+        self.assertEqual(self.ticks(plan), [True, False, False])
+
+    def test_a_tick_without_write_access_is_cleared(self):
+        plan = self.post_plan()
+        self.tick_as(plan, "bob", [False, False, True])
+        self.fix_round()
+        self.assertEqual(self.ticks(plan), [True, False, False])
+
+    def test_a_writers_tick_of_an_unmet_criterion_is_cleared(self):
+        self.gh.roles["olivia"] = "write"
+        plan = self.post_plan()
+        self.tick_as(plan, "olivia", [False, True, False])
+        self.fix_round()
+        self.assertEqual(self.ticks(plan), [True, False, False])
+
+    def test_a_writers_tick_on_an_older_plan_is_not_kept_on_the_latest(self):
+        self.gh.roles["olivia"] = "write"
+        older = self.post_plan()
+        self.tick_as(older, "olivia", [False, False, True])
+        before = older["body"]
+        latest = self.post_plan()
+        self.fix_round()
+        self.assertEqual(self.ticks(latest), [True, False, False])
+        self.assertEqual(older["body"], before)
+
+    def test_without_a_round_comment_nothing_is_confirmed_and_no_history_is_read(self):
+        self.gh.roles["olivia"] = "write"
+        plan = self.post_plan()
+        self.tick_as(plan, "olivia", [False, False, True])
+        self.candidate(review=criteria_review())
+        with mock.patch.object(self.gh, "comment_revisions") as read:
+            self.run_report()
+        read.assert_not_called()
+        self.assertEqual(self.ticks(plan), [True, False, False])
+
     def test_a_review_that_requests_changes_ticks_its_met_criteria_too(self):
         plan = self.post_plan()
         self.candidate(review=criteria_review(["met", "met", "unmet"]))

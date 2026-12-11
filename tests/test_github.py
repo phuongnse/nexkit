@@ -283,6 +283,72 @@ class CommentEditorsTests(unittest.TestCase):
         query.assert_called_once()
 
 
+class CommentRevisionsTests(unittest.TestCase):
+    """`comment_revisions` gives a comment's edit history with the time of each revision."""
+
+    comment = CommentEditorsTests.comment
+    revisions = CommentEditorsTests.revisions
+
+    BOT = {"__typename": "Bot", "login": "nexkit-acme"}
+    USER = {"__typename": "User", "login": "olivia"}
+
+    def setUp(self):
+        self.gh = GitHub(repository="acme/app", token="t")
+
+    def revised(self, answers, comment=None):
+        with mock.patch.object(self.gh, "graphql", side_effect=answers) as query:
+            return self.gh.comment_revisions(comment or self.comment(1, "IC_1")), query
+
+    def test_the_revisions_come_oldest_first_with_bot_suffix_and_time(self):
+        found, query = self.revised(
+            [
+                {
+                    "nodes": [
+                        self.revisions(
+                            (self.BOT, "a", "2026-01-01T00:00:00Z"),
+                            (self.USER, "b", "2026-01-02T00:00:00Z"),
+                        )
+                    ]
+                }
+            ]
+        )
+        self.assertEqual(
+            found,
+            [
+                ("nexkit-acme[bot]", "a", "2026-01-01T00:00:00Z"),
+                ("olivia", "b", "2026-01-02T00:00:00Z"),
+            ],
+        )
+        query.assert_called_once()
+
+    def test_revisions_on_a_later_page_come_in_order_too(self):
+        found, query = self.revised(
+            [
+                {"nodes": [self.revisions((self.USER, "b", "2026-01-02T00:00:00Z"), more="r1")]},
+                {"nodes": [self.revisions((self.BOT, "a", "2026-01-01T00:00:00Z"))]},
+            ]
+        )
+        self.assertEqual([text for _, text, _ in found], ["a", "b"])
+        self.assertEqual(query.call_args_list[-1].args[1], {"ids": ["IC_1"], "after": "r1"})
+
+    def test_an_incomplete_history_gives_none(self):
+        for answer in (
+            {"nodes": [None]},
+            {"nodes": [self.revisions(more="r1")]},
+            {"nodes": [{"userContentEdits": {"nodes": [None], "pageInfo": {}}}]},
+            {"nodes": [self.revisions((self.BOT, "a", "t"), more=True, cursor=None)]},
+        ):
+            found, _ = self.revised([answer])
+            self.assertIsNone(found)
+
+    def test_a_comment_that_was_never_edited_has_one_revision_and_costs_no_call(self):
+        comment = self.comment(1, "IC_1", edited=False)
+        comment["body"] = "text"
+        found, query = self.revised([], comment)
+        self.assertEqual(found, [("nexkit-acme[bot]", "text", "2026-01-01T00:00:00Z")])
+        query.assert_not_called()
+
+
 class BranchTests(unittest.TestCase):
     def setUp(self):
         self.gh = GitHub(repository="acme/app", token="t")

@@ -46,7 +46,7 @@ mistake. A plan and a review check a change against each of them.
   `INVARIANTS` in that file says what each one guards, and names them: `schema`, `transition`,
   `outbox`, `carried`, `counts`, `budget`, `give-back`, `due`, `automatic`, `diagnosis`,
   `usage-limit`, `retry`, `lost`, `not-run`, `hold`, `answers`, `questions`, `after-failure`, `split`,
-  `parent-end`, `trust`, `start`, `accept-conflict`, `sweep`, `required-checks`, `accept-behind`,
+  `parent-end`, `revise`, `trust`, `start`, `accept-conflict`, `sweep`, `required-checks`, `accept-behind`,
   `behind-checks`, `setup-update`, `accept-again`, `approvals`, `refusals`, `started`, `waiting`
   and `requirements`.
 

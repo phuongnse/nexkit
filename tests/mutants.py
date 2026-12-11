@@ -836,7 +836,7 @@ MUTANTS = {
             # A plan of an item that lists parts revises""",
     },
     # A revision drops an ended part too. The engine tests see it (an ended part is never
-    # changed or dropped).
+    # changed or dropped), and so does the walks' `revise` check.
     "revision-drops-an-ended-part": {
         "path": PLANS,
         "old": """            if part["state"] is None and item not in kept.values()""",

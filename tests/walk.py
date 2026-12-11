@@ -8,7 +8,10 @@ Each walk starts an item with random policies, which change now and then, and se
 pending (plans and rounds with questions, checks of one to four named checks failing with
 one of two signatures, some skipped, with and without a failure the base branch has, reviews,
 publishes that conflict or leave the version as it was, refused accepts, usage limits with and
-without a reset, transient stops), holds and their end, pushes, conflicts and lost actions.
+without a reset, transient stops), holds and their end, pushes, conflicts and lost actions,
+and, to a split item that waits on open parts, a person's comment or edit, which with
+`reviseSplits` plans its split again, and the end of a part while its parent is planned again or
+a revision is filed.
 After every step it checks the invariants below; `INVARIANTS` names them by the rule each
 guards. Walk W plays the same events whatever else runs (`--walk W --show` prints its steps, and
 those of the application's walk that follows it).
@@ -96,6 +99,8 @@ INVARIANTS = {
     "a plan that a round which ran out of time asked for (`supersede`)",
     "parent-end": "a split ends as accepted only when every part ended, one was accepted and "
     "`parentEnd` is `whenPartAccepted`, and under `person` its parts' end leaves it to a person",
+    "revise": "a revision's `createParts` changes or drops only parts that were listed and open "
+    "before its step",
     "trust": "a `trust` changes the item only from a writer on an untrusted stop: with no change "
     "it plans, once; with a change it starts one automatic fix round, counted, or waits for the "
     "end of a hold, or for a person when no round is left; a stopped merge runs its checks",
@@ -294,6 +299,9 @@ class Walker:
                 [{"tokens": 300}, {"seconds": 1800}, {"tokens": 2000, "seconds": 7200}]
             )
             found["budgets"] = {**found.get("budgets", {}), "item": item}
+        # Drawn after the budgets, so that the walks that never revise a split play as before.
+        if own.random() < 0.5:
+            found["reviseSplits"] = True
         return found
 
     @staticmethod
@@ -326,7 +334,7 @@ class Walker:
             },
         }
 
-    def plan_output(self, rng):
+    def plan_output(self, rng, state=None):
         found = copy.deepcopy(self.tc.FIXTURES["plan"])
         questions = []
         for n in range(rng.choice([0, 0, 1, 2])):
@@ -350,7 +358,49 @@ class Walker:
         ]
         found["no_change"] = rng.choice(["", "", "Done already."])
         found["protected"] = rng.choice([[], [], ["a"]])
+        if state is not None and state["parts"]:
+            self.revised_plan(found, state)
         return found
+
+    @staticmethod
+    def revised_plan(found, state):
+        """The plan of an item that lists parts, as a revision of its split: most of the time too
+        large, with some listed parts kept, some of them marked `changed` (an ended one too), the
+        others left out, and new parts, which now and then name an earlier one. Rarely an entry
+        names a part that is unknown or repeats a listed one. Drawn from a stream of its own, so
+        that the walks that never revise a split draw what they drew before."""
+        revise = random.Random(f"replan{state['revision']}")
+        if revise.random() < 0.9:
+            found["too_large"] = True
+        if revise.random() < 0.9:
+            entries = []
+            for part in state["parts"]:
+                if part["item"].isdigit() and revise.random() < 0.75:
+                    entries.append(
+                        {
+                            "title": f"Part {part['item']}",
+                            "body": "x",
+                            "depends_on": [],
+                            "part": int(part["item"]),
+                            "changed": revise.random() < 0.5,
+                        }
+                    )
+            for _ in range(revise.choice([0, 1, 1, 2])):
+                needs = [len(entries)] if entries and revise.random() < 0.4 else []
+                entries.append(
+                    {"title": f"New {len(entries) + 1}", "body": "x", "depends_on": needs}
+                )
+            if revise.random() < 0.1:
+                named = [int(p["item"]) for p in state["parts"] if p["item"].isdigit()]
+                entries.append(
+                    {
+                        "title": "Odd",
+                        "body": "x",
+                        "depends_on": [],
+                        "part": revise.choice(named + [999]),
+                    }
+                )
+            found["split"] = entries
 
     def round_output(self, rng, stage):
         questions = []
@@ -432,7 +482,7 @@ class Walker:
             if stage == "plan":
                 if rng.random() < 0.1:
                     return tc.result_of("@error")
-                return {**tc.AGENT, "output": self.plan_output(rng)}
+                return {**tc.AGENT, "output": self.plan_output(rng, state)}
             if stage in ("implement", "fix") and rng.random() < 0.5:
                 return self.round_output(rng, stage)
             pool = [
@@ -447,6 +497,17 @@ class Walker:
             if not action.get("started"):
                 pool += ["@notrun"]
             return tc.result_of(rng.choice(pool or ["@error"]))
+        if kind == "createParts" and "drop" in action:
+            # A revision: a new item for each added key, which no listed part has, and now and
+            # then some dropped parts that the host kept open. Drawn from a stream of its own.
+            revise = random.Random(f"parts{state['revision']}{action['id']}")
+            top = max((int(p["item"]) for p in state["parts"] if p["item"].isdigit()), default=100)
+            added = enumerate(action["parts"], 1)
+            found = {"parts": [{"key": p["key"], "item": str(top + n)} for n, p in added]}
+            if action["drop"] and revise.random() < 0.4:
+                dropped = [d for d in action["drop"] if revise.random() < 0.6]
+                found["kept"] = [{"item": d["item"]} for d in dropped]
+            return found
         if kind == "runChecks":
             if rng.random() < 0.6:
                 return self.checks(rng)
@@ -574,6 +635,25 @@ class Walker:
         if state["rounds"].get("due") and rng.random() < 0.3:
             kind = rng.choice(["released", "blockerClosed", "requested", "push", "held"])
         open_parts = [part for part in state["parts"] if part["state"] is None]
+        # A split item's revision, from a stream of its own, which takes nothing from `rng`, so
+        # that the walks that never revise a split draw what they drew before: a person's change
+        # to a split item that waits on open parts, a part that ends while its parent is planned
+        # again, or while a revision is filed, and then of a part that is not listed yet. It
+        # starts from the state of `rng`, so that an event that the engine refuses does not come
+        # again at once.
+        revise = random.Random(f"revise{state['revision']}{hash(rng.getstate())}")
+        if state["state"] == "split" and open_parts and revise.random() < 0.25:
+            by = {"id": "u", "role": revise.choice(ROLES)}
+            if revise.random() < 0.5:
+                return {"kind": "commented", "by": by}
+            return {"kind": "textChanged", "by": by, "text": {"name": "body", "ref": "42"}}
+        if state["state"] == "planning" and open_parts and revise.random() < 0.3:
+            end = revise.choice(["accepted", "accepted", "noChange", "dropped", "failed"])
+            return {"kind": "partEnded", "part": revise.choice(open_parts)["item"], "state": end}
+        filing = [a for a in state["pending"] if a["kind"] == "createParts" and "drop" in a]
+        if filing and revise.random() < 0.2:
+            top = max((int(p["item"]) for p in state["parts"] if p["item"].isdigit()), default=100)
+            return {"kind": "partEnded", "part": str(top + 50), "state": "accepted"}
         if state["state"] == "split" and open_parts and rng.random() < 0.4:
             end = rng.choice(["accepted", "accepted", "noChange", "dropped", "failed"])
             return {"kind": "partEnded", "part": rng.choice(open_parts)["item"], "state": end}
@@ -1165,6 +1245,14 @@ class Walker:
                     flag("parent-end", "a split whose parts ended, one accepted, did not end", info)
                 if done and not wants and attention.get("reason") != "splitIncomplete":
                     flag("parent-end", "a split left to a person says nothing", info)
+        # revise
+        for action in actions:
+            if action["kind"] != "createParts":
+                continue
+            open_ = {p["item"] for p in (state or {}).get("parts", []) if p["state"] is None}
+            named = [e["item"] for e in action.get("change", []) + action.get("drop", [])]
+            if any(item not in open_ for item in named):
+                flag("revise", "a revision changes or drops a part that is not open", info)
         rounds = new["rounds"]
         # due, automatic
         if rounds.get("due"):
@@ -1949,10 +2037,26 @@ class Walker:
         trail = []
         memory = {"open": {}, "floor": None}
         vouched = False
+        revising = None
         if rng.random() < SPLIT:
             path = self.tc.EXAMPLES / "state" / "split.json"
             state = json.loads(path.read_text())
             memory["open"] = {action["id"]: action for action in state["pending"]}
+            # Half of them revise their split, with a third part still open, which the policies
+            # a walk draws seldom turn on together with a split item: from a stream of its own.
+            revising = random.Random(f"split-{w}")
+            if not application and revising.random() < 0.5:
+                state["parts"] = [*state["parts"], {"item": "45", "state": None}]
+                pol = {
+                    **pol,
+                    "splits": True,
+                    "planApproval": "autoWhenClean",
+                    "reviseSplits": True,
+                }
+                # Its first event is a writer's change, which plans the split again.
+                revising = revising.choice(["commented", "textChanged"])
+            else:
+                revising = None
         elif rng.random() < NEW:
             path = self.tc.EXAMPLES / "state" / "new.json"
             state = json.loads(path.read_text())
@@ -1998,6 +2102,10 @@ class Walker:
                 # vouch, most of the time.
                 role = rng.choice(["writer", "decides", "reader", "outside"])
                 short = {"kind": "requested", "what": "trust", "by": {"id": "u", "role": role}}
+            if revising and number == 1:
+                short = {"kind": revising, "by": {"id": "u", "role": "writer"}}
+                if revising == "textChanged":
+                    short["text"] = {"name": "body", "ref": "42"}
             if short is None:
                 continue
             try:

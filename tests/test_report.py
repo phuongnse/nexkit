@@ -1041,6 +1041,84 @@ class ReportTests(ReportCase):
         self.assertTrue(self.gh.comments_matching(5, "@olivia a person is needed"))
         self.assertEqual({d["inputs"]["command"] for d in self.gh.dispatches}, {"resume"})
 
+    def setup_failure(self, output, run="dotnet restore", exit_code=1):
+        """The result of an agent job whose `setup` command failed, as `cli._agent` writes it."""
+        self.write(
+            "nexkit-agent",
+            "result.json",
+            {
+                "stage": "implement",
+                "status": "error",
+                "error": f"Setup command `{run}` failed with exit code {exit_code}:\n```\n"
+                f"{output}\n```",
+                "transient": True,
+                "setup": {"run": run, "exit_code": exit_code, "output": output},
+            },
+        )
+
+    def setup_run_again(self, cfg, d, output, first=None, **failure):
+        """The first run's `setup` failure, then the run again after its wait ends."""
+        self.setup_failure(
+            first or "09:00:00 restoring in 3s\n/runner/_work/b/b/App.csproj: NU1903 advisory\n"
+        )
+        first = self.run_report(d=d, cfg=cfg, published=False, start=True)
+        paused = self.gh.run_comments(d["target"])[-1]["run"]
+        resumed = parse_iso(paused["resume"]["at"])
+        self.assertTrue(host.resumes(self.gh, cfg, paused, d["target"], resumed, write=True))
+        self.setup_failure(output, **failure)
+        return first
+
+    def test_a_setup_failure_that_repeats_asks_a_person_instead_of_running_again(self):
+        cfg = make_config(notify=["olivia"])
+        first = self.setup_run_again(
+            cfg,
+            decision(),
+            "12:01:02 restoring in 1.5s\n/home/runner/work/a/a/App.csproj: NU1903 advisory\n",
+        )
+        self.assertEqual(first["outcome"], "retry_waiting")
+        [row] = self.gh.run_comments(5)
+        self.assertEqual(len(row["run"]["setup_failure"]), 32)
+        dispatches = len(self.gh.dispatches)
+        outcome = self.run_report(d=decision(retry=1), cfg=cfg, published=False, start=True)
+        self.assertEqual(outcome["outcome"], "agent_error")
+        self.assertEqual(len(self.gh.dispatches), dispatches)
+        self.assertNotIn("setup_failure", outcome)
+        self.assertIn("`setup` fails the same way on each try", outcome["attention"])
+        self.assertIn("`dotnet restore`", outcome["attention"])
+        self.assertIn("the base branch may need a fix", outcome["attention"])
+        self.assertIn("same way as on the run before", outcome["summary"])
+        self.assertIn("Transient errors so far:", outcome["summary"])
+        self.assertTrue(self.gh.comments_matching(5, "@olivia a person is needed"))
+
+    def test_a_setup_failure_that_differs_from_the_run_before_runs_again(self):
+        cfg = make_config(notify=["olivia"])
+        for output, run in (
+            ("09:00:00 restoring in 3s\n/x/y/App.csproj: NU1101 unknown\n", "dotnet restore"),
+            (
+                "09:00:00 restoring in 3s\n/runner/_work/b/b/App.csproj: error NU1903: advisory\n",
+                "dotnet build",
+            ),
+            ("npm ERR! 503 Service Unavailable\n", "dotnet restore"),
+        ):
+            with self.subTest(output=output, run=run):
+                self.setUp()
+                # The outage repeats word for word, and still runs again.
+                same = output if "503" in output else None
+                first = self.setup_run_again(cfg, decision(), output, first=same, run=run)
+                self.assertEqual(first["outcome"], "retry_waiting")
+                outcome = self.run_report(d=decision(retry=1), cfg=cfg, published=False, start=True)
+                self.assertEqual(outcome["outcome"], "retry_waiting")
+                self.assertIsNone(outcome.get("attention"))
+
+    def test_a_setup_failure_that_repeats_in_a_fix_round_asks_a_person(self):
+        cfg = make_config(notify=["olivia"])
+        d = decision("fix", pr=6, target=6, head=HEAD, auto=True)
+        again = "12:01:02 restoring in 1.5s\n/home/runner/work/a/a/App.csproj: NU1903 advisory\n"
+        self.setup_run_again(cfg, d, again)
+        outcome = self.run_report(d={**d, "retry": 1}, cfg=cfg, published=False, stored=True)
+        self.assertEqual(outcome["outcome"], "agent_error")
+        self.assertIn("`setup` fails the same way on each try", outcome["attention"])
+
     def test_a_run_again_that_passes_goes_on_as_usual_and_shows_its_number(self):
         self.candidate()
         outcome = self.run_report(d=decision(retry=2))

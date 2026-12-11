@@ -2193,6 +2193,29 @@ class ScenarioTests(unittest.TestCase):
                 [d for d in pipe.gh.dispatches if d["inputs"]["command"] == "resume"], waits
             )
 
+    def test_a_go_whose_setup_always_fails_the_same_way_runs_twice_then_asks_a_person(self):
+        tries = itertools.count()
+
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                return plan()
+            try_ = next(tries)
+            path = f"/runner/_work/{try_}/x/A.csproj"
+            output = f"{9 + try_}:00:01 restoring in {try_}.5s\n{path}: NU1903"
+            found = error(transient=True)
+            found["agent"]["error"] = f"Setup command `dotnet restore` failed:\n```\n{output}\n```"
+            found["agent"]["setup"] = {"run": "dotnet restore", "exit_code": 1, "output": output}
+            return found
+
+        pipe = Pipeline(self, config(), script)
+        pipe.issue(5)
+        self.assertEqual(pipe.play(), [("plan", 5), *[("go", 5)] * 2])
+        last = pipe.gh.run_comments(5)[-1]
+        self.assertEqual(last["run"]["outcome"], "agent_error")
+        [mention] = pipe.gh.comments_matching(5, "a person is needed")
+        self.assertIn("`setup` fails the same way on each try", mention["body"])
+        self.assertIn("`dotnet restore`", mention["body"])
+
     def test_a_go_whose_review_waits_to_run_again_needs_nobody_meanwhile(self):
         # The review job leaves no result, as on 2026-11-09: the review runs again on the
         # pull request after the first wait, and the issue's `/nexkit go` waits for it.

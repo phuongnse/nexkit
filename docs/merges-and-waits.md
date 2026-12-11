@@ -190,6 +190,8 @@ To change the waits, set:
 
 NexKit runs the same command again, with the same note, after each wait in turn. By default that is 15 minutes after the first stop, 30 after the second and 60 after the third. An outage usually lasts minutes to hours, which is why the waits grow. A stop after the last wait waits for a person. Its comment lists every error the command's runs stopped on.
 
+A `setup` failure during implement or fix that repeats the command, exit code and last lines of output of the run before asks a person at once, since the base branch is likely broken and another try fails the same way. A new command starts the comparison afresh. Output that reads like an outage, such as a 503 or a refused connection, keeps the waits even when it repeats. What the comparison ignores, such as runner paths and times, is listed in `nexkit/checks.py`.
+
 - While it waits, the run's comment shows ⏸️ with the time the command runs again. It also shows which run this is out of how many, and from the second on, the errors so far. `nexkit/checks` and `nexkit/review` stay as the round left them, except that a review waiting to run again is pending.
 - `nexkit status` lists the issue or pull request as `retrying`, with that time, not under *Needs a person*. The run that starts the command is shown as `(retry N)`. Once it starts, the run's comment shows ⏭️ `continued`.
 - A wait holds no agent runner. NexKit starts the run that waits for paused commands, and that run also resumes runs paused at the [usage limit](#usage-limits). It may wait as long as the longest of these waits. The hourly `schedule` starts what that run missed, so `nexkit doctor` warns when it is missing.

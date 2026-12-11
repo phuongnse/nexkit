@@ -199,6 +199,8 @@ def find_round(comments, decision):
     row["action"], row["kinds"] = decision["action"], kinds(decision)
     if decision.get("started_by"):
         row["why"] = decision["started_by"]
+    if decision.get("changed"):
+        row["changed"] = decision["changed"]
     # `setup`: which setup the round's checks ran, for the next rounds' skips (route).
     for key in ("conflicts", "resumed", "retry", "base_sha", "setup"):
         if decision.get(key):

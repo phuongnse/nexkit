@@ -79,6 +79,7 @@ MENTIONS_HEADER = "| Outcome | `@owner a person is needed: …` | It also names 
 STAGES = DOCS / "stages.md"
 SECURITY = DOCS / "security.md"
 OUTCOMES_HEADER = "| Outcome | Meaning |"
+MARKER_HEADER = "| Field | What it holds |"
 DELIVERY = DOCS / "delivery.md"
 LABELS_HEADER = "| Label | Kind |"
 REPO_CONFIG = ROOT / ".nexkit" / "config.json"
@@ -1163,6 +1164,38 @@ class OutcomesTests(unittest.TestCase):
         for name in sorted(listed - code):
             with self.subTest(status=name):
                 self.fail(f"docs/state.md lists run status {name}, which state.RUN_ICONS lacks")
+
+    def test_the_marker_table_lists_each_field_a_run_marker_holds_and_no_other(self):
+        rows = table(STATE_PAGE, MARKER_HEADER)
+        self.assertTrue(rows, "docs/state.md has no table of marker fields")
+        listed = {name for row in rows for name in re.findall(r"`([a-z_]+)`", row[0])}
+        for name in sorted(state.RUN_FIELDS - listed):
+            with self.subTest(field=name):
+                self.fail(f"docs/state.md has no row for marker field {name}")
+        for name in sorted(listed - state.RUN_FIELDS):
+            with self.subTest(row=name):
+                self.fail(f"docs/state.md lists marker field {name}, which state.RUN_FIELDS lacks")
+        # The constant names every field once, so it is left out of the search.
+        written = set()
+        for path in sorted((ROOT / "nexkit").rglob("*.py")):
+            tree = ast.parse(path.read_text())
+            own = set()
+            if path.name == "state.py" and path.parent.name == "nexkit":
+                for node in ast.walk(tree):
+                    if isinstance(node, ast.Assign) and any(
+                        isinstance(t, ast.Name) and t.id == "RUN_FIELDS" for t in node.targets
+                    ):
+                        own = set(map(id, ast.walk(node)))
+            for node in ast.walk(tree):
+                if id(node) in own:
+                    continue
+                if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                    written.add(node.value)
+                elif isinstance(node, ast.keyword) and node.arg:
+                    written.add(node.arg)
+        for name in sorted(state.RUN_FIELDS - written):
+            with self.subTest(written=name):
+                self.fail(f"nexkit/ never writes marker field {name} apart from state.RUN_FIELDS")
 
 
 class StateArtifactsTests(unittest.TestCase):

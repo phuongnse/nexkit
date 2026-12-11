@@ -497,6 +497,17 @@ class ProgressTests(unittest.TestCase):
             progress.start(self.gh, decision("review"))
         self.assertIn("forbidden", stderr.getvalue())
 
+    def test_the_fake_refuses_a_run_marker_with_a_field_outside_run_fields(self):
+        known = {"url": "u", "command": "plan", "status": "running"}
+        self.gh.comment(5, render_run(known, "text"))
+        posted = self.gh.comment(5, render_run(known, "text"))
+        self.gh.update_comment(posted["id"], render_run({**known, "outcome": "x"}, ""))
+        unknown = render_run({**known, "invented": 1}, "text")
+        with self.assertRaisesRegex(AssertionError, "invented"):
+            self.gh.comment(5, unknown)
+        with self.assertRaisesRegex(AssertionError, "invented"):
+            self.gh.update_comment(posted["id"], unknown)
+
 
 class LongRunReportTests(unittest.TestCase):
     """A run report too long for one comment continues in more comments of the App."""

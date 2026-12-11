@@ -32,9 +32,56 @@ A writer edits the pull request's state comment, and autopilot's record comment,
 
 Run and round comments skip this check, so a write between a run's read and its edit can be lost. The item's state comment follows another rule: it is written only as the next revision of the one its writer read, and a stale write is refused ([Write the state comment](github-host.md#write-the-state-comment)).
 
-Each run comment's hidden marker is machine-readable. It holds the command or round, its trigger, its status (running, success, failure, paused or continued) and its outcome, the agents of each stage, the reason a person is needed, the resume record of a paused run, and each `merge.after_workflows` run that an automatic merge started.
+Each run comment's hidden marker is machine-readable. It holds the command or round, its trigger, its status (running, success, failure, paused or continued) and its outcome, and the other fields of the table below. A plan's record holds `too_large` when the plan says the work does not fit one agent session.
 
-A round's marker holds its commit, whether its checks passed and which passed on that commit, each with a digest of its `run` command, and a digest of its `setup` commands. A conflict round's marker holds `conflicts` and the `base_sha` it started for, and `up_to_date` when it found nothing to merge. A plan's record holds `too_large` when the plan says the work does not fit one agent session. A review that carried an earlier approval over is marked `carried`.
+| Field | What it holds |
+| --- | --- |
+| `round` | The round's number. Round markers only. |
+| `url` | The link to the Actions run. |
+| `command` | The name of the issue command. Command markers only. |
+| `trigger` | What started the run. |
+| `action` | The engine action the run carries out, such as `fix` or `review`. |
+| `kinds` | The kinds of the run, such as `auto` for an automatic round. |
+| `why` | Who or what started it (`started_by`). |
+| `conflicts` | Marks a conflict round. Round markers only. |
+| `base_sha` | The commit of the base branch that a conflict round started for. Round markers only. |
+| `up_to_date` | True when a conflict round found nothing to merge. Round markers only. |
+| `conflicts_started` | The base commit for which NexKit started a conflict round. Round markers only. |
+| `resumed` | Marks a run that carries on a paused one. |
+| `retry` | Which run again after a transient error this is. |
+| `setup` | A digest of the `setup` commands that the round's checks ran with. |
+| `status` | Its status, as listed above. |
+| `outcome` | Its outcome, from the table below. |
+| `head` | The commit the round worked on. Round markers only. |
+| `checks` | Whether the round's checks passed. Round markers only. |
+| `verdict` | The review's verdict. Round markers only. |
+| `tokens` | The tokens the round's agents used. |
+| `agents` | The agents of each stage. |
+| `attention` | The reason a person is needed. |
+| `resume` | The resume record of a paused run. |
+| `passed` | Which checks passed on the head, each with a digest of its `run` command. Round markers only. |
+| `carried` | The commit whose approval a review carried over. Round markers only. |
+| `on_base` | The commit on the base branch that already holds the change. |
+| `decide` | The checklist items that a person decides and the review found not met. Round markers only. |
+| `decided_by` | Who accepted those items by approving the head. Round markers only. |
+| `changed` | A change that came after the plan or while the round ran. |
+| `autopilot` | True when autopilot started the run. |
+| `after_merge` | Each `merge.after_workflows` run that an automatic merge started. |
+| `waiting_since` | When a merge began to wait for required checks. |
+| `refused_clean` | The head that GitHub called mergeable and still refused to merge. |
+| `ci_wait` | What an automatic merge waits for in CI. |
+| `held_back` | What autopilot held back: a `merge`, a `fix` or `conflicts`. |
+| `next` | The inputs of the run that NexKit started or waits to start. |
+| `limited` | True when the pause is for a rate limit or usage limit. |
+| `updated_branch` | True when the round updated its branch to run again. |
+| `setup_updated` | The head after that update. |
+| `setup_failure` | The signature of a failed `setup`. |
+| `transient_error` | The transient error that ended the run. |
+| `unrun` | The stored run that never started. |
+| `timed_out` | True when an agent ran out of time. |
+| `questions` | The questions a blocked run asks. |
+| `protected_paths` | The protected paths that the change must modify. |
+| `no_change` | The finding of a run that changed nothing. |
 
 `nexkit status` reads these markers, not the text people read, and NexKit reads a marker only where [Comments and markers](security.md#comments-and-markers) says. The markers can change between releases, so read them through `nexkit status --json`, whose `attention` field gives the reason an item needs a person.
 

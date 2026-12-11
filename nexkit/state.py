@@ -994,6 +994,60 @@ def counted_fix(run):
     )
 
 
+# Every top-level field a run comment's marker can hold. The tests' `FakeGitHub` checks each run
+# marker it stores against this set, and docs/state.md lists the same fields in a table.
+RUN_FIELDS = frozenset(
+    {
+        "round",
+        "url",
+        "command",
+        "trigger",
+        "action",
+        "kinds",
+        "why",
+        "conflicts",
+        "resumed",
+        "retry",
+        "base_sha",
+        "setup",
+        "status",
+        "outcome",
+        "head",
+        "checks",
+        "verdict",
+        "tokens",
+        "agents",
+        "attention",
+        "resume",
+        "passed",
+        "carried",
+        "up_to_date",
+        "on_base",
+        "decided_by",
+        "changed",
+        "autopilot",
+        "after_merge",
+        "waiting_since",
+        "refused_clean",
+        "ci_wait",
+        "next",
+        "held_back",
+        "decide",
+        "limited",
+        "conflicts_started",
+        "updated_branch",
+        "setup_updated",
+        "setup_failure",
+        "transient_error",
+        "unrun",
+        "timed_out",
+        "questions",
+        "protected_paths",
+        "no_change",
+    }
+)
+
+
 def run_marker(run):
     return _encode(RUN_PREFIX, run)
 

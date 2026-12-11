@@ -34,7 +34,7 @@ The pull request had `conflicts.max_rounds` automatic conflict rounds, and no mo
 
 ### A round ended as `stop_failed`
 
-The base branch moved while the round ran its checks, so they could not lead to a merge. NexKit stopped the round, but the round that should follow did not start. The comment says why, such as an update of the branch that GitHub refused. Comment `/nexkit fix` when the pull request conflicts with its base branch. Otherwise comment `/nexkit review` after merging the base branch into it.
+The base branch moved while the round ran its checks, so they could not lead to a merge. NexKit stopped the round, but the round that should follow did not start. The comment says why, such as an update of the branch that GitHub refused. Merge the base branch into the pull request's branch yourself, resolving any conflict, then comment `/nexkit review`.
 
 ### A round needs a manual merge
 

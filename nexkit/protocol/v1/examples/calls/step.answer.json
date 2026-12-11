@@ -1,7 +1,7 @@
 {
   "protocol": 1,
   "state": {
-    "schemaVersion": 3,
+    "schemaVersion": 4,
     "revision": 2,
     "item": "42",
     "itemKind": "change",

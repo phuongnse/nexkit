@@ -66,6 +66,7 @@ A host gives the engine its policies in its configuration. Each has a default, w
 | Agents (`agents`) | Agent, model and effort per stage, each a string or null; fallbacks stay the runner's | The model the request names |
 | Splits (`splits`, `splitParts`, `splitDepth`) | Off or on, with the most parts, 1–10, and the depth, 1–10; the re-plan for fewer parts, no parts or repeated titles happens only with `autoWhenClean`, and a person's approval of a split that these rules refuse goes on as one change | On: the person approves the split |
 | A parent's end (`parentEnd`) | `whenPartAccepted`, `person`: whether the parent ends once every part ended and one was completed, or a person decides (`splitIncomplete`); a host that leaves it out gets `whenPartAccepted` | `whenPartAccepted`: the parent ends when its parts end |
+| Revised splits (`reviseSplits`) | Off or on; the engine does not read it yet, and a round's stored policies leave it out | Off |
 | After a failure (`afterFailure`) | `person`, `replan`: whether an item that failed because its round was blocked with nothing to answer, or because its implement round failed on an error, with no change, is planned again after a person's comment or the end of an item that blocks it | `person` |
 
 The engine decides which fix rounds count against `fixRounds`, as [States](engine-states.md#states) says.

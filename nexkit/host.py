@@ -669,6 +669,8 @@ def policies(cfg, profile=None, taken=None):
         "splits": taken,
         "splitParts": cfg["autopilot"]["max_parts"],
         "splitDepth": cfg["autopilot"]["max_depth"],
+        # The GitHub host does not revise a split yet.
+        "reviseSplits": False,
         "retryWaits": list(cfg["retry"]["wait_minutes"]),
         "lostWaits": [int(wait.total_seconds() // 60) for wait in autopilot.AGAIN] if taken else [],
         # Triage has a time only when there are profiles to choose from.

@@ -5,7 +5,7 @@
   "type": "object",
   "properties": {
     "schemaVersion": {
-      "const": 3
+      "const": 4
     },
     "revision": {
       "type": "integer"
@@ -844,6 +844,10 @@
         },
         "parentEnd": {
           "$ref": "policies.schema.json#/properties/parentEnd"
+        },
+        "reviseSplits": {
+          "x-since": "1.6",
+          "$ref": "policies.schema.json#/properties/reviseSplits"
         },
         "retryWaits": {
           "$ref": "policies.schema.json#/properties/retryWaits"

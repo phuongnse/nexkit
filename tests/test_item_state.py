@@ -963,7 +963,7 @@ class SizeTest(unittest.TestCase):
         with self.assertRaises(item_state.StateError):
             item_state.find([comment, newer])
 
-    def test_a_state_comment_of_version_1_is_read_as_version_3(self):
+    def test_a_state_comment_of_version_1_is_read_as_version_4(self):
         state = {**blank("42"), "revision": 3}
         old = {**state, "schemaVersion": 1}
         self.assertEqual(protocol.check(old, "state.1.json"), [])
@@ -971,7 +971,7 @@ class SizeTest(unittest.TestCase):
         body = f"### NexKit state\n\n{item_state.PREFIX}{data} -->"
         comment = {"id": 1, "body": body, "user": {"login": BOT_LOGIN}}
         self.assertEqual(item_state.find([comment]), (comment, state))
-        self.assertEqual(state["schemaVersion"], 3)
+        self.assertEqual(state["schemaVersion"], 4)
         # A version 1 document that holds a field of version 2 is refused.
         later = {**old, "waitingChange": {"since": "2026-11-23T15:00:00Z"}}
         data = base64.b64encode(encoded(later)).decode()

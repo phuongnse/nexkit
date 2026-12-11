@@ -19,8 +19,8 @@ For the call's signature and its purity, see [The engine](engine.md#the-engine).
 | `linked` | The texts the item links to, the items it was split from with their discussions, and each link not read, with why in the host's words. The host bounds how many it lists |
 | `evidence` | What the host kept of the runs the item names, with the host's own description: its `name` for the heading ("the CI runs") and a paragraph on where the files are and what they hold, each run's files, what is missing from it and its `since` text, which says whether a newer run passed, and the most bytes the host keeps; and the result files of failing checks, with the host's note on how much its checks keep of them. The engine writes no word about the kind of evidence |
 | `parts` | The earlier parts of the same split that a part relies on |
-| `diff` | The change against its base, its `since` the last review (null when the host cannot show it), the merge of the base that the newest fix record made, and the files a merge conflicted in. A fix round's `merging` holds the base's `version` that it merges in and the files |
-| `workspace` | The checks, each with its `name` and `run`, whether it is `slow`, and whether only the host can run it (`hostOnly`): the implement and fix prompts list such a check as one the system runs after the round, and ask the agent to run none of them. Also what only a person changes (`protected`), and the host's texts on how the agent sees and edits the change |
+| `diff` | The change, `text`, against its `base`, the branch it goes onto. Its `since` is the change since the last review (null when the host cannot show it). `merged` is the merge of the base that the newest fix record made, with the files it conflicted in. A fix round's `merging` holds the base's `version` that it merges in and the files. `sides` holds, in those conflicted files, the base's changes and then the change's, or null when the host cannot show them. The review prompt shows each side cut short. When `sides` is null, the prompt says the sides are not in the host's `workspaceName` and asks the agent to read the files directly |
+| `workspace` | The checks, each with its `name` and `run`, whether it is `slow`, and whether only the host can run it (`hostOnly`): the implement and fix prompts list such a check as one the system runs after the round, and ask the agent to run none of them. A check's optional `shards` object sets `shards.max`. The prompts that list checks say the system runs that check in up to `shards.max` shards, each with `NEXKIT_SHARD=k/N`. Also what only a person changes (`protected`), and the host's texts on how the agent sees and edits the change |
 
 - **The host's words.** The call's `words` object names, as the host's people see them, what the
   prompts say in place of one host's own:
@@ -144,8 +144,12 @@ For the call's signature and its purity, see [The engine](engine.md#the-engine).
   such as `comment-4.md`.
 
   The engine adds a short hash when the name holds a character a file name cannot, such as the
-  space in a noun like "pull request", so two names never share a file. So the texts come whole, but
-  a diff and a check's output come cut to what a prompt shows of them, and the schema refuses more.
+  space in a noun like "pull request", so two names never share a file. So the texts come whole.
+
+  A diff, its `since` and a merge's `sides` come cut to what a prompt shows of them, and the schema
+  refuses more. A failing check's `output` is what the host sent, within the schema's limit. The fix
+  and review prompts show the end of the output and the lines that report a failure. The engine
+  writes the output to a file in the folder that `texts` names, and the prompt names that file.
 - **The answer** holds the prompt, the texts it shortened or left out, the links it lists as not
   read, and the files with their texts, which the host writes before the agent runs. A host
   that writes them first checks that each path is inside its `texts` folder, and writes none

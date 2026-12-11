@@ -173,6 +173,10 @@ Parts go at most `autopilot.max_depth` levels deep, three by default, and the is
 
 Each sweep looks at each open milestone in scope: the current one for the milestone scope, and every open one with `null`. A milestone whose issues are all closed gets a notice once. It goes on its most recently closed issue, and mentions `notify`. A sweep that finds NexKit's notice on that issue says nothing. With the milestone scope, the notice asks a person to close the milestone, which stays current until then. With `null`, the other milestones go on.
 
+### Changes after the merge or the close
+
+Each sweep also looks at the issues that closed in the last seven days and that NexKit worked on. A writer's comment or edit after the merge or the close gets one reply, which says that the work was not carried on and asks for a new issue. It starts nothing. See [A change after the merge or the close](merged-and-closed-work.md#a-change-after-the-merge-or-the-close).
+
 ### What autopilot reads
 
 The plan comment ends with a hidden record of its questions and its split, after everything the agent wrote. A run comment's marker holds the questions of a blocked round, and whether the agent ran out of time.

@@ -104,6 +104,12 @@ STEP_INPUTS = {"command": STEP, "number": "", "note": "", "auto": AUTO}
 RECORD_PREFIX = "<!-- nexkit:autopilot "
 RECORD_PATTERN = re.compile(r"<!-- nexkit:autopilot ([A-Za-z0-9+/=]+) -->\s*\Z")
 DONE = "<!-- nexkit:autopilot-done -->"
+# The reply to a writer's change after the merge or the close. Its record holds the names of
+# the changes it answered, so that each gets one reply (`after_close`).
+AFTER_CLOSE_PREFIX = "<!-- nexkit:after-close "
+AFTER_CLOSE_PATTERN = re.compile(r"<!-- nexkit:after-close ([A-Za-z0-9+/=]+) -->")
+# How long after its merge or close an issue is looked at for such changes.
+AFTER_CLOSE_DAYS = 7
 # A run in these states carries on by itself, or a run is on its way.
 ACTIVE = {RUNNING, PAUSED, CONTINUED}
 # A run that continues a paused one and has not started after this long did not start, nor
@@ -3355,6 +3361,195 @@ def done(gh, cfg, where):
     return lines
 
 
+# -- changes after the merge or the close ---------------------------------------------
+
+
+def _pull_url(gh, pull):
+    """The link to the pull request `pull` on this GitHub server."""
+    server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
+    return pull.get("html_url") or f"{server}/{gh.repository}/pull/{pull['number']}"
+
+
+def _after_close_candidates(gh, now):
+    """The issues that closed in the last `AFTER_CLOSE_DAYS` days and that a change after the
+    merge or the close may concern, as a list of dicts {number, pull, cutoff}, oldest number
+    first. `pull` is the merged pull request of NexKit's branch for the issue, as `list_pulls`
+    shows it, or None. `cutoff` is the earlier of the merge and the close: a change at or after
+    it was not carried on. An issue and a pull request that were last updated at or before the
+    later of the two have no change to read, so a sweep reads no comment of them. It reads one
+    page of the pull requests that changed last and one of the issues, so on a busy repository
+    it can miss an older one."""
+    since = now - timedelta(days=AFTER_CLOSE_DAYS)
+    pulls = {}
+    for pull in gh.list_pulls("closed", limit=100):
+        number = issue_from_branch((pull.get("head") or {}).get("ref"))
+        merged = parse_iso(pull.get("merged_at"))
+        repo = ((pull.get("head") or {}).get("repo") or {}).get("full_name")
+        if number is None or repo != gh.repository or merged is None or merged < since:
+            continue
+        if number not in pulls or merged > parse_iso(pulls[number]["merged_at"]):
+            pulls[number] = pull
+    issues = {i["number"]: i for i in gh.closed_issues(iso(since)) if i.get("closed_at")}
+    issues = {
+        n: i
+        for n, i in issues.items()
+        if (closed := parse_iso(i["closed_at"])) is not None and closed >= since
+    }
+    for number in pulls:
+        if number not in issues:
+            issue = gh.issue(number)
+            if issue.get("state") == "closed":
+                issues[number] = issue
+    found = []
+    for number, issue in sorted(issues.items()):
+        pull = pulls.get(number)
+        times = [parse_iso(pull["merged_at"])] if pull else []
+        times += [parse_iso(issue["closed_at"])] if issue.get("closed_at") else []
+        times = [t for t in times if t is not None]
+        if not times:
+            continue
+        cutoff, settled = min(times), max(times)
+        updated = [parse_iso(i.get("updated_at")) for i in (issue, pull) if i]
+        if all(u is not None and u <= settled for u in updated):
+            continue
+        found.append({"number": number, "pull": pull, "cutoff": cutoff})
+    return found
+
+
+def _linked(text, url):
+    return f"[{text}]({url})" if url else text
+
+
+def after_close_changes(gh, comments, cutoff, number=None):
+    """The changes of writers on a thread, whose comments are `comments`, at or after
+    `cutoff`, a time: the work was merged or closed by then, so nothing carried them on. They
+    are dicts {name, at, login, text}, `text` being how the reply names the change: a link and
+    the writer's login, none of the change's own words. They are the comments of someone who
+    can write and is no bot, other than `/nexkit` commands, whose own run answers them, the
+    edits of those comments (`comment_changes`) and, with `number`, the issue's number, the
+    edits of its title and text (`issue_changes`) and of its plan (`plan_edit`)."""
+    after = iso(cutoff)
+    found = []
+    for comment in comments:
+        login = (comment.get("user") or {}).get("login") or ""
+        posted = parse_iso(comment.get("created_at"))
+        if (
+            posted is None
+            or posted < cutoff
+            or by_bot(comment)
+            or (comment.get("user") or {}).get("type") == "Bot"
+            or parse_command(comment.get("body"))[0] is not None
+            or not _counts(gh, login)
+        ):
+            continue
+        text = _linked("a comment", comment.get("html_url")) + f" by `{login}`"
+        found.append(
+            {
+                "name": f"comment-{comment['id']}",
+                "at": comment["created_at"],
+                "login": login,
+                "text": text,
+            }
+        )
+    for change in comment_changes(gh, comments, after):
+        text = _linked("an edit of a comment", change["url"]) + f" by `{change['login']}`"
+        found.append({**{k: change[k] for k in ("name", "at", "login")}, "text": text})
+    if number is not None:
+        for change in issue_changes(gh, number, after):
+            what = "text" if change["what"] == "text" else "title"
+            text = f"an edit of the issue's {what} by `{change['login']}`"
+            found.append({**{k: change[k] for k in ("name", "at", "login")}, "text": text})
+        change = plan_edit(gh, comments)
+        if change and (parse_iso(change["at"]) or cutoff) >= cutoff:
+            text = _linked("an edit of the plan", change["comment"].get("html_url"))
+            text += f" by `{change['login']}`"
+            found.append({**{k: change[k] for k in ("name", "at", "login")}, "text": text})
+    return sorted(found, key=lambda change: (parse_iso(change["at"]), change["name"]))
+
+
+def _answered(comments):
+    """The names of the changes that the after-close replies among `comments` answered. Only a
+    reply that no one changed counts (`bot_record`), so a person's edit of one voids it."""
+    names = set()
+    for comment in comments:
+        body = comment.get("body") or ""
+        match = AFTER_CLOSE_PATTERN.match(body)
+        if not bot_record(comment) or not match:
+            continue
+        try:
+            listed = json.loads(base64.b64decode(match.group(1)))
+        except ValueError:
+            continue
+        if isinstance(listed, list):
+            names.update(n for n in listed if isinstance(n, str))
+    return names
+
+
+def _after_close_text(changes, pull_url):
+    """The reply to the `changes` after the work merged in the pull request at `pull_url`, or
+    closed without a merge when it is None. It holds links and logins only."""
+    names = [c["text"] for c in changes]
+    listing = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+    marker = (
+        AFTER_CLOSE_PREFIX
+        + base64.b64encode(json.dumps(sorted(c["name"] for c in changes)).encode()).decode()
+        + " -->"
+    )
+    when = (
+        f"{pull_url} had already merged before it."
+        if pull_url
+        else "This issue had already closed before it."
+    )
+    return (
+        f"{marker}\nNexKit did not carry on {listing}. {when} If it asks for a change, "
+        "open a new issue for it and link this one. NexKit carries a change on only while "
+        "the work is open."
+    )
+
+
+def after_close(gh, cfg, now=None):
+    """Reply once to each change that a writer made to an issue, its plan or its pull request
+    after the pull request merged or the issue closed, on an issue that closed in the last
+    `AFTER_CLOSE_DAYS` days and that NexKit worked on: a merged pull request of its branch or
+    a run comment. The reply goes on the thread of the change, says that the work had merged
+    or closed and that a new issue should carry the change, and starts nothing. A sweep posts
+    at most one reply for a thread, which names every change not answered yet, and its record
+    names them, so that each gets one reply. Someone who cannot write and a bot make no
+    change that counts (`after_close_changes`). Returns lines for the log."""
+    now = now or datetime.now(UTC)
+    lines = []
+    try:
+        candidates = _after_close_candidates(gh, now)
+    except GitHubError as exc:
+        return [f"Could not look for changes after a merge or a close: {exc}"]
+    for candidate in candidates:
+        number, pull = candidate["number"], candidate["pull"]
+        try:
+            issue_thread = gh.comments(number)
+            if not pull and not any(True for _ in run_comments(issue_thread)):
+                continue
+            threads = [(number, issue_thread, number)]
+            if pull:
+                threads.append((pull["number"], gh.comments(pull["number"]), None))
+            for thread, comments, issue in threads:
+                changes = after_close_changes(gh, comments, candidate["cutoff"], issue)
+                answered = _answered(comments)
+                changes = [c for c in changes if c["name"] not in answered]
+                if not changes:
+                    continue
+                url = _pull_url(gh, pull) if pull else None
+                if url:
+                    url = _linked(f"#{pull['number']}", url)
+                gh.comment(thread, _after_close_text(changes, url))
+                lines.append(
+                    f"Told #{thread} that its {len(changes)} change(s) after the "
+                    f"{'merge' if pull else 'close'} were not carried on."
+                )
+        except GitHubError as exc:
+            lines.append(f"Could not look for changes to #{number} after its merge or close: {exc}")
+    return lines
+
+
 # -- the default branch's CI ----------------------------------------------------------
 
 
@@ -5161,5 +5356,6 @@ def sweep(gh, cfg, workflow, ref, closed=None, busy=None, alerts=None, sent=None
                 lines.append(send_step(gh, step, workflow, ref, sent))
     # A sweep that a closed issue started names it in its note, but what it says comes
     # from what GitHub shows, so a sweep that replaced it in the queue says it too.
+    lines += after_close(gh, cfg)
     lines += done(gh, cfg, where)
     return lines or [f"Autopilot: nothing to start in {where['name']}."]

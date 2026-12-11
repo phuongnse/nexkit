@@ -8,6 +8,25 @@ After an automatic merge, NexKit closes the issue that the pull request implemen
 
 When the repository's *Automatically delete head branches* setting (`delete_branch_on_merge`, under **Settings → General → Pull Requests**) is on, NexKit deletes the pull request's head branch, if GitHub has not. It deletes only a `nexkit/issue-<number>` branch of this repository, never the base branch. It keeps a branch that an open pull request targets or another comes from, since deleting it would close that pull request. When the delete fails, the round's comment says why and that the branch stays. The merge and the issue's close stay. With the setting off, every branch stays.
 
+### A change after the merge or the close
+
+A change that a writer makes after the pull request merged, or after the issue closed, is not carried on, since the work is done. With autopilot, a sweep replies to it once, so the change is not lost without a word. The reply says that the work had already merged, with a link to the pull request, or that the issue had closed. It asks for a new issue that carries the change, and it starts no run, plan, round or merge. The issue stays closed.
+
+These changes get a reply:
+
+- a plain comment on the issue or on the merged pull request,
+- a writer's edit of their own comment,
+- an edit of the issue's title or text,
+- an edit of the plan beyond its checkboxes.
+
+A comment can be a thanks or a question, since no agent judges it here. The reply says "if it asks for a change", and the writer can ignore it.
+
+These changes get none: one by someone without write access, one by a bot or the App, one before the merge or the close, and a `/nexkit` command, which its own run answers.
+
+A sweep looks only at issues that closed in the last seven days, and only at those that NexKit worked on: a merged NexKit pull request or a run comment. It reads the first page of recently updated closed issues and pull requests, so on a very busy repository it can miss an older one. GitHub may not count an edit of an old comment as an update of its thread, so such an edit shows only when something else updates the thread.
+
+A sweep posts at most one reply for a thread, and it names every change that has no reply yet. The reply holds only links and the writer's login, never the change's words. Its hidden marker (`nexkit:after-close`) records which changes it answered, so each change gets one reply. A person who edits the reply voids its marker, as for [every marker](security.md#comments-and-markers), and the next sweep replies to those changes again. The reply comes at the next sweep, so it can take up to the sweep's schedule.
+
 ### Branches of closed work
 
 NexKit deletes the branches of work it closes without a merge, and a sweep takes the rest. The same setting and the same guards apply when NexKit closes its own pull request without merging it. These cases are `already_on_base`, a pull request that a split superseded, and one whose issue autopilot closed because the plan after a round found that no change is needed.

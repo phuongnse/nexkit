@@ -20,6 +20,7 @@ All state is on GitHub: in the comments and issue texts below, in the commit sta
 | Autopilot record | One comment per issue that autopilot worked on, edited in place. It names the command that autopilot started last. | `nexkit:autopilot` |
 | Autopilot answers | The answers that autopilot gave for the owner. Autopilot reads them back when it replans. | `nexkit:answers` |
 | Milestone finished | A note on the last closed issue of a milestone whose issues are all closed. | `nexkit:autopilot-done` |
+| After-close reply | A reply on an issue or a merged pull request to a writer's change after the merge or the close. It names the changes it answered. | `nexkit:after-close` |
 | Part issue | An issue for one part of a split. Its text starts with the part's number. | `nexkit:part` |
 | Workflow issue | An issue that a workflow of the repository opens, such as the docs audit. Its text starts with the workflow's file and run. | `nexkit:workflow` |
 | CI bug issue | The issue for a workflow that fails on the default branch, and its reports. Its text starts with the workflow's name. Each report ends with its commit, its failed jobs and its run attempts. See [CI on the default branch](ci-on-the-default-branch.md). | `nexkit:ci`, `nexkit:ci-sha`, `nexkit:ci-failed`, `nexkit:ci-runs` |

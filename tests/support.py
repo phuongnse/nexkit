@@ -795,6 +795,16 @@ class FakeGitHub:
         found = sorted(found, key=lambda i: -i["number"])[:limit]
         return [i for i in found if "pull_request" not in i]
 
+    def closed_issues(self, since, limit=100):
+        # An issue without `updated_at`, as tests add them, counts as updated now.
+        found = [
+            i
+            for i in self.issues.values()
+            if i["state"] == "closed" and i.get("updated_at", since) >= since
+        ]
+        found = sorted(found, key=lambda i: -i["number"])[:limit]
+        return [i for i in found if "pull_request" not in i]
+
     def _touch(self, number):
         """GitHub moves an issue's `updated_at` with each comment, edit and close."""
         if number in self.issues:

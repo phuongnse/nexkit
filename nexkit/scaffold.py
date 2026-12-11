@@ -1041,6 +1041,7 @@ def _triggers(root, cfg, workflow):
             findings.append((True, "Pushes to the default branch start the conflict check"))
     if cfg["merge"]["auto"]:
         findings.append(_approval_trigger(workflow))
+        findings.append(_criteria_trigger(workflow))
     if cfg["autopilot"]["enabled"]:
         findings.append(_autopilot_triggers(cfg, workflow))
         findings += _ci_trigger(root, cfg, workflow)
@@ -1104,6 +1105,30 @@ def _approval_trigger(workflow):
             "pull request; use the group 'nexkit init' writes",
         )
     return (True, "An approval merges a pull request whose merge GitHub refused")
+
+
+def _criteria_trigger(workflow):
+    """A finding: with `merge.auto`, a writer's tick of the plan's criteria can merge a pull
+    request whose review could not verify them, which needs the `issue_comment` trigger to
+    pass an edit of a comment and a concurrency group of its own for that edit, so it never
+    replaces a command that waits."""
+    comment = trigger(workflow, "issue_comment")
+    if comment is None or ("types" in comment and "edited" not in comment):
+        return (
+            False,
+            f"merge.auto is on, but {WORKFLOW_PATH} does not pass an edit of a comment, so a "
+            "writer's tick of the criteria that the review could not verify merges nothing; "
+            "use the 'issue_comment' trigger, the job's 'if' and the group as 'nexkit init' "
+            "writes them",
+        )
+    if "criteria-" not in _uncommented(workflow):
+        return (
+            False,
+            f"merge.auto is on, but the concurrency group in {WORKFLOW_PATH} does not give "
+            "an edit of a plan comment a group of its own, so it can replace a command that "
+            "waits on the issue; use the group 'nexkit init' writes",
+        )
+    return (True, "A writer's tick of the criteria the review could not verify can merge")
 
 
 def _autopilot_triggers(cfg, workflow):

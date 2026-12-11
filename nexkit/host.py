@@ -3736,13 +3736,16 @@ def accept_answer(gh, cfg, issue, pr, result, before=(), at=None, write=False):
     raise Unfit(f"The engine answers {sorted(kinds)} after a merge, which the host cannot do.")
 
 
-def approved(gh, cfg, issue, pr, run, commit, actor, write=False, review=None):
+def approved(gh, cfg, issue, pr, run, commit, actor, write=False, review=None, name=None):
     """What a writer's approval of the NexKit pull request `pr` of `issue` does, as the engine
     decides it (`maintain.send_approval`, `maintain.merge_approved`): `run` is the marker of
     the pull request's latest round, which passed, `commit` the commit that the approval names,
     or None, and `review` the id of the approving review. The approval is a `changeApproved`
     named `review-<id>` after its review, which is the name `take` gives it (`event_id`), or
-    `approval-<pr>-<version>` with no review id. Returns `merge`, when the engine accepts the
+    `approval-<pr>-<version>` with no review id. A `name` replaces both: a writer's
+    confirmation of the criteria the review could not verify names its event
+    `criteria-<pr>-<head>` (`maintain.merge_confirmed`), so it never clashes with a review's.
+    Returns `merge`, when the engine accepts the
     change; `accept`, when it takes the approval as a person's decision of the checklist items
     (`run` has `decide`) and leaves the accept to them; or `none`, when it changes nothing, as
     for an approval of another version of a change that waits for its accept, or with
@@ -3760,7 +3763,8 @@ def approved(gh, cfg, issue, pr, run, commit, actor, write=False, review=None):
     if doc is None:
         raise Unfit("The item has no state to decide on.")
     version = str(commit or doc["change"]["version"])
-    name = event_id("review", review) if review is not None else f"approval-{pr}-{version}"
+    if name is None:
+        name = event_id("review", review) if review is not None else f"approval-{pr}-{version}"
     if name in doc["recentEvents"]:
         held = doc["hold"] and doc["state"] == "accepting"
         if held or any(action["kind"] == "accept" for action in doc["pending"]):

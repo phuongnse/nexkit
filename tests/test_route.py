@@ -733,6 +733,120 @@ class SplitCommandTests(unittest.TestCase):
         self.assertIn("`/nexkit split", decision["reason"])
 
 
+class CriteriaEditTests(unittest.TestCase):
+    """A person's edit of the plan comment, and the step that carries out its confirmation."""
+
+    PLAN = "<!-- nexkit:plan -->\n## Plan\n\n### Acceptance criteria\n\n- [x] a\n- [ ] b"
+
+    def setUp(self):
+        self.gh = FakeGitHub()
+        self.cfg = make_config()
+        self.gh.add_issue(5)
+        self.gh.add_pull(11, 5)
+        self.plan = self.gh.comment(5, self.PLAN)
+
+    def edit(self, login="olivia", comment=None, number=5, user_type="User"):
+        return route(
+            self.gh,
+            "issue_comment",
+            {
+                "action": "edited",
+                "issue": {"number": number},
+                "comment": comment or self.plan,
+                "sender": {"login": login, "type": user_type},
+            },
+            cfg=self.cfg,
+        )
+
+    def test_a_writers_edit_of_the_latest_plan_goes_to_the_criteria_task(self):
+        self.assertEqual(
+            self.edit(),
+            {
+                "action": "maintain",
+                "task": "criteria",
+                "issue": 5,
+                "pr": 11,
+                "actor": "olivia",
+            },
+        )
+
+    def test_an_edit_that_cannot_confirm_anything_starts_nothing_and_gets_no_reply(self):
+        newer = self.gh.comment(5, self.PLAN)
+        cases = {
+            "the App's own edit": self.edit(BOT_LOGIN, user_type="Bot"),
+            "a bot's edit": self.edit("ci[bot]", user_type="Bot"),
+            "someone without write access": self.edit("bob", comment=newer),
+            "an older plan": self.edit(comment=self.plan),
+            "a comment that is not the App's": self.edit(
+                comment={**newer, "user": {"login": "olivia", "type": "User"}}
+            ),
+        }
+        for name, decision in cases.items():
+            with self.subTest(name):
+                self.assertEqual(decision["action"], "none")
+                self.assertIsNone(decision["reply_to"])
+        self.assertEqual(self.gh.dispatches, [])
+
+    def test_an_edit_with_no_open_nexkit_pull_request_starts_nothing(self):
+        self.gh.pulls[11]["state"] = "closed"
+        decision = self.edit()
+        self.assertEqual(decision["action"], "none")
+        self.assertIsNone(decision["reply_to"])
+        self.assertIn("no open NexKit pull request", decision["reason"])
+        # A fork's pull request on a branch named like NexKit's is not NexKit's.
+        self.gh.pulls[11].update(state="open")
+        self.gh.pulls[11]["head"]["repo"]["full_name"] = "someone/fork"
+        self.assertEqual(self.edit()["action"], "none")
+
+    def test_an_edit_on_a_pull_request_or_of_a_comment_someone_changed_is_ignored(self):
+        on_pull = route(
+            self.gh,
+            "issue_comment",
+            {
+                "action": "edited",
+                "issue": {"number": 11, "pull_request": {}},
+                "comment": self.plan,
+                "sender": {"login": "olivia", "type": "User"},
+            },
+            cfg=self.cfg,
+        )
+        self.assertEqual(on_pull["action"], "none")
+        # A comment whose text someone else changed beyond its boxes is no plan any more.
+        self.plan["body"] = self.PLAN + "\nmore"
+        self.plan["user"] = {"login": BOT_LOGIN, "type": "Bot"}
+        self.plan["editors"] = ["olivia"]
+        self.assertEqual(self.edit(comment=self.plan)["action"], "none")
+
+    def test_the_queue_has_no_item_for_an_edit(self):
+        edited = {"action": "edited", "issue": {"number": 5}, "comment": self.plan}
+        self.assertIsNone(route_module.queue_item(self.gh, "issue_comment", edited))
+        created = {**edited, "action": "created"}
+        self.assertEqual(route_module.queue_item(self.gh, "issue_comment", created), 5)
+
+    def step(self, note):
+        inputs = {"command": "step", "number": "5", "note": note, "auto": "false"}
+        return route(self.gh, "workflow_dispatch", {"inputs": inputs}, inputs, cfg=self.cfg)
+
+    def test_the_step_of_a_confirmation_merges_only_while_the_head_is_unchanged(self):
+        note = route_module.CRITERIA.format(11, "a" * 40)
+        self.assertEqual(
+            self.step(note),
+            {"action": "maintain", "task": "confirmed", "issue": 5, "pr": 11, "head": "a" * 40},
+        )
+        self.gh.pulls[11]["head"]["sha"] = "b" * 40
+        moved = self.step(note)
+        self.assertEqual(moved["action"], "none")
+        self.assertIn("head has moved", moved["reason"])
+
+    def test_the_step_of_a_confirmation_needs_a_nexkit_pull_request_of_the_issue(self):
+        note = route_module.CRITERIA.format(11, "a" * 40)
+        self.gh.pulls[11]["head"]["ref"] = "nexkit/issue-6"
+        self.assertEqual(self.step(note)["action"], "none")
+        self.gh.pulls[11]["head"]["ref"] = "nexkit/issue-5"
+        self.gh.pulls[11]["head"]["repo"]["full_name"] = "someone/fork"
+        self.assertEqual(self.step(note)["action"], "none")
+
+
 class RouteTests(unittest.TestCase):
     def setUp(self):
         self.gh = FakeGitHub()

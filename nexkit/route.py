@@ -18,6 +18,7 @@ from .state import (
     check_fingerprint,
     check_heads,
     latest_plan,
+    plan_comments,
     plan_profile,
     repeated_failures,
     results_run,
@@ -137,10 +138,13 @@ def work_item(gh, event_name, event):
 def queue_item(gh, event_name, event):
     """The number of the work item whose concurrency group (`nexkit-<number>`) the run of
     this event joins, or None for a run in a group of its own: a sweep, the run that waits for
-    paused commands, an approval, an autopilot event and each other event. It follows the
-    group expression of the installed workflow (`nexkit/templates/workflow.yml`), which a test
-    checks. A run in an item's group takes the item's events (`host.take`)."""
+    paused commands, an approval, an edit of a plan comment (`nexkit-criteria-<number>`), an
+    autopilot event and each other event. It follows the group expression of the installed
+    workflow (`nexkit/templates/workflow.yml`), which a test checks. A run in an item's group
+    takes the item's events (`host.take`)."""
     if event_name == "milestone" or (event_name == "issues" and event.get("action") != "closed"):
+        return None
+    if event_name == "issue_comment" and event.get("action") == "edited":
         return None
     review = event.get("review") or {}
     if event_name == "pull_request_review" and review.get("state") == "approved":
@@ -184,6 +188,11 @@ STEP = "step"
 # pull request and the id of the approving review, which the step reads back from GitHub.
 APPROVAL = "approval {} {}"
 APPROVAL_PATTERN = re.compile(r"approval (\d+) (\d+)")
+# The note of a `step` that carries out a writer's confirmation of the criteria the review
+# could not verify, and how route reads it: the pull request and the head that the
+# confirmations were made on.
+CRITERIA = "criteria {} {}"
+CRITERIA_PATTERN = re.compile(r"criteria (\d+) ([0-9a-f]{40})")
 # The note of a `step` that resumes paused work, and how route reads it: the id of the run
 # comment that holds the resume record, which the step reads back from GitHub.
 RESUMED = "resume {}"
@@ -396,6 +405,8 @@ def _again(gh, cfg, taken, name, taken_event):
 def _route(gh, event_name, event, inputs, cfg, taken, problem=None):
     """`route`'s decision for this event alone."""
     if event_name == "issue_comment":
+        if event.get("action") == "edited":
+            return _criteria_edit(gh, event)
         if event.get("action") != "created" or by_bot(event["comment"]):
             return _none("Not a new human comment")
         if (event["comment"].get("user") or {}).get("type") == "Bot":
@@ -536,6 +547,10 @@ def _route(gh, event_name, event, inputs, cfg, taken, problem=None):
             if approval:
                 # A writer's approval, carried out in the issue's queue.
                 return _approval_step(gh, int(number), int(approval[1]), int(approval[2]))
+            confirmed = CRITERIA_PATTERN.fullmatch(note)
+            if confirmed:
+                # A writer's confirmation of the criteria, carried out in the issue's queue.
+                return _criteria_step(gh, int(number), int(confirmed[1]), confirmed[2])
             resumed = RESUMED_PATTERN.fullmatch(note)
             if resumed:
                 # Paused work that came due, started in the issue's queue.
@@ -693,6 +708,72 @@ def _approval_step(gh, issue, pr, review_id):
         "commit": commit,
         "review": review_id,
     }
+
+
+def _criteria_edit(gh, event):
+    """A person's edit of a comment of an issue's latest plan, while the issue's NexKit pull
+    request is open: the `maintain` job checks whether the edit confirms the criteria that the
+    review could not verify, and sends a `step` into the issue's queue when it does (see
+    `maintain.send_confirmation`). It runs in a group of its own (`nexkit-criteria-<issue>`),
+    so it never replaces a command that waits. Anything else starts nothing and gets no reply,
+    since most edits are not meant for NexKit: the App's own, one by someone without write
+    access, one of an older plan or of a comment that is not a plan's, and one with no open
+    NexKit pull request. The event's body is outside text and is not read: who ticked what
+    comes from the comment's edit history on GitHub (`maintain`). The sender and the comment's
+    id are a first filter, and the plan is read from GitHub."""
+    sender = event.get("sender") or {}
+    actor = sender.get("login")
+    comment = event.get("comment") or {}
+    issue = event.get("issue") or {}
+    if sender.get("type") == "Bot" or not actor:
+        return _none("Edits by bots start nothing")
+    if "pull_request" in issue or not comment.get("id") or not by_bot(comment):
+        return _none("Only an edit of a plan comment of an issue can confirm criteria")
+    number = issue["number"]
+    try:
+        if not gh.can_write(actor):
+            return _none(f"@{actor} needs write access to confirm criteria")
+        comments = gh.comments(number)
+        plan = latest_plan(comments)
+        first = next((c for c in comments if plan and c["id"] == plan["id"]), None)
+        ordered = plan_comments(comments, first) if first else None
+        if not ordered or comment["id"] not in [c["id"] for c in ordered]:
+            return _none(f"The comment is not part of the latest plan of #{number}")
+        pulls = [
+            pull
+            for pull in gh.open_pulls(branch_for(number))
+            if ((pull.get("head") or {}).get("repo") or {}).get("full_name") == gh.repository
+        ]
+    except GitHubError as exc:
+        return _none(f"Could not read #{number} for the edit: {exc}")
+    if not pulls:
+        return _none(f"#{number} has no open NexKit pull request")
+    return {
+        "action": "maintain",
+        "task": "criteria",
+        "issue": number,
+        "pr": pulls[0]["number"],
+        "actor": actor,
+    }
+
+
+def _criteria_step(gh, issue, pr, head):
+    """The `step` dispatch of a writer's confirmation of criteria, which runs in the issue's
+    queue: check again that `pr` is a NexKit pull request of this issue whose head is still
+    `head`. The `maintain` job checks the confirmations again and merges it (see
+    `maintain.merge_confirmed`)."""
+    try:
+        pull = gh.pull(pr)
+    except GitHubError as exc:
+        return _none(f"Could not read #{pr}: {exc}")
+    now = pull.get("head") or {}
+    if issue_from_branch(now.get("ref")) != issue or (
+        (now.get("repo") or {}).get("full_name") != gh.repository
+    ):
+        return _none(f"#{pr} is not a NexKit pull request of #{issue}")
+    if now.get("sha") != head:
+        return _none(f"#{pr}: the confirmations are of `{head[:7]}`, but its head has moved.")
+    return {"action": "maintain", "task": "confirmed", "issue": issue, "pr": pr, "head": head}
 
 
 def _trust(issue, note):

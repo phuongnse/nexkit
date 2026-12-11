@@ -1,7 +1,7 @@
 import unittest
 from unittest import mock
 
-from nexkit import host, item_state
+from nexkit import host, item_state, progress
 from nexkit import route as route_module
 from nexkit.github import GitHubError
 from nexkit.maintain import (
@@ -10,6 +10,7 @@ from nexkit.maintain import (
     ON_BASE_FAILED,
     STALE_BRANCHES,
     UNDECIDED,
+    _rounds,
     close_on_base,
     close_parents,
     close_parents_safely,
@@ -23,6 +24,7 @@ from nexkit.state import render_run
 from tests import support
 from tests.support import BOT_LOGIN, FakeGitHub, make_config
 from tests.test_host import restate, seed, split_stored
+from tests.test_scenarios import reviewed_with
 
 HEAD = "a" * 40
 PARENTS = make_config(close_parent_issues=True)
@@ -955,6 +957,96 @@ class LostTaskTests(unittest.TestCase):
                 ref="main",
             )
             note.assert_not_called()
+
+
+class ConfirmationTests(unittest.TestCase):
+    """The run of a writer's edit of the plan comment sends a step only when the ticks confirm
+    every criterion the review could not verify, on the head that its round ended on."""
+
+    def reviewed(self, statuses=("met", "unverifiable")):
+        pipe = reviewed_with(self, statuses)
+        self.assertEqual(pipe.gh.merged, [])
+        return pipe
+
+    def sent(self, pipe):
+        return [d for d in pipe.gh.dispatches if d["inputs"].get("note", "").startswith("criteria")]
+
+    def test_it_sends_the_step_of_the_head_when_every_unverified_criterion_is_confirmed(self):
+        pipe = self.reviewed()
+        self.assertEqual(
+            pipe.tick(1), ["#6: sent the confirmations of the criteria to #5's queue."]
+        )
+        [step] = self.sent(pipe)
+        self.assertEqual(step["inputs"]["note"], f"criteria 6 {pipe.gh.pulls[6]['head']['sha']}")
+
+    def test_it_sends_no_step_for_a_tick_made_before_the_round_started(self):
+        pipe = self.reviewed()
+        lines = pipe.tick(1, at="2025-12-31T00:00:00Z")
+        self.assertIn("still not confirmed", lines[0])
+        self.assertEqual(self.sent(pipe), [])
+
+    def test_it_sends_no_step_when_the_head_moved_since_the_round(self):
+        pipe = self.reviewed()
+        pipe.gh.pulls[6]["head"]["sha"] = "e" * 40
+        lines = pipe.tick(1)
+        self.assertIn("the head moved", lines[0])
+        self.assertEqual(self.sent(pipe), [])
+
+    def test_it_sends_no_step_for_a_round_with_items_a_person_decides(self):
+        pipe = self.reviewed()
+        comment, run = _rounds(pipe.gh, 6)[-1]
+        run["decide"] = ["Is the wording right?"]
+        progress.edit_run(pipe.gh, 6, comment, run, "Waits.")
+        lines = pipe.tick(1)
+        self.assertIn("nothing for a person to decide", lines[0])
+        self.assertEqual(self.sent(pipe), [])
+
+    def test_it_sends_no_step_when_the_plan_and_the_review_differ_in_criteria(self):
+        pipe = self.reviewed()
+        [plan_comment] = pipe.gh.comments_matching(5, "nexkit:plan")
+        plan_comment["body"] = plan_comment["body"].replace("- [ ] Another shows it.\n", "")
+        plan_comment["revisions"] = [(BOT_LOGIN, plan_comment["body"], "2026-01-01T00:00:00Z")]
+        decision = {"action": "maintain", "task": "criteria", "issue": 5, "pr": 6}
+        lines = maintain(pipe.gh, decision, pipe.cfg, workflow="nexkit.yml", ref="main")
+        self.assertEqual(lines, ["#5: the plan and the review have different criteria."])
+
+    def test_the_merge_names_every_writer_who_confirmed_and_asks_the_engine_by_its_own_name(self):
+        pipe = self.reviewed(("unverifiable", "unverifiable"))
+        pipe.tick(0)
+        pipe.tick(1, login="alice")
+        head = pipe.gh.pulls[6]["head"]["sha"]
+        decision = {"action": "maintain", "task": "confirmed", "issue": 5, "pr": 6, "head": head}
+        with mock.patch("nexkit.report.merge_waiting", return_value="merged.") as merge:
+            lines = maintain(pipe.gh, decision, pipe.cfg, workflow="nexkit.yml", ref="main")
+        self.assertEqual(lines, ["merged."])
+        step = merge.call_args.args[2]
+        self.assertEqual(
+            step["intro"], "@olivia and @alice confirmed the criteria the review could not verify."
+        )
+        doc = host.stored(pipe.gh, pipe.cfg, 5)[1]
+        self.assertIn(f"criteria-6-{head}", doc["recentEvents"])
+
+    def test_a_step_whose_confirmation_was_withdrawn_meanwhile_merges_nothing(self):
+        pipe = self.reviewed()
+        pipe.tick(1)
+        [plan_comment] = pipe.gh.comments_matching(5, "nexkit:plan")
+        cleared = plan_comment["body"].replace("- [x] Another shows it.", "- [ ] Another shows it.")
+        plan_comment["body"] = cleared
+        plan_comment["revisions"] = [
+            *plan_comment["revisions"],
+            ("olivia", cleared, "2099-01-01T00:00:00Z"),
+        ]
+        head = pipe.gh.pulls[6]["head"]["sha"]
+        decision = {"action": "maintain", "task": "confirmed", "issue": 5, "pr": 6, "head": head}
+        lines = maintain(pipe.gh, decision, pipe.cfg, workflow="nexkit.yml", ref="main")
+        self.assertIn("still not confirmed", lines[0])
+        pipe.drain()
+        self.assertEqual(pipe.gh.merged, [])
+
+    def test_the_tasks_run_only_with_merge_auto(self):
+        for task in ("criteria", "confirmed"):
+            self.assertTrue(enabled(task, make_config(merge={"auto": True})))
+            self.assertFalse(enabled(task, make_config(merge={"auto": False})))
 
 
 if __name__ == "__main__":

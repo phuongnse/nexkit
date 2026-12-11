@@ -37,7 +37,7 @@ Every mention, and every reason under *Needs a person*, says what to do, why Nex
 | `conflicting` | comment `/nexkit fix` on the pull request, with any rule the conflict needs. Its commit conflicts with the base branch, and NexKit started no round to resolve it | |
 | `ready`, with `merge.auto` off | review the pull request, then merge it, or comment `/nexkit fix <what to change>` on it. Checks and the AI review passed, and with `merge.auto` off a person decides the merge | |
 | `ready`, with checklist items a person decides | decide the checklist items in the round's comment: approve the pull request to accept them, which NexKit then merges (with `merge.auto` off, then merge it), or comment `/nexkit fix <what to change>`. Only a person decides them, and the review found them not met | every item, with what the review found; and every criterion the review could not verify |
-| `ready`, with criteria the review could not verify | confirm from the diff and the checks the acceptance criteria that the review could not verify, then merge the pull request; with `merge.auto`, approve the pull request, which NexKit then merges | every criterion |
+| `ready`, with criteria the review could not verify | confirm from the diff and the checks the acceptance criteria that the review could not verify, then merge the pull request; with `merge.auto`, tick each of them in the plan comment as a writer, or approve the pull request, and NexKit then merges it | every criterion |
 | `merge_refused` | what unblocks the merge, and the rule that refused it, such as `approve the pull request as a code owner (@owner), which NexKit then merges. GitHub requires a code owner's review for this file, and NexKit's App cannot review its own pull request: docs/reference/ui-glossary.json (+6 −0, owned by @owner)`: see [The automatic merge was refused](#the-automatic-merge-was-refused). When the round recorded no rule, the mention says: read GitHub's answer in the round's comment, then merge the pull request yourself or change the rule. GitHub refused the automatic merge | the rule, the files and their owners |
 | `merge_issue_closed` | merge the pull request or close it. Its issue closed before NexKit merged it, and NexKit leaves the pull request of a closed issue to a person | |
 | `pull_closed`, reopened | push a new commit to the pull request's branch, even an empty one, then comment `/nexkit review` on it. It was closed when its round was to merge it, and reopening it starts nothing by itself. A pull request that stays merged or closed needs nobody | |
@@ -118,7 +118,7 @@ Classic branch protection, which NexKit's token may not read, is named from GitH
 
 ### An approved pull request has criteria the review could not verify
 
-Check each listed criterion as [Reviewing a pull request](how-it-works.md#reviewing-a-pull-request) says. When a test or a check could show it, comment `/nexkit fix Add tests that show these criteria, so the review can verify them: <criteria>`. When nothing can, the person who decides confirms the criterion from the diff and the check results, then merges.
+Check each listed criterion as [Reviewing a pull request](how-it-works.md#reviewing-a-pull-request) says. When a test or a check could show it, comment `/nexkit fix Add tests that show these criteria, so the review can verify them: <criteria>`. When nothing can, the person who decides confirms the criterion from the diff and the check results, then merges. With `merge.auto` on, a writer can instead tick each listed criterion in the issue's plan comment, and NexKit merges the pull request. Approve it instead when the round has checklist items for a person to decide.
 
 ### A stored agent run never started
 
@@ -161,7 +161,7 @@ The reason under *Needs a person* names who changed which comment of NexKit's, o
 
 Ticking or clearing a task-list checkbox, such as a plan's acceptance criterion, is no change: the comment stays NexKit's and the item goes on. NexKit's own ticks after a review, which show the criteria it verified, change nothing either and start no run. Any other edit is one, and so is a revision whose text GitHub no longer shows.
 
-A writer's tick of a criterion the review could not verify stays ticked on the current head, and NexKit clears every other tick at its next edit. It changes nothing by itself: the pull request still waits for a person to approve it.
+A writer's tick of a criterion the review could not verify stays ticked on the current head, and NexKit clears every other tick at its next edit. Under `merge.auto`, the last confirming tick merges the pull request, as [the section on criteria the review could not verify](#an-approved-pull-request-has-criteria-the-review-could-not-verify) says. With `merge.auto` off, a tick changes nothing by itself.
 
 Read the comment and its history. Then either:
 

@@ -26,6 +26,7 @@ from .route import (
     BRANCH_PREFIX,
     CALLS,
     CALLS_PATTERN,
+    CRITERIA,
     PART_ENDED,
     RESUMED,
     RUN_ID,
@@ -43,9 +44,13 @@ from .state import (
     SUCCESS,
     SUPERSEDED,
     bot_record,
+    confirmed_criteria,
     conflict_rounds_used,
+    criteria_boxes,
+    latest_plan,
     next_round,
     passed_checks,
+    plan_comments,
     read_state,
     render_run,
     run_comments,
@@ -98,6 +103,11 @@ TASKS = {
     "approval": ("merge.auto", "review.checklist"),
     # The merge of that approval, in the item's queue: the `step` that carries its note.
     "approved": ("merge.auto", "review.checklist"),
+    # A writer's edit of the plan comment: the run of the edit, which only sends a `step` into
+    # the item's queue when the ticks confirm every criterion the review could not verify.
+    "criteria": ("merge.auto",),
+    # The merge of those confirmations, in the item's queue: the `step` that carries its note.
+    "confirmed": ("merge.auto",),
 }
 UNDECIDED = "<!-- nexkit:parent-undecided -->"
 UNFILED = "<!-- nexkit:parent-unfiled -->"
@@ -1553,7 +1563,7 @@ def merge_approved(gh, cfg, decision, workflow, ref):
     `merge.auto`. An engine that refuses to answer leaves GitHub as it is. Returns lines for the
     log."""
     # `report` imports this module.
-    from .report import READY, merge_waiting
+    from .report import READY
 
     pr, issue, actor = decision["pr"], decision["issue"], decision.get("actor") or "someone"
     line, comment, run = _unapprovable(gh, decision)
@@ -1567,6 +1577,18 @@ def merge_approved(gh, cfg, decision, workflow, ref):
         run["attention"] = READY
         accept_decided(gh, pr, comment, run, actor)
         return [f"#{pr}: @{actor} accepted the checklist items a person decides."]
+    intro = f"@{actor} approved the pull request."
+    return _merge_after(gh, cfg, issue, pr, comment, run, actor, intro, workflow, ref)
+
+
+def _merge_after(gh, cfg, issue, pr, comment, run, actor, intro, workflow, ref):
+    """What follows the engine's answer `merge` for the NexKit pull request `pr` of `issue`,
+    whose latest round is `run`, in `comment`: nothing while the implement round still runs or
+    the issue is held, otherwise the items a person decides are accepted for `actor`, if any,
+    and the merge is tried, with `intro` as the first line of the round's comment. Returns
+    lines for the log."""
+    from .report import merge_waiting
+
     if implementing(gh, issue):
         return [f"#{pr}: the implement round on #{issue} still runs; it merges by itself."]
     label = autopilot.held(gh, cfg, issue)
@@ -1575,9 +1597,128 @@ def merge_approved(gh, cfg, decision, workflow, ref):
     if run.get("decide"):
         accept_decided(gh, pr, comment, run, actor)
     base = (gh.pull(pr).get("base") or {}).get("ref") or ref
-    intro = f"@{actor} approved the pull request."
     step = {"pull": pr, "number": issue, "round_comment": comment["id"], "base": base}
     return [merge_waiting(gh, cfg, {**step, "intro": intro}, workflow, ref)]
+
+
+def _confirmations(gh, decision):
+    """Whether a writer's ticks confirm every criterion that the review of the NexKit pull
+    request `decision["pr"]` could not verify, from what GitHub holds and without a write:
+    `(line, comment, run, head, logins)`. `line` is None when they do, and then `comment` and
+    `run` are the latest round's comment and record, `head` the pull request's head and
+    `logins` who confirmed, each once, in the order of the criteria. Otherwise `line` says why
+    nothing starts. The round must be `ready` on the pull request's head (and on
+    `decision["head"]`, when it names one), with no checklist item that a person decides, and
+    with criteria that the review could not verify. A tick counts when a writer made it after
+    the round's comment was posted (`state.confirmed_criteria`), on the plan's latest comments
+    whose edit history ends where the comment stands. The plan's boxes and the review's
+    criteria must match by position, as `report.tick_plan` matches them."""
+    from .report import criterion_status, unverified
+
+    def no(line):
+        return line, None, None, None, None
+
+    pr, issue = decision["pr"], decision["issue"]
+    line, comment, run = _unapprovable(gh, decision)
+    if line:
+        return no(line)
+    if run.get("outcome") != "ready" or run.get("decide"):
+        return no(
+            f"#{pr}: its latest round is not `ready` with nothing for a person to decide, so "
+            "the ticks start nothing."
+        )
+    head = (gh.pull(pr).get("head") or {}).get("sha")
+    if not head or head != run.get("head") or head != decision.get("head", head):
+        return no(f"#{pr}: the head moved since its round, so the ticks start nothing.")
+    _, state = read_state(gh.comments(pr))
+    feedback = (state or {}).get("feedback") or {}
+    review = feedback.get("review")
+    if feedback.get("head") != head or not unverified(review):
+        return no(f"#{pr}: its review has no criterion to confirm.")
+    criteria = review.get("criteria") or []
+    comments = gh.comments(issue)
+    plan = latest_plan(comments)
+    first = next((c for c in comments if plan and c["id"] == plan["id"]), None)
+    ordered = plan_comments(comments, first) if first else None
+    if not ordered:
+        return no(f"#{issue} has no whole plan to read the ticks of.")
+    bodies = [c.get("body") or "" for c in ordered]
+    boxes = criteria_boxes(bodies)
+    if len(boxes) != len(criteria):
+        return no(f"#{issue}: the plan and the review have different criteria.")
+    now = [(box[0], box[2], box[3]) for box in boxes]
+    histories = []
+    for at, one in enumerate(ordered):
+        history = gh.comment_revisions(one)
+        # The history must end where the comment stands, or who ticked is unknown.
+        if history and history[-1][1] is not None:
+            last = [*bodies[:at], history[-1][1], *bodies[at + 1 :]]
+            if [(b[0], b[2], b[3]) for b in criteria_boxes(last)] != now:
+                history = None
+        histories.append(history)
+    confirmed = confirmed_criteria(histories, comment.get("created_at"), gh.can_write)
+    wanted = [i for i, c in enumerate(criteria) if criterion_status(c) == "unverifiable"]
+    if any(i not in confirmed for i in wanted):
+        return no(f"#{pr}: a criterion the review could not verify is still not confirmed.")
+    logins = list(dict.fromkeys(confirmed[i] for i in wanted))
+    return None, comment, run, head, logins
+
+
+def send_confirmation(gh, cfg, decision, workflow, ref):
+    """The run of a writer's edit of the plan comment, in its own group `criteria-N`: it writes
+    nothing on GitHub, and no state, but a `step` dispatch for the issue, so the merge runs in
+    the issue's queue behind the rounds and commands already there (`merge_confirmed`). It
+    sends the step only when the ticks confirm every criterion the review could not verify
+    (`_confirmations`) and the engine would merge (`host.approved`, which only previews),
+    since GitHub keeps one waiting run for the queue and a needless step could replace a
+    command that waits. Returns lines for the log."""
+    from . import host
+
+    pr, issue = decision["pr"], decision["issue"]
+    line, _, run, head, logins = _confirmations(gh, decision)
+    if line:
+        return [line]
+    try:
+        answer = host.approved(
+            gh, cfg, issue, pr, run, head, logins[0], name=f"criteria-{pr}-{head}"
+        )
+    except host.Refused as exc:
+        return [f"#{pr}: NexKit could not decide what the ticks do: {exc}"]
+    if answer != "merge":
+        return [f"#{pr}: nothing waits for the ticks here, so they start nothing."]
+    try:
+        autopilot.request_step(
+            gh, workflow, ref, issue, note=CRITERIA.format(pr, head), auto="false"
+        )
+    except GitHubError as exc:
+        return [f"Could not send the confirmations of #{pr} to #{issue}'s queue: {exc}"]
+    return [f"#{pr}: sent the confirmations of the criteria to #{issue}'s queue."]
+
+
+def merge_confirmed(gh, cfg, decision, workflow, ref):
+    """Merge a NexKit pull request whose unverified criteria a writer's ticks confirmed, in the
+    issue's queue (the `step` that `send_confirmation` sent): check everything again, since a
+    writer may have cleared a tick or a round moved the head while the step waited, then ask the
+    engine as for an approval of the head, named `criteria-<pr>-<head>` so that it never clashes
+    with a review's, and store its answer. Then it does what `merge_approved` does after the
+    answer, with the writers who confirmed as the intro. Returns lines for the log."""
+    from . import host
+
+    pr, issue = decision["pr"], decision["issue"]
+    line, comment, run, head, logins = _confirmations(gh, decision)
+    if line:
+        return [line]
+    try:
+        answer = host.approved(
+            gh, cfg, issue, pr, run, head, logins[0], write=True, name=f"criteria-{pr}-{head}"
+        )
+    except host.Refused as exc:
+        return [f"#{pr}: NexKit could not decide what the ticks do: {exc}"]
+    if answer != "merge":
+        return [f"#{pr}: nothing waits for the ticks here, so they start nothing."]
+    who = " and ".join(f"@{login}" for login in logins)
+    intro = f"{who} confirmed the criteria the review could not verify."
+    return _merge_after(gh, cfg, issue, pr, comment, run, logins[0], intro, workflow, ref)
 
 
 def maintain(gh, decision, cfg, *, workflow="", ref="", alerts=None):
@@ -1594,6 +1735,10 @@ def maintain(gh, decision, cfg, *, workflow="", ref="", alerts=None):
         return send_approval(gh, cfg, decision, workflow, ref)
     if task == "approved":
         return merge_approved(gh, cfg, decision, workflow, ref)
+    if task == "criteria":
+        return send_confirmation(gh, cfg, decision, workflow, ref)
+    if task == "confirmed":
+        return merge_confirmed(gh, cfg, decision, workflow, ref)
     if task == "parents":
         issue = decision["issue"]
         # This is the closed issue's own run: its `close` has happened, whoever did it.

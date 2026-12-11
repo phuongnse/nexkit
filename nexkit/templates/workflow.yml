@@ -2,13 +2,14 @@
 # /nexkit fix (NexKit pull requests); /nexkit review (any pull request of this repository's
 # branches). On a NexKit pull request, a writer's *Request changes* review starts a fix
 # round, and an approval merges one whose merge GitHub refused (merge.auto). The commands on
-# an issue and the rounds on its NexKit pull request wait in one queue. Settings:
-# .nexkit/config.json
+# an issue and the rounds on its NexKit pull request wait in one queue. With merge.auto, a
+# writer's edit of the plan comment's checkboxes can confirm the criteria that the review
+# could not verify; that edit runs in a group of its own. Settings: .nexkit/config.json
 name: NexKit
 
 on:
   issue_comment:
-    types: [created]
+    types: [created, edited] # an edit only of NexKit's plan comments (the `item` job's `if`)
   pull_request_review:
     types: [submitted]
   issues:
@@ -60,7 +61,8 @@ jobs:
   item:
     if: >-
       contains(fromJSON('["workflow_dispatch","issues","milestone","push","schedule","workflow_run"]'), github.event_name) ||
-      (github.event_name == 'issue_comment' && startsWith(github.event.comment.body, '/nexkit')) ||
+      (github.event_name == 'issue_comment' && github.event.action == 'created' && startsWith(github.event.comment.body, '/nexkit')) ||
+      (github.event_name == 'issue_comment' && github.event.action == 'edited' && github.event.sender.type != 'Bot' && startsWith(github.event.comment.body, '<!-- nexkit:plan')) ||
       (github.event_name == 'pull_request_review' &&
        contains(fromJSON('["changes_requested","approved"]'), github.event.review.state) &&
        startsWith(github.event.pull_request.head.ref, 'nexkit/'))
@@ -80,10 +82,11 @@ jobs:
     needs: item
     # One run at a time per work item: an issue and its NexKit pull request, or a person's
     # pull request. Set on the job, so only commands join. The `item` job names the item;
-    # a sweep, the run that waits for paused commands, an approval and each other event
-    # keep a group of their own, so they never replace a command that waits.
+    # a sweep, the run that waits for paused commands, an approval, a person's edit of a plan
+    # comment and each other event keep a group of their own, so they never replace a
+    # command that waits.
     concurrency:
-      group: nexkit-${{ (github.event_name == 'milestone' || (github.event_name == 'issues' && github.event.action != 'closed')) && 'autopilot' || (github.event_name == 'pull_request_review' && github.event.review.state == 'approved') && format('approved-{0}', github.event.pull_request.number) || needs.item.outputs.item || github.event_name }}
+      group: nexkit-${{ (github.event_name == 'milestone' || (github.event_name == 'issues' && github.event.action != 'closed')) && 'autopilot' || (github.event_name == 'pull_request_review' && github.event.review.state == 'approved') && format('approved-{0}', github.event.pull_request.number) || (github.event_name == 'issue_comment' && github.event.action == 'edited') && format('criteria-{0}', github.event.issue.number) || needs.item.outputs.item || github.event_name }}
     uses: __KIT_REPO__/.github/workflows/pipeline.yml@__KIT_REF__
     with:
       nexkit_repository: __KIT_REPO__

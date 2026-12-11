@@ -397,6 +397,39 @@ class Pipeline:
         decision = route(self.gh, "pull_request_review", event)
         return maintain(self.gh, decision, self.cfg, workflow="nexkit.yml", ref="main")
 
+    def tick(self, *indexes, login="olivia", at=None):
+        """A writer's tick of the criteria `indexes` (0-based) in the plan comment of issue 5,
+        made at `at`, a minute after the pull request's latest round comment by default: the
+        comment as GitHub holds it, with the two revisions of its edit history, the `edited`
+        event, and the run of the edit (`maintain`). Returns the lines of that run."""
+        if at is None:
+            [round_comment] = self.gh.comments_matching(6, "NexKit round 1:")
+            started = datetime.fromisoformat(round_comment["created_at"].replace("Z", "+00:00"))
+            at = (started + timedelta(minutes=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        [comment] = self.gh.comments_matching(5, "nexkit:plan")
+        before = comment["body"]
+        lines = {
+            box[1]: True for i, box in enumerate(state.criteria_boxes([before])) if i in indexes
+        }
+        comment["body"] = state.with_ticks(before, lines)
+        comment["revisions"] = [
+            *(comment.get("revisions") or [(BOT_LOGIN, before, "2026-01-01T00:00:00Z")]),
+            (login, comment["body"], at),
+        ]
+        comment["editors"] = state.record_editors(
+            [(who, text) for who, text, _ in comment["revisions"]]
+        )
+        event = {
+            "action": "edited",
+            "issue": {"number": 5},
+            "comment": comment,
+            "sender": {"login": login, "type": "User"},
+        }
+        decision = route(self.gh, "issue_comment", event, cfg=self.cfg)
+        if decision["action"] != "maintain":
+            return [decision["reason"]]
+        return maintain(self.gh, decision, self.cfg, workflow="nexkit.yml", ref="main")
+
     def waited(self, inputs):
         """The run that waits for paused commands, and for the reset of the App's calls that a
         sweep gave it: it routes first, as the run does once it has its group, then time
@@ -1014,6 +1047,27 @@ def config(**kw):
     )
 
 
+def reviewed_with(test, statuses, **kw):
+    """A pipeline in which issue 5 is planned with one criterion for each of `statuses`, and
+    implemented, and each review gives the criterion that status. Played until it waits."""
+    names = ("A test shows it.", "Another shows it.", "A third shows it.")[: len(statuses)]
+
+    def script(pipe, inputs):
+        if inputs["command"] == "plan":
+            return plan(acceptance_criteria=list(names))
+        found = done()
+        found["review"]["output"]["criteria"] = [
+            {"criterion": name, "status": status, "evidence": "It does."}
+            for name, status in zip(names, statuses, strict=True)
+        ]
+        return found
+
+    pipe = Pipeline(test, config(**kw), script)
+    pipe.issue(5)
+    pipe.play()
+    return pipe
+
+
 class ScenarioTests(unittest.TestCase):
     def test_an_issue_is_planned_implemented_reviewed_and_merged(self):
         def script(pipe, inputs):
@@ -1102,6 +1156,58 @@ class ScenarioTests(unittest.TestCase):
                 # The edit of the plan comment was the App's own.
                 [plan_comment] = pipe.gh.comments_matching(5, "nexkit:plan")
                 self.assertTrue(state.bot_record(plan_comment))
+
+    def reviewed_with(self, statuses, **kw):
+        return reviewed_with(self, statuses, **kw)
+
+    def test_a_writers_tick_of_the_one_unverified_criterion_merges_the_pull_request(self):
+        pipe = self.reviewed_with(("met", "unverifiable"))
+        self.assertEqual(pipe.gh.merged, [])
+        self.assertEqual(pipe.gh.issues[5]["state"], "open")
+        self.assertEqual(
+            pipe.tick(1), ["#6: sent the confirmations of the criteria to #5's queue."]
+        )
+        # The edit's own run writes nothing but its step, and merges nothing.
+        self.assertEqual(pipe.gh.merged, [])
+        [step] = [
+            d for d in pipe.gh.dispatches if d["inputs"].get("note", "").startswith("criteria")
+        ]
+        self.assertEqual(step["inputs"]["command"], "step")
+        self.assertEqual(
+            (step["inputs"]["number"], step["inputs"]["note"]),
+            ("5", f"criteria 6 {pipe.gh.pulls[6]['head']['sha']}"),
+        )
+        pipe.drain()
+        self.assertEqual(len(pipe.gh.merged), 1)
+        self.assertIn("merged `", pipe.gh.run_comments(6)[-1]["body"])
+        pipe.play()
+        self.assertEqual(pipe.gh.issues[5]["state"], "closed")
+
+    def test_a_writers_tick_that_leaves_an_unverified_criterion_unconfirmed_merges_nothing(self):
+        pipe = self.reviewed_with(("unverifiable", "unverifiable"))
+        sent = len(pipe.gh.dispatches)
+        self.assertEqual(
+            pipe.tick(0), ["#6: a criterion the review could not verify is still not confirmed."]
+        )
+        self.assertEqual(len(pipe.gh.dispatches), sent)
+        pipe.drain()
+        self.assertEqual(pipe.gh.merged, [])
+        self.assertEqual(pipe.gh.issues[5]["state"], "open")
+        # The second tick confirms the rest: now it merges.
+        self.assertEqual(pipe.tick(0, 1)[0][:14], "#6: sent the c")
+        pipe.drain()
+        self.assertEqual(len(pipe.gh.merged), 1)
+
+    def test_a_writers_tick_made_before_the_round_or_by_a_reader_merges_nothing(self):
+        for login, at, why in (
+            ("olivia", "2025-12-31T00:00:00Z", "still not confirmed"),
+            ("bob", None, "needs write access"),
+        ):
+            with self.subTest(login=login, at=at):
+                pipe = self.reviewed_with(("met", "unverifiable"))
+                self.assertIn(why, pipe.tick(1, login=login, at=at)[0])
+                pipe.drain()
+                self.assertEqual(pipe.gh.merged, [])
 
     def test_a_writer_ticking_a_criterion_of_the_plan_leaves_autopilot_going(self):
         pipe = self.edit_plan_after_it_was_posted(

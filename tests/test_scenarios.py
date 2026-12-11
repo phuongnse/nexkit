@@ -5974,11 +5974,16 @@ class LostAgentRunTest(unittest.TestCase):
 
     def test_a_refusal_with_nothing_pending_names_the_state(self):
         pipe = self.pipeline()
+        round_stored(pipe.gh, pipe.cfg, 5, 6, state="accepting")
         reason = host.command_refusal(pipe.gh, pipe.cfg, 5, "fix", pull=6)
-        self.assertIn("while the item is `ready`", reason)
-        self.assertIn("/nexkit fix <instructions>", reason)
-        self.assertNotIn("/nexkit plan", reason)
-        self.assertNotIn("/nexkit go", reason)
+        self.assertIn("while the item is `accepting`", reason)
+        # The engine starts no fix while the item is `accepting`: the reply names the merge, and a
+        # push followed by a review, which does start.
+        self.assertIn("merge the pull request yourself", reason)
+        self.assertIn("comment `/nexkit review` on pull request #6", reason)
+        before = reason.split("NexKit's engine refused")[0]
+        for command in ("fix", "plan", "go"):
+            self.assertNotIn(f"/nexkit {command}", before)
 
     def test_an_engine_refusal_on_a_nexkit_pull_request_points_to_its_own_commands(self):
         pipe = self.pipeline()

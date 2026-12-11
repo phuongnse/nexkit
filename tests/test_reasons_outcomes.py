@@ -94,9 +94,9 @@ class OutcomeCase(ReportCase):
 
     def without_pull(self):
         """The issue that no round published for has no pull request, as a run that stopped before
-        it published leaves it."""
-        del self.gh.pulls[6]
-        del self.gh.issues[6]
+        it published leaves it. A second call leaves it so."""
+        self.gh.pulls.pop(6, None)
+        self.gh.issues.pop(6, None)
 
     def needing(self, needs, d, cfg, head=HEAD, published=False, before=None):
         """Report a run whose jobs ended as `needs`, as `report` is called after them. `before`
@@ -838,6 +838,12 @@ MERGE_PATHS = {
 }
 
 
+def covers(site):
+    """Whether this module covers the site of `reasons.found` (as `reasons.keyed` keys it): a
+    reason of `MODULES` outside `MERGE_PATHS`, which `scope` finds."""
+    return site[0] in MODULES and site[2] in KINDS and site[:2] not in MERGE_PATHS
+
+
 def scope(sources=None):
     """(the keyed reason sites of `MODULES` outside `MERGE_PATHS`, the functions of `MERGE_PATHS`
     that hold a reason), from `sources` (the modules of `nexkit/` by default)."""
@@ -847,7 +853,7 @@ def scope(sources=None):
         if site[0] in MODULES and site[2] in KINDS
     ]
     held = {(module, function) for module, function, *_ in sites} & MERGE_PATHS
-    return {site for site in sites if site[:2] not in MERGE_PATHS}, held
+    return {site for site in sites if covers(site)}, held
 
 
 def problems(table, sources=None):

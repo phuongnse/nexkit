@@ -29,6 +29,16 @@ from tests.test_report import HEAD, decision
 PULL = 6
 
 
+def covers(site):
+    """Whether this module covers the site of `reasons.found` (as `reasons.keyed` keys it): each
+    `person(` call of `MERGE_PATHS`, and the steps of `host.AT_STEPS`, which this module follows."""
+    module, _, kind, key, *_ = site
+    if kind == "person":
+        return site[:2] in MERGE_PATHS
+    at = {step for steps in host.AT_STEPS.values() for step in steps.values()}
+    return module == "host" and kind == "do" and getattr(host, key, None) in at
+
+
 def refusing(real, kinds, cause):
     """`real`, the host's `accept_answer`, that raises `cause` for a result whose refusal is one
     of `kinds` and answers any other request as it does, so that the engine's earlier answers of
@@ -190,7 +200,7 @@ def problems(cases, sites, sources=None):
     or a `refused_parts` call of report.py, with no case, and a site or a case that names a call,
     or a case, that the code no longer has."""
     found = reasons.keyed(reasons.found(sources))
-    persons = {site for site in found if site[:2] in MERGE_PATHS and site[2] == "person"}
+    persons = {site for site in found if covers(site) and site[2] == "person"}
     calls = set(reasons.calls_of("refused_parts", sources=sources))
     reached = {
         ("report", function, "call", "refused_parts", n) for _, (function, n) in cases.values()

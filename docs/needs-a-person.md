@@ -141,7 +141,9 @@ At a merge, the other causes keep their steps above. After a person merged the p
 
 The reply to a writer's command that starts nothing never names that command as a step while its cause holds. It says to comment the command again only once the cause ends: the item's agent run has ended, or an autopilot sweep has let a run go that never started. A push alone starts no run: comment `/nexkit review` after it.
 
-With an open NexKit pull request, the reply points to `/nexkit fix <instructions>` or `/nexkit review` on the pull request, never to `/nexkit plan` or `/nexkit go`. It names the item's state or its agent run that has not started. For autopilot's issues it adds the sweep of [A stored agent run that never started](work-without-a-command.md#a-stored-agent-run-that-never-started).
+With an open NexKit pull request, the reply never points to `/nexkit plan` or `/nexkit go`. For an agent run that is running it says to wait. For one that has not started it says to push a commit to the pull request's branch and comment `/nexkit review`, and for autopilot's issues it adds the sweep of [A stored agent run that never started](work-without-a-command.md#a-stored-agent-run-that-never-started).
+
+With no run pending, an open pull request is `accepting` or `checking`, where `/nexkit fix` and `/nexkit review` start nothing, so the reply names the state and gives the step of an engine refusal at a merge above: merge the pull request yourself, or push a commit and comment `/nexkit review`.
 
 With no pull request, the reply names the run to wait for. After a refused `/nexkit go` with no run pending, it names `/nexkit plan`. In any other case, it says to report a NexKit issue with the refusal.
 

@@ -2,7 +2,7 @@
 
 This page is for a person whom NexKit mentioned on an issue or pull request, or whom `nexkit status` lists under *Needs a person*. After it, you know what each stop means and what to do there.
 
-For the stops of a plan, see [When a plan needs a person](needs-a-person-plans.md). For an issue that autopilot leaves waiting, see [When autopilot waits](autopilot-waits.md). For failed setup, commands and runs, see [Troubleshooting](troubleshooting.md).
+For the stops of a plan, see [When a plan needs a person](needs-a-person-plans.md). For a round that ran out of time, lost its fix rounds or needs a manual merge, see [When a round of a pull request stops](needs-a-person-rounds.md). For an issue that autopilot leaves waiting, see [When autopilot waits](autopilot-waits.md). For failed setup, commands and runs, see [Troubleshooting](troubleshooting.md).
 
 ## When NexKit waits for a person
 
@@ -24,16 +24,16 @@ Every mention, and every reason under *Needs a person*, says what to do, why Nex
 | `agent_blocked` | answer the questions in the run's comment with `/nexkit plan <answers>`, or `/nexkit go <answers>` when they leave the plan as it is (on a pull request: only the plan). The agent stopped at a decision that is the owner's to make | every question, with its options |
 | `agent_blocked`, on a pull request, a new plan recommended | answer with `/nexkit plan <answers>` on the issue to plan it anew. The agent stopped at a decision that is the owner's to make. Autopilot's wait and `nexkit status` give a different reason. The round recommends changing the issue's scope, which only a new plan carries out, and a new plan would leave the open pull request behind | every question, with its options |
 | `agent_blocked`, nothing to answer | read why the agent stopped in the run's comment, then answer with `/nexkit plan <changes>` (on a pull request: read why the agent stopped in the round's comment, then comment `/nexkit fix <instructions>` on the pull request, or `/nexkit plan <changes>` on the issue to plan it anew). The agent stopped before it finished and asked no question, and NexKit never runs a blocked round again by itself | |
-| `agent_error` | read the error in the run's comment and log, remove its cause, then post the command again once autopilot's sweep lets the run go. The run stopped on an error, and NexKit runs a command again by itself only after an error of the service, the network or the runner. | the error |
-| `agent_error`, out of time | comment `/nexkit plan` to split the issue into parts that each fit one session, or raise the stage's `timeout_minutes`, then post the command again. The agent ran out of time before it finished. | |
+| `agent_error` | read the error in the run's comment and log, remove its cause, then post the command again once autopilot's sweep lets the run go. The run stopped on an error, and NexKit runs a command again by itself only after an error of the service, the network or the runner. After a stopped `/nexkit go` with no pull request, the step is `/nexkit plan`: read the error in the run's comment and log, remove its cause, then comment `/nexkit plan`, which plans the issue again | the error |
+| `agent_error`, out of time | comment `/nexkit plan` to split the issue into parts that each fit one session, or raise the stage's `timeout_minutes`, then post the command again. The agent ran out of time before it finished. After a stopped `/nexkit go` with no pull request, the step is `/nexkit plan`: comment `/nexkit plan` to split the issue into parts that each fit one session, or to plan it again once you raised the stage's `timeout_minutes` | |
 | failed `/nexkit go` | read the run's comment and log for why `/nexkit go` failed, then comment `/nexkit plan`. The last `/nexkit go` failed | |
-| `agent_failed` | read the agent job's log for why it ended, then post the command again once autopilot's sweep lets the run go. The agent job ended without a result, so NexKit had nothing to go on. | |
-| `publish_failed` | read the publish job's log, remove the cause, then post the command again once autopilot's sweep lets the run go. NexKit could not publish the result. | the error |
+| `agent_failed` | read the agent job's log for why it ended, then post the command again once autopilot's sweep lets the run go. The agent job ended without a result, so NexKit had nothing to go on. After a stopped `/nexkit go` with no pull request, the step is `/nexkit plan`: read the agent job's log for why it ended, then comment `/nexkit plan`, which plans the issue again once autopilot's sweep lets the run go | |
+| `publish_failed` | read the publish job's log, remove the cause, then post the command again once autopilot's sweep lets the run go. NexKit could not publish the result. After a stopped `/nexkit go` with no pull request, the step is `/nexkit plan`: read the publish job's log, remove the cause, then comment `/nexkit plan`, which plans the issue again once autopilot's sweep lets the run go | the error |
 | `review_failed` | comment `/nexkit review` to run the review again. The AI review did not complete, and NexKit runs it again by itself only after an error of the service, the network or the runner | the error |
 | `review_failed`, cannot sign in | fix the review agent's secret, then comment `/nexkit review`. The AI review could not sign in, and another try stops the same way | the error |
 | `needs_human` | comment `/nexkit fix <instructions>` for what still fails, push a commit yourself, or close the pull request. Checks or review still need attention, and no automatic fix rounds remain | the failing checks, the number of blocking findings and where the first one is |
 | `recheck_failed` | check what the fix agent found outside the code, then comment `/nexkit review` once it works again, or `/nexkit fix` with evidence that the code is the cause. The checks or review still fail on the same commit after the fix agent found a cause outside the code | what the agent found |
-| `retry_failed` | post the command again once the cause has passed. The run stopped on a transient error again after every wait of `retry.wait_minutes`, such as `4 times, the last after every wait of retry.wait_minutes`, or at once with `retry.wait_minutes` empty | the last error |
+| `retry_failed` | post the command again once the cause has passed. The run stopped on a transient error again after every wait of `retry.wait_minutes`, such as `4 times, the last after every wait of retry.wait_minutes`, or at once with `retry.wait_minutes` empty. After a stopped `/nexkit go` with no pull request, the step is `/nexkit plan`: once the cause has passed, comment `/nexkit plan`, which plans the issue again | the last error |
 | `conflicting` | comment `/nexkit fix` on the pull request, with any rule the conflict needs. Its commit conflicts with the base branch, and NexKit started no round to resolve it | |
 | `ready`, with `merge.auto` off | review the pull request, then merge it or close it. Checks and the AI review passed, and with `merge.auto` off a person decides the merge | |
 | `ready`, with checklist items a person decides | decide the checklist items in the round's comment: approve the pull request to accept them, which NexKit then merges (with `merge.auto` off, then merge it), or comment `/nexkit fix <what to change>`. Only a person decides them, and the review found them not met | every item, with what the review found; and every criterion the review could not verify |
@@ -70,7 +70,7 @@ To close the issue through an answer, pick the option marked *(NexKit closes the
 
 NexKit then closes the issue as not planned, with a comment that quotes the answer and links the run or plan that asked, and runs no agent. An answer that says more goes to the next round as a note.
 
-While a NexKit pull request for the issue is open, close both yourself.
+While a NexKit pull request for the issue is open, close both yourself. Agents offer closing only as such an option; a round on a pull request never offers it.
 
 When a question comes back, the recommended option did not settle it. Read what is new in it and why, and answer from the plan, the issue and the docs, not with the same option again. To wait for another issue, mark the issue *blocked by* it, with its reason line (see the [`request` skill](../skills/request/SKILL.md)). With autopilot, it is planned again once that issue closes. A question that asks you to download or attach a CI run's files is answered as [Evidence from a CI run is missing](#evidence-from-a-ci-run-is-missing) says.
 
@@ -81,58 +81,6 @@ NexKit already ran the command again after each wait of [`retry.wait_minutes`](m
 When the stops were results that did not fit the schema, the cause is the model: post the command once more, and if it stops the same way, use a stronger model for that stage. When a service that the repository's `setup` downloads from has outages longer than the waits, add longer waits, such as `[15, 30, 60, 120, 240]`.
 
 While the command waits, its comment shows ⏸️ with the time, and `nexkit status` lists it as `retrying`. Nobody needs to act. A command posted meanwhile replaces the wait.
-
-### No automatic fix rounds left
-
-Read the failing checks' output and the result files in the round's `nexkit-checks` artifact, or the review's findings. When the same check failed the same way in the last rounds, ask for the cause first: `/nexkit fix Find the cause of the <check> failure from the result files first, with evidence, then change code only for that cause.` Otherwise post `/nexkit fix` with the review's blocking findings and its unmet criteria. When this stop comes often, `fix.max_auto_rounds` may be too low.
-
-### A round ended as `recheck_failed`
-
-The fix round found a cause outside the code, and the checks failed again on the same commit (see [The agent finished without changing any files](troubleshooting.md#the-agent-finished-without-changing-any-files)). Check the service or registry that the finding names, in the run log. When it works again, comment `/nexkit review`. When the result files show that the failure comes from the code after all, post `/nexkit fix` with that evidence.
-
-### A command got the reply that the implement round still runs
-
-The command, or *Request changes* review, did not run. Post it again once the `/nexkit go` run that opened the pull request has ended (see [One run at a time](how-it-works.md#one-run-at-a-time)). With the workflow's `item` job, the run waits in the queue instead, so this reply comes only from a workflow without it: run `nexkit doctor`.
-
-### An issue closed as `no_change` that still needs a change
-
-Check the run's or plan's finding and its evidence, such as that the failing test passes on the default branch after the commit the finding names. For a failure from outside the repository, check that the logs name the outside cause, and that the run linked as *Passed since* ran the same jobs. When the evidence contradicts the finding, reopen the issue and comment `/nexkit plan <what still needs changing, with the evidence>`.
-
-A blocked round closes its issue only when its one question's recommended option is the one its `closes` names, so a round that recommended waiting never closes it.
-
-### A pull request closed as `already_on_base` whose change is not on the base branch
-
-NexKit closes a pull request this way only when GitHub shows it changes no file against its base branch, so the base branch now holds its change. The round's comment names the commit that brought the change, when NexKit can tell one. When the issue still needs a change, for example because that commit fixed only part of a CI failure, reopen the issue and comment `/nexkit plan <what still needs changing, with the evidence>`.
-
-### Conflict rounds used up
-
-The pull request had `conflicts.max_rounds` automatic conflict rounds, and no more start by themselves. When the last one was blocked on a choice, answer it with `/nexkit plan <decisions>` on the issue, as `/nexkit fix` is refused then. Otherwise comment `/nexkit fix` yourself, with any rule the conflict needs, such as which side's numbering to keep. A round that ended as `conflicting` is the same case: its commit conflicted with the base branch, so its checks and review did not run.
-
-### A round ended as `stop_failed`
-
-The base branch moved while the round ran its checks, so they could not lead to a merge. NexKit stopped the round, but the round that should follow did not start. The comment says why, such as an update of the branch that GitHub refused. Comment `/nexkit fix` when the pull request conflicts with its base branch. Otherwise comment `/nexkit review` after merging the base branch into it.
-
-### A round needs a manual merge
-
-The merge that the round needs, for a conflict in a protected path, is one NexKit cannot publish, so the round stopped before its agent (see [the troubleshooting entry](troubleshooting.md#conflicts-with-main-in-protected-paths)):
-
-1. Merge the base branch into the pull request's branch yourself, in a separate worktree, and resolve the conflicts.
-2. Run the repository's `setup` and `checks` commands locally.
-3. Push to the branch, then comment `/nexkit review`.
-
-### An implement or fix round ran out of time again
-
-NexKit already asked for one split plan, and a part inherits the time-outs of the issues above it (see [Parts of a split](autopilot.md#parts-of-a-split)). Do not split it again blindly. Read the plan, the run log and the result files in the round's `nexkit-checks` artifact. When they show why the round did not finish, comment `/nexkit plan <the cause, with the evidence, and the smallest change that removes it>`.
-
-When they show no cause, find it first, for example by running the slow check locally; then split the issue by hand with the `request` skill and comment `/nexkit split` on it, or comment a smaller plan.
-
-### A usage-limit pause with an unknown reset time
-
-NexKit does not resume it (see the [usage limit entry](troubleshooting.md#the-agent-stopped-at-the-accounts-usage-limit)). Comment the command again after the reset.
-
-### Every run misses a cache
-
-The *Restore caches* step lists each entry as missed. Check that a workflow on the default branch uses [NexKit's cache action](configuration.md#caches), which `nexkit doctor` names, and that it succeeds: the cache is saved only at the end of a successful job. The job's log says whether a run saves or only restores. Hand-written `actions/cache` steps must repeat each entry's paths and key files in the same order.
 
 ### A checklist item waits for a person's decision
 
@@ -152,7 +100,7 @@ NexKit already ran the review again after the waits of `retry.wait_minutes`, aft
 
 The round's comment says why, and NexKit handles the refusals that pass (see [Automatic merge was not possible](troubleshooting.md#automatic-merge-was-not-possible)). While a pull request waits for required checks (`merge_waiting`), a failing required check gets an automatic fix round, and a new commit gets `/nexkit review`, so nobody needs to post either. A person is needed only:
 
-- when a required check failed and no automatic fix round is left: see [No automatic fix rounds left](#no-automatic-fix-rounds-left);
+- when a required check failed and no automatic fix round is left: see [No automatic fix rounds left](needs-a-person-rounds.md#no-automatic-fix-rounds-left);
 - when the checks neither passed nor failed within the time that [Autopilot](autopilot.md#autopilot) gives them: find out why from their runs, remove the cause, push a new commit to its branch, even an empty one, and comment `/nexkit review` on it;
 - when its issue left autopilot's scope, since only sweeps try the merge again: merge it yourself, or bring the issue back into the scope.
 

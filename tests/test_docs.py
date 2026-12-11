@@ -1450,6 +1450,9 @@ def mention_texts():
             ],
         },
     )
+    # After a stopped `/nexkit go` with no pull request, the step is `/nexkit plan`.
+    for outcome, step in report.GO_STOPPED.items():
+        texts[f"`{outcome}`"] += (step,)
     texts |= {
         "plan with questions": (asked.split(":\n\n")[0],),
         "plan too large": (report.TOO_LARGE,),
@@ -1477,6 +1480,9 @@ def mention_texts():
         ),
         "`agent_error`, out of time": (
             report.needs_person("agent_error", cfg, found={"timed_out": True}),
+            report.needs_person("agent_error", cfg, found={"timed_out": True, "go": True}).split(
+                ". The agent"
+            )[0],
         ),
         "`review_failed`, cannot sign in": (
             report.needs_person("review_failed", cfg, found={"error": "401"}).rsplit(": `", 1)[0],

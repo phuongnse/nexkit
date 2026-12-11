@@ -271,7 +271,7 @@ So a conflict that stays has one of three reasons:
 
 - The latest round is blocked on a conflict that needs your decision. Answer it with `/nexkit plan <decisions>` on the issue.
 - The `conflicts.max_rounds` rounds are used up.
-- The conflict needs a manual merge (see [a round needs a manual merge](needs-a-person.md#a-round-needs-a-manual-merge)).
+- The conflict needs a manual merge (see [a round needs a manual merge](needs-a-person-rounds.md#a-round-needs-a-manual-merge)).
 
 The `maintain` job's log lists what each check did.
 

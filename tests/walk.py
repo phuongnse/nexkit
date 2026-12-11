@@ -70,6 +70,11 @@ INVARIANTS = {
     "retry": "a transient stop runs the same stage again after each wait of `retryWaits` in "
     "turn, counting nothing, and waits for a person after the last; the count of runs again "
     "starts afresh with a request and with a new plan, implement or fix run",
+    "setup-update": "a fix run's `setup` stop asks for one update of the branch only on a version "
+    "observed behind its base with no conflict, under a conflict policy but `person`, with no "
+    "hold, an update left and no run again used yet, and otherwise gets the transient answer; "
+    "the update's new version counts one update and one run again and runs the fix again as "
+    "the same run's owner, its refusal gets the first wait and counts none",
     "lost": "a lost agent run or checks that the engine started by itself start again after each "
     "wait of `lostWaits` in turn, counting nothing, once more only when the agent ran, and a "
     "person's work (unless the host's event says `startAgain`, when it starts again as the "
@@ -409,7 +414,18 @@ class Walker:
                 reset = rng.choice(["2026-11-25T04:40:00Z", None])
                 return {**tc.AGENT, "output": None, "limit": {"message": "limit", "reset": reset}}
             if rng.random() < 0.05:
-                return tc.result_of("@transient")
+                found = tc.result_of("@transient")
+                # A fix run's stop in `setup` (protocol 1.5), drawn from a stream of its own, so
+                # that the walks that never stop this way draw what they drew before.
+                setup = random.Random(f"setup{state['revision']}{action['id']}")
+                if stage == "fix" and setup.random() < 0.5:
+                    found["setup"] = True
+                return found
+            seen = state.get("observed") or {}
+            if stage == "fix" and seen.get("behind") and not seen["conflicts"]:
+                # A fix run on a version observed behind stops in `setup` now and then.
+                if random.Random(f"stop{state['revision']}{action['id']}").random() < 0.6:
+                    return {**tc.result_of("@transient"), "setup": True}
             if stage == "plan":
                 if rng.random() < 0.1:
                     return tc.result_of("@error")
@@ -525,6 +541,20 @@ class Walker:
 
         if state["state"] == "fixing" and not state["hold"] and rng.random() < 0.15:
             kind = "held"
+        # A fix round's version observed behind its base, with no conflict (protocol 1.5), from
+        # a stream of its own, so that the walks that never observe it so draw what they drew
+        # before.
+        behind = random.Random(f"behind{state['revision']}")
+        seen = state["observed"] or {}
+        if state["state"] == "fixing" and state["change"] and not seen.get("behind"):
+            if behind.random() < 0.3:
+                return {"kind": "changeObserved", "conflicts": False, "behind": True}
+        # The update that a fix run's `setup` stop asked for ends, mostly.
+        update = [a for a in state["pending"] if a["kind"] == "updateChange"]
+        if state["state"] == "fixing" and update:
+            if random.Random(f"update{state['revision']}").random() < 0.6:
+                result = self.finish(rng, state, update[0])
+                return {"kind": "actionFinished", "action": update[0]["id"], "result": result}
         # A change that waits for its accept gets a person's approval, now and then of another
         # version.
         if state["state"] == "ready" and (state["attention"] or {}).get("reason") in (
@@ -654,6 +684,85 @@ class Walker:
         return copy.deepcopy(rng.choice(pool)) if pool else None
 
     # -- the invariants ---------------------------------------------------------------------
+
+    def setup_stop(self, done, result, state, new, actions, eff, memory, info):
+        """A fix run's `setup` stop (protocol 1.5): the engine asks for one update of the branch
+        exactly when the conditions below hold, and then the item stays in `fixing`, counting
+        nothing again yet. Whether it asked, so that the transient answer is not checked."""
+        if done["stage"] != "fix" or not result.get("setup"):
+            return False
+        pols = {**self.defaults, **eff}
+        seen = state["observed"] or {}
+        due = bool(
+            seen.get("behind")
+            and state["change"]
+            and seen["version"] == state["change"]["version"]
+            and not (seen["conflicts"] or seen["merged"] or seen["empty"])
+            and not state["hold"]
+            and pols["conflicts"] != "person"
+            and state["rounds"].get("updates", 0) < pols["conflictRounds"]
+            and (state.get("again") or {}).get("transient", 0) == 0
+            and pols["retryWaits"]
+        )
+        asked = [a for a in actions if a["kind"] == "updateChange"]
+        if asked:
+            bad = len(asked) != 1 or asked[0]["changeVersion"] != state["change"]["version"]
+            if not due:
+                self.flag("setup-update", "a setup stop asked for an update it may not", info)
+            elif bad or new["state"] != "fixing":
+                self.flag("setup-update", "a setup stop asked for the wrong update", info)
+            elif (new.get("again") or {}).get("transient", 0) != 0:
+                self.flag("setup-update", "a setup stop counted a run again early", info)
+            elif any(a["kind"] == "runAgent" for a in actions):
+                self.flag("setup-update", "a setup stop ran again before its update", info)
+            memory["setup"] = done
+            return True
+        if due:
+            self.flag("setup-update", "a setup stop that may update asked for no update", info)
+        return False
+
+    def setup_updated(self, done, result, state, new, event, actions, eff, memory, info):
+        """The result of the update that a fix run's `setup` stop asked for: a new version counts
+        one update and runs the same fix again on it, counting one run again, as the person's
+        when it was theirs, or goes to its checks when it sees a later version; a refusal gets
+        today's first wait and counts no update."""
+        flag = self.flag
+        stopped = memory.pop("setup", None)
+        if stopped is None:
+            return
+        old, rounds = state["rounds"], new["rounds"]
+        seen = (result.get("observed") or {}) if result.get("change") else {}
+        if result["change"] is None:
+            if rounds.get("updates", 0) != old.get("updates", 0):
+                flag("setup-update", "a refused update counted", info)
+            waits = {**self.defaults, **eff}["retryWaits"]
+            again = (state.get("again") or {}).get("transient", 0)
+            after = (new.get("again") or {}).get("transient", 0)
+            self.retry_check(stopped, waits, again, after, state, new, event, actions, info)
+            return
+        if rounds.get("updates", 0) != old.get("updates", 0) + 1:
+            flag("setup-update", "an update did not count one update", info)
+        if seen.get("conflicts") or seen.get("merged") or seen.get("empty"):
+            # A change that went in, emptied or conflicts follows its own rules.
+            return
+        runs = [a for a in actions if a["kind"] == "runAgent"]
+        if new["state"] == "checking":
+            if runs and runs[0]["stage"] != "review":
+                flag("setup-update", "an update to checks ran a fix", info)
+            return
+        mine = [a for a in runs if a["stage"] == "fix"]
+        version = result["change"]["version"]
+        person = bool((state.get("again") or {}).get("person"))
+        if new["state"] != "fixing" or len(mine) != 1 or mine[0]["changeVersion"] != version:
+            flag("setup-update", "an update did not run the fix again on its version", info)
+        elif (new.get("again") or {}).get("transient", 0) != 1:
+            flag("setup-update", "an update did not count one run again", info)
+        elif ("by" in mine[0]) != person:
+            flag("setup-update", "the run again is marked other than by who started the fix", info)
+        elif rounds["started"] != old["started"] or rounds["counted"] != old["counted"]:
+            flag("setup-update", "an update counted a fix round", info)
+        elif mine[0].get("diagnose") != stopped.get("diagnose"):
+            flag("setup-update", "the run again diagnoses otherwise", info)
 
     def retry_check(self, done, waits, again, after, state, new, event, actions, info):
         """A transient stop with the `again`-th wait of `waits` used: what follows it."""
@@ -928,7 +1037,8 @@ class Walker:
         waits = {wait["for"] for wait in new["waits"]}
         if new["state"] == "fixing":
             running = any(
-                a["kind"] in ("runAgent", "publish", "replaceChange") for a in new["pending"]
+                a["kind"] in ("runAgent", "publish", "replaceChange", "updateChange")
+                for a in new["pending"]
             )
             if not running and not (kept or waits & {"baseFailure", "start", "time", "usageLimit"}):
                 flag("carried", "fixing with nothing to run", info)
@@ -1213,9 +1323,14 @@ class Walker:
         stopped = stopped and not result.get("limit") and not budget_stop
         if stopped:
             wanted = {**self.defaults, **eff}["retryWaits"]
-            self.retry_check(done, wanted, again, after, state, new, event, actions, info)
-            if after and 0 < after <= len(wanted) and wanted[after - 1] > 0:
-                memory["limited"] = (done["stage"], done.get("diagnose"), new["state"])
+            if self.setup_stop(done, result, state, new, actions, eff, memory, info):
+                pass
+            else:
+                self.retry_check(done, wanted, again, after, state, new, event, actions, info)
+                if after and 0 < after <= len(wanted) and wanted[after - 1] > 0:
+                    memory["limited"] = (done["stage"], done.get("diagnose"), new["state"])
+        if done and done["kind"] == "updateChange" and state["state"] == "fixing":
+            self.setup_updated(done, result, state, new, event, actions, eff, memory, info)
         if after > max(len({**self.defaults, **eff}["retryWaits"]), again):
             flag("retry", "the count of runs again passes the waits", info)
         if event["kind"] == "requested" and answer["changed"] and after and not stopped:
@@ -1228,7 +1343,8 @@ class Walker:
             "commented",
             "textChanged",
         )
-        if event["kind"] in fresh and not stopped and after:
+        updated = bool(done and done["kind"] == "updateChange" and state["state"] == "fixing")
+        if event["kind"] in fresh and not stopped and not updated and after:
             for action in actions:
                 if action["kind"] == "runAgent" and action["stage"] != "review":
                     flag("retry", f"a new {action['stage']} run kept the count of runs again", info)

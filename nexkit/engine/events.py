@@ -413,8 +413,10 @@ class Events:
         self.s["pending"].remove(action)
         if action["kind"] in WORK and action["kind"] != "wait":
             # Work that ends starts the count of lost work afresh. A `wait` or a notice that
-            # ends would end every loss, and the last would never come.
-            self.forget_lost()
+            # ends would end every loss, and the last would never come. An update in `fixing`
+            # pauses the stopped fix as a `wait` does, so it keeps the person's mark.
+            if not (action["kind"] == "updateChange" and self.state == "fixing"):
+                self.forget_lost()
         # The round of a person's work goes on as the person's.
         self.by = action.get("by")
         handler = getattr(self, f"finished_{action['kind']}", None)

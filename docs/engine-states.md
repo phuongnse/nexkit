@@ -9,19 +9,7 @@ The calls, the state document and the sweep are in [the engine](engine.md). [Run
 
 This section covers the states, their rules, and what sits beside a state. An item is always in one state, which the state document names. It also has a **change** or none, so a re-plan, a question or a failure keeps the change that exists. Policy values and defaults are in [What a host decides](engine-hosts.md#what-a-host-decides).
 
-The usual path runs through these states:
-
-1. `new`: a person or the sweep starts the item.
-2. `planning`: an agent writes a plan.
-3. `awaitingApproval`: the plan waits for approval or answers.
-4. `working`: an agent makes the change.
-5. `checking`: the host's checks run.
-6. `reviewing`: a second agent, with no memory of the first, reviews the change.
-7. `ready`: the change passed, and the accept policy decides.
-8. `accepting`: the host accepts the change.
-9. `accepted`: the change is in.
-
-A failing check or review sends the item to `fixing` first.
+The usual path runs through `new`, `planning`, `awaitingApproval`, `working`, `checking`, `reviewing`, `ready`, `accepting` and `accepted`. A failing check or review sends the item to `fixing` first. A second agent with no memory of the first reviews the change in `reviewing`.
 
 | State | What happens | Next |
 | --- | --- | --- |
@@ -51,7 +39,7 @@ A failing check or review sends the item to `fixing` first.
   - A person's comment while a clean plan's change has not begun, on an item with no change, cancels that change and plans again. The cancelled round counts nothing. Once `actionStarted` reports the run began, a comment or an edit cancels nothing. The same holds for a comment on a bare request for a plan, on a change a person asked for, or on one that ran again after an error or a loss. A host that never reports the start plans again on such a comment until the run's result.
   - An edit of the item's text by a `writer` or `decides` person, unlike a comment, also cancels a go that a person asked for while its run has not begun, and plans again. The cancelled round counts nothing. A go that ran again after an error or a loss stays.
   - A change that comes during a plan round, or during an implement round that it did not cancel, on an item with no change, is recorded in the state's optional `waitingChange` with the time it came. A change is a writer's edit or a comment from anyone but `outside`. This holds whatever the approval policy, a hold or a usage limit. A later change keeps the first time.
-  - Every plan run clears `waitingChange`, and a move into a final state ends it. Under `autoWhenClean`, with no hold and no change, a waiting change starts one plan, so several changes cost one. It starts when a plan's result arrives, shown and not approved, split or closed, or when an implement round ends blocked, with no change, a refused publish or an error. A usage limit or transient stop keeps it, and under `person` nothing starts.
+  - Every plan run clears `waitingChange`, and a move into a final state ends it. Under `autoWhenClean`, with no hold and no change, a waiting change starts one plan. It starts when a plan's result arrives, shown and not approved, split or closed, or when an implement round ends blocked, with no change, a refused publish or an error. A usage limit or transient stop keeps it, and under `person` nothing starts.
   - During a hold, a change that would plan the item only records `waitingChange`, and a plan's result waits for a person.
 - **A writer's answer closes the item.** A writer's answer that picks the option that only closes the item drops it under either policy, with no agent run. With a change, the answer goes to the next plan. Any other answer, to a plan's questions or a round's, plans the item again. A person may answer a plan's questions whatever attention the plan names first.
 - **A round that stops as blocked.** An implement or fix round that asks questions waits in `awaitingApproval` and keeps them. One whose change needs paths only a person changes waits for that person (`handMadeChange`), whatever it asks. One that neither asks nor needs such paths fails, for a person.
@@ -96,7 +84,7 @@ A failing check or review sends the item to `fixing` first.
   own dispatch. Such a request counts and diagnoses like the engine's own round. A `fix` request
   without `automatic` is a person's and counts nothing.
 
-  A round counts when its run is issued, since a round that never runs spends nothing. A fix round
+  A round counts when its run is issued. A fix round
   stopped before its review ends gives its count back, since its work was not judged. The engine
   stops it when a conflict round takes over or a person pushes while its agent runs, and the host
   may stop it (`stopped`). Once the round has published, a person's push keeps its count, since the
@@ -118,11 +106,11 @@ A failing check or review sends the item to `fixing` first.
   the latest observation still says the version conflicts. Meanwhile a question or a failure keeps
   its attention. A person is told of a conflict on a version once, and the item stays in `ready` for
   them even if the conflict clears without a push.
-- **Conflict rounds count.** A round that resolves a conflict is no automatic fix round, though one whose change conflicts at its publish keeps its count. A conflict round counts toward `conflictRounds` alone, and gives that count back when it ends as `upToDate`. When no round is left, a conflict goes to a person in `ready`, so conflicts that keep coming never run agents without end.
+- **Conflict rounds count.** A round that resolves a conflict is no automatic fix round, though one whose change conflicts at its publish keeps its count. A conflict round counts toward `conflictRounds` alone, and gives that count back when it ends as `upToDate`. When no round is left, a conflict goes to a person in `ready`.
 - **A fix round with nothing to do.** A fix round whose host found, before the agent ran, that the change merges cleanly into its base (`upToDate`) ends with nothing to do. It clears the conflict observed on the version and counts no fix round. A conflict round also gives back its conflict round, but a person's fix round keeps it. The item goes to `ready` when the last review was of this version, did not request changes, left no criterion unmet and saw no failing check. Otherwise it goes to its checks on the same version.
 - **An agent run that never started (protocol 1.2).** A result with `notRun` says the host found that a run never started and that no run will carry it out. `notRun` is read before every other field of the result.
   - The engine undoes the round: `rounds.started` goes back by one, a fix round's record is dropped and an automatic fix round gives its count back. A conflict round keeps its count in `rounds.conflicts`.
-  - A fix run goes to `ready` when the last review was of this version, did not request changes, left no criterion unmet and saw no failing check. There the accept, the conflict policy or a person's decision follows as usual, so the item may go on to `accepting` or start a conflict round.
+  - A fix run goes to `ready` when it would for a fix round with nothing to do, and the accept, the conflict policy or a person's decision follows as usual.
   - In every other case, and for every other stage, the item goes to `failed` and a person is asked with `failed`: the run never started. A person's request, such as a fix, then carries it on.
   - A `notRun` result for a run that has started is an engine error, and nothing changes.
 - **Other observations.** An observation of another change changes nothing. A publish, replace or update that ends sets the change with the observation its result carries, so an observation of a replaced change never touches the new one, even when the new one keeps its id and version. An item in `failed`, and one in `new` other than a review-only item that waits to start, take only a merge or an emptied change, so their attention stands. A new version waits in the observation until a person's request takes the item on, such as a review, a retry or a fix.
@@ -136,6 +124,14 @@ A failing check or review sends the item to `fixing` first.
   Checks asked for in the same step are withdrawn instead. Otherwise the checks run to their end,
   and the merge's own `behind` refusal decides. A conflict wins over `behind`. A version a person
   pushed, once observed behind, is updated when it would be checked.
+- **A fix that stops in `setup`** (protocol 1.5), before its agent, is a transient stop that gets an
+  update first. The engine answers `updateChange` when the version is observed `behind` with no
+  conflict, the conflict policy is not `person`, no hold is on, an update is left and no run again
+  is used yet.
+
+  A new version counts one update and one run again and the fix runs again, as the person's when it
+  was theirs. A later version goes to `checking`. A refusal counts no update and gets the first
+  wait. A lost update goes to `failed` with `outage`.
 - **Review-only items.** The engine never plans, fixes, replaces or accepts a review-only item, a person's own change, and only checks and reviews it. Each review request takes it to `checking`. A drop, a merge or an emptied change ends the engine's work without closing it, since the change stays the person's. A review-only item that waits to start is checked at once when a push is observed. One a person reopened waits for their review request, which checks the pushed version.
 
 ### Accepts
@@ -161,7 +157,7 @@ A failing check or review sends the item to `fixing` first.
   says, since the refusal held it back.
 
   A version refused while an observation said it was acceptable (`refusedAcceptable`) is not tried
-  again, so each version is tried once. The engine drops `refusedAcceptable` with the version, so a
+  again. The engine drops `refusedAcceptable` with the version, so a
   new version may be tried.
 - **A person's approval.** A person's approval of a change that waits for its accept (`changeApproved` in `ready` with attention `accept`, `acceptRefused` or `reopened`) accepts it under the `autoWhenPassed` accept policy. Under `person`, it changes nothing, since that person accepts it themselves. After `acceptRefused` or `reopened`, it is of any version. For `accept`, it is of the change's version. It also changes nothing while the latest observation says the change conflicts, or for an item that is only reviewed. Otherwise it goes to `accepting`, which a hold keeps back.
 
@@ -184,7 +180,8 @@ A failing check or review sends the item to `fixing` first.
 - **A transient error**, without a usage limit, runs the same stage again after each wait of
   `retryWaits` in turn, as the same round, which counts nothing and diagnoses again if it did. A
   wait of 0 runs it in the same step. After the last wait, the next transient stop goes to `failed`
-  for a person, or to `roundFailed` for an implement round on an item with no change.
+  for a person, or to `roundFailed` for an implement round on an item with no change. A fix run's
+  `setup` stop on a branch behind its base is updated first (*Changes and conflicts*).
 
   The run count carries through one round's stages and starts afresh when a request is taken or a
   plan, implement or fix run starts. A person's `plan`, or `go` for an implement run, replaces such
@@ -228,7 +225,7 @@ Three things sit beside the state, never in place of it:
   runs again at its tick. A due fix round, an accept, a conflict round and the start of lost work
   wait for the hold to end, and then start again. The round the conflict policy would start waits
   too, whatever rounds are left, with nothing running: the policy applies, with its count, once the
-  hold ends. In `ready` and `accepting` it applies when the hold ends.
+  hold ends.
 
   A hold's end may start one plan when a change waits on an item with no change
   ([Events](engine-events.md#events)).

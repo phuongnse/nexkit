@@ -220,6 +220,12 @@ class Again:
             self.limited(result["limit"])
             return
         if result["transient"]:
+            if stage == "fix" and result.get("setup") and self.setup_update():
+                # A fix run that stopped in `setup` on a branch behind its base gets the update
+                # before its run again, whose count is the first of `retryWaits`.
+                self.keep_person()
+                self.do("updateChange", changeVersion=self.version)
+                return
             self.transient(stage)
             return
         if result["timedOut"] and stage in ("implement", "fix"):
@@ -267,7 +273,8 @@ class Again:
     def transient(self, stage):
         """The agent stopped on a transient error: after each wait of `retryWaits` in turn the
         same stage runs again, counting nothing again, and after the last a person decides.
-        A wait of 0 runs it again at once."""
+        A wait of 0 runs it again at once. A fix run's `setup` stop on a branch behind its base
+        is the exception (`setup_update`)."""
         waits = self.p["retryWaits"]
         count = self.s.get("again", {}).get("transient", 0)
         if count >= len(waits):

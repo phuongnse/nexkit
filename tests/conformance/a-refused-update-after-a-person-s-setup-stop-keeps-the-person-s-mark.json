@@ -1,0 +1,121 @@
+{
+  "policies": {
+    "conflicts": "resolve"
+  },
+  "state": {
+    "example": "fixing",
+    "set": {
+      "observed": {
+        "changeId": "308",
+        "version": "5a54e2b",
+        "conflicts": false,
+        "merged": false,
+        "empty": false,
+        "behind": true
+      },
+      "pending": [
+        {
+          "id": "a7.1",
+          "kind": "runAgent",
+          "next": null,
+          "stage": "fix",
+          "changeVersion": "5a54e2b",
+          "access": "write",
+          "inputs": [
+            "item",
+            "discussion",
+            "notes",
+            "plan",
+            "checks",
+            "diff"
+          ],
+          "result": "results/fix.schema.json",
+          "agent": null,
+          "model": null,
+          "effort": null,
+          "budget": {
+            "tokens": null,
+            "seconds": null
+          },
+          "session": null,
+          "resume": false,
+          "by": "person"
+        }
+      ],
+      "policies": {
+        "planApproval": "person",
+        "reviewAfterFailingChecks": "always",
+        "accept": "person",
+        "fixRounds": 2,
+        "whenRoundsRunOut": "person",
+        "conflicts": "resolve",
+        "conflictRounds": 3,
+        "splits": false
+      },
+      "rounds": {
+        "started": 2,
+        "counted": 1,
+        "conflicts": 0,
+        "signatures": [
+          "fail test_close_race"
+        ],
+        "findings": [],
+        "criteria": [],
+        "checklist": [],
+        "updates": 0
+      }
+    }
+  },
+  "steps": [
+    {
+      "note": "A person's fix stops in setup on a version observed behind.",
+      "event": {
+        "kind": "actionFinished",
+        "action": "runAgent",
+        "result": "@setup"
+      },
+      "state": "fixing",
+      "changed": true,
+      "actions": [
+        "updateChange"
+      ]
+    },
+    {
+      "note": "The refusal waits as a transient stop does, and the wait keeps the person's mark.",
+      "event": {
+        "kind": "actionFinished",
+        "action": "updateChange",
+        "result": {
+          "change": null,
+          "refused": "NexKit could not update the branch."
+        }
+      },
+      "state": "fixing",
+      "changed": true,
+      "actions": [
+        "wait"
+      ],
+      "expect": {
+        "again.transient": 1,
+        "again.person": true,
+        "rounds.updates": 0
+      }
+    },
+    {
+      "note": "At its tick the fix runs again as the person's.",
+      "event": {
+        "kind": "tick",
+        "wait": "w9.1"
+      },
+      "state": "fixing",
+      "changed": true,
+      "actions": [
+        "runAgent"
+      ],
+      "expect": {
+        "pending.-1.by": "person",
+        "pending.-1.changeVersion": "5a54e2b"
+      }
+    }
+  ]
+}

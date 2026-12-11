@@ -68,7 +68,7 @@ A section or code block that a break falls inside is closed at the end of one pa
 
 This section says what a run writes on its issue or pull request. GitHub cannot show a live run, so NexKit updates the issue or pull request when a run starts and when it ends, and only `route` and `report` show progress between.
 
-Each run gets its own comment, which `route` posts and `report` edits with the outcome. Earlier runs keep their final state. `maintain` may later show ⏭️ `continued`, or mark a run that ended without a report as `lost`.
+Each run gets its own comment, which `route` posts and `report` edits with the outcome. Earlier runs keep their final state. `maintain` may later show ⏭️ `continued`, or mark a run that ended without a report as `lost`. So may `report` of a later round of the same pull request.
 
 A run report longer than GitHub keeps in one comment (65,536 characters) is not cut. The run comment keeps its heading, its status link and its hidden marker, and a line says how many comments follow. The App posts the rest in more comments, each starting with "Run report, part k of n" and linking the run comment.
 

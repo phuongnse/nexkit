@@ -1144,6 +1144,55 @@ class ReportTests(ReportCase):
             )
             self.assertEqual(outcome["outcome"], expected)
 
+    def earlier_round(self, number, run_id, head):
+        url = f"https://github.com/acme/app/actions/runs/{run_id}"
+        row = {
+            "round": number,
+            "trigger": "fix",
+            "status": "running",
+            "url": url,
+            "head": head,
+            "command": "fix",
+        }
+        self.gh.comment(6, render_run(row))
+        return url
+
+    def test_a_later_round_marks_an_earlier_round_that_lost_its_report_as_lost(self):
+        self.candidate(output=FIX_OUTPUT)
+        self.run_ids = itertools.count(100)
+        lost = self.earlier_round(1, 40, "b" * 40)
+        self.earlier_round(2, 41, "c" * 40)
+        self.gh.runs[40] = {"status": "completed"}
+        self.gh.runs[41] = {"status": "in_progress"}
+        fix = decision("fix", pr=6, target=6, head=HEAD)
+        self.run_report(fix, stored=True)
+        first, second = self.gh.run_comments(6)[:2]
+        self.assertEqual(first["run"]["round"], 1)
+        self.assertEqual(first["run"]["status"], "failure")
+        self.assertEqual(first["run"]["outcome"], "lost")
+        self.assertNotIn("attention", first["run"])
+        self.assertIn(lost, first["body"])
+        self.assertNotIn("⏳", first["body"])
+        self.assertIn("a later run carried the pull request on", first["body"])
+        self.assertEqual(second["run"]["status"], "running")
+        self.assertNotIn("outcome", second["run"])
+        self.assertIn("⏳", second["body"])
+        self.assertFalse([s for s in self.gh.statuses if s["sha"] == "b" * 40])
+
+    def test_the_report_posts_its_outcome_when_settling_earlier_rounds_fails(self):
+        self.candidate(output=FIX_OUTPUT)
+        self.run_ids = itertools.count(100)
+        fix = decision("fix", pr=6, target=6, head=HEAD)
+        with (
+            mock.patch.object(autopilot, "settle_earlier", side_effect=GitHubError(500, "boom")),
+            mock.patch("nexkit.report.print", create=True) as printed,
+        ):
+            outcome = self.run_report(fix, stored=True)
+        warnings = [c.args[0] for c in printed.call_args_list if c.args]
+        self.assertTrue(any("::warning::Could not mark earlier runs" in w for w in warnings))
+        self.assertEqual(outcome["outcome"], "ready")
+        self.assertEqual(self.gh.run_comments(6)[-1]["run"]["outcome"], "ready")
+
     def test_only_the_review_the_decision_names_carries_over(self):
         self.candidate(review={"stage": "review", "status": "carried", "carried": "a" * 40})
         review = decision("review", pr=6, target=6, head=HEAD)

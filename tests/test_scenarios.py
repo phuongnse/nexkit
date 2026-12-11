@@ -30,7 +30,7 @@ from nexkit import agent, autopilot, cli, host, item_state, progress, state
 from nexkit.checks import check_matrix
 from nexkit.github import GitHubError
 from nexkit.maintain import maintain, paused_runs, start_conflict_round, within_reach
-from nexkit.publish import issue_closed, publish_plan, store_round
+from nexkit.publish import issue_closed, publish_plan, revise_criteria, store_round
 from nexkit.report import report
 from nexkit.route import (
     CALLS,
@@ -47,6 +47,7 @@ from nexkit.state import (
     STATE_PREFIX,
     UNCOUNTED,
     check_fingerprint,
+    latest_plan,
     read_state,
     render_run,
     run_comments,
@@ -655,6 +656,8 @@ class Pipeline:
             published["head"] = decision["head"]
         elif decision["action"] == "fix" and agent and agent["status"] == "done":
             published = {"published": True, "pr": decision["pr"], "head": self.head(decision["pr"])}
+            # The publish job revises the plan's criteria right after it pushes the commit.
+            revise_criteria(self.gh, decision, written)
         published.update(outcome.get("publish") or {})
         tip = self.gh.branch_sha("main")
         if published.get("head") and tip != start and not published.get("conflicts"):
@@ -2088,6 +2091,49 @@ class ScenarioTests(unittest.TestCase):
         self.assertIn("Open findings from the NexKit review of an earlier version", feedback)
         for text in hints:
             self.assertIn(f"- suggestion, `general`: {text}", feedback)
+
+    def test_a_writers_fix_note_that_changes_a_criterion_revises_the_plan_the_review_reads(self):
+        revised = "A name has at most 200 characters."
+
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                return plan(acceptance_criteria=["A name has at most 100 characters."])
+            found = done()
+            if inputs["command"] == "fix":
+                found["agent"]["output"] = {
+                    "status": "done",
+                    "summary": "Allowed 200.",
+                    "checks_run": [],
+                    "changes": [],
+                    "testing": "",
+                    "acceptance_criteria": [revised],
+                }
+            return found
+
+        pipe = Pipeline(self, config(merge={"auto": False}), script)
+        pipe.issue(5)
+        pipe.play()
+        self.assertEqual(item_state.read(pipe.gh, 5)[1]["state"], "ready")
+        asked = pipe.gh.human_comment(
+            6, "/nexkit fix Allow names up to 200 characters", at="2026-01-02T00:00:01Z"
+        )
+        event = {
+            "action": "created",
+            "issue": {"number": 6, "pull_request": {}},
+            "comment": asked,
+        }
+        pipe.head(6)
+        decision = self.routed(pipe.gh, pipe.cfg, event)[0]
+        self.assertEqual((decision["action"], decision.get("reason")), ("fix", None))
+        pipe.carry_out(decision)
+        plan_comment = latest_plan(pipe.gh.comments(5))
+        self.assertIn(f"- [ ] {revised}", plan_comment["body"])
+        self.assertNotIn("at most 100 characters", plan_comment["body"])
+        self.assertIn(
+            f"`@alice`'s [request]({asked['html_url']}): 1 changed.", plan_comment["body"]
+        )
+        review = {**decision, "action": "review"}
+        self.assertIn(revised, support.prompt_texts(pipe.gh, review, "review")["plan"])
 
     def test_a_base_branch_move_starts_no_round_on_a_persons_pull_request(self):
         pipe = Pipeline(self, config(), lambda pipe, inputs: done())

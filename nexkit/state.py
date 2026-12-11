@@ -9,6 +9,7 @@ one state comment on the pull request, edited in place.
 from __future__ import annotations
 
 import base64
+import difflib
 import hashlib
 import json
 import re
@@ -361,6 +362,54 @@ def with_ticks(body, ticks):
     for number, ticked in ticks.items():
         lines[number] = CHECKBOX.sub(r"\1[x]" if ticked else r"\1[ ]", lines[number], count=1)
     return "\n".join(lines)
+
+
+# The line a revision of a plan's criteria writes under the list, which the next revision replaces.
+CRITERIA_REVISED = "*Acceptance criteria revised for "
+
+
+def revised_criteria(texts, new, line):
+    """The plan's comments with the criteria `new`, or None when the plan has no criteria
+    boxes: (the new bodies of `texts`, the plan's comments in order; how many criteria it
+    (changed, added, dropped)). A criterion that `new` keeps word for word keeps its tick, and
+    every other one starts unticked, so the review checks it again. The new list, a blank line
+    and `line` stand where the first old box was, and the other old boxes and the line of an
+    earlier revision are gone, so a list that spanned comments is in the first one now. A
+    changed criterion is a `replace` of the diff of the two lists, matched by their texts."""
+    boxes = criteria_boxes(texts)
+    if not boxes:
+        return None
+    old = [box[3] for box in boxes]
+    ticks = [False] * len(new)
+    changed = added = dropped = 0
+    matcher = difflib.SequenceMatcher(a=old, b=new, autojunk=False)
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            ticks[j1:j2] = [box[2] for box in boxes[i1:i2]]
+            continue
+        before, after = i2 - i1, j2 - j1
+        changed += min(before, after)
+        added += max(after - before, 0)
+        dropped += max(before - after, 0)
+    first = (boxes[0][0], boxes[0][1])
+    gone = {(box[0], box[1]) for box in boxes[1:]}
+    bodies = []
+    for at, body in enumerate(texts):
+        lines = []
+        for number, raw in enumerate(body.split("\n")):
+            if (at, number) == first:
+                end = "\r" if raw.endswith("\r") else ""
+                listed = zip(ticks, new, strict=True)
+                lines += [f"- [{'x' if ticked else ' '}] {text}{end}" for ticked, text in listed]
+                lines += [end, f"{line}{end}"]
+            elif raw.startswith(CRITERIA_REVISED):
+                # An earlier revision's line goes with the blank line before it.
+                if lines and not lines[-1].strip():
+                    lines.pop()
+            elif (at, number) not in gone:
+                lines.append(raw)
+        bodies.append("\n".join(lines))
+    return bodies, (changed, added, dropped)
 
 
 def confirmed_criteria(histories, since, writes):

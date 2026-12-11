@@ -5,7 +5,7 @@ import os
 import subprocess
 import tempfile
 import unittest
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
@@ -21,9 +21,20 @@ from nexkit.publish import (
     pull_body,
     render_plan,
     render_profile,
+    revise_criteria,
     store_round,
 )
-from nexkit.state import latest_plan, plan_data, plan_profile, plan_text, planned_parts
+from nexkit.state import (
+    bot_record,
+    criteria_boxes,
+    latest_plan,
+    plan_data,
+    plan_profile,
+    plan_text,
+    planned_parts,
+    record_editors,
+    revised_criteria,
+)
 from nexkit.textutil import TEXT_LIMIT
 from tests.support import (
     BOT_LOGIN,
@@ -550,6 +561,46 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(log.splitlines()[:2], ["Address feedback on #6", "Fix add (#5)"])
         body = git(self.repos.origin, "log", "-1", "--format=%b", "nexkit/issue-5")
         self.assertEqual(body, f"Fixed add.\n\nCause: {cause}")
+
+    def fix_with_revised_criteria(self):
+        post_plan(self.gh, 5, {**PLAN, "acceptance_criteria": ["add(2, 3) returns 5."]})
+        first = self.make_patch({"calc.py": "v1\n"})
+        publish(
+            self.gh,
+            decision("implement"),
+            self.result(first),
+            CONTEXT,
+            self.cfg,
+            self.repos.clone("p1"),
+            self.out,
+        )
+        start = self.make_patch({"calc.py": "v2\n"}, ref="nexkit/issue-5")
+        output = {"cause": "", "acceptance_criteria": ["add(2, 3) returns 6."]}
+        return publish(
+            self.gh,
+            decision("fix", pr=6, target=6, note="It must return 6.", actor="alice"),
+            self.result(start, output=output),
+            CONTEXT,
+            self.cfg,
+            self.repos.clone("p2"),
+            self.out,
+        )
+
+    def test_a_fix_round_with_a_note_revises_the_plans_criteria_after_it_pushes(self):
+        outcome = self.fix_with_revised_criteria()
+        self.assertTrue(outcome["published"])
+        body = latest_plan(self.gh.comments(5))["body"]
+        self.assertIn("- [ ] add(2, 3) returns 6.", body)
+        self.assertNotIn("returns 5.", body)
+
+    def test_a_plan_that_cannot_be_rewritten_only_warns_once_the_commit_is_pushed(self):
+        out = io.StringIO()
+        error = GitHubError(500, "Server error")
+        with mock.patch.object(self.gh, "update_comment", side_effect=error), redirect_stdout(out):
+            outcome = self.fix_with_revised_criteria()
+        self.assertTrue(outcome["published"])
+        self.assertIn("::warning::The plan of #5 was not revised", out.getvalue())
+        self.assertIn("- [ ] add(2, 3) returns 5.", latest_plan(self.gh.comments(5))["body"])
 
     def test_fix_refuses_when_branch_moved(self):
         first = self.make_patch({"calc.py": "v1\n"})
@@ -1332,6 +1383,123 @@ class MergePublishTests(unittest.TestCase):
                 self.repos.clone("publisher"),
                 self.out,
             )
+
+
+class ReviseCriteriaTests(unittest.TestCase):
+    """A fix round that a person's note started rewrites the plan comment's *Acceptance
+    criteria* with the list its agent returned (`publish.revise_criteria`)."""
+
+    def setUp(self):
+        self.gh = FakeGitHub()
+        self.gh.add_issue(5)
+        self.asked = f"https://github.com/{self.gh.repository}/issues/5#issuecomment-9"
+
+    def post(self, criteria, ticked=()):
+        first = post_plan(self.gh, 5, {**PLAN, "acceptance_criteria": criteria})
+        for at in ticked:
+            first["body"] = first["body"].replace(f"- [ ] {criteria[at]}", f"- [x] {criteria[at]}")
+        return first
+
+    def fix(self, listed, **kw):
+        found = decision("fix", pr=6, note="Allow 200.", actor="alice", comment_url=self.asked)
+        output = {"status": "done", "summary": "Fixed."}
+        if listed is not None:
+            output["acceptance_criteria"] = listed
+        return revise_criteria(self.gh, {**found, **kw}, {"status": "done", "output": output})
+
+    def boxes(self):
+        return [box[2:] for box in criteria_boxes([latest_plan(self.gh.comments(5))["body"]])]
+
+    def test_a_revised_list_replaces_the_criteria_under_a_line_that_names_who_asked(self):
+        self.post(["A name has at most 100 characters."])
+        self.assertTrue(self.fix(["A name has at most 200 characters."]))
+        body = latest_plan(self.gh.comments(5))["body"]
+        self.assertEqual(self.boxes(), [(False, "A name has at most 200 characters.")])
+        self.assertIn(
+            f"*Acceptance criteria revised for `@alice`'s [request]({self.asked}): 1 changed.*",
+            body,
+        )
+
+    def test_a_result_without_a_list_or_with_the_plans_list_leaves_the_plan_as_it_is(self):
+        self.post(["A.", "B."])
+        before = [c["body"] for c in self.gh.comments(5)]
+        for listed in (None, [], ["A.", "B."], ["  A. ", "B.", ""]):
+            with self.subTest(listed=listed), mock.patch.object(self.gh, "update_comment") as write:
+                self.assertFalse(self.fix(listed))
+                write.assert_not_called()
+        self.assertEqual([c["body"] for c in self.gh.comments(5)], before)
+
+    def test_a_round_without_a_note_or_for_a_persons_pull_request_leaves_the_plan_as_it_is(self):
+        self.post(["A."])
+        for kw in ({"note": ""}, {"note": "  \n"}, {"person": True}, {"auto": True}):
+            with self.subTest(**kw), mock.patch.object(self.gh, "update_comment") as write:
+                self.assertFalse(self.fix(["B."], **kw))
+                write.assert_not_called()
+
+    def test_a_revision_keeps_the_ticks_of_criteria_it_leaves_and_clears_the_others(self):
+        self.post(["A.", "B.", "C."], ticked=(0, 1))
+        self.assertEqual(self.boxes(), [(True, "A."), (True, "B."), (False, "C.")])
+        self.assertTrue(self.fix(["A.", "B2.", "C.", "D."]))
+        self.assertEqual(self.boxes(), [(True, "A."), (False, "B2."), (False, "C."), (False, "D.")])
+        self.assertIn("1 changed, 1 added.*", latest_plan(self.gh.comments(5))["body"])
+
+    def test_a_dropped_criterion_is_counted_and_a_second_revision_replaces_the_first_line(self):
+        self.post(["A.", "B."])
+        self.assertTrue(self.fix(["A."]))
+        self.assertTrue(self.fix(["A.", "C."], actor="bob"))
+        body = latest_plan(self.gh.comments(5))["body"]
+        self.assertEqual(body.count("*Acceptance criteria revised for"), 1)
+        self.assertIn("`@bob`'s", body)
+        self.assertIn("1 added.*", body)
+
+    def test_the_counts_split_a_replace_into_changed_added_and_dropped(self):
+        texts = ["### Acceptance criteria\n\n- [ ] a\n- [ ] b\n- [ ] c\n\n### Next"]
+        _, counts = revised_criteria(texts, ["a", "x"], "line")
+        self.assertEqual(counts, (1, 0, 1))
+        _, counts = revised_criteria(texts, ["a", "b", "c", "d"], "line")
+        self.assertEqual(counts, (0, 1, 0))
+        self.assertIsNone(revised_criteria(["No boxes."], ["a"], "line"))
+
+    def test_the_rewritten_comment_is_still_nexkits_record_and_the_latest_plan(self):
+        first = self.post(["A."])
+        old = first["body"]
+        self.assertTrue(self.fix(["B."]))
+        comment = self.gh.comments(5)[0]
+        self.assertNotEqual(comment["body"], old)
+        # What the edit history of the App's own rewrite gives (`GitHub.comment_editors`).
+        comment["editors"] = record_editors([(BOT_LOGIN, old), (BOT_LOGIN, comment["body"])])
+        self.assertTrue(bot_record(comment))
+        self.assertEqual(latest_plan(self.gh.comments(5))["id"], comment["id"])
+        self.assertIn("- [ ] B.", plan_text(latest_plan(self.gh.comments(5))))
+
+    def test_a_list_that_spans_two_comments_is_rewritten_whole_in_the_first(self):
+        criteria = [f"Criterion {n:04d}: " + "x" * 90 for n in range(1600)]
+        first = self.post(criteria)
+        found = self.gh.comments(5)
+        self.assertGreater(len(found), 1)
+        self.assertGreater(max(box[0] for box in criteria_boxes([c["body"] for c in found])), 0)
+        self.assertTrue(self.fix([*criteria[:3], "Another."]))
+        found = self.gh.comments(5)
+        self.assertEqual(
+            [box[3] for box in criteria_boxes([c["body"] for c in found])],
+            [*criteria[:3], "Another."],
+        )
+        self.assertEqual({box[0] for box in criteria_boxes([c["body"] for c in found])}, {0})
+        self.assertEqual(latest_plan(self.gh.comments(5))["id"], first["id"])
+
+    def test_a_rewrite_past_the_size_limit_is_not_written_and_only_warns(self):
+        self.post(["A."])
+        huge = ["Criterion: " + "x" * 5000 for _ in range(20)]
+        out = io.StringIO()
+        with mock.patch.object(self.gh, "update_comment") as write, redirect_stdout(out):
+            self.assertFalse(self.fix(huge))
+            write.assert_not_called()
+        self.assertIn("::warning::", out.getvalue())
+
+    def test_a_marker_in_a_criterion_opens_nothing(self):
+        self.post(["A."])
+        self.assertTrue(self.fix(["<!-- nexkit:plan --> B."]))
+        self.assertNotIn("<!-- nexkit:plan --> B.", latest_plan(self.gh.comments(5))["body"])
 
 
 class StoreRoundTests(unittest.TestCase):

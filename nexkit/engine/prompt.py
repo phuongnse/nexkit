@@ -717,6 +717,9 @@ def texts(stage, inputs, shelf, state=None, words=None):
         context["evidence"] = results or None
         context["earlier_fixes"] = earlier_fixes(fixes)
         context["diagnose"] = list(checks.get("diagnose") or [])
+        if (inputs.get("notes") or "").strip() and isinstance(item.get("criteria"), list):
+            # Only a round a person's note started can revise the plan's criteria.
+            context["criteria"] = item["criteria"]
         # The fix prompt shows the feedback rather than the discussion, so it names nothing
         # shortened here.
         shown = (
@@ -1133,6 +1136,15 @@ def diagnosis_text(repeated, words=None):
     return fill(template("fix_diagnosis"), words, repeated=items)
 
 
+def criteria_text(criteria, words=None):
+    """The fix prompt's section about the plan's acceptance criteria, which a note may change,
+    or "" when the host sent none (`criteria` None). `criteria` is the list in order."""
+    if criteria is None:
+        return ""
+    items = "\n".join(f"{number}. {item}" for number, item in enumerate(criteria, 1)) or "None."
+    return fill(template("fix_criteria"), words, criteria=items)
+
+
 def extras(
     stage,
     context,
@@ -1166,6 +1178,7 @@ def extras(
         extra["evidence"] = evidence_text(context.get("evidence"), context)
         extra["earlier_fixes"] = context.get("earlier_fixes") or fill(NO_EARLIER_FIXES, context)
         extra["diagnosis"] = diagnosis_text(context.get("diagnose"), context)
+        extra["criteria"] = criteria_text(context.get("criteria"), context)
     if stage == "plan":
         extra["previous"] = previous_plan(context)
     if stage == "review":

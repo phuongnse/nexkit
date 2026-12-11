@@ -1,7 +1,7 @@
 {
   "protocol": {
     "major": 1,
-    "minor": 5
+    "minor": 6
   },
   "engine": "7.2.0",
   "calls": [

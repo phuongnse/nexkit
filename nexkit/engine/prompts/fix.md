@@ -26,7 +26,7 @@ $diagnosis## Note from the person who requested this round
 $note
 </untrusted>
 
-$conflicts## Approved plan
+$criteria$conflicts## Approved plan
 
 <untrusted>
 $plan

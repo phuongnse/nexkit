@@ -1018,6 +1018,18 @@ class RecordTests(unittest.TestCase):
         for written in ("body", "discussion", "plan", "shortened", "since_plan", "previous_round"):
             self.assertNotIn(written, found)
 
+    def test_a_fix_round_gets_the_criteria_of_the_latest_plan_as_the_plan_comment_holds_them(self):
+        plan = "<!-- nexkit:plan -->\n## Plan\n\n### Acceptance criteria\n\n- [x] A.\n- [ ] B.\n"
+        self.gh.comment(5, plan)
+        self.gh.add_pull(6, 5, head_sha=HEAD)
+        self.gh.comment(6, render_state(empty_state(5)))
+        decision = {"action": "fix", "issue": 5, "pr": 6, "head": HEAD, "note": "Allow B."}
+        found = gather(self.gh, decision)
+        self.assertEqual(found["inputs"]["item"]["criteria"], ["A.", "B."])
+        # Only a fix round reads them, and a host without a plan sends none.
+        found = gather(self.gh, {**decision, "action": "review"}, "review")
+        self.assertNotIn("criteria", found["inputs"]["item"])
+
     def test_a_re_plan_is_marked(self):
         self.gh.comment(5, "<!-- nexkit:plan -->\nlatest plan")
         self.gh.human_comment(5, "Also accept `label`.")

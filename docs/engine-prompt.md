@@ -11,7 +11,7 @@ For the call's signature and its purity, see [The engine](engine.md#the-engine).
 
 | Input | What the host fetched |
 | --- | --- |
-| `item` | The work item's title and text, its change, whether it is a person's change reviewed as its own item, and what the change did outside the plan |
+| `item` | The work item's title and text, its change, whether it is a person's change reviewed as its own item, and what the change did outside the plan. A host that holds the plan's acceptance criteria sends them, in order, as `criteria` (protocol 1.6), and a fix round with a note shows them |
 | `discussion` | The comments on the item and on its change, oldest first, each a person's comment, a note on a command or the answers a policy gave, and what people said on the change's version: their reviews and their comments on a line. The host leaves out what nobody it trusts wrote |
 | `notes` | The note of the request that started the stage |
 | `plan`, `previousPlan` | The approved plan; for a new plan, the latest one, where it falls in the discussion and the profile it used |

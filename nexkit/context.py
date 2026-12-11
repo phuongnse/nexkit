@@ -40,6 +40,7 @@ from .state import (
     answers_text,
     bot_record,
     by_bot,
+    criteria_boxes,
     inert_markers,
     joined_plan,
     latest_plan,
@@ -756,6 +757,9 @@ def fetch(gh, decision, stage, fix_result=None, results=None, ci=None, cfg=None,
     host = {}
     if stage != "plan":
         inputs["plan"] = plan_text(plan) if plan else None
+    if stage == "fix" and plan:
+        # The criteria as the plan comment holds them now: a round with a note may revise them.
+        inputs["item"]["criteria"] = [box[3] for box in criteria_boxes([plan["body"]])]
     reads = stage in ("plan", "implement", "fix", "review")
     chain, problems = ancestors(gh, issue) if reads else ([], [])
     if stage in ("plan", "implement", "fix") and (

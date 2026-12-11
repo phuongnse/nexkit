@@ -139,7 +139,7 @@ A person meets these outcomes in run comments and in `nexkit status --json`. [Wh
 | `pull_closed` | A person merged or closed the approved pull request first, so NexKit did not merge it. Nobody is mentioned. Reopened, it waits for a person, who pushes a new commit and comments `/nexkit review`. |
 | `agent_untrusted` | Someone without write access edited a vouched issue, so the round ran no agent. A new `/nexkit trust` starts it again. It counts against `fix.max_auto_rounds`, and with none left the pull request waits for a person. It never counts against `conflicts.max_rounds`. See [Vouching for an issue](autopilot.md#vouching-for-an-issue). |
 | `merge_untrusted` | The same edit stopped a merge. A new `/nexkit trust` starts `/nexkit review`, which merges as usual. |
-| `person_reviewed` | `/nexkit review` checked a person's pull request and changed nothing on it. See [A person's pull request](stages.md#a-persons-pull-request). |
+| `person_reviewed` | `/nexkit review` checked a person's pull request and changed nothing on it. See [A person's pull request](a-persons-pull-request.md#a-persons-pull-request). |
 | `no_change` | An implement round found that no change is needed, so the issue closes with its finding, at once or through autopilot's answer. A plan's finding closes it through autopilot. |
 | `agent_blocked` | The agent asked questions, or said in `blocker` why it stopped. A person answers the questions, or reads the reason and answers with a command. |
 | `agent_error` | The run stopped on an error. Agent errors never retry by themselves, so a person posts the command again. |

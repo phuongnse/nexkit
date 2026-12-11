@@ -671,6 +671,42 @@ class OutcomeCase(ReportCase):
         self.assertTrue(stop.reply.startswith("read the last round's comment for why"))
         return stop
 
+    def entries(self, stop):
+        """What `nexkit status` lists under *Needs a person*, for the runs' comments: autopilot's
+        own preview, which `status` adds, is left out."""
+        cfg = {**stop.cfg, "autopilot": {**stop.cfg["autopilot"], "enabled": False}}
+        return status.collect(self.gh, cfg, workers=1)["needs_person"]
+
+    def listed(self, stop):
+        """The reasons that `nexkit status` lists under *Needs a person*."""
+        return [item["reason"] for item in self.entries(stop)]
+
+    def follow(self, stop, only):
+        """Follow the steps `only` of the mention of `stop` and check what each did."""
+        again = stop.again
+        before = self.listed(stop)
+        if stop.clear:
+            stop.clear()
+        followed = reasons.follow(
+            self.gh, stop.cfg, 5, stop.reply, stop.pull, only=only, again=again, actions=True
+        )
+        self.assertCountEqual([step for step, _ in followed], only)
+        for step, found in followed:
+            if step in reasons.PREPARE:
+                continue
+            if step == "approve":
+                # An approval only sends a step to the item's queue: it accepts, and merges
+                # where the repository lets NexKit, when that step runs.
+                self.assertEqual(found["action"], "maintain", (step, found))
+                maintain(self.gh, found, stop.cfg, workflow="nexkit.yml", ref="main")
+                play_steps(self.gh, stop.cfg)
+            if step in reasons.ACTIONS:
+                self.assertIn(stop.reply, before, f"{step}: the reason was not listed before")
+            else:
+                self.assertEqual(found["action"], reasons.STARTS[step], (step, found))
+        if any(step in reasons.ACTIONS and step not in reasons.PREPARE for step in only):
+            self.assertNotIn(stop.reply, self.listed(stop), f"{only}: the reason is still listed")
+
 
 # The cases whose mention asks for every one of its steps, not for any one of them.
 TOGETHER = {
@@ -826,42 +862,6 @@ def problems(table, sources=None):
 
 
 class OutcomeTests(OutcomeCase):
-    def entries(self, stop):
-        """What `nexkit status` lists under *Needs a person*, for the runs' comments: autopilot's
-        own preview, which `status` adds, is left out."""
-        cfg = {**stop.cfg, "autopilot": {**stop.cfg["autopilot"], "enabled": False}}
-        return status.collect(self.gh, cfg, workers=1)["needs_person"]
-
-    def listed(self, stop):
-        """The reasons that `nexkit status` lists under *Needs a person*."""
-        return [item["reason"] for item in self.entries(stop)]
-
-    def follow(self, stop, only):
-        """Follow the steps `only` of the mention of `stop` and check what each did."""
-        again = stop.again
-        before = self.listed(stop)
-        if stop.clear:
-            stop.clear()
-        followed = reasons.follow(
-            self.gh, stop.cfg, 5, stop.reply, stop.pull, only=only, again=again, actions=True
-        )
-        self.assertCountEqual([step for step, _ in followed], only)
-        for step, found in followed:
-            if step in reasons.PREPARE:
-                continue
-            if step == "approve":
-                # An approval only sends a step to the item's queue: it accepts, and merges
-                # where the repository lets NexKit, when that step runs.
-                self.assertEqual(found["action"], "maintain", (step, found))
-                maintain(self.gh, found, stop.cfg, workflow="nexkit.yml", ref="main")
-                play_steps(self.gh, stop.cfg)
-            if step in reasons.ACTIONS:
-                self.assertIn(stop.reply, before, f"{step}: the reason was not listed before")
-            else:
-                self.assertEqual(found["action"], reasons.STARTS[step], (step, found))
-        if any(step in reasons.ACTIONS and step not in reasons.PREPARE for step in only):
-            self.assertNotIn(stop.reply, self.listed(stop), f"{only}: the reason is still listed")
-
     def test_each_step_of_each_mention_gets_the_item_out_of_its_stop(self):
         for name in CASES:
             probe = self.stopped(name)

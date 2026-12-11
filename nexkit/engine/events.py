@@ -192,7 +192,7 @@ class Events:
 
     def take_stated(self, event):
         """Take the split that a writer stated, when the item can: it waits with no change and
-        the ended part is one of the stated parts (docs/engine-states.md#splits-and-time-outs)."""
+        the ended part is one of the stated parts (docs/engine-splits.md#splits-and-time-outs)."""
         if (
             self.review_only
             or self.s["change"]

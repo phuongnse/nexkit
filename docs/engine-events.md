@@ -19,7 +19,7 @@ This section lists the events a host sends the engine, and when. A person's role
 | `stopped` | The host stops the item, with the outcome |
 | `held`, `released` | A hold was set, with the host's reason, which the engine neither reads nor keeps, or taken off. When it is taken off while a change waits on an item with no change, one plan starts in place of the resumed work. It cancels the engine's own go that has not begun, and plans an item that waits in `awaitingApproval` under `autoWhenClean`, or that failed after a blocked or failed implement round, or that `afterFailure` plans again. A go that a person asked for runs, and any other failure, an untrusted stop included, waits for a person. On an item with a change, it starts the one fix round for changes that came during the hold |
 | `blockerClosed` | Work that this item waits for ended |
-| `partEnded` | A part of this item's split ended. It may carry `stated` (protocol 1.1), the parts that a writer named for a split made by hand, as [Splits and time-outs](engine-states.md#splits-and-time-outs) says |
+| `partEnded` | A part of this item's split ended. It may carry `stated` (protocol 1.1), the parts that a writer named for a split made by hand, as [Splits and time-outs](engine-splits.md#splits-and-time-outs) says |
 | `reopened` | A final item was opened again |
 | `tick` | The time of a wait came, naming the wait |
 

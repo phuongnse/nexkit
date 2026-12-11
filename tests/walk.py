@@ -1601,6 +1601,9 @@ class Walker:
         if not calm or event.get("changeVersion") != state["change"]["version"]:
             return
         new = answer["state"]
+        if self.stopped_for_budget(state, new):
+            # A conflict round on a spent item budget fails the item (`budget` checks it).
+            return
         attention = new["attention"] or {}
         left = state["rounds"]["conflicts"] < given["conflictRounds"]
         policy = given["conflicts"] if kind == "conflict" else "person"

@@ -943,7 +943,7 @@ def changed(by=WRITER, kind="textChanged"):
 
 
 class RequirementsTest(unittest.TestCase):
-    """A writer's change on an item with a change (docs/engine-states.md#requirements)."""
+    """A writer's change on an item with a change (docs/engine-states.md#accepts)."""
 
     auto = {"planApproval": "autoWhenClean"}
 

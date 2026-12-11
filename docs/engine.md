@@ -260,7 +260,7 @@ adapter's tests and the answers as what its adapter carries out.
   The change that raises it adds a step, which the engine runs before it checks the request, and
   keeps the old schema, which a host checks a stored document of that version against.
 
-  The state document is at schema version 3. Version 2 added the optional `waitingChange`, and
+  The state document is at schema version 3. Version 2 adds the optional `waitingChange`,
   version 3 adds the optional `requirementsChanged`, so a valid version 1 or 2 document is a version
   3 one apart from its version. The earlier schemas are kept as `nexkit/protocol/v1/state.1.json`
   and `state.2.json`, and the step is `protocol.current_state`: it checks a document against its

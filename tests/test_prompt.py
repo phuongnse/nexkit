@@ -1507,6 +1507,20 @@ class PromptInputTests(unittest.TestCase):
         answer = engine.answer(request)
         self.assertEqual(answer["text"], golden("result-again-plan", None))
 
+    def test_the_prompt_that_asks_again_is_the_same_text_whatever_the_host_words_are(self):
+        request = self.request("plan", {"item": {"id": 5, "title": "Fix add", "body": ""}})
+        request["unfit"] = AGAIN["plan"]
+        for name, words in (
+            ("github", prompt.camel(agent.prompt_words(5))),
+            ("other", OTHER_WORDS),
+            ("none", None),
+        ):
+            with self.subTest(name):
+                sent = {**request, "words": words}
+                if words is None:
+                    del sent["words"]
+                self.assertEqual(engine.answer(sent)["text"], golden("result-again-plan", None))
+
     def test_every_word_is_a_required_string_with_a_limit(self):
         words = self.defs["words"]
         self.assertEqual(sorted(words["required"]), sorted(words["properties"]))

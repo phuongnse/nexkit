@@ -50,6 +50,7 @@
       ],
       "expect": {
         "attention.reason": "acceptRefused",
+        "attention.text": "Its 2 automatic updates of the change are used up.",
         "rounds.updates": 2,
         "rounds.conflicts": 0
       }

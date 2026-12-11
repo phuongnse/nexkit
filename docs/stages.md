@@ -9,7 +9,7 @@ This page is for people who use NexKit on a repository. After it, you know what 
 | Review | Read the checkout and never change it | The pull request review and the `nexkit/review` status | [Review](#review) |
 | A person's pull request | Read the checkout and never change it | The review and both statuses, never a push or a merge | [A person's pull request](#a-persons-pull-request) |
 
-What each stage can see and change is set out in [Agents](agents-and-profiles.md#what-each-stage-can-see-and-change). What a run's jobs are, and what you see during one, is in [How it works](how-it-works.md). What NexKit does after a merge, and when an issue or pull request closes without one, is in [Merged and closed work](merged-and-closed-work.md).
+What each stage can see and change is set out in [Agents](agents-and-profiles.md#what-each-stage-can-see-and-change). What a run's jobs are, and what you see during one, is in [How it works](how-it-works.md). What NexKit does after a merge, and when a person closes an issue or a pull request, is in [Merged and closed work](merged-and-closed-work.md).
 
 ## What every agent writes
 

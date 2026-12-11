@@ -1,6 +1,6 @@
 # Merged and closed work
 
-This page is for people whose NexKit pull request merged, or whose issue or pull request closed without a merge. After reading it, you know what NexKit closes, which branches it deletes and when a person acts.
+This page is for people whose NexKit pull requests merge or close. After it, you know what NexKit does after a merge, which branches of closed work it deletes, and what happens when a person closes an issue or a pull request while its round runs.
 
 ## After the merge
 

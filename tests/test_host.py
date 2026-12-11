@@ -1011,6 +1011,96 @@ class TakeTest(TestCase):
         # Each is the engine's to check, and each carries its time from the source.
         self.assertEqual({e["at"] for e in events}, {LATER})
 
+    def test_a_writer_s_edit_of_the_text_or_title_gives_one_text_changed_event(self):
+        gh = self.gh
+        gh.edit_issue(42, "Please add it, with a limit.", login="alice", at=LATER)
+        newest = "2026-01-02T00:00:09Z"
+        gh.edit_issue(42, "Please add it, with a limit of 10.", login="olivia", at=newest)
+        events = self.taken_events()
+        # The newest text holds the earlier one, so only it is sent.
+        [event] = events
+        seconds = int(datetime.fromisoformat(newest.replace("Z", "+00:00")).timestamp())
+        self.assertEqual((event["kind"], event["id"]), ("textChanged", f"edit-{seconds}"))
+        self.assertEqual(event["by"], {"id": "olivia", "role": "writer"})
+        self.assertEqual(event["text"], {"name": "body", "ref": "42"})
+        self.assertEqual(event["at"], newest)
+        self.assertEqual(self.cursor(), (newest, f"edit-{seconds}"))
+        # A rename after it is the newest change, named by its issue event.
+        renamed = gh.rename_issue(
+            42, "Add it with a limit", login="alice", at="2026-01-02T00:00:20Z"
+        )
+        [event] = self.taken_events()
+        self.assertEqual(
+            (event["kind"], event["id"]), ("textChanged", f"issue-event-{renamed['id']}")
+        )
+        self.assertEqual(event["text"], {"name": "title", "ref": "42"})
+        self.assertEqual(self.taken_events(), [])
+
+    def test_a_person_s_pull_request_takes_its_events_with_no_issue_revisions_read(self):
+        gh = self.gh
+        gh.add_pull(7, 5, head_sha="b" * 40)
+        gh.pr_reviews[7] = []
+        self.assertTrue(host.store_created(gh, self.CFG, 7))
+        gh.pr_reviews[7].append(
+            {
+                "id": gh._id(),
+                "user": {"login": "olivia", "type": "User"},
+                "state": "CHANGES_REQUESTED",
+                "body": "Please fix.",
+                "submitted_at": LATER,
+                "commit_id": "b" * 40,
+            }
+        )
+        events = []
+
+        def step(state, event, found_policies):
+            events.append(event)
+            return {"state": state, "actions": [], "changed": False}
+
+        with mock.patch.object(host, "step", step):
+            self.assertEqual(host.take(gh, self.CFG, 7), [])
+        self.assertEqual([e["kind"] for e in events], ["changesRequested"])
+
+    def test_an_edit_by_a_reader_a_bot_or_the_app_or_of_formatting_only_gives_no_event(self):
+        gh = self.gh
+        gh.edit_issue(42, "Please add it, with a limit.", login="bob", at=LATER)
+        gh.edit_issue(
+            42, "Please add it,   with a **limit**.", login="alice", at="2026-01-02T00:00:01Z"
+        )
+        gh.edit_issue(
+            42, "Please add it, with a limit and more.", login=BOT_LOGIN, at="2026-01-02T00:00:02Z"
+        )
+        gh.edit_issue(
+            42,
+            "Please add it, with a limit and even more.",
+            login="ci[bot]",
+            at="2026-01-02T00:00:03Z",
+        )
+        gh.edit_issue(
+            42,
+            "- [ ] Please add it, with a limit and even more.",
+            login="alice",
+            at="2026-01-02T00:00:04Z",
+        )
+        gh.edit_issue(
+            42,
+            "- [x] Please add it, with a limit and even more.",
+            login="alice",
+            at="2026-01-02T00:00:05Z",
+        )
+        gh.rename_issue(42, "Add it", login="bob", at="2026-01-02T00:00:06Z")
+        gh.rename_issue(42, "**Add it**", login="alice", at="2026-01-02T00:00:07Z")
+        # The first of these changes more than formatting, but its editor cannot write.
+        events = [e for e in self.taken_events() if e["kind"] == "textChanged"]
+        self.assertEqual([(e["id"], e["by"]["id"]) for e in events], [])
+
+    def test_an_edit_with_no_text_from_github_counts_as_a_change_by_its_editor(self):
+        gh = self.gh
+        gh.edit_issue(42, "Please add it, with a limit.", login="alice", at=LATER)
+        gh.revisions[42][-1] = ("alice", None, LATER)
+        [event] = self.taken_events()
+        self.assertEqual((event["kind"], event["by"]["id"]), ("textChanged", "alice"))
+
     def test_a_command_is_answered_and_the_cursor_names_the_source_taken(self):
         asked = self.gh.human_comment(42, "/nexkit plan", at=LATER)
         [(event, actions)] = host.take(self.gh, self.CFG, 42)
@@ -1713,6 +1803,49 @@ class DecideTest(HostCase):
         with mock.patch.object(host, "step", spy):
             self.after_plan(write=True)
         self.assertEqual(len(seen), 2)
+
+    def test_an_edit_after_the_plan_is_sent_once(self):
+        self.gh.edit_issue(5, "Please add it, quickly.", login="alice", at="2026-01-02T00:00:00Z")
+        seen, spy = self.spied()
+        with mock.patch.object(host, "step", spy):
+            step = self.after_plan(write=True)
+        self.assertEqual([event["kind"] for _, event, _ in seen], ["actionFinished", "textChanged"])
+        self.assertEqual((step["state"], step["command"]), ("start", "plan"))
+        # The stored state has taken the edit now: it is not sent again.
+        with mock.patch.object(host, "step", spy):
+            self.after_plan(write=True)
+        self.assertEqual(len(seen), 2)
+
+    def test_the_reason_of_a_plan_that_an_edit_started_names_the_editor_and_links_the_issue(self):
+        self.gh.edit_issue(5, "Please add it, quickly.", login="alice", at="2026-01-02T00:00:00Z")
+        [edit] = autopilot.issue_changes(self.gh, 5)
+        seen, spy = self.spied()
+        # The stored state took the edit, which started another plan.
+        plan_running(self.gh, self.cfg, 5, recentEvents=[edit["name"]])
+        with mock.patch.object(host, "step", spy):
+            step = self.after_plan(write=True)
+        self.assertEqual(seen, [])
+        self.assertEqual((step["state"], step["command"]), ("start", "plan"))
+        self.assertEqual(step["reason"], "`@alice` edited the issue after the plan")
+        self.assertEqual(step["cause"], "https://github.com/acme/app/issues/5")
+
+    def test_an_edit_by_a_reader_after_the_plan_is_not_sent(self):
+        self.gh.edit_issue(5, "Please add it, quickly.", login="bob", at="2026-01-02T00:00:00Z")
+        seen, spy = self.spied()
+        with mock.patch.object(host, "step", spy):
+            self.after_plan(write=True)
+        self.assertEqual([event["kind"] for _, event, _ in seen], ["actionFinished"])
+
+    def test_the_newest_change_after_the_plan_is_the_one_sent_and_named(self):
+        self.gh.edit_issue(5, "Please add it, quickly.", login="alice", at="2026-01-02T00:00:00Z")
+        comment = self.gh.human_comment(
+            5, "Make it slow.", login="olivia", at="2026-01-03T00:00:00Z"
+        )
+        seen, spy = self.spied()
+        with mock.patch.object(host, "step", spy):
+            self.after_plan(write=True)
+        self.assertEqual([event["kind"] for _, event, _ in seen], ["actionFinished", "commented"])
+        self.assertEqual(seen[1][1]["id"], host.event_id("comment", comment))
 
     def test_a_stored_state_with_nothing_to_carry_out_after_the_plan_waits_for_a_person(self):
         restate(self.gh, 5, state="awaitingApproval", pending=[], recentEvents=[])
@@ -2575,6 +2708,45 @@ class ClosingCommandTest(HostCase):
         event["comment"]["id"] = comment["id"]
         decision = route(self.gh, "issue_comment", event, cfg=self.cfg)
         self.assertEqual(decision["action"], "implement")
+
+
+class ReplacedGoTest(HostCase):
+    """A person's `/nexkit go` that a writer's edit, taken after it in the same run, replaced
+    with a plan starts no agent (`host.command`)."""
+
+    def go(self, taken):
+        self.issue(5)
+        return host.command(
+            make_config(), 5, "go", gh=self.gh, taken=taken, by="alice", source_id=11
+        )
+
+    @staticmethod
+    def request():
+        return host._event("requested", 5, LATER, "comment-11", what="go", by=None, note="")
+
+    @staticmethod
+    def edit():
+        return host._event("textChanged", 5, LATER, "edit-1767312000", by=None, text={})
+
+    def test_a_go_that_a_later_edit_of_the_same_take_cancelled_is_refused(self):
+        run = {"kind": "runAgent", "stage": "implement", "id": "a1"}
+        replanned = [
+            {"kind": "cancel", "action": "a1"},
+            {"kind": "runAgent", "stage": "plan", "id": "a2"},
+        ]
+        taken = [(self.request(), [run]), (self.edit(), replanned)]
+        self.assertEqual(self.go(taken), "refused")
+
+    def test_a_go_that_nothing_cancelled_starts_its_round(self):
+        run = {"kind": "runAgent", "stage": "implement", "id": "a1"}
+        elsewhere = [{"kind": "cancel", "action": "other"}]
+        self.assertEqual(self.go([(self.request(), [run])]), "implement")
+        self.assertEqual(self.go([(self.request(), [run]), (self.edit(), elsewhere)]), "implement")
+        # An edit taken before the go cannot cancel what the go started.
+        self.assertEqual(
+            self.go([(self.edit(), [{"kind": "cancel", "action": "a1"}]), (self.request(), [run])]),
+            "implement",
+        )
 
 
 class NoConfigurationTest(HostCase):

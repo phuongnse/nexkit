@@ -167,6 +167,21 @@ query($ids: [ID!]!, $after: String) {
 }
 """
 
+# The revisions of an issue's text with their texts, as `COMMENT_REVISIONS_QUERY` reads a
+# comment's (see `GitHub.issue_revisions`).
+ISSUE_REVISIONS_QUERY = """
+query($owner: String!, $name: String!, $number: Int!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    issue(number: $number) {
+      userContentEdits(first: 25, after: $after) {
+        pageInfo { hasNextPage endCursor }
+        nodes { editedAt diff editor { __typename login } }
+      }
+    }
+  }
+}
+"""
+
 COMMENT_BATCH = 100
 
 
@@ -657,6 +672,45 @@ class GitHub:
     def issue_editors(self, number):
         """The logins of everyone who changed an issue's text or title (see `issue_edits`)."""
         return sorted({login for login, _ in self.issue_edits(number)})
+
+    def issue_revisions(self, number):
+        """The edit history of an issue's text as a list of (login, text, edited_at), oldest
+        first, as `comment_revisions` gives a comment's: a bot's login has the `[bot]` suffix,
+        and `text` is None when GitHub gives none. An issue that was never edited has none, and
+        a page that GitHub does not give ends the list with ("", None, None)."""
+        owner, name = self.repository.split("/")
+        gathered, after, missing = [], None, False
+        while True:
+            found = self.graphql(
+                ISSUE_REVISIONS_QUERY,
+                {"owner": owner, "name": name, "number": number, "after": after},
+            )
+            issue = (found.get("repository") or {}).get("issue") or {}
+            edits = issue.get("userContentEdits") or {}
+            nodes = edits.get("nodes") or []
+            if any(not node for node in nodes):
+                missing = True
+            gathered.extend(node for node in nodes if node)
+            info = edits.get("pageInfo") or {}
+            if not info.get("hasNextPage"):
+                break
+            after = info.get("endCursor")
+            if not after:
+                missing = True
+                break
+        # GitHub lists the newest first; a stable sort keeps that order for equal times.
+        gathered.reverse()
+        gathered.sort(key=lambda node: node.get("editedAt") or "")
+        revisions = []
+        for node in gathered:
+            editor = node.get("editor") or {}
+            login = editor.get("login") or ""
+            if editor.get("__typename") == "Bot" and login:
+                login = f"{login}[bot]"
+            revisions.append((login, node.get("diff"), node.get("editedAt")))
+        if missing:
+            revisions.append(("", None, None))
+        return revisions
 
     def blocked_by(self, number):
         """The issues that block this one (GitHub issue dependencies), or [] where the API

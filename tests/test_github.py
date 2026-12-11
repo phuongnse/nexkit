@@ -349,6 +349,67 @@ class CommentRevisionsTests(unittest.TestCase):
         query.assert_not_called()
 
 
+class IssueRevisionsTests(unittest.TestCase):
+    """`issue_revisions` gives an issue's edit history as `comment_revisions` gives a comment's."""
+
+    BOT = {"__typename": "Bot", "login": "nexkit-acme"}
+    USER = {"__typename": "User", "login": "olivia"}
+
+    def setUp(self):
+        self.gh = GitHub(repository="acme/app", token="t")
+
+    def page(self, *edits, more=None):
+        nodes = [{"editedAt": at, "diff": text, "editor": who} for who, text, at in edits]
+        info = {"hasNextPage": bool(more), "endCursor": more}
+        return {"repository": {"issue": {"userContentEdits": {"nodes": nodes, "pageInfo": info}}}}
+
+    def revised(self, answers):
+        with mock.patch.object(self.gh, "graphql", side_effect=answers) as query:
+            return self.gh.issue_revisions(5), query
+
+    def test_the_revisions_come_oldest_first_with_bot_suffix_and_time(self):
+        found, query = self.revised(
+            [
+                self.page(
+                    (self.USER, "b", "2026-01-02T00:00:00Z"),
+                    (self.BOT, "a", "2026-01-01T00:00:00Z"),
+                )
+            ]
+        )
+        self.assertEqual(
+            found,
+            [
+                ("nexkit-acme[bot]", "a", "2026-01-01T00:00:00Z"),
+                ("olivia", "b", "2026-01-02T00:00:00Z"),
+            ],
+        )
+        query.assert_called_once()
+        self.assertEqual(
+            query.call_args.args[1], {"owner": "acme", "name": "app", "number": 5, "after": None}
+        )
+
+    def test_revisions_on_a_later_page_come_in_order_too(self):
+        found, query = self.revised(
+            [
+                self.page((self.USER, "b", "2026-01-02T00:00:00Z"), more="r1"),
+                self.page((self.USER, "a", "2026-01-01T00:00:00Z")),
+            ]
+        )
+        self.assertEqual([text for _, text, _ in found], ["a", "b"])
+        self.assertEqual(query.call_args_list[-1].args[1]["after"], "r1")
+
+    def test_an_issue_that_was_never_edited_has_none(self):
+        found, _ = self.revised([{"repository": {"issue": {"userContentEdits": None}}}])
+        self.assertEqual(found, [])
+
+    def test_a_page_that_is_missing_ends_the_history_with_an_unknown_revision(self):
+        answer = self.page((self.USER, "a", "2026-01-01T00:00:00Z"))
+        answer["repository"]["issue"]["userContentEdits"]["nodes"].append(None)
+        found, _ = self.revised([answer])
+        self.assertEqual(found[-1], ("", None, None))
+        self.assertEqual(len(found), 2)
+
+
 class BranchTests(unittest.TestCase):
     def setUp(self):
         self.gh = GitHub(repository="acme/app", token="t")

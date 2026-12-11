@@ -8,6 +8,7 @@ the call, so the engine alone writes the prompt.
 
 from __future__ import annotations
 
+import difflib
 import os
 import re
 from pathlib import Path
@@ -18,6 +19,7 @@ from .autopilot import (
     PART,
     edited_after_vouch,
     in_repository,
+    issue_changes,
     part_of_parent,
     vouch,
 )
@@ -36,12 +38,14 @@ from .state import (
     answers_text,
     bot_record,
     by_bot,
+    inert_markers,
     joined_plan,
     latest_plan,
     plan_text,
     read_state,
 )
 from .textutil import clip as clip_text
+from .textutil import fence
 
 # The section of a NexKit pull request description that `publish.pull_body` writes from the
 # implement result's `outside_plan`.
@@ -142,6 +146,55 @@ def entries(comments):
             }
         )
     return found
+
+
+def _line_diff(before, after):
+    """The lines that `after` changes in `before`, as a unified diff with one line of context
+    and no file header."""
+    lines = difflib.unified_diff(before.splitlines(), after.splitlines(), lineterm="", n=1)
+    return "\n".join(list(lines)[2:])
+
+
+def edit_notes(gh, number, plan):
+    """The changes that writers made to issue `number`'s title or text after the plan comment
+    `plan` (`autopilot.issue_changes`), as discussion entries of the kind `note`, oldest first.
+    A text change shows as a line diff and a title change as the old and the new title. What a
+    person wrote is untrusted: each text is redacted and has its marker openings made inert."""
+    redact = Redactor()
+
+    def safe(text):
+        return inert_markers(redact(text))
+
+    notes = []
+    for change in issue_changes(gh, number, plan["created_at"]):
+        before, after = change["before"], change["after"]
+        if change["what"] == "title":
+            old = safe(before) if isinstance(before, str) else "an earlier title"
+            new = safe(after) if isinstance(after, str) else "another title"
+            text = f'Changed the title from "{old}" to "{new}".'
+        elif before is None or after is None:
+            text = (
+                "Edited the issue's text. GitHub did not give the text of this edit, so the "
+                "issue's text in this prompt is the current one."
+            )
+        else:
+            diff = safe(_line_diff(before, after))
+            ticks = fence(diff)
+            text = f"Edited the issue's text:\n\n{ticks}diff\n{diff}\n{ticks}"
+        notes.append(
+            {
+                "id": change["name"],
+                "author": change["login"],
+                "at": change["at"],
+                "kind": "note",
+                "text": text,
+            }
+        )
+    return notes
+
+
+def _at(entry):
+    return entry["at"]
 
 
 def _saved_feedback(comments):
@@ -691,7 +744,12 @@ def fetch(gh, decision, stage, fix_result=None, results=None, ci=None, cfg=None,
         previous = {}
         if plan:
             at = next(i for i, c in enumerate(comments) if c["id"] == plan["id"])
-            previous.update(text=plan_text(plan), before=len(entries(comments[:at])))
+            before = len(entries(comments[:at]))
+            previous.update(text=plan_text(plan), before=before)
+            # What writers changed in the issue's title or text since the plan, among what was
+            # said since it.
+            since = sorted([*on_item[before:], *edit_notes(gh, decision["issue"], plan)], key=_at)
+            inputs["discussion"]["item"] = [*on_item[:before], *since]
         if decision.get("previous_profile"):
             previous["profile"] = decision["previous_profile"]
         if previous:

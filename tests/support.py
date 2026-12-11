@@ -278,6 +278,9 @@ class FakeGitHub:
         self.alerts = []  # the open Dependabot alerts
         self.alerts_error = None
         self.edits = {}  # issue number -> (login, time) of each change to its text or title
+        # issue number -> (login, text, time) of each revision of its text, oldest first, as
+        # `issue_revisions` reads them: the first is the text its author wrote.
+        self.revisions = {}
         self.issues = {}
         self.issue_comments = defaultdict(list)
         self.pulls = {}
@@ -656,6 +659,41 @@ class FakeGitHub:
 
     def issue_edits(self, number):
         return list(self.edits.get(number, []))
+
+    def issue_revisions(self, number):
+        if "pull_request" in self.issues.get(number, {}):
+            # GraphQL's `issue(number:)` answers a pull request's number with NOT_FOUND.
+            raise GitHubError(404, "Could not resolve to an Issue")
+        return list(self.revisions.get(number, []))
+
+    def edit_issue(self, number, body, login="alice", at="2026-01-01T00:00:00Z"):
+        """`login` changes an issue's text to `body` at `at`, as GitHub keeps the edit: the
+        revision of the text before it (the author's, the first time), the new revision, and
+        the edit that vouching reads."""
+        issue = self.issues[number]
+        if number not in self.revisions:
+            author = (issue.get("user") or {}).get("login") or "alice"
+            self.revisions[number] = [(author, issue.get("body") or "", issue.get("created_at"))]
+        self.revisions[number].append((login, body, at))
+        self.edits.setdefault(number, []).append((login, at))
+        issue["body"] = body
+        self._touch(number)
+
+    def rename_issue(self, number, title, login="alice", at="2026-01-01T00:00:00Z"):
+        """`login` changes an issue's title to `title` at `at`: a `renamed` issue event."""
+        issue = self.issues[number]
+        event = {
+            "id": self._id(),
+            "event": "renamed",
+            "actor": {"login": login, "type": "User"},
+            "created_at": at,
+            "rename": {"from": issue["title"], "to": title},
+        }
+        self.events[number].append(event)
+        self.edits.setdefault(number, []).append((login, at))
+        issue["title"] = title
+        self._touch(number)
+        return event
 
     def workflow_run(self, run_id):
         if run_id not in self.runs:

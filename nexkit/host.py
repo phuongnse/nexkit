@@ -980,15 +980,21 @@ def _pull(doc):
     return int(change) if change.isdigit() else None
 
 
-def _sources(gh, number, pull, comments):
+def _sources(gh, number, pull, comments, changes=()):
     """The `_Source`s of work item `number`, whose change is the pull request `pull`, oldest
     first, in the order the cursor keeps: its comments (`comments`) and those of its pull
-    request, the reviews of the pull request and the item's issue events."""
+    request, the reviews of the pull request, the item's issue events and the changes to its
+    text that count (`changes`, from `autopilot.issue_changes`), each an `edit` that GitHub
+    names by no number, so the Unix second of its time is its number."""
     found = [("comment", raw, number) for raw in comments]
     if pull:
         found += [("comment", raw, pull) for raw in gh.comments(pull)] if pull != number else []
         found += [("review", raw, pull) for raw in gh.reviews(pull)]
     found += [("issue-event", raw, number) for raw in gh.issue_events(number)]
+    for change in changes:
+        if change["what"] == "text":
+            raw = {"id": int(change["name"].rpartition("-")[2]), "created_at": change["at"]}
+            found.append(("edit", raw, number))
     sources = []
     for kind, raw, on in found:
         try:
@@ -1002,14 +1008,33 @@ def _sources(gh, number, pull, comments):
 def _newer(one, cursor, stored):
     """Whether the source `one` is after the cursor, or, while there is none, after the state
     comment `stored`: the first state counts what came before the comment, and of the comment's
-    own second only a comment with a higher id follows."""
+    own second only a comment with a higher id follows, and an edit of the text, which GitHub
+    times to the second and gives no id to compare, since a change that plans again once too often
+    costs less than one that is missed."""
     if cursor:
         return one.place > item_state.order(cursor)
     at = stored.get("created_at") or NO_TIME
+    if one.at == at and one.kind == "edit":
+        return True
     return one.at > at or (one.at == at and one.kind == "comment" and one.raw["id"] > stored["id"])
 
 
-def _taken_event(gh, number, pull, comments, holds, one, taken=lambda: True):
+def _edit_event(number, change):
+    """The `textChanged` event of the change `change` to an item's title or text
+    (`autopilot.issue_changes`)."""
+    name = "title" if change["what"] == "title" else "body"
+    text = {"name": name, "ref": str(number)}
+    return _event(
+        "textChanged",
+        number,
+        change["at"],
+        change["name"],
+        by=_person(change["login"], "writer"),
+        text=text,
+    )
+
+
+def _taken_event(gh, number, pull, comments, holds, one, taken=lambda: True, changes=()):
     """The event that the source `one` gives work item `number`, or None for a source that
     gives none: a comment of a bot, a review that is not a writer's approval or request for
     changes, any other event of an issue. `pull` is the item's change, `comments` the item's
@@ -1017,10 +1042,15 @@ def _taken_event(gh, number, pull, comments, holds, one, taken=lambda: True):
     takes the issue: adding a hold label counts only then, and its name is the event's reason, as
     autopilot reads one only then (`autopilot.held`). Removing one always counts: the engine
     ignores `released` while the item is not held, and without it a hold stored while autopilot
-    took the issue could never end. What each event does is the engine's to decide."""
+    took the issue could never end. `changes` are the changes to the item's title or text that
+    count (`autopilot.issue_changes`): an `edit` source or a `renamed` issue event gives a
+    `textChanged` event only when one names it, so an edit by someone who cannot write, by a bot
+    or that changes only formatting gives none. What each event does is the engine's to decide."""
     raw, name, at = one.raw, one.name, one.at
     user = raw.get("user") or {}
     login = user.get("login") or ""
+    if one.kind == "edit" or (one.kind == "issue-event" and raw.get("event") == "renamed"):
+        return next((_edit_event(number, c) for c in changes if c["name"] == name), None)
     if one.kind == "issue-event":
         label = (raw.get("label") or {}).get("name")
         if raw.get("event") not in ("labeled", "unlabeled") or label not in holds:
@@ -1244,7 +1274,17 @@ def _take(gh, cfg, number, tries, sleep):
     cursor = item_state.since(comment)
     comments = gh.comments(number)
     pull = _pull(doc)
-    sources = [one for one in _sources(gh, number, pull, comments) if _newer(one, cursor, comment)]
+    # A person's own pull request is a work item too, but GitHub has no issue behind its
+    # number for `issue_revisions`, and its text is not an issue's to edit.
+    changes = [] if doc.get("itemKind") == "reviewOnly" else autopilot.issue_changes(gh, number)
+    sources = [
+        one for one in _sources(gh, number, pull, comments, changes) if _newer(one, cursor, comment)
+    ]
+    # Each run takes only the newest change to the title or text: the newest text holds the
+    # earlier ones, and the prompt lists each of them from GitHub's history (`context.fetch`).
+    named = {change["name"] for change in changes}
+    changed = [one for one in sources if one.name in named and one.kind in ("edit", "issue-event")]
+    newest = changed[-1].cursor if changed else None
     holds = {name for name, does in autopilot.autopilot_labels(cfg).items() if does.get("hold")}
     closed = {}
 
@@ -1281,7 +1321,9 @@ def _take(gh, cfg, number, tries, sleep):
     )
     taken = []
     for one in sources:
-        event = _taken_event(gh, number, pull, comments, holds, one, takes_it)
+        if one in changed and one.cursor != newest:
+            continue
+        event = _taken_event(gh, number, pull, comments, holds, one, takes_it, changes)
         if event is not None and protocol.check(event, "event.schema.json", "event"):
             event = None
         if event is None:
@@ -1657,7 +1699,11 @@ def after_plan(gh, cfg, issue, plan, run, record, start, comments, pull=None, wr
         raise Unread(NO_CONFIG)
     number, data = issue["number"], plan_data(plan)
     said = [] if pull else autopilot._commented_after(comments, plan)
-    picked = _picked(said[-1].get("body"), data) if said else None
+    edits = [] if pull else autopilot.edited_after(gh, number, plan)
+    # The newest change after the plan, a comment or an edit of the issue's title or text: the
+    # engine is sent that one, since it holds the earlier ones.
+    edit = _newer_edit(said, edits)
+    picked = _picked(said[-1].get("body"), data) if said and not edit else None
     result_id = _run_event_id(run.get("url"))
 
     def row(state):
@@ -1665,6 +1711,7 @@ def after_plan(gh, cfg, issue, plan, run, record, start, comments, pull=None, wr
             raise Unfit("The item has no state to decide on.")
         seen = set(state["recentEvents"])
         told = any(event_id("comment", comment) in seen for comment in said)
+        told = told or any(change["name"] in seen for change in edits)
         running = next(
             (a for a in state["pending"] if a["kind"] == "runAgent" and a.get("stage") == "plan"),
             None,
@@ -1674,7 +1721,10 @@ def after_plan(gh, cfg, issue, plan, run, record, start, comments, pull=None, wr
         if running and result_id not in seen and not told:
             change = {"version": running.get("changeVersion")}
             events.append(_result(number, plan, data, run, change))
-        if said and event_id("comment", said[-1]) not in seen:
+        if edit:
+            if edit["name"] not in seen:
+                events.append(_edit_event(number, edit))
+        elif said and event_id("comment", said[-1]) not in seen:
             asked = (state.get("attention") or {}).get("ref") or str(plan["id"])
             events.append(_said(gh, number, said[-1], picked, asked))
         return events
@@ -1687,7 +1737,21 @@ def after_plan(gh, cfg, issue, plan, run, record, start, comments, pull=None, wr
     after = [name for name in state["asked"] if name in REMEMBER]
     limits = (cfg["autopilot"]["max_parts"], cfg["autopilot"]["max_depth"])
     view = _PlanView(issue, plan, data, run, start, pull, picked, said, limits)
+    if edit:
+        view.edit, view.link = edit, autopilot.issue_url(gh, number)
     return view.carry(state["pending"], before, after)
+
+
+def _newer_edit(said, edits):
+    """The newest of the changes to an item's title or text `edits` (`autopilot.issue_changes`)
+    when it is after the newest of the collaborators' comments `said`, otherwise None."""
+    if not edits:
+        return None
+    if not said:
+        return edits[-1]
+    latest = usage.parse_iso(said[-1].get("created_at"))
+    when = usage.parse_iso(edits[-1]["at"])
+    return edits[-1] if latest is None or (when is not None and when > latest) else None
 
 
 class _PlanView:
@@ -1699,6 +1763,9 @@ class _PlanView:
         self.issue, self.plan, self.data, self.run = issue, plan, data or {}, run
         self.start, self.pull, self.picked, self.said = start, pull, picked, said
         self.most_parts, self.most_depth = limits
+        # The newest change to the issue's title or text after the plan, when it is newer than
+        # the comments after the plan, and the link to the issue that shows it.
+        self.edit, self.link = None, ""
 
     def carry(self, pending, before, after):
         """The step for what the stored outbox `pending` holds, the first action of each kind
@@ -1777,7 +1844,10 @@ class _PlanView:
             return self.step("start", reason, command="plan", answers=found, **start, **cause)
         if not asked:
             reason, cause = "collaborators commented after the plan", {}
-            if self.said:
+            if self.edit:
+                reason = f"`@{self.edit['login']}` edited the issue after the plan"
+                cause = {"cause": self.link}
+            elif self.said:
                 said = self.said[-1]
                 login = (said.get("user") or {}).get("login")
                 if login:
@@ -2175,9 +2245,14 @@ def after_go(gh, cfg, issue, comment, run, record, start, comments, write=False)
     state to decide on."""
     number = issue["number"]
     said = autopilot._commented_after(comments, comment)
+    # With no comment after the round, a change to the issue's title or text counts as one.
+    edits = [] if said else autopilot.edited_after(gh, number, comment)
+    edit = edits[-1] if edits else None
     picked = _picked(said[-1].get("body"), run) if said else None
     by = ((said[-1].get("user") or {}).get("login") or "") if picked else ""
     view = _RoundView(issue, run, start, said, picked)
+    if edit:
+        view.edit, view.link = edit, autopilot.issue_url(gh, number)
     doc = stored(gh, cfg, number)[1] if cfg is not None else None
     if doc is None:
         raise Unfit("The item has no state to decide on.")
@@ -2216,6 +2291,12 @@ def after_go(gh, cfg, issue, comment, run, record, start, comments, write=False)
             text = {"name": "comment", "ref": str(said[-1]["id"])}
             by_reader = _person(login, "reader")
             events.append(_event("commented", number, at, name, by=by_reader, text=text))
+    elif edit:
+        # `take` stored it, or this sends it: a writer's change of the title or text.
+        if edit["name"] in seen:
+            heard = "textChanged"
+        else:
+            events.append(_edit_event(number, edit))
     else:
         closed = _closed_since(gh, issue, comment)
         view.closed = list(closed)
@@ -2316,6 +2397,8 @@ class _RoundView:
     def __init__(self, issue, run, start, said, picked):
         self.issue, self.run, self.start, self.said, self.picked = issue, run, start, said, picked
         self.closed, self.by_event = [], None
+        # The change to the issue's title or text after the round, and the link to the issue.
+        self.edit, self.link = None, ""
 
     def step(self, state, reason="", **fields):
         return autopilot._step(self.issue, state, reason, **fields)
@@ -2358,13 +2441,17 @@ class _RoundView:
             return self.step("start", reason, command="go", answers=found, **fields)
         if stage != "plan":
             raise Unfit(f"The engine starts {stage} after a blocked round with no answers.")
+        cause = {}
         if self.by_event == "commented":
             reason = "collaborators commented after the stopped `/nexkit go`"
+        elif self.edit and not self.closed:
+            reason = f"`@{self.edit['login']}` edited the issue after the stopped `/nexkit go`"
+            cause = {"cause": self.link}
         else:
             listed = ", ".join(f"#{n}" for n in self.closed)
             reason = f"{listed}, which blocked it, closed after the stopped `/nexkit go`"
         reason += ", so autopilot plans again"
-        return self.step("start", reason, command="plan", **start)
+        return self.step("start", reason, command="plan", **start, **cause)
 
     def waits(self, reason):
         if reason == "handMadeChange":
@@ -2793,6 +2880,9 @@ def command(
     if mine:
         if observed and _on_base(gh, cfg, item, observed, pull):
             return "noChange"
+        if _cancelled_later(taken, name):
+            # A writer's edit taken after the command replaced its implement round with a plan.
+            return "refused"
         return starts(mine[0]) or "refused"
     _, seen_doc = stored(gh, cfg, item)
     if sourced and seen_doc is not None and {name, f"{name}-moved"} & set(seen_doc["recentEvents"]):
@@ -2861,6 +2951,22 @@ def command(
         fix = [a for a in actions if a["kind"] == "runAgent" and a.get("stage") == "fix"]
         carried.extend(fix[:1])
     return starts(actions) or "refused"
+
+
+def _cancelled_later(taken, name):
+    """Whether a later event of `taken`, the (event, actions) pairs that `take` stored in this
+    run, cancels the implement run that the actions of the event `name` started."""
+    ids, cancelled = set(), set()
+    seen = False
+    for event, actions in taken or []:
+        if event["id"] == name:
+            seen = True
+            ids = {
+                a["id"] for a in actions if a["kind"] == "runAgent" and a["stage"] == "implement"
+            }
+        elif seen:
+            cancelled |= {a["action"] for a in actions if a["kind"] == "cancel"}
+    return bool(ids & cancelled)
 
 
 def _latest_round(gh, pull):
@@ -4460,6 +4566,25 @@ def _published_pull(gh, doc, pending):
     return int(found)
 
 
+def _replaced_reason(gh, number):
+    """(reason, fields) of the plan that replaced a lost `/nexkit go`: who changed the issue
+    after its latest plan, when its title or text was the newest change, else the general
+    reason that collaborators commented (`lost_again`). `fields` hold the link to the issue."""
+    reason = "collaborators commented after the plan"
+    comments = gh.comments(number)
+    plan = latest_plan(comments)
+    if plan:
+        edit = _newer_edit(
+            autopilot._commented_after(comments, plan), autopilot.edited_after(gh, number, plan)
+        )
+        if edit:
+            return (
+                f"`@{edit['login']}` edited the issue after the plan",
+                {"cause": autopilot.issue_url(gh, number)},
+            )
+    return reason, {}
+
+
 def lost_again(
     gh,
     cfg,
@@ -4560,16 +4685,17 @@ def lost_again(
             # lost go is not counted, and autopilot starts the plan that the stored state holds,
             # as `_lost_attention` carries out the attention that it holds. The engine decided
             # that plan when it stored it, so it is not asked again.
+            reason, cause = _replaced_reason(gh, number)
             return _stored_step(
                 issue,
                 "start",
-                "collaborators commented after the plan",
+                reason,
                 command="plan",
                 target=number,
                 note="",
                 basis=fields.get("basis"),
                 remember={},
-                **(extra or {}),
+                **{**cause, **(extra or {})},
             )
     action = (pending["kind"], pending.get("stage")) if pending else None
     again = doc.get("again") or {}

@@ -53,6 +53,7 @@ from nexkit.state import (
     with_run,
 )
 from nexkit.status import collect
+from tests import support
 from tests.support import BOT_LOGIN, FIX_OUTPUT, FakeGitHub, make_config
 from tests.test_host import round_stored, split_stored
 from tests.test_item_state import CREATED, HELD, RELEASED
@@ -1429,6 +1430,63 @@ class ScenarioTests(unittest.TestCase):
         pipe.issue(5)
         self.assertEqual(pipe.play(), [("plan", 5), ("go", 5), ("plan", 5), ("go", 5)])
         # The comment replaced the go with a plan, so the first go was refused and ran no agent.
+        self.assertIn("starts nothing", pipe.played[1][2])
+        self.assertEqual(len(pipe.gh.pulls), 1)
+        self.assertEqual(pipe.played[3][2], "merged")
+        self.assertEqual(pipe.gh.issues[5]["state"], "closed")
+
+    def test_a_writer_s_edit_of_the_issue_plans_again_with_its_diff_before_any_go(self):
+        prompts = []
+        asked = [{"question": "Which port?", "options": ["80", "8080"], "recommended": 0}]
+
+        def now():
+            return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        def script(pipe, inputs):
+            if inputs["command"] != "plan":
+                return done()
+            prompts.append(
+                support.prompt_texts(pipe.gh, {"action": "plan", "issue": 5, "note": ""})
+            )
+            # The first plan waits for a person: no question has a recommended option.
+            return plan(questions=asked) if len(prompts) == 1 else plan()
+
+        pipe = Pipeline(self, config(), script)
+        pipe.issue(5)
+        self.assertEqual(pipe.play(), [("plan", 5)])
+        pipe.gh.edit_issue(5, "Please add it.\nUse port 8080.", at=now())
+        with mock.patch.object(autopilot, "start", wraps=autopilot.start) as started:
+            played = pipe.play()
+        self.assertEqual(played, [("plan", 5), ("plan", 5), ("go", 5)])
+        self.assertNotIn("since_plan", prompts[0])
+        self.assertIn("+Use port 8080.", prompts[1]["since_plan"])
+        self.assertIn("@alice", prompts[1]["since_plan"])
+        self.assertEqual(pipe.gh.issues[5]["state"], "closed")
+        # The re-plan starts for the editor's change, and its run comment links the issue.
+        first = started.call_args_list[0].args[1]
+        self.assertEqual(first["command"], "plan")
+        self.assertEqual(first["reason"], "`@alice` edited the issue after the plan")
+        self.assertEqual(first["cause"], "https://github.com/acme/app/issues/5")
+
+    def test_an_edit_before_the_go_begins_plans_again_and_the_first_go_runs_no_agent(self):
+        gos = []
+
+        def now():
+            return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                return plan()
+            gos.append(inputs)
+            if len(gos) == 1:
+                # A writer edits the issue after the plan, before the first go's run begins.
+                pipe.gh.edit_issue(5, "Please add it, with port 8080.", at=now())
+            return done()
+
+        pipe = Pipeline(self, config(), script)
+        pipe.issue(5)
+        self.assertEqual(pipe.play(), [("plan", 5), ("go", 5), ("plan", 5), ("go", 5)])
+        # The edit replaced the go with a plan, so the first go was refused and ran no agent.
         self.assertIn("starts nothing", pipe.played[1][2])
         self.assertEqual(len(pipe.gh.pulls), 1)
         self.assertEqual(pipe.played[3][2], "merged")

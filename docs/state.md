@@ -6,7 +6,27 @@ This page is for people who read a run's comments, markers or `nexkit status --j
 
 This section says what NexKit stores and where.
 
-All state is on GitHub. NexKit stores the plan comment (with profiles, a hidden record of its profile on the line after its marker, which continues in more comments of NexKit's own when it is long), one NexKit comment per run (which continues in more comments of NexKit's own when its report is long), the commit statuses, one comment per round, the pull request's state comment, the item's `### NexKit state` comment, and, with autopilot, one record comment per issue it worked on.
+All state is on GitHub: in the comments and issue texts below, in the commit statuses, and in the Actions artifacts of the next paragraph.
+
+| Record | Where | Markers |
+| --- | --- | --- |
+| Plan | The plan comment. Its profile record sits on the line after the plan marker. Its profile text sits between hidden markers, which agents do not read. Its questions and split sit in a record at the end, which autopilot reads. | `nexkit:plan`, `nexkit:profile`, `nexkit:profile-text`, `nexkit:plan-data` |
+| Continuation of a plan | Each comment after the plan's first one. It names the first comment and its own number. | `nexkit:plan-part` |
+| Run comment | One comment for each command or round. Its record holds the status, the outcome and the agents of each stage. | `nexkit:run` |
+| Continuation of a run report | Each comment after the run's first one. It names the run comment and its own number. | `nexkit:run-part` |
+| Continuation of a long text | Comments that continue a long plan, run report or review. Hidden lines say which `<details>` blocks they reopen or close. | `nexkit:split-start`, `nexkit:split-end` |
+| Pull request state | The pull request's state comment, edited in place. Its record holds the latest feedback. | `nexkit:state` |
+| Item state | The `### NexKit state` comment of an open issue, or of a person's pull request that gets a non-approving review or a `/nexkit` command. Its record holds the engine's state. A cursor line before it holds the newest source taken. See [the GitHub host](github-host.md#take-and-store-events-one-at-a-time). | `nexkit:item-state`, `nexkit:item-since` |
+| Autopilot record | One comment per issue that autopilot worked on, edited in place. It names the command that autopilot started last. | `nexkit:autopilot` |
+| Autopilot answers | The answers that autopilot gave for the owner. Autopilot reads them back when it replans. | `nexkit:answers` |
+| Milestone finished | A note on the last closed issue of a milestone whose issues are all closed. | `nexkit:autopilot-done` |
+| Part issue | An issue for one part of a split. Its text starts with the part's number. | `nexkit:part` |
+| Workflow issue | An issue that a workflow of the repository opens, such as the docs audit. Its text starts with the workflow's file and run. | `nexkit:workflow` |
+| CI bug issue | The issue for a workflow that fails on the default branch, and its reports. Its text starts with the workflow's name. Each report ends with its commit, its failed jobs and its run attempts. See [CI on the default branch](ci-on-the-default-branch.md). | `nexkit:ci`, `nexkit:ci-sha`, `nexkit:ci-failed`, `nexkit:ci-runs` |
+| Flaky-run issue | The issue for a failure that passed only when run again, or that a newer run overtook. Its text starts with the workflow's name and a key for the failure. Each record ends with its run attempts. See [CI on the default branch](ci-on-the-default-branch.md). | `nexkit:ci-flaky`, `nexkit:ci-runs` |
+| Dependabot advisory | The issue for a Dependabot advisory. Its text starts with the advisory's ID and its alert numbers. A part of such an issue names the advisory too. A comment on a closed issue says that Dependabot still reports the advisory. See [Dependabot advisories](dependabot-advisories.md). | `nexkit:dependabot`, `nexkit:dependabot-part`, `nexkit:dependabot-open` |
+| Parent issue note | A note on a parent issue whose sub-issues are all closed. It says whether NexKit closed the parent or a person must decide. | `nexkit:parent-undecided`, `nexkit:parent-unfiled`, `nexkit:parent-closed` |
+| Kept branch note | A note on the issue of a branch that NexKit could not delete. The branch stays until a person deletes it. | `nexkit:branch-kept` |
 
 Three Actions artifacts hold more state, and each can expire: the `nexkit-rate-limit` artifact of a run whose `report` a GitHub rate limit stopped, which a sweep reads, the `nexkit-checks` artifact of the run that the pull request's state comment names, which a fix round reads for its result files, and, with `parallel_checks`, the `nexkit-checks-<group>` artifacts of a stopped round. A run that finds one expired leaves that detail out and carries on. Run comments only show runs.
 

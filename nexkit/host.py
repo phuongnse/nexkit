@@ -4108,7 +4108,8 @@ def conflict_up_to_date(gh, cfg, decision, write=False):
     it answers that a person accepts the pull request (`accept`, `unverifiableCriterion` or
     `personChecklistItem`), and `review` when its last checks and review were of another head or
     did not pass, so it runs the checks again on this head. The stored state decides which, and
-    nothing else: the round counts no automatic fix round, so `rounds.counted` stays. The result
+    nothing else: the round counts no automatic fix round, so `rounds.counted` stays, and a
+    conflict round gives back the conflict round it was counted as (`rounds.conflicts`). The result
     is the pending fix run's, with `upToDate`; its id holds the pull request, its head and the
     run (`_run_event_id`), because the engine drops an event whose id is among its last twenty,
     so a second conflict round on the same head that also found nothing to do is not taken for a

@@ -192,12 +192,23 @@ class Accepts:
     def up_to_date(self):
         """End a fix round whose host found that the change merges cleanly into its base: it
         had nothing to do. Clear the conflict observed on this version and the round's record,
-        and count nothing. Go to `ready` when the last review was of this version, did not
+        and count no fix round. A conflict round, which the record shows (the engine started
+        it, no diagnosis, no automatic fix round, under `resolve`), also gives back the conflict
+        round it was counted as. Go to `ready` when the last review was of this version, did not
         request changes and left no criterion unmet and no check failing, otherwise to the
         checks of this version."""
         rounds, observed = self.s["rounds"], self.s["observed"]
         if observed and observed["version"] == self.version:
             observed["conflicts"] = False
+        record = rounds.get("fixRound") or {}
+        if (
+            record.get("auto")
+            and not record.get("diagnosis")
+            and not rounds.get("automatic")
+            and self.p["conflicts"] == "resolve"
+        ):
+            # The round found nothing to merge before any agent ran: it was no conflict round.
+            rounds["conflicts"] = max(rounds["conflicts"] - 1, 0)
         rounds.pop("fixRound", None)
         if self.review_passed():
             self.ready()

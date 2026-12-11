@@ -112,6 +112,15 @@ MUTANTS = {
         "old": """if work and rounds.pop("automatic", None):""",
         "new": """if work and rounds.pop("automatic", None) and False:""",
     },
+    # A conflict round that finds nothing to merge (`upToDate`) gives its conflict round back.
+    # The conformance suite sees it, and the walker only now and then, as few walks reach it.
+    "up-to-date-keeps-the-conflict-round": {
+        "path": ACCEPTS,
+        "old": """            rounds["conflicts"] = max(rounds["conflicts"] - 1, 0)
+""",
+        "new": """            pass
+""",
+    },
     # A conflict round starts only while fewer than `conflictRounds` have run. The conformance
     # suite and the walker see it.
     "conflict-rounds-plus-one": {

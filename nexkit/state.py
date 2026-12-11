@@ -75,11 +75,13 @@ RUNNING, SUCCESS, FAILURE, PAUSED = "running", "success", "failure", "paused"
 CONTINUED = "continued"
 RUN_ICONS = {RUNNING: "⏳", SUCCESS: "✅", FAILURE: "❌", PAUSED: "⏸️", CONTINUED: "⏭️"}
 # Outcomes of rounds that published nothing for a reason outside the agent's work, or that
-# NexKit stopped in their checks because the base branch moved. They count against neither
-# `fix.max_auto_rounds` nor `conflicts.max_rounds`. `needs_merge`, of rounds whose token may
-# not change workflow files, is only in the comments of releases before the GitHub App.
+# NexKit stopped in their checks because the base branch moved, or that found nothing to merge
+# before any agent ran (`up_to_date`). They count against neither `fix.max_auto_rounds` nor
+# `conflicts.max_rounds`. `needs_merge`, of rounds whose token may not change workflow files,
+# is only in the comments of releases before the GitHub App.
 UNCOUNTED = {
     "needs_merge",
+    "up_to_date",
     "already_on_base",
     "on_base_failed",
     "superseded",
@@ -91,7 +93,8 @@ UNCOUNTED = {
 def conflict_rounds_used(rounds):
     """How many of a pull request's rounds count against `conflicts.max_rounds`: automatic
     conflict rounds, a resumed or retried one once, and none that stopped outside the
-    agent's work."""
+    agent's work or found nothing to merge before any agent ran: those end as an outcome in
+    `UNCOUNTED` or carry `up_to_date`, which stays when a merge attempt changed the outcome."""
     return len(
         [
             run
@@ -99,6 +102,7 @@ def conflict_rounds_used(rounds):
             if run.get("conflicts")
             and not run.get("resumed")
             and not run.get("retry")
+            and not run.get("up_to_date")
             and run.get("outcome") not in UNCOUNTED
         ]
     )

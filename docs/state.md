@@ -34,7 +34,7 @@ Run and round comments skip this check, so a write between a run's read and its 
 
 Each run comment's hidden marker is machine-readable. It holds the command or round, its trigger, its status (running, success, failure, paused or continued) and its outcome, the agents of each stage, the reason a person is needed, the resume record of a paused run, and each `merge.after_workflows` run that an automatic merge started.
 
-A round's marker holds its commit, whether its checks passed and which passed on that commit, each with a digest of its `run` command, and a digest of its `setup` commands. A conflict round's marker holds `conflicts` and the `base_sha` it started for. A plan's record holds `too_large` when the plan says the work does not fit one agent session. A review that carried an earlier approval over is marked `carried`.
+A round's marker holds its commit, whether its checks passed and which passed on that commit, each with a digest of its `run` command, and a digest of its `setup` commands. A conflict round's marker holds `conflicts` and the `base_sha` it started for, and `up_to_date` when it found nothing to merge. A plan's record holds `too_large` when the plan says the work does not fit one agent session. A review that carried an earlier approval over is marked `carried`.
 
 `nexkit status` reads these markers, not the text people read, and NexKit reads a marker only where [Comments and markers](security.md#comments-and-markers) says. The markers can change between releases, so read them through `nexkit status --json`, whose `attention` field gives the reason an item needs a person.
 
@@ -49,7 +49,7 @@ A person meets these outcomes in run comments and in `nexkit status --json`. [Wh
 | `merged` | NexKit merged the pull request after checks and review passed. |
 | `auto_fix` | Checks or the review found something, and an automatic fix round started, up to `fix.max_auto_rounds`. |
 | `conflict_fix` | The pull request conflicts with its base branch, and a round to resolve it started. |
-| `up_to_date` | Git merges the base branch cleanly and GitHub does not report a conflict, so the round had nothing to do. The pull request goes back to where its checks and review left it: ready, merged when `merge.auto` is on, or reviewed again on the same commit when they were of another commit or did not pass. The round counts no automatic fix round. |
+| `up_to_date` | Git merges the base branch cleanly and GitHub does not report a conflict, so the round had nothing to do. The pull request goes back to where its checks and review left it: ready, merged when `merge.auto` is on, or reviewed again on the same commit when they were of another commit or did not pass. The round counts against neither `fix.max_auto_rounds` nor `conflicts.max_rounds`. |
 | `held` | A label holds the issue, so the round waits. A sweep starts it once no label holds the issue. |
 | `ci_waiting` | The checks fail as the default branch does, and its bug issue is open. No fix round starts until the default branch passes. |
 | `retry` | A transient error stopped the run, and the command started again at once. |

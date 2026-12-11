@@ -1314,7 +1314,9 @@ def _stop_round(gh, cfg, decision, agent, outcome, message, reason=None, **field
     fix round that NexKit stopped, for a reason outside the agent's work, gives its round
     back, as the engine decides (`host.stopped_counts`). A round that found the base branch
     merges cleanly (`up_to_date`) reports its end through `host.conflict_up_to_date` and keeps
-    the count as it is, whatever its outcome became."""
+    the count as it is, whatever its outcome became. It counts no conflict round either: the
+    engine gives it back, and its row's `up_to_date` field, which stays when a merge attempt
+    changed the outcome, makes the comments' count skip it (`state.conflict_rounds_used`)."""
     comments = gh.comments(decision["pr"])
     state_id, state = read_state(comments)
     read = json.loads(json.dumps(state))
@@ -1359,10 +1361,11 @@ def _up_to_date(gh, cfg, decision, agent, message, workflow_ref, default_branch)
     follows (`host.conflict_up_to_date`), and the round carries it out: nothing for `ready`, the
     merge for `merge`, and `/nexkit review` on the same head for `review`, as after a head that
     moved (`_head_moved`). When the engine refuses, a person is needed. The round counts no
-    automatic fix round (`_stop_round`)."""
+    automatic fix round and no conflict round: the engine gives the conflict round back, and the
+    row keeps `up_to_date` whatever the outcome becomes (`_stop_round`)."""
     from . import host
 
-    outcome, reason, fields = "up_to_date", None, {}
+    outcome, reason, fields = "up_to_date", None, {"up_to_date": True}
     try:
         answer = host.conflict_up_to_date(gh, cfg, decision, write=True)
     except host.Refused as error:

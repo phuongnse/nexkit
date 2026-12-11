@@ -1,0 +1,75 @@
+{
+  "policies": {
+    "conflicts": "resolve",
+    "conflictRounds": 3
+  },
+  "state": {
+    "example": "ready",
+    "set": {
+      "rounds": {
+        "started": 1,
+        "counted": 0,
+        "conflicts": 1,
+        "signatures": [],
+        "findings": [],
+        "criteria": [
+          "met"
+        ],
+        "checklist": [],
+        "lastReview": {
+          "round": 1,
+          "version": "5a54e2b",
+          "verdict": "approve",
+          "findings": []
+        }
+      },
+      "attention": {
+        "reason": "accept",
+        "text": "The change passed, and a person decides its accept.",
+        "ref": null
+      }
+    }
+  },
+  "steps": [
+    {
+      "event": {
+        "kind": "requested",
+        "what": "fix",
+        "by": {
+          "id": "octocat",
+          "role": "writer"
+        }
+      },
+      "state": "fixing",
+      "changed": true,
+      "actions": [
+        "runAgent"
+      ],
+      "expect": {
+        "rounds.conflicts": 1,
+        "rounds.fixRound.auto": false,
+        "pending.-1.stage": "fix"
+      },
+      "note": "A person's fix round is no conflict round, so it adds nothing to the conflict count."
+    },
+    {
+      "event": {
+        "kind": "actionFinished",
+        "action": "runAgent",
+        "result": "@uptodate"
+      },
+      "state": "ready",
+      "changed": true,
+      "actions": [
+        "needPerson"
+      ],
+      "expect": {
+        "attention.reason": "accept",
+        "rounds.conflicts": 1,
+        "rounds.counted": 0,
+        "pending.-1.kind": "needPerson"
+      },
+      "note": "The base merges cleanly. The person's round keeps the conflict count as it was, since it was not a conflict round."
+    }
+  ]
+}

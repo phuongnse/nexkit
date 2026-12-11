@@ -2,7 +2,7 @@
 
 **An engine that carries an AI agent's work from request to accepted change: it decides every step (plan, change, checks, review, fix rounds, accept) through a versioned protocol, so any application can host it with any agent runtime. A GitHub host and a Claude Code runner come with it.**
 
-The engine only decides. A host runs it as a program, `nexkit-engine <call>`, or over HTTP with `nexkit-engine serve`, which the image `ghcr.io/phuongnse/nexkit-engine:<version>` also runs. The protocol is at version 1.0, and each release attaches its conformance suite, `nexkit-engine-conformance-<version>.json`. A host stores the work and carries out the engine's actions. A runner runs one agent session for one stage. Neither is tied to GitHub or Claude Code. Read [The engine](docs/engine.md).
+The engine only decides. A host runs it as a program, `nexkit-engine <call>`, or over HTTP with `nexkit-engine serve`, which the image `ghcr.io/phuongnse/nexkit-engine:<version>` also runs. The protocol's major version is 1, and the `describe` call answers its minor version, as [Versions](docs/engine.md#versions) says. Each release attaches the protocol's conformance suite, `nexkit-engine-conformance-<version>.json`. A host stores the work and carries out the engine's actions. A runner runs one agent session for one stage. Neither is tied to GitHub or Claude Code. Read [The engine](docs/engine.md).
 
 ```mermaid
 flowchart LR

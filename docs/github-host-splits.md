@@ -1,0 +1,20 @@
+# A revised split on GitHub
+
+This page is for people who change how the GitHub host carries out a revised split. After reading it, you know what the host edits, files, closes and leaves alone when the engine revises a split, and what it tells the engine afterwards. [The GitHub host](github-host.md) holds its policies, and [Splits of a work item](engine-splits.md) holds the engine's rules.
+
+## Carry out a revision
+
+When the stored outbox holds a `createParts` that carries `drop`, the step is a `revise` step. The `step` run carries it out as the App, from the job that holds the App's token and runs no agent. The engine decides what to change, add and drop. The host only refuses to touch a part that ended, and keeps a part open when work on it is under way.
+
+- **Changed parts** get the plan's new title and text. Their part marker and any Dependabot part marker stay first, and the agent's text follows through `inert_markers`. A comment on the part says what changed and links the new plan and the writer's change behind it. It holds links and fixed words, never the agent's text.
+- **Added parts** are filed as a first split files them: sub-issues with the parent's milestone and labels, blocked by the new parts they need and by the existing parts they name.
+- **Dropped parts** with no open NexKit pull request and no implement run under way close as not planned, with a comment that says why. One with either stays open, and so does its pull request. A comment says that a person decides.
+- **Parts that ended**, merged or closed, and issues that autopilot did not file as parts of the parent, are never edited, reopened, commented on or reverted, even when the engine names them.
+
+The parent gets a record comment that lists the parts changed, added, dropped and kept.
+
+## Tell the engine
+
+Right after it carries a revision out, the host sends the engine the result of its `createParts`: the parts it filed, and in `kept` the dropped parts it left open. A kept part then asks a person at once (`splitIncomplete`). A first split is still reported only when one of its parts ends.
+
+A revision that stopped partway runs again, and the sub-issues it filed before are found by their part marker, not filed twice. The end of a part reports the revision too, when its own report never ran. The App's edits of a part are no change of a person, so they start no re-plan.

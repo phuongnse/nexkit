@@ -815,6 +815,12 @@ class GitHub:
             data["labels"] = list(labels)
         return self.request("PATCH", f"{self._repo}/issues/{number}", data)
 
+    def rewrite_issue(self, number, title, body):
+        """Set the title and the text of an issue."""
+        return self.request(
+            "PATCH", f"{self._repo}/issues/{number}", {"title": title, "body": body}
+        )
+
     def add_sub_issue(self, number, child_id):
         """Add an issue, by its database id (not its number), as the last sub-issue."""
         return self.request(

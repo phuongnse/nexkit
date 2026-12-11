@@ -45,7 +45,9 @@ from .route import (
     SPLIT,
     STEP,
     TRUST,
+    branch_for,
     comment_command_line,
+    implementing,
     issue_from_branch,
     parse_command,
     retry_kind,
@@ -2111,7 +2113,7 @@ def _unrun(gh, cfg, issue, pull, comments, rounds, start, now, standing, write=F
     if not pending or since is None or now - since <= wait or not _dispatch_ended(gh, doc):
         return None
     ahead = standing()
-    if ahead["state"] in ("start", "split", "close", "merge") or (
+    if ahead["state"] in ("start", "split", "revise", "close", "merge") or (
         ahead["state"] == "waits" and not ahead["person"]
     ):
         # The sweep carries the stored run out itself, or waits for another issue or a place to
@@ -2700,12 +2702,20 @@ UNFILED_DO = (
 def unfiled(gh, number, subs):
     """Why the sub-issues `subs` of the parent issue `number` are not all its work, or "":
     autopilot filed parts of it, and its latest plan lists more parts than it has
-    sub-issues in this repository, such as a split cut short. A parent that a person split
+    sub-issues in this repository, such as a split cut short. A plan posted after autopilot's
+    latest split record on the parent is a new plan of the split, whose parts the engine
+    files (`revise`), so it never reads as a split cut short. A parent that a person split
     by hand, with none of autopilot's parts, has the parts that person chose."""
     subs = [sub for sub in subs if in_repository(gh, sub)]
     if not any(_part_of(sub, number) for sub in subs):
         return ""
-    plan = latest_plan(gh.comments(number))
+    comments = gh.comments(number)
+    plan = latest_plan(comments)
+    record = find_record(comments)[1]
+    if plan and record.get("command") == "split":
+        posted, filed = parse_iso(plan.get("created_at")), parse_iso(record.get("at"))
+        if posted and filed and posted > filed:
+            return ""
     planned = planned_parts(plan, plan_data(plan)) if plan else 0
     if planned <= len(subs):
         return ""
@@ -3125,10 +3135,10 @@ def mention(gh, cfg, step):
 
 
 def writes(cfg, step):
-    """Whether a step writes on GitHub when it is carried out: a start, split, close or merge,
-    a run that ended without a report to show as ended, or a wait for a person that
-    `notify` has not mentioned yet (see `mention`)."""
-    if step["state"] in ("start", "split", "close", "merge") or step.get("stale"):
+    """Whether a step writes on GitHub when it is carried out: a start, split, revision of a
+    split, close or merge, a run that ended without a report to show as ended, or a wait for a
+    person that `notify` has not mentioned yet (see `mention`)."""
+    if step["state"] in ("start", "split", "revise", "close", "merge") or step.get("stale"):
         return True
     if step.get("stores"):
         return True
@@ -3333,6 +3343,38 @@ def close(gh, cfg, step, workflow, ref):
     return lines + request_safely(gh, cfg, workflow, ref, number)
 
 
+def _part_text(number, mark, key, text, plan):
+    """The text of part `key` of the issue `number`: NexKit's part marker, `mark` after it, the
+    agent's `text` made inert, and the line that says where the part comes from."""
+    return (
+        f"<!-- nexkit:part {number} -->\n{mark}{inert_markers(text.strip())}\n\n"
+        f"Part {key} of #{number}{plan}, which was too large for one session."
+    )
+
+
+def _file_parts(gh, number, parts, mark, milestone, labels, plan):
+    """File `parts` as sub-issues of the issue `number`, in order, with `milestone` and `labels`,
+    and give the issues made by key. Each part is a dict {key, title, body, needs, needs_items}:
+    its *blocked by* marks go to the parts made here that `needs` names by key, which come
+    before it, and to the issues `needs_items` names by number. `mark` follows the part marker,
+    and `plan` is the text that links the plan."""
+    made = {}
+    for part in parts:
+        # The agent's text follows the part marker, where the advisory's marker stands, and
+        # the record of a plan published before `render_plan` escaped it holds it as the
+        # agent wrote it.
+        body = _part_text(number, mark, part["key"], part["body"], plan)
+        issue = gh.create_issue(part["title"].strip(), body, milestone, labels)
+        gh.add_sub_issue(number, issue["id"])
+        made[part["key"]] = issue
+        for need in part["needs"]:
+            if need in made:
+                gh.add_blocked_by(issue["number"], made[need]["id"])
+        for item in part.get("needs_items") or []:
+            gh.add_blocked_by(issue["number"], gh.issue(item)["id"])
+    return made
+
+
 def split(gh, step, now=None):
     """Create the parts of a plan that is too large as sub-issues of the issue, in order,
     with its milestone and labels, and close its superseded pull request."""
@@ -3343,23 +3385,19 @@ def split(gh, step, now=None):
     plan = f" from [its plan]({step['plan_url']})" if step.get("plan_url") else ""
     ghsa = advisory_work(parent)
     mark = f"{DEPENDABOT_PART_PREFIX}{ghsa} -->\n" if ghsa else ""
-    created = []
+    filing = []
     for index, part in enumerate(step["parts"], 1):
-        # The agent's text follows the part marker, where the advisory's marker stands, and
-        # the record of a plan published before `render_plan` escaped it holds it as the
-        # agent wrote it.
-        body = (
-            f"<!-- nexkit:part {number} -->\n{mark}{inert_markers(part['body'].strip())}\n\n"
-            f"Part {index} of #{number}{plan}, which was too large for one session."
-        )
-        issue = gh.create_issue(part["title"].strip(), body, milestone, labels)
-        gh.add_sub_issue(number, issue["id"])
-        created.append(issue)
         # A plan from before parts named their dependencies: each part needs the one before.
         needs = part["depends_on"] if "depends_on" in part else [index - 1] if index > 1 else []
-        for earlier in needs:
-            if 0 < earlier < index:
-                gh.add_blocked_by(issue["number"], created[earlier - 1]["id"])
+        filing.append(
+            {
+                "key": index,
+                "title": part["title"],
+                "body": part["body"],
+                "needs": [earlier for earlier in needs if 0 < earlier < index],
+            }
+        )
+    created = list(_file_parts(gh, number, filing, mark, milestone, labels, plan).values())
     listing = ", ".join(f"#{issue['number']}" for issue in created)
     if step.get("pull"):
         close_pull(gh, step["pull"], f"Superseded by {listing}, the parts of #{number}.")
@@ -3367,6 +3405,126 @@ def split(gh, step, now=None):
     parts = [issue["number"] for issue in created]
     _save_record(gh, step, {"command": "split", "target": number, "parts": parts}, text, now)
     return f"Split #{number} into {listing}."
+
+
+def _revised_part(gh, number, change, plan, why):
+    """Rewrite the part that `change` names, {number, key, title, body}, of the issue `number`, as
+    the new plan has it, and say so on the part. A part that is closed, such as a merged one,
+    or is not a part that autopilot filed of this issue, is never touched. `why` names the new
+    plan and the change that led to it. Returns whether the part changed."""
+    part = gh.issue(change["number"])
+    if part.get("state") != "open" or not _part_of(part, number):
+        return False
+    title = change["title"].strip()
+    # The part's own markers stay first, then the agent's text, which `inert_markers` keeps from
+    # opening any other marker.
+    body = _part_text(number, advisory_mark(part), change["key"], change["body"], plan)
+    what = [
+        name
+        for name, found in (("title", title != part["title"]), ("text", body != part.get("body")))
+        if found
+    ]
+    if not what:
+        return False
+    gh.rewrite_issue(part["number"], title, body)
+    gh.comment(
+        part["number"],
+        f"NexKit autopilot rewrote the {' and '.join(what)} of this part: the new plan "
+        f"changes it ({why}).",
+    )
+    return True
+
+
+def advisory_mark(issue):
+    """The Dependabot marker line that a part of `issue`'s kind keeps after its part marker, or
+    ""."""
+    ghsa = advisory_work(issue)
+    return f"{DEPENDABOT_PART_PREFIX}{ghsa} -->\n" if ghsa else ""
+
+
+def _dropped_part(gh, number, dropped, why):
+    """Close the part `dropped` of the issue `number`, a number, as not planned, unless it has an
+    open pull request or an implement run under way, which a person decides. A part that is
+    closed, or is not a part that autopilot filed of this issue, is never touched. `why` names the
+    new plan and the change that led to it. Returns (kept, closed): whether the part stays open
+    for a person, and whether it was closed."""
+    part = gh.issue(dropped)
+    if part.get("state") != "open" or not _part_of(part, number):
+        return False, False
+    if gh.open_pulls(branch_for(dropped)) or implementing(gh, dropped):
+        gh.comment(
+            dropped,
+            f"NexKit autopilot keeps this part open: the new plan drops it ({why}), but work "
+            "on it is under way. A person decides whether to close it.",
+        )
+        return True, False
+    gh.comment(
+        dropped, f"NexKit autopilot closes this part as not planned: the new plan drops it ({why})."
+    )
+    gh.close_issue(dropped, "not_planned")
+    return False, True
+
+
+def revise(gh, cfg, step, now=None):
+    """Carry out a revised split that the engine asked for (`step`, from `host._PlanView.split`):
+    rewrite the parts that the new plan changes, file the parts it adds, close the parts it drops
+    that have no work under way, and keep the others open. A part that ended is never touched.
+    The parent gets a record comment, and the engine is told which parts were filed and which
+    kept (`host.parts_revised`). A step that failed partway runs again: a part filed before is
+    found by its marker, not filed twice. Returns lines for the job log."""
+    from .host import Refused, parts_revised
+
+    number = step["number"]
+    parent = gh.issue(number)
+    milestone = (parent.get("milestone") or {}).get("number")
+    labels = [label["name"] for label in parent.get("labels") or [] if label.get("name")]
+    plan = f" from [its plan]({step['plan_url']})" if step.get("plan_url") else ""
+    mark = advisory_mark(parent)
+    why = _linked(f"the new plan of #{number}", step.get("plan_url"))
+    if step.get("cause"):
+        why += f", which followed {_linked(f'the change of #{number}', step['cause'])}"
+    # The parts that an earlier try filed take the first added keys, in order.
+    listed = set(step.get("listed") or [])
+    filed = sorted(
+        sub["number"]
+        for sub in gh.sub_issues(number)
+        if in_repository(gh, sub) and _part_of(sub, number) and str(sub["number"]) not in listed
+    )
+    added = step["parts"]
+    made = {part["key"]: item for part, item in zip(added, filed, strict=False)}
+    todo = []
+    for part in added[len(made) :]:
+        # A part that needs one that an earlier try filed is blocked by it as by any other issue.
+        items = [*(part.get("needs_items") or []), *(made[k] for k in part["needs"] if k in made)]
+        needs = [key for key in part["needs"] if key not in made]
+        todo.append({**part, "needs": needs, "needs_items": items})
+    for key, issue in _file_parts(gh, number, todo, mark, milestone, labels, plan).items():
+        made[key] = issue["number"]
+    changed = [
+        change["number"]
+        for change in step["change"]
+        if _revised_part(gh, number, change, plan, why)
+    ]
+    kept, closed = [], []
+    for dropped in step["drop"]:
+        stays, ended = _dropped_part(gh, number, dropped, why)
+        if stays:
+            kept.append(dropped)
+        elif ended:
+            closed.append(dropped)
+    groups = {"changed": changed, "added": sorted(made.values()), "dropped": closed, "kept": kept}
+    text = "NexKit autopilot revised the split of this issue as its new plan says."
+    for group, numbers in groups.items():
+        if numbers:
+            text += f"\n- {group.capitalize()}: {', '.join(f'#{n}' for n in numbers)}"
+    record = {"command": "split", "target": number, "parts": groups.pop("added"), **groups}
+    _save_record(gh, step, record, text, now)
+    lines = [f"Revised the split of #{number}."]
+    try:
+        parts_revised(gh, cfg, number, step["action"], made, kept, write=True)
+    except Refused as error:
+        lines.append(f"Could not tell the engine about the revised split of #{number}: {error}")
+    return lines
 
 
 def done(gh, cfg, where):
@@ -5266,10 +5424,12 @@ def carry_out(gh, cfg, step, workflow, ref):
     needed once. Returns lines for the job log; a step that does nothing gives none.
     Errors from GitHub become a line."""
     state = step["state"]
-    if state in ("split", "close", "start", "merge"):
+    if state in ("split", "revise", "close", "start", "merge"):
         try:
             if state == "split":
                 return [split(gh, step)]
+            if state == "revise":
+                return revise(gh, cfg, step)
             if state == "close":
                 return close(gh, cfg, step, workflow, ref)
             if state == "start":
@@ -5281,6 +5441,7 @@ def carry_out(gh, cfg, step, workflow, ref):
         except GitHubError as exc:
             what = {
                 "split": "split",
+                "revise": "revise the split of",
                 "merge": "merge the pull request of",
                 "close": "close",
             }.get(state, f"start /nexkit {step.get('command')} on")
@@ -5325,7 +5486,7 @@ def step(gh, cfg, number, workflow, ref):
         engine_sweep(cfg, where, [one], {number: issue}, 0, {})
         _read_mentions(gh, [one])
     lines = carry_out(gh, cfg, one, workflow, ref)
-    if one["state"] == "split":
+    if one["state"] in ("split", "revise"):
         lines += request_safely(gh, cfg, workflow, ref)
     if lines:
         return lines
@@ -5391,7 +5552,7 @@ def sweep(gh, cfg, workflow, ref, closed=None, busy=None, alerts=None, sent=None
     for step in steps:
         if step["state"] in ("start", "merge", "close"):
             busy.update(n for n in (step.get("target"), step.get("pull")) if n)
-        if step["state"] in ("split", "close", "start", "merge"):
+        if step["state"] in ("split", "revise", "close", "start", "merge"):
             lines.append(send_step(gh, step, workflow, ref, sent))
     for step in steps:
         if step["state"] == "waits" or (step["state"] == "active" and step.get("stale")):

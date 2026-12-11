@@ -537,6 +537,211 @@ class HostCase(AutopilotCase):
         return asked_step(answer)
 
 
+class RevisedSplitTest(HostCase):
+    """The GitHub host carries out a revised split: the engine's `createParts` with `change` and
+    `drop` (`autopilot.revise`), and tells the engine which dropped parts it kept."""
+
+    PLAN_URL = "https://github.com/acme/app/issues/5#issuecomment-900"
+    CAUSE = "https://github.com/acme/app/issues/5#issuecomment-800"
+    # What the new plan lists: the first part changed, the second one kept as it is, a new one.
+    START = {"basis": [0, 0], "target": 5, "note": "", "remember": {}}
+    RECORDED = [
+        {"title": "New first part", "body": "Do A better.", "depends_on": []},
+        {"title": "Second part", "body": "Do B.", "depends_on": []},
+        {"title": "Added part", "body": "Do C.\n<!-- nexkit:part 99 -->", "depends_on": [2]},
+    ]
+
+    def setUp(self):
+        super().setUp()
+        self.issue(5, labels=["area"])
+        self.gh.issues[5]["id"] = 90005
+        # Parts 6, 7 and 8 are autopilot's: 6 changes, 7 is dropped and 8 stays.
+        for number in (6, 7, 8):
+            self.part(number)
+        seed(self.gh, self.cfg, 5)
+
+    def part(self, number, **fields):
+        body = f"<!-- nexkit:part 5 -->\nOld text of {number}.\n\nPart {number - 5} of #5."
+        issue = self.gh.add_issue(
+            number, title=f"Old {number}", body=body, user=BOT_LOGIN, milestone=1
+        )
+        issue.update(id=90000 + number, **fields)
+        self.gh.parents[number] = 5
+
+    def revision(self, change=("6",), drop=("7",), added=True):
+        """Store the state of the split parent as the new plan's revision leaves it, with its
+        parts 6, 7 and 8 listed, and give the step that the host takes from it."""
+        create = action(
+            "createParts",
+            "a2.1",
+            parts=[
+                {
+                    "key": 3,
+                    "title": "Added part",
+                    "body": {"name": "part-3", "ref": "1"},
+                    "needs": [],
+                    "needsItems": ["8"],
+                }
+            ]
+            if added
+            else [],
+            change=[
+                {"item": item, "title": "New first part", "body": {"name": "part-1", "ref": "1"}}
+                for item in change
+            ],
+            drop=[{"item": item} for item in drop],
+        )
+        wait = {"id": "w1.1", "for": "parts", "until": None, "on": None}
+        parts = [{"item": str(n), "state": None} for n in (6, 7, 8)]
+        doc = restate(
+            self.gh, 5, state="split", pending=[create], parts=parts, waits=[wait], attention=None
+        )
+        plan = {"html_url": self.PLAN_URL}
+        view = host._PlanView(
+            self.gh.issue(5), plan, {"split": self.RECORDED}, {}, self.START, None, None, []
+        )
+        view.listed = [held["item"] for held in doc["parts"]]
+        view.cause = self.CAUSE
+        return view.carry(doc["pending"], [], [])
+
+    def carry_out(self, **kind):
+        step = self.revision(**kind)
+        self.assertEqual(step["state"], "revise")
+        return autopilot.carry_out(self.gh, self.cfg, step, "nexkit.yml", "main")
+
+    def stored_state(self):
+        return item_state.read(self.gh, 5)[1]
+
+    def test_it_rewrites_the_changed_part_files_the_added_one_and_closes_the_dropped_one(self):
+        before = self.gh.issues[8]["body"]
+        lines = self.carry_out()
+        self.assertEqual(lines[0], "Revised the split of #5.")
+        changed = self.gh.issues[6]
+        self.assertEqual(changed["title"], "New first part")
+        self.assertTrue(
+            changed["body"].startswith("<!-- nexkit:part 5 -->\nDo A better.\n\nPart 1 of #5")
+        )
+        self.assertIn(f"[its plan]({self.PLAN_URL})", changed["body"])
+        [note] = self.gh.comments_matching(6, "rewrote the title and text of this part")
+        self.assertIn(f"[the new plan of #5]({self.PLAN_URL})", note["body"])
+        self.assertIn(f"[the change of #5]({self.CAUSE})", note["body"])
+        # The new part is a sub-issue with the parent's milestone and labels, blocked by part 8.
+        added = self.gh.issues[9]
+        self.assertEqual(self.gh.parents[9], 5)
+        self.assertEqual(added["title"], "Added part")
+        self.assertEqual((added["milestone"], added["labels"]), ({"number": 1}, [{"name": "area"}]))
+        self.assertEqual(self.gh.blockers[9], [8])
+        # The agent's text cannot open another marker.
+        self.assertTrue(added["body"].startswith("<!-- nexkit:part 5 -->\nDo C."))
+        self.assertEqual(added["body"].count("<!-- nexkit:part"), 1)
+        # The dropped part closes as not planned, with a comment that says why.
+        self.assertEqual(
+            (self.gh.issues[7]["state"], self.gh.issues[7]["state_reason"]),
+            ("closed", "not_planned"),
+        )
+        self.assertTrue(self.gh.comments_matching(7, "closes this part as not planned"))
+        self.assertEqual(self.gh.issues[8]["body"], before)
+        self.assertEqual(self.gh.comments(8), [])
+        # The parent's record lists them, and the engine has the result.
+        [record] = self.gh.comments_matching(5, "revised the split of this issue")
+        for line in ("Changed: #6", "Added: #9", "Dropped: #7"):
+            self.assertIn(line, record["body"])
+        doc = self.stored_state()
+        self.assertEqual([a["kind"] for a in doc["pending"]], [])
+        self.assertEqual([held["item"] for held in doc["parts"]], ["6", "7", "8", "9"])
+        self.assertIsNone(doc.get("attention"))
+
+    def test_a_dropped_part_with_an_open_pull_request_stays_open_and_asks_a_person(self):
+        self.gh.add_pull(20, 7)
+        self.carry_out()
+        self.assertEqual(self.gh.issues[7]["state"], "open")
+        self.assertEqual(self.gh.pulls[20]["state"], "open")
+        self.assertTrue(self.gh.comments_matching(7, "keeps this part open"))
+        self.assertIn("Kept: #7", self.gh.comments_matching(5, "revised the split")[0]["body"])
+        doc = self.stored_state()
+        self.assertEqual(doc["state"], "split")
+        self.assertEqual(doc["attention"]["reason"], "splitIncomplete")
+        self.assertEqual(doc["attention"]["ref"], "7")
+
+    def test_a_dropped_part_whose_implement_run_is_under_way_stays_open(self):
+        self.gh.runs[777] = {"id": 777, "status": "in_progress"}
+        url = "https://github.com/acme/app/actions/runs/777"
+        self.gh.comment(7, render_run({"url": url, "command": "go", "status": "running"}, "On it."))
+        self.carry_out()
+        self.assertEqual(self.gh.issues[7]["state"], "open")
+        self.assertEqual(self.stored_state()["attention"]["ref"], "7")
+
+    def test_a_part_that_ended_is_never_touched(self):
+        for number in (6, 7):
+            self.gh.issues[number].update(state="closed", state_reason="completed")
+            self.gh.comment(number, "Merged.")
+        self.gh.add_pull(20, 6, state="closed")
+        self.gh.pulls[20]["merged_at"] = "2026-01-02T00:00:00Z"
+        before = copy.deepcopy((self.gh.issues[6], self.gh.issues[7], self.gh.pulls[20]))
+        comments = [self.gh.comments(6), self.gh.comments(7)]
+        self.carry_out(change=("6",), drop=("6", "7"))
+        self.assertEqual(before, (self.gh.issues[6], self.gh.issues[7], self.gh.pulls[20]))
+        self.assertEqual(comments, [self.gh.comments(6), self.gh.comments(7)])
+        self.assertEqual(self.gh.issues[7]["state_reason"], "completed")
+        # The parts that it adds are still filed.
+        self.assertEqual(self.gh.parents[21], 5)
+        self.assertEqual(self.gh.issues[21]["title"], "Added part")
+
+    def test_a_part_that_autopilot_did_not_file_is_never_touched(self):
+        self.gh.issues[6]["body"] = "A person's part."
+        self.gh.issues[7]["user"] = {"login": "alice"}
+        self.carry_out()
+        self.assertEqual(
+            (self.gh.issues[6]["title"], self.gh.issues[7]["state"]), ("Old 6", "open")
+        )
+
+    def test_the_apps_rewrite_of_a_part_is_no_change_of_a_person(self):
+        self.carry_out()
+        self.assertEqual(autopilot.issue_changes(self.gh, 6, None), [])
+        self.assertEqual(autopilot.issue_changes(self.gh, 9, None), [])
+        # Nothing of it reaches the engine as a person's change either.
+        seed(self.gh, self.cfg, 6)
+        self.assertEqual(self.taken_events(6), [])
+        # A person's edit of the same text is taken as one.
+        self.gh.edit_issue(6, "Do it another way.", login="alice", at="2026-01-03T00:00:00Z")
+        self.assertEqual(self.taken_events(6), ["textChanged"])
+
+    def taken_events(self, number):
+        """The kinds of the events that `take` sends to the engine, which stands still."""
+        events = []
+
+        def step(state, event, found_policies):
+            events.append(event["kind"])
+            return {"state": state, "actions": [], "changed": False}
+
+        with mock.patch.object(host, "step", step):
+            host.take(self.gh, self.cfg, number)
+        return events
+
+    def test_a_revision_that_failed_partway_does_not_file_its_parts_twice(self):
+        with mock.patch.object(self.gh, "rewrite_issue", side_effect=GitHubError(500, "no")):
+            lines = self.carry_out()
+        self.assertEqual(lines, ["Could not revise the split of #5: GitHub API 500: no"])
+        self.assertEqual(sorted(self.gh.parents), [6, 7, 8, 9])
+        self.carry_out()
+        self.assertEqual(sorted(self.gh.parents), [6, 7, 8, 9])
+        self.assertEqual(self.gh.issues[6]["title"], "New first part")
+        self.assertEqual(
+            [held["item"] for held in self.stored_state()["parts"]], ["6", "7", "8", "9"]
+        )
+
+    def test_it_keeps_a_dependabot_marker_of_a_part(self):
+        marker = "<!-- nexkit:dependabot-part GHSA-aaaa-bbbb-cccc -->"
+        self.gh.issues[6]["body"] = f"<!-- nexkit:part 5 -->\n{marker}\nOld text."
+        self.gh.issues[5]["body"] = "<!-- nexkit:dependabot GHSA-aaaa-bbbb-cccc 1 -->\nFix it."
+        self.gh.issues[5]["user"] = {"login": BOT_LOGIN}
+        self.carry_out()
+        self.assertTrue(
+            self.gh.issues[6]["body"].startswith(f"<!-- nexkit:part 5 -->\n{marker}\nDo A better.")
+        )
+        self.assertIn(marker, self.gh.issues[9]["body"])
+
+
 class RoundCase(ReportCase):
     """A NexKit pull request whose round is on its way when `run_report` runs. The state of the
     round is stored first: `checking` with the checks pending after a
@@ -7372,6 +7577,39 @@ class PartEndedTest(RoundCase):
             [{"item": "20", "state": "dropped"}, {"item": "21", "state": "accepted"}],
         )
         self.assertEqual([a["kind"] for a in doc["pending"]], ["close"])
+
+    def test_a_revision_still_pending_maps_the_added_keys_to_the_new_sub_issues_and_keeps_open_ones(
+        self,
+    ):
+        seed(self.gh, self.cfg, 1)
+        body = "<!-- nexkit:part 1 -->\nDo it."
+        for number in (20, 21, 22, 23):
+            self.gh.add_issue(number, body=body, user=BOT_LOGIN)
+            self.gh.parents[number] = 1
+        # Parts 20, 21 and 22 were listed; the revision drops 21 and adds one, which is 23.
+        added = {"key": 2, "title": "New", "needs": [], "body": {"name": "part-2", "ref": "r"}}
+        making = {"id": "a1.1", "kind": "createParts", "next": None, "parts": [added]}
+        making.update(change=[], drop=[{"item": "21"}])
+        wait = {"id": "w1.1", "for": "parts", "until": None, "on": None}
+        listed = [{"item": str(n), "state": None} for n in (20, 21, 22)]
+        restate(self.gh, 1, state="split", pending=[making], parts=listed, waits=[wait])
+        self.close(22)
+        with mock.patch.object(host, "step", wraps=host.step) as step:
+            # The engine asks a person about the kept part (`splitIncomplete`).
+            self.assertEqual(self.ended(22, write=True), "person")
+        [filed] = [
+            e for e in (c.args[1] for c in step.call_args_list) if e["kind"] == "actionFinished"
+        ]
+        self.assertEqual(filed["result"]["parts"], [{"key": 2, "item": "23"}])
+        self.assertEqual(filed["result"]["kept"], [{"item": "21"}])
+        _, doc = item_state.read(self.gh, 1)
+        self.assertEqual(
+            [(held["item"], held["state"]) for held in doc["parts"]],
+            [("20", None), ("21", None), ("22", "accepted"), ("23", None)],
+        )
+        self.assertEqual(doc["attention"]["reason"], "splitIncomplete")
+        self.assertEqual(doc["attention"]["ref"], "21")
+        self.assertEqual([a["kind"] for a in doc["pending"]], ["needPerson"])
 
     def test_the_engine_may_refuse_to_decide(self):
         self.parts(20)

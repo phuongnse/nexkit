@@ -1,6 +1,6 @@
 """What the runner's `run.json` gives the engine's `step` after a plan, a stopped round and a
 review: its tokens, seconds, money and session, and nothing else of it
-(docs/github-host.md#githubs-runner)."""
+(docs/github-host-runner.md#githubs-runner)."""
 
 import contextlib
 import io

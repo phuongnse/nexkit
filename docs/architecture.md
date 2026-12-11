@@ -232,7 +232,7 @@ refusal: the item waits for a person, as when the engine itself refuses. When th
 prompt, the round ends with an error result and runs no agent, and triage falls back to its
 previous or default profile. The host sends `step` every decision that moves an item and gives it
 what only GitHub shows, as [What the GitHub host
-observes](github-host.md#what-the-github-host-observes) says.
+observes](github-host-runner.md#what-the-github-host-observes) says.
 
 A runner runs one agent session for one stage. For agent CLIs such as Claude Code, it is
 `agent.run_action` in `nexkit/agent.py`.

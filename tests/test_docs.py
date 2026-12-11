@@ -62,6 +62,7 @@ README = ROOT / "README.md"
 SETUP_PAGE = DOCS / "setup.md"
 COMMANDS_PAGE = DOCS / "commands.md"
 SETUP_SKILL = ROOT / "skills" / "setup" / "SKILL.md"
+SETUP_AUTOMATION = ROOT / "skills" / "setup" / "automation.md"
 VERSIONS_HEADER = "| Dependency | Supported | Tested |"
 RELEASE_FILES = re.compile(
     r"^- A release pull request sets the version in (.+?),\s+and adds", re.M | re.S
@@ -101,6 +102,11 @@ AUTOPILOT_PAGE = DOCS / "autopilot.md"
 CI_PAGE = DOCS / "ci-on-the-default-branch.md"
 # The sentence of the CI page that gives the default order of autopilot.priority, by its labels.
 DEFAULT_ORDER = re.compile(r"By default that order is ((?:`[\w:-]+`(?:,? then )?)+)")
+# The priority list that the setup skill offers, with bug in it, and the sentence that says the
+# default is the same list without bug. The text is searched with its spaces made one each.
+OFFERED_PRIORITY = re.compile(
+    r'`"priority": (\[[^\]]*\])`\. The default is the same list without `bug`\.'
+)
 # A field, as the bullets of a field list name it: a check's on the checks page, a cache entry's
 # in the configuration reference.
 FIELD = re.compile(r"^- `([a-z_]+)`:", re.M)
@@ -1124,6 +1130,41 @@ class SetupSkillTests(unittest.TestCase):
                     f"/nexkit {name}" in text,
                     f"skills/setup/SKILL.md does not name /nexkit {name}, a host.COMMANDS command",
                 )
+
+    def test_the_setup_skill_s_priority_list_without_bug_is_the_default_in_the_code_s_order(self):
+        # Lines are wrapped, so the page is searched with its spaces made one each.
+        text = " ".join(SETUP_AUTOMATION.read_text().split())
+        match = OFFERED_PRIORITY.search(text)
+        self.assertIsNotNone(
+            match,
+            "skills/setup/automation.md does not offer a priority list with bug in it and say "
+            "the default is the same list without bug",
+        )
+        offered = json.loads(match.group(1))
+        self.assertIn(
+            "bug", offered, "skills/setup/automation.md offers a priority list without bug"
+        )
+        listed = [name for name in offered if name != "bug"]
+        code = config.DEFAULTS["autopilot"]["priority"]
+        for name in sorted(set(listed) - set(code)):
+            with self.subTest(label=name):
+                self.fail(
+                    f"skills/setup/automation.md lists {name} in the default priority, "
+                    "which config.DEFAULTS autopilot.priority does not hold"
+                )
+        for name in sorted(set(code) - set(listed)):
+            with self.subTest(label=name):
+                self.fail(
+                    f"skills/setup/automation.md does not list {name} of the default "
+                    "autopilot.priority in config.DEFAULTS"
+                )
+        if set(listed) == set(code):
+            self.assertEqual(
+                listed,
+                code,
+                "skills/setup/automation.md gives the default priority in another order than "
+                "config.DEFAULTS autopilot.priority",
+            )
 
 
 class OutcomesTests(unittest.TestCase):

@@ -397,8 +397,24 @@ MUTANTS = {
         "old": """        if self.fails_for_nothing():
             self.start_plan()
             return True
-        if self.unstarted_go() is not None:""",
-        "new": """        if self.unstarted_go() is not None:""",
+        if self.unstarted_go(person_go) is not None:""",
+        "new": """        if self.unstarted_go(person_go) is not None:""",
+    },
+    # An edit by a reader plans an item again as a writer's does. The conformance suite and the
+    # walker see it.
+    "edit-ignores-role": {
+        "path": EVENTS,
+        "old": """        if event["by"]["role"] not in WRITERS:
+            return False
+        return self.follow_person(True)""",
+        "new": """        return self.follow_person(True)""",
+    },
+    # An edit leaves a go that a person asked for, as a comment does. The conformance suite and
+    # the walker see it.
+    "edit-keeps-person-go": {
+        "path": EVENTS,
+        "old": """                and (person_go or "by" not in action)""",
+        "new": """                and "by" not in action""",
     },
     # An item with a change is not planned again by a comment after it failed for nothing. The
     # conformance suite and the walker see it.

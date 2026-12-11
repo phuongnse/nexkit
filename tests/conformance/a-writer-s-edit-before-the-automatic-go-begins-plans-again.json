@@ -1,0 +1,74 @@
+{
+  "policies": {
+    "planApproval": "autoWhenClean"
+  },
+  "steps": [
+    {
+      "event": {
+        "kind": "created"
+      },
+      "state": "new",
+      "changed": true
+    },
+    {
+      "event": {
+        "kind": "requested",
+        "what": "plan"
+      },
+      "state": "planning",
+      "changed": true
+    },
+    {
+      "event": {
+        "kind": "actionFinished",
+        "action": "runAgent",
+        "result": "@agent:plan"
+      },
+      "state": "working",
+      "changed": true,
+      "actions": [
+        "show",
+        "runAgent"
+      ]
+    },
+    {
+      "event": {
+        "kind": "textChanged",
+        "by": {
+          "id": "eve",
+          "role": "outside"
+        }
+      },
+      "state": "working",
+      "changed": false,
+      "actions": []
+    },
+    {
+      "event": {
+        "kind": "requested",
+        "what": "plan"
+      },
+      "state": "working",
+      "changed": false,
+      "actions": []
+    },
+    {
+      "event": {
+        "kind": "textChanged",
+        "by": {
+          "id": "olivia",
+          "role": "writer"
+        }
+      },
+      "state": "planning",
+      "changed": true,
+      "actions": [
+        "cancel",
+        "runAgent"
+      ],
+      "expect": {
+        "rounds.started": 0
+      }
+    }
+  ]
+}

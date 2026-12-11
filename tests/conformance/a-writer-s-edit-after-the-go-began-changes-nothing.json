@@ -1,0 +1,78 @@
+{
+  "policies": {
+    "planApproval": "autoWhenClean"
+  },
+  "steps": [
+    {
+      "event": {
+        "kind": "created"
+      },
+      "state": "new",
+      "changed": true
+    },
+    {
+      "event": {
+        "kind": "requested",
+        "what": "plan"
+      },
+      "state": "planning",
+      "changed": true
+    },
+    {
+      "event": {
+        "kind": "actionFinished",
+        "action": "runAgent",
+        "result": "@agent:plan"
+      },
+      "state": "working",
+      "changed": true,
+      "actions": [
+        "show",
+        "runAgent"
+      ]
+    },
+    {
+      "event": {
+        "kind": "actionStarted",
+        "action": "runAgent"
+      },
+      "state": "working",
+      "changed": true,
+      "actions": [],
+      "expect": {
+        "pending.1.started": true
+      }
+    },
+    {
+      "event": {
+        "kind": "actionStarted",
+        "action": "runAgent",
+        "id": "e4"
+      },
+      "state": "working",
+      "changed": false,
+      "actions": []
+    },
+    {
+      "event": {
+        "kind": "actionStarted",
+        "action": "runAgent"
+      },
+      "state": "working",
+      "changed": false,
+      "actions": []
+    },
+    {
+      "event": {
+        "kind": "textChanged",
+        "by": {
+          "id": "olivia",
+          "role": "writer"
+        }
+      },
+      "state": "working",
+      "changed": false,
+      "actions": []
+    }
+  ]
+}

@@ -83,9 +83,10 @@ INVARIANTS = {
     "answers": "the engine answers a round's questions at most once in a row, and only under "
     "`autoWhenClean` with `answers: recommended`",
     "questions": "a round's questions are kept only while they wait",
-    "after-failure": "an item leaves `failed` for `planning` on a comment or a blocker's close "
-    "only under `afterFailure: replan`, with no change and attention `blocked` or "
-    "`roundFailed`, and a collaborator's comment on such an item always plans it again",
+    "after-failure": "an item leaves `failed` for `planning` on a comment, an edit or a blocker's "
+    "close only under `afterFailure: replan`, with no change and attention `blocked` or "
+    "`roundFailed`, and a collaborator's comment or a writer's edit on such an item always "
+    "plans it again",
     "split": "an item with a change is split only with `withdrawChange` naming it, and only from "
     "a plan that a round which ran out of time asked for (`supersede`)",
     "parent-end": "a split ends as accepted only when every part ended, one was accepted and "
@@ -124,8 +125,8 @@ INVARIANTS = {
     "branch kept moving or one only a person clears, waits for a person in `ready`, and one "
     "that an untrusted edit stopped does so with `untrusted`; one that was not accepted fails "
     "the item",
-    "started": "a comment never cancels an agent run or checks whose run the host reported "
-    "began (`actionStarted`)",
+    "started": "a comment or an edit never cancels an agent run or checks whose run the host "
+    "reported began (`actionStarted`)",
 }
 
 # What each agent run spends in a walk: the item's own budget counts it.
@@ -158,6 +159,8 @@ SPLIT = 0.1
 VOUCH = 0.1
 # The most events the engine may refuse, as a share of all: the walker sends some it may.
 REFUSED = 0.1
+# The events of a person's that start a round the person asked for.
+PERSONS = ("requested", "changesRequested", "answered", "commented", "textChanged")
 ROLES = ["decides", "writer", "reader", "outside"]
 # How long after the first refusal for required checks a walk's tick comes: around the six
 # hours that end the wait.
@@ -497,15 +500,17 @@ class Walker:
             kind = "actionFinished"
         if state["state"] in ("new", "awaitingApproval") and rng.random() < 0.3:
             kind = "requested"
-        # The engine's own go, which a comment may cancel until its run is reported begun.
+        # A go, which a comment or an edit may cancel until its run is reported begun.
         if state["state"] == "working" and any(
             a["kind"] == "runAgent" and a["stage"] == "implement" for a in state["pending"]
         ):
             draw = rng.random()
             if draw < 0.2:
                 kind = "actionStarted"
-            elif draw < 0.4:
+            elif draw < 0.3:
                 kind = "commented"
+            elif draw < 0.4:
+                kind = "textChanged"
         # Lost work again and again, and a hold set while its restart waits.
         again = state.get("again") or {}
         if again.get("lost") and rng.random() < 0.4:
@@ -585,6 +590,9 @@ class Walker:
             return {"kind": "blockerClosed", "blocker": blocker, "completed": rng.random() < 0.5}
         if kind == "commented":
             return {"kind": "commented", "by": {"id": "u", "role": rng.choice(ROLES)}}
+        if kind == "textChanged":
+            by = {"id": "u", "role": rng.choice(ROLES)}
+            return {"kind": "textChanged", "by": by, "text": {"name": "body", "ref": "42"}}
         if kind == "actionStarted":
             runs = [
                 a
@@ -853,11 +861,11 @@ class Walker:
         if new["state"] not in tc.FINAL and any(a["kind"] == "close" for a in new["pending"]):
             flag("outbox", "a close pending on an open item", info)
         # started
-        if event["kind"] == "commented":
+        if event["kind"] in ("commented", "textChanged"):
             begun = {a["id"] for a in state["pending"] if a.get("started")}
             for action in actions:
                 if action["kind"] == "cancel" and action["action"] in begun:
-                    flag("started", "a comment cancelled a run that began", info)
+                    flag("started", "a comment or an edit cancelled a run that began", info)
         attention = new["attention"] or {}
         for action in new["pending"]:
             if action["kind"] == "needPerson":
@@ -938,12 +946,19 @@ class Walker:
                 and not state["change"]
                 and (state["attention"] or {}).get("reason") in ("blocked", "roundFailed")
             )
-            if event["kind"] in ("commented", "blockerClosed") and new["state"] == "planning":
+            if (
+                event["kind"] in ("commented", "textChanged", "blockerClosed")
+                and new["state"] == "planning"
+            ):
                 if not replans:
                     flag("after-failure", "planned again after a failure it should not", info)
-            if event["kind"] == "commented" and replans and event["by"]["role"] != "outside":
+            heard = {
+                "commented": ("decides", "writer", "reader"),
+                "textChanged": ("decides", "writer"),
+            }.get(event["kind"], ())
+            if replans and heard and event["by"]["role"] in heard:
                 if new["state"] != "planning":
-                    flag("after-failure", "a comment did not plan a failed item again", info)
+                    flag("after-failure", "a comment or an edit did not plan a failed item", info)
         # parent-end
         if event["kind"] == "partEnded" and state is not None and state["state"] == "split":
             parts = new["parts"]
@@ -997,7 +1012,7 @@ class Walker:
             vouched = event["kind"] == "requested" and event["what"] == "trust"
             # So is NexKit's own automatic fix round (`automatic`), which counts like a due one.
             vouched = vouched or bool(event.get("automatic"))
-            if event["kind"] in ("requested", "changesRequested", "answered", "commented"):
+            if event["kind"] in PERSONS:
                 # A writer's vouch starts the engine's own round, which counts (`trust`).
                 if not old.get("due") and not vouched:
                     flag("counts", "a person's round counted", info)
@@ -1076,7 +1091,7 @@ class Walker:
                     flag("diagnosis", "diagnose is not the repeated failures", info)
                 if rounds["conflicts"] > old["conflicts"]:
                     flag("diagnosis", "a conflict round diagnoses", info)
-                if event["kind"] in ("requested", "changesRequested", "answered", "commented"):
+                if event["kind"] in PERSONS:
                     if not event.get("automatic"):
                         flag("diagnosis", "a person's or an answered round diagnoses", info)
         if rounds["counted"] > old["counted"] and rounds.get("automatic"):
@@ -1154,7 +1169,14 @@ class Walker:
             flag("retry", "the count of runs again passes the waits", info)
         if event["kind"] == "requested" and answer["changed"] and after and not stopped:
             flag("retry", "a request left the count of runs again", info)
-        fresh = ("actionFinished", "planApproved", "answered", "changesRequested", "commented")
+        fresh = (
+            "actionFinished",
+            "planApproved",
+            "answered",
+            "changesRequested",
+            "commented",
+            "textChanged",
+        )
         if event["kind"] in fresh and not stopped and after:
             for action in actions:
                 if action["kind"] == "runAgent" and action["stage"] != "review":
@@ -1265,8 +1287,9 @@ class Walker:
 
     def reconciled(self, state, pol, like):
         """What the reconcile after any event answers `state` under `pol`: the answer to an
-        event that asks nothing, a `textChanged`, with the id and time of the event `like`."""
-        short = {"kind": "textChanged", "by": self.tc.PERSON}
+        event that asks nothing, a `textChanged` of an outside person, with the id and time of
+        the event `like`."""
+        short = {"kind": "textChanged", "by": {"id": "u", "role": "outside"}}
         short["text"] = {"name": "body", "ref": "42"}
         event = self.tc.event_of(short, state, "r")
         event["id"], event["at"] = like["id"], like["at"]

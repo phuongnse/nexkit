@@ -2084,7 +2084,9 @@ class MergeConflictEngineTests(RoundCase):
         [(doc, event)] = sent
         self.assertEqual(event["result"]["refusal"], "needsPerson")
         self.assertEqual(outcome["outcome"], "merge_refused")
-        do, why = _not_up_to_date("dirty", "main")
+        # `conflicts.auto_resolve` is on here, so the reason does not say that it is off.
+        do, why = _not_up_to_date("dirty", "main", True)
+        self.assertNotIn("`conflicts.auto_resolve` off", why)
         self.assertIn(f"**What unblocks it:** {autopilot.person(do, why)}.", outcome["summary"])
         self.assertFalse(rounds_started(self.gh))
 

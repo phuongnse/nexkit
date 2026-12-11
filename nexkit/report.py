@@ -2078,7 +2078,7 @@ def _refused(gh, cfg, target, row, message, exc, workflow, default_branch, after
             )
             if end != "person":
                 raise Unfit(f"The engine answers {end!r} to a conflict at the merge.")
-            do, why = _not_up_to_date("dirty", base)
+            do, why = _not_up_to_date("dirty", base, auto_resolve)
         except Refused as error:
             do, why = refused_parts(error, pr, at="merge")
     elif state == "behind":
@@ -2114,15 +2114,21 @@ def _refused(gh, cfg, target, row, message, exc, workflow, default_branch, after
     )
 
 
-def _not_up_to_date(state, base):
+def _not_up_to_date(state, base, auto_resolve=False):
     """(do, why) for a pull request that conflicts with its base branch (`dirty`), or is
     behind it where the rules want it up to date (`behind`), with `conflicts.auto_resolve`
-    off."""
+    off. A conflict that GitHub could not report before the merge (`dirty` with
+    `conflicts.auto_resolve` on) says that NexKit started no round, not that the setting is off."""
     if state == "dirty":
+        cause = (
+            "GitHub could not say before the merge whether it conflicts, so NexKit started "
+            "no round to resolve it"
+            if auto_resolve
+            else "with `conflicts.auto_resolve` off NexKit starts no round to resolve it"
+        )
         return (
             "comment `/nexkit fix` on the pull request, with any rule the conflict needs",
-            f"it conflicts with `{base}`, and with `conflicts.auto_resolve` off NexKit starts "
-            "no round to resolve it",
+            f"it conflicts with `{base}`, and {cause}",
         )
     return (
         f"merge `{base}` into the pull request's branch, then comment `/nexkit review`",
@@ -2311,7 +2317,7 @@ def _head_moved(gh, cfg, target, row, message, workflow, default_branch):
     if unread is not None:
         target["found"] = {
             "refused": (
-                "comment `/nexkit review` on the pull request",
+                PUSH_REVIEW,
                 "its branch moved after the round checked it, and NexKit could not start a "
                 f"review: {autopilot.quoted(unread)}",
             )

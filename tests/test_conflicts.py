@@ -1035,7 +1035,10 @@ class ConflictReportTests(RoundCase):
 
         self.gh.dispatch = refuse
         outcome = self.up_to_date(make_config(merge={"auto": True}), review="earlier")
-        self.assertIn("comment `/nexkit review` on the pull request", outcome["attention"])
+        self.assertIn(
+            "push a commit to the pull request's branch, then comment `/nexkit review`",
+            outcome["attention"],
+        )
         [row] = self.gh.run_comments(6)
         self.assertNotIn("next", row["run"])
         self.assertIn("could not start a review", row["body"])

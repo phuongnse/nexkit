@@ -10,7 +10,7 @@ For the other stops, see [When a person is needed](needs-a-person.md#when-nexkit
 
 Autopilot already planned once more after a plan that was too large. That plan suggested no parts, or parts titled like the issue, or more parts than a plan may suggest (see [Parts of a split](autopilot.md#parts-of-a-split)), and the second plan did the same. Or the issue is at the deepest level of parts that autopilot allows, where NexKit splits no further.
 
-Read the plan's *What changes* and implementation notes, which usually show the steps. Split the issue by hand into parts that each fit one session, with the [`request` skill](../skills/request/SKILL.md), or make it smaller and comment the change, which with autopilot plans it again.
+Read the plan's *What changes* and implementation notes, which usually show the steps. Split the issue by hand into parts that each fit one session, with the [`request` skill](../skills/request/SKILL.md), or make it smaller and comment the change, which with autopilot plans it again, or comment `/nexkit plan <the change>`.
 
 File each part as a sub-issue of the issue, then comment `/nexkit split` on the issue, with the parts' numbers or alone to take every sub-issue it has. NexKit then records the split and closes the issue once its parts are closed, as [Closing parent issues](work-without-a-command.md#closing-parent-issues) says.
 

@@ -130,8 +130,8 @@ UPDATE_TRIES = 6
 # (`state.SUPERSEDED` is the outcome of one that did).
 STOP_FAILED = "stop_failed"
 STOP_FAILED_REASON = autopilot.person(
-    "comment `/nexkit fix` on the pull request when it conflicts with its base branch, "
-    "otherwise merge the base branch into it and comment `/nexkit review`",
+    "merge the base branch into the pull request's branch yourself, resolving any conflict, "
+    "then comment `/nexkit review`",
     "NexKit stopped the round's checks after the base branch moved, but could not start the "
     "next round",
 )

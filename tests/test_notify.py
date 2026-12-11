@@ -152,7 +152,7 @@ class RuleTests(unittest.TestCase):
     def test_ready_only_without_auto_merge(self):
         self.assertReason(
             needs_person("ready", self.cfg),
-            "review the pull request, then merge it or close it",
+            "review the pull request, then merge it, or comment `/nexkit fix <what to change>`",
             "with `merge.auto` off a person decides the merge",
         )
         self.assertIsNone(needs_person("ready", make_config(merge={"auto": True})))

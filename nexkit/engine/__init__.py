@@ -85,6 +85,8 @@ def _answer(request):
         raise EngineError(f"A request's call must be one of {', '.join(CALLS)}.")
     if request["call"] == "describe":
         return _describe(request)
+    if request["call"] in ("step", "prompt"):
+        request = _stepped(request)
     if request["call"] == "prompt":
         return _prompt(request, protocol.check(request, "calls/prompt.schema.json", "request"))
     if request["call"] == "sweep":
@@ -103,6 +105,19 @@ def _answer(request):
         raise EngineError("; ".join(found))
     state, actions, changed = step(request["state"], event, request["policies"], protocol.check)
     return {"protocol": protocol.VERSION, "state": state, "actions": actions, "changed": changed}
+
+
+def _stepped(request):
+    """`request` with a stored version 1 state moved to the current schema version
+    (`protocol.current_state`), before any check of the request. A version 1 state that breaks
+    its own schema is refused."""
+    state = request.get("state")
+    if not isinstance(state, dict):
+        return request
+    state, found = protocol.current_state(state, "request.state")
+    if found:
+        raise EngineError("; ".join(found))
+    return {**request, "state": state}
 
 
 def _describe(request):

@@ -916,9 +916,9 @@ class SizeTest(unittest.TestCase):
 
     def test_a_state_comment_whose_document_the_schema_refuses_stops_the_item(self):
         state = {**blank("42"), "revision": 1}
-        old = copy.deepcopy(state)
+        old = {**copy.deepcopy(state), "schemaVersion": 1}
         old["used"]["usd"] = 2.37
-        self.assertEqual(old["schemaVersion"], 1)
+        self.assertNotEqual(protocol.check(old, "state.1.json"), [])
         self.assertNotEqual(protocol.check(old, "state.schema.json"), [])
         data = base64.b64encode(encoded(old)).decode()
         body = f"### NexKit state\n\n{item_state.PREFIX}{data} -->"
@@ -931,6 +931,22 @@ class SizeTest(unittest.TestCase):
         newer = {"id": 2, "body": body, "user": {"login": BOT_LOGIN}}
         with self.assertRaises(item_state.StateError):
             item_state.find([comment, newer])
+
+    def test_a_state_comment_of_version_1_is_read_as_version_2(self):
+        state = {**blank("42"), "revision": 3}
+        old = {**state, "schemaVersion": 1}
+        self.assertEqual(protocol.check(old, "state.1.json"), [])
+        data = base64.b64encode(encoded(old)).decode()
+        body = f"### NexKit state\n\n{item_state.PREFIX}{data} -->"
+        comment = {"id": 1, "body": body, "user": {"login": BOT_LOGIN}}
+        self.assertEqual(item_state.find([comment]), (comment, state))
+        self.assertEqual(state["schemaVersion"], 2)
+        # A version 1 document that holds a field of version 2 is refused.
+        later = {**old, "waitingChange": {"since": "2026-11-23T15:00:00Z"}}
+        data = base64.b64encode(encoded(later)).decode()
+        body = f"### NexKit state\n\n{item_state.PREFIX}{data} -->"
+        with self.assertRaisesRegex(item_state.StateError, "broken state document"):
+            item_state.find([{**comment, "body": body}])
 
     def test_a_state_comment_of_a_later_schema_version_stops_the_item(self):
         later = protocol.load("state.schema.json")["properties"]["schemaVersion"]["const"] + 1

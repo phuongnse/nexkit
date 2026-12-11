@@ -262,6 +262,9 @@ class Plumbing:
             raise EngineError("A review-only item is only checked and reviewed.")
         if stage != "plan" and self.stop_for_budget():
             return False
+        if stage == "plan":
+            # The plan run reads the item as it is now, so it holds the change that waited.
+            self.s.pop("waitingChange", None)
         if not again and stage != "review":
             # New work starts the count of runs again afresh; a review handed on within the
             # round keeps it, since the stages of one run go on from one another.

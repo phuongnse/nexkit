@@ -287,6 +287,41 @@ class ProgramTest(unittest.TestCase):
             )
         self.assertIn("error", engine.answer({"protocol": 2, "call": "describe"}))
 
+    def test_a_state_of_version_1_is_read_as_version_2_by_step_and_prompt(self):
+        gold = Path(__file__).parent / "golden" / "state" / "v1"
+        old = json.loads((gold / "awaitingApproval.json").read_text())
+        tick = {
+            **json.loads((EXAMPLES / "events" / "tick.json").read_text()),
+            "item": old["item"],
+            "id": "d-v1-tick",
+        }
+        stepped = engine.answer({**request(event=tick), "call": "step", "state": old})
+        self.assertNotIn("error", stepped)
+        self.assertEqual(stepped["state"]["schemaVersion"], 2)
+        self.assertEqual(old["schemaVersion"], 1)
+        asked = json.loads((EXAMPLES / "calls" / "prompt.json").read_text())
+        with mock.patch.object(engine.prompt, "answer", return_value={}) as answer:
+            engine.answer({**asked, "state": old})
+        self.assertEqual(answer.call_args.args[0]["state"], {**old, "schemaVersion": 2})
+
+    def test_a_broken_state_of_version_1_is_refused_by_step_and_prompt(self):
+        gold = Path(__file__).parent / "golden" / "state" / "v1"
+        old = json.loads((gold / "planning.json").read_text())
+        asked = json.loads((EXAMPLES / "calls" / "prompt.json").read_text())
+        for name, change in (
+            ("a field of the old schema broken", {"revision": "one"}),
+            ("a field it does not know", {"waitingChange": {"since": "2026-11-23T15:00:00Z"}}),
+        ):
+            state = {**old, **change}
+            with self.subTest(name):
+                answers = (
+                    engine.answer({**request(), "call": "step", "state": state}),
+                    engine.answer({**asked, "state": state}),
+                )
+                for answer in answers:
+                    self.assertEqual(protocol.check(answer, "calls/error.schema.json"), [])
+                    self.assertIn("request.state", answer["error"])
+
     def test_an_unknown_call_is_refused(self):
         self.assertIn("error", engine.answer({**request(), "call": "dance"}))
 
@@ -808,7 +843,7 @@ class MarkersTest(unittest.TestCase):
 
     def schema_markers(self):
         state = protocol.load("state.schema.json")["properties"]
-        found = {("checksSince",), ("questions",)}
+        found = {("checksSince",), ("questions",), ("waitingChange",)}
         found |= {("rounds", key) for key in state["rounds"]["properties"]}
         found |= {("asked", value) for value in state["asked"]["items"]["enum"]}
         found |= {("again", key) for key in state["again"]["properties"]}
@@ -835,6 +870,8 @@ class MarkersTest(unittest.TestCase):
             state["again"] = {marker[1]: 1}
         elif marker == ("checksSince",):
             state["checksSince"] = {"version": "v1", "at": "2026-01-01T00:00:00Z"}
+        elif marker == ("waitingChange",):
+            state["waitingChange"] = {"since": "2026-01-01T00:00:00Z"}
         else:
             state["questions"] = {}
 

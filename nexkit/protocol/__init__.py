@@ -25,11 +25,17 @@ VERSION = 1
 LIMIT = 20
 # The protocol's minor version: the one place it lives. Each field added after 1.0
 # carries `"x-since": "1.<minor>"`, and `describe` reports it.
-MINOR = 4
+MINOR = 5
 ROOT = Path(__file__).parent / f"v{VERSION}"
 # The JSON Schema dialect of every file, and the URI each file's `$id` starts with.
 DIALECT = "https://json-schema.org/draft/2020-12/schema"
 BASE = f"https://github.com/phuongnse/nexkit/protocol/v{VERSION}/"
+# The schemas of the state document's earlier versions, by version: what a stored document of
+# that version is checked against before `current_state` moves it on (docs/engine.md#versions).
+# They are outside `*.schema.json`, so that the frozen copy and `names` leave them be.
+STEPS = {1: "state.1.json"}
+# The state document's current schema version (`state.schema.json`).
+STATE_VERSION = 2
 # The keys that describe a file rather than a value, which `load` leaves out.
 ANNOTATIONS = ("$comment", "$schema", "$id", "x-since")
 
@@ -102,3 +108,17 @@ def names(folder):
         for path in (ROOT / folder).glob("*.schema.json")
         if not path.name.endswith(".result.schema.json")
     )
+
+
+def current_state(state, where="state"):
+    """(state stepped to the current schema version, problems). A stored version 1 document is
+    checked against its own schema (`STEPS`) and, when it fits, gets version 2: version 2 only
+    adds an optional field, so the rest of a version 1 document is already a version 2 one. A
+    broken one is returned as it is with its problems. A document of any other version,
+    including a `schemaVersion` that is no integer (`True` is not a 1), passes through unchanged,
+    for the current schema to check."""
+    version = state.get("schemaVersion") if isinstance(state, dict) else None
+    if type(version) is not int or version not in STEPS:
+        return state, []
+    found = check(state, STEPS[version], where)
+    return (state, found) if found else ({**state, "schemaVersion": STATE_VERSION}, [])

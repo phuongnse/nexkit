@@ -48,8 +48,11 @@
         "kind": "commented"
       },
       "state": "working",
-      "changed": false,
-      "actions": []
+      "changed": true,
+      "actions": [],
+      "expect": {
+        "waitingChange.since": "2026-11-23T15:01:11Z"
+      }
     }
   ]
 }

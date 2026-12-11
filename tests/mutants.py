@@ -44,6 +44,24 @@ MUTANTS = {
 """,
         "new": "",
     },
+    # A plan run leaves the change that waited in place, so the field stands after a plan runs
+    # (`waiting`). The conformance suite and the walker see it.
+    "plan-run-keeps-waiting-change": {
+        "path": PLUMBING,
+        "old": """        if stage == "plan":
+            # The plan run reads the item as it is now, so it holds the change that waited.
+            self.s.pop("waitingChange", None)
+""",
+        "new": "",
+    },
+    # A later change moves the time of the first. The conformance suite and the walker see it.
+    "later-change-moves-since": {
+        "path": EVENTS,
+        "old": """        if "waitingChange" in self.s:
+            return False
+""",
+        "new": "",
+    },
     # A fix round held back, or waiting for the base branch, starts only while `fixRounds`
     # allows it. The conformance suite and the walker see it.
     "held-round-ignores-fixRounds": {

@@ -1,0 +1,51 @@
+{
+  "policies": {
+    "planApproval": "autoWhenClean"
+  },
+  "steps": [
+    {
+      "event": {
+        "kind": "created"
+      },
+      "state": "new",
+      "changed": true
+    },
+    {
+      "event": {
+        "kind": "requested",
+        "what": "plan"
+      },
+      "state": "planning",
+      "changed": true
+    },
+    {
+      "event": {
+        "kind": "textChanged",
+        "by": {
+          "id": "olivia",
+          "role": "writer"
+        },
+        "at": "2026-11-23T15:02:00Z"
+      },
+      "state": "planning",
+      "changed": true,
+      "actions": [],
+      "expect": {
+        "waitingChange.since": "2026-11-23T15:02:00Z"
+      }
+    },
+    {
+      "event": {
+        "kind": "commented",
+        "by": {
+          "id": "rita",
+          "role": "reader"
+        },
+        "at": "2026-11-23T15:05:00Z"
+      },
+      "state": "planning",
+      "changed": false,
+      "actions": []
+    }
+  ]
+}

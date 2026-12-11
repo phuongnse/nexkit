@@ -258,6 +258,13 @@ adapter's tests and the answers as what its adapter carries out.
   The change that raises it adds a step, which the engine runs before it checks the request, and
   keeps the old schema, which a host checks a stored document of that version against.
 
+  The state document is at schema version 2. Version 2 adds the optional `waitingChange`, so a
+  valid version 1 document is a version 2 one apart from its version. Its version 1 schema is kept
+  as `nexkit/protocol/v1/state.1.json`, and the step is `protocol.current_state`: the engine runs it
+  on the state of a `step` or `prompt` request, and NexKit's host when it reads a stored state
+  comment. A version 1 document that breaks `state.1.json`, or that holds `waitingChange`, is
+  refused.
+
   The engine and a host check any other document against the current schema, so a document of a
   version that no step leads from, a later one included, is refused and an engine rolled back never
   guesses. A host that stores a document the schema refuses stops the item for a person and never

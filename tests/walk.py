@@ -94,6 +94,8 @@ INVARIANTS = {
     "trust": "a `trust` changes the item only from a writer on an untrusted stop: with no change "
     "it plans, once; with a change it starts one automatic fix round, counted, or waits for the "
     "end of a hold, or for a person when no round is left; a stopped merge runs its checks",
+    "waiting": "a change during a plan or implement round on an item with no change waits once "
+    "with its first time, and a plan run or a final state ends it",
     "start": "a `requested` start starts work only on an item that waits to start, with no hold "
     "and no blocker wait, and on a free `new` item it starts exactly one plan run",
     "accept-conflict": "a merge refused for a conflict starts a conflict round only under "
@@ -866,6 +868,20 @@ class Walker:
             for action in actions:
                 if action["kind"] == "cancel" and action["action"] in begun:
                     flag("started", "a comment or an edit cancelled a run that began", info)
+        # waiting
+        if new["state"] in tc.FINAL and "waitingChange" in new:
+            flag("waiting", "a change waits on a final item", info)
+        if "waitingChange" in new and any(
+            a["kind"] == "runAgent" and a["stage"] == "plan" for a in actions
+        ):
+            flag("waiting", "a change waits after a plan run was issued", info)
+        if (
+            state is not None
+            and "waitingChange" in state
+            and "waitingChange" in new
+            and state["waitingChange"] != new["waitingChange"]
+        ):
+            flag("waiting", "a later change moved the time of the first", info)
         attention = new["attention"] or {}
         for action in new["pending"]:
             if action["kind"] == "needPerson":

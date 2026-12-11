@@ -102,7 +102,9 @@ How a host fetches a stage's inputs, and what `prompt` reads and answers, are in
   It also keeps the history that the next fix and review prompts show: the latest fix rounds'
   records, each with its number, who started it, whether it diagnosed, its note, the agent's summary
   and cause, and the checks that still failed after it with their failure signatures, and the last
-  review's round, version, verdict and findings with severity, location and body.
+  review's round, version, verdict and findings with severity, location and body. Its findings are
+  the newest review's and the previous ones it marked still open, which have no location. A
+  finding stays until a review resolves it.
 
   A location is the host's own text for where a finding points, which the agent writes in the form
   that `locationForm` gives. The engine keeps it as it came, clipped, without reading it, and shows
@@ -133,8 +135,8 @@ How a host fetches a stage's inputs, and what `prompt` reads and answers, are in
   The history is clipped as the prompts clip it: a note at 2,000 characters, a summary at 4,000, a
   cause at 2,000, a finding's body at 1,500 and the failure signature of a fix record at 200. The
   state keeps the latest 5 fix records, each with at most 30 failing checks, and the last review's
-  30 findings, in the reviewer's order, or the blocking ones first when there are more, with how
-  many were left out. A long failure signature is kept as its hash, never cut, because rounds
+  30 findings, the new ones then the ones still open, in the reviewer's order, or the blocking ones
+  first when there are more, with how many were left out. A long failure signature is kept as its hash, never cut, because rounds
   compare signatures.
 
   When a document would still pass the limit, the engine shortens texts that a person reads in full

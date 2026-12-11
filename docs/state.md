@@ -12,7 +12,7 @@ Three Actions artifacts hold more state, and each can expire: the `nexkit-rate-l
 
 The pull request's state comment, edited in place, says how many automatic fix rounds were used. It holds a hidden JSON record of the latest feedback: the run that holds its checks' result files, and the checks that failed the same way before and after the last fix round.
 
-It also holds the `bug` issue that the pull request waits for, the last completed review (its commit and up to 30 of its findings: past 30, the blocking ones first, then the others in the reviewer's order, with how many were left out), and the recent fix rounds (summary, cause, note, the checks that still failed with their failure signatures and, after a merge, the files that had conflicts).
+It also holds the `bug` issue that the pull request waits for, the last completed review (its commit and up to 30 of its findings: past 30, the blocking ones first, then the others in the reviewer's order, with how many were left out; the findings are the ones it raised and the earlier ones it marked still open), and the recent fix rounds (summary, cause, note, the checks that still failed with their failure signatures and, after a merge, the files that had conflicts).
 
 Recorded text is clipped, and only the last five fix rounds are kept. A passed check keeps its name, command and exit code, not its output, which no prompt reads.
 

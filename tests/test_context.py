@@ -635,7 +635,8 @@ class ContextTests(unittest.TestCase):
         self.assertIn("E1", feedback)
         self.assertNotIn("`lint`", feedback)
         self.assertIn("`calc.py:2`: Sign", feedback)
-        self.assertNotIn("Docs", feedback)
+        # A person's fix shows the open suggestions too.
+        self.assertIn("suggestion, `general`: Docs", feedback)
         self.assertIn("Handle floats", feedback)
         self.assertNotIn("Old note", feedback)
         self.assertIn("Use +", feedback)
@@ -1504,6 +1505,17 @@ class StateForPromptTests(unittest.TestCase):
         state = for_prompt(42, None, None, this)
         self.assertEqual([f["round"] for f in state["rounds"]["fixes"]], [1])
         self.assertNotIn("lastReview", state["rounds"])
+
+    def test_the_state_for_a_fix_prompt_holds_the_round_under_way_and_who_started_it(self):
+        change = {"id": "308", "version": "b" * 40}
+        under_way = {"auto": False, "diagnosis": False, "note": "n" * 3000}
+        state = for_prompt(42, change, {}, under_way=under_way)
+        self.assertEqual(protocol.check(state, "state.schema.json"), [])
+        self.assertEqual(state["state"], "fixing")
+        self.assertIs(state["rounds"]["fixRound"]["auto"], False)
+        self.assertLess(len(state["rounds"]["fixRound"]["note"]), 2100)
+        # Without it, the state names no round under way.
+        self.assertNotIn("fixRound", for_prompt(42, change, {})["rounds"])
 
 
 if __name__ == "__main__":

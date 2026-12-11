@@ -816,8 +816,17 @@ def fetch(gh, decision, stage, fix_result=None, results=None, ci=None, cfg=None,
             "id": str(decision["pr"]),
             "version": str(saved.get("head") or decision.get("head") or ""),
         }
-        host["state"] = for_prompt(decision["issue"], change, state)
         inputs["checks"]["diagnose"] = diagnosis(decision, saved)
+        host["state"] = for_prompt(
+            decision["issue"],
+            change,
+            state,
+            under_way={
+                "auto": bool(decision.get("auto")),
+                "diagnosis": bool(inputs["checks"]["diagnose"]),
+                "note": decision.get("note") or "",
+            },
+        )
         inputs["discussion"]["change"] = entries(pr_comments)
     if evidence_found:
         inputs["evidence"] = evidence_found
@@ -875,12 +884,14 @@ def history(record):
     return found
 
 
-def for_prompt(item, change, record, fix=None):
+def for_prompt(item, change, record, fix=None, under_way=None):
     """The state document that the prompt call reads the earlier rounds from, for the work
     item `item` whose change is `change`, {id, version} or None, on the pull request's state
     comment `record`. It holds the change and the history only. With `fix`, this run's fix
     round, in the state comment's form {auto, summary, note, cause}, the history ends with it as
-    the newest record: the round that a review after it follows."""
+    the newest record: the round that a review after it follows. With `under_way`, the fix
+    round that the prompt is for, {auto, diagnosis, note}, the state holds it as `rounds.fixRound`
+    in the state `fixing`, as the engine keeps a round until its agent returns."""
     doc = _empty(str(item))
     doc["change"] = change
     record = record if isinstance(record, dict) else {}
@@ -893,6 +904,13 @@ def for_prompt(item, change, record, fix=None):
         number = max([n for n in map(_number, rounds) if n is not None], default=0) + 1
         record = {**record, "fixes": [*(record.get("fixes") or []), {**fix, "round": number}]}
     doc["rounds"].update(history(record))
+    if under_way:
+        doc["state"] = "fixing"
+        doc["rounds"]["fixRound"] = {
+            "auto": bool(under_way["auto"]),
+            "diagnosis": bool(under_way["diagnosis"]),
+            "note": _history_text(under_way.get("note"), "note"),
+        }
     return doc
 
 

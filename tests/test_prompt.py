@@ -1022,9 +1022,10 @@ class PromptInputTests(unittest.TestCase):
             with self.subTest(policy=name):
                 self.assertIn(f"`{name}`", bullet)
 
-    def fix_state(self, version="v", fixes=None, last=None):
+    def fix_state(self, version="v", fixes=None, last=None, auto=None):
         """The state document of a change whose fix rounds, and last review if `last`, the
-        prompt reads. It is the `created` first state of issue 5, as the engine answers it."""
+        prompt reads, and the round under way as one `auto` started if it is not None. It is
+        the `created` first state of issue 5, as the engine answers it."""
         gh = FakeGitHub()
         gh.add_issue(5)
         state = host.created_state(gh, make_config(), 5)
@@ -1032,6 +1033,8 @@ class PromptInputTests(unittest.TestCase):
         state["rounds"]["fixes"] = fixes
         if last:
             state["rounds"]["lastReview"] = last
+        if auto is not None:
+            state["rounds"]["fixRound"] = {"auto": auto, "diagnosis": False, "note": ""}
         return state
 
     def test_a_fix_prompt_lists_the_fix_rounds_of_its_state(self):
@@ -1086,6 +1089,51 @@ class PromptInputTests(unittest.TestCase):
                 self.assertEqual(heading in text, shown)
                 self.assertEqual("`calc.py:2`: Sign is wrong" in text, shown)
                 self.assertNotIn("Docs", text.split("Blocking findings")[-1][:200])
+
+    def test_a_persons_fix_prompt_lists_every_open_finding_marked_when_its_version_moved(self):
+        last = {
+            "round": 3,
+            "version": "v",
+            "verdict": "request_changes",
+            "findings": [
+                {"severity": "suggestion", "location": "", "body": "Docs"},
+                {"severity": "blocking", "location": "calc.py:2", "body": "Sign is wrong"},
+            ],
+        }
+        inputs = self.needs("fix")
+        for version, moved in (("v", False), ("w", True)):
+            with self.subTest(version=version):
+                state = self.fix_state(version, [], last, auto=False)
+                text = engine.answer(self.request("fix", inputs, state))["text"]
+                found = text.split("### Open findings from the Ledger review")[1]
+                found = found.split("###")[0]
+                self.assertEqual(" of an earlier version" in found.split("\n")[0], moved)
+                self.assertEqual("Check each finding against the current code" in found, moved)
+                self.assertIn("- blocking, `calc.py:2`: Sign is wrong", found)
+                self.assertIn("- suggestion, `general`: Docs", found)
+                self.assertLess(found.index("Sign is wrong"), found.index("Docs"))
+        self.assertNotIn("Blocking findings", text)
+
+    def test_an_automatic_fix_prompt_or_one_without_its_round_shows_blocking_findings_only(self):
+        last = {
+            "round": 3,
+            "version": "v",
+            "verdict": "request_changes",
+            "findings": [
+                {"severity": "blocking", "location": "calc.py:2", "body": "Sign is wrong"},
+                {"severity": "suggestion", "location": "", "body": "Docs"},
+            ],
+        }
+        inputs = self.needs("fix")
+        for auto in (True, None):
+            for version, shown in (("v", True), ("w", False)):
+                with self.subTest(auto=auto, version=version):
+                    state = self.fix_state(version, [], last, auto=auto)
+                    text = engine.answer(self.request("fix", inputs, state))["text"]
+                    self.assertNotIn("Open findings", text)
+                    self.assertNotIn("Docs", text)
+                    self.assertEqual("### Blocking findings from the Ledger review" in text, shown)
+                    self.assertEqual("`calc.py:2`: Sign is wrong" in text, shown)
 
     def test_a_review_prompt_reads_the_last_review_and_the_fix_rounds_since_from_its_state(self):
         last = {"round": 3, "version": "a" * 40, "verdict": "request_changes", "findings": []}

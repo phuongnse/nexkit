@@ -1987,6 +1987,70 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(pipe.gh.comments_matching(6, "refused to decide"), [])
         self.assertEqual(pipe.gh.comments_matching(5, "refused to decide"), [])
 
+    def test_a_persons_fix_after_the_base_moved_shows_the_suggestions_still_open(self):
+        hints = ["Rename the helper.", "Add a docstring."]
+
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                return plan()
+            found = done()
+            if inputs["command"] == "fix":
+                # The round that merges the base: its review stops with an error, so the
+                # last review is still the one of the earlier head.
+                found["review"] = {"status": "error", "error": "Claude stopped.", "tokens": TOKENS}
+                return found
+            output = found["review"]["output"]
+            if pipe.reviews == 0:
+                output["findings"] = [
+                    {"severity": "suggestion", "file": "app.py", "line": 3, "body": text}
+                    for text in hints
+                ]
+            else:
+                # The next review finds nothing new and lists both as still open.
+                output["previous_findings"] = [
+                    {
+                        "finding": text,
+                        "severity": "suggestion",
+                        "resolution": "unresolved",
+                        "evidence": "app.py:3 is as before.",
+                    }
+                    for text in hints
+                ]
+            return found
+
+        pipe = Pipeline(self, config(merge={"auto": False}, fix={"max_auto_rounds": 0}), script)
+        pipe.issue(5)
+        pipe.play()
+        self.assertEqual(item_state.read(pipe.gh, 5)[1]["state"], "ready")
+
+        def command(text, at):
+            asked = pipe.gh.human_comment(6, text, at=at)
+            event = {
+                "action": "created",
+                "issue": {"number": 6, "pull_request": {}},
+                "comment": asked,
+            }
+            return self.routed(pipe.gh, pipe.cfg, event)[0]
+
+        pipe.head(6)
+        decision = command("/nexkit review", "2026-01-02T00:00:01Z")
+        self.assertEqual(decision["action"], "review")
+        pipe.carry_out(decision)
+        _, record = read_state(pipe.gh.comments(6))
+        self.assertEqual([f["body"] for f in record["last_review"]["findings"]], hints)
+        # A round merges the base into the branch: its head moves, and no review follows.
+        decision = command("/nexkit fix Merge main", "2026-01-02T00:00:02Z")
+        pipe.carry_out(decision)
+        _, record = read_state(pipe.gh.comments(6))
+        self.assertNotEqual(record["last_review"]["head"], pipe.gh.pulls[6]["head"]["sha"])
+        text = "/nexkit fix Fix the two open review suggestions"
+        decision = command(text, "2026-01-02T00:00:03Z")
+        self.assertEqual((decision["action"], decision.get("reason")), ("fix", None))
+        feedback = support.prompt_texts(pipe.gh, decision, "fix")["feedback"]
+        self.assertIn("Open findings from the NexKit review of an earlier version", feedback)
+        for text in hints:
+            self.assertIn(f"- suggestion, `general`: {text}", feedback)
+
     def test_a_base_branch_move_starts_no_round_on_a_persons_pull_request(self):
         pipe = Pipeline(self, config(), lambda pipe, inputs: done())
         pull = self.persons_pull_request(pipe)

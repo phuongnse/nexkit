@@ -581,9 +581,10 @@ Its job: https://job/77
 Commands that failed in it: `make ci`.
 Tests its annotations name: `cart.spec.ts::empties`.
 
-### Blocking findings from the NexKit review
-- `calc.py:2`: Sign
-- `general`: No test
+### Open findings from the NexKit review
+- blocking, `calc.py:2`: Sign
+- blocking, `general`: No test
+- suggestion, `general`: Docs
 
 ### Review comments from collaborators
 

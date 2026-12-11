@@ -365,11 +365,23 @@ def _required_text(item):
     return "\n".join(lines)
 
 
-def feedback(checks=None, required=None, review=None, people=None, shelf=None, words=None):
+def feedback(
+    checks=None,
+    required=None,
+    review=None,
+    people=None,
+    shelf=None,
+    words=None,
+    open_findings=False,
+    moved=False,
+):
     """The fix prompt's feedback: the failing `checks` and `required` checks NexKit last
     recorded, the blocking findings of its last `review`, and what `people` said on the
     change's version, each {kind: review, id, author, state, text} or {kind: comment, id,
-    author, path, line, text}."""
+    author, path, line, text}. With `open_findings`, which a person's fix round sets, the
+    review's findings are all of those still open, suggestions too, each with its severity.
+    With `moved`, the review read an earlier version, so each is to be checked against the
+    current code first."""
     parts = []
     shelf = shelf or Shelf()
     name = template_words(words).get("system_name", "")
@@ -390,13 +402,30 @@ def feedback(checks=None, required=None, review=None, people=None, shelf=None, w
     for item in required or []:
         parts.append(_required_text(item))
     review = review or {}
-    findings = [f for f in review.get("findings") or [] if f.get("severity") == "blocking"]
-    if findings:
-        lines = [f"### Blocking findings from the {name} review"]
-        for f in findings:
-            where = f.get("location") or "general"
-            lines.append(f"- `{where}`: {f.get('body')}")
-        parts.append("\n".join(lines))
+    findings = review.get("findings") or []
+    if open_findings:
+        # Blocking first, each group in the review's order.
+        findings = sorted(findings, key=lambda f: f.get("severity") != "blocking")
+        if findings:
+            earlier = " of an earlier version" if moved else ""
+            lines = [f"### Open findings from the {name} review{earlier}"]
+            if moved:
+                lines.append(
+                    "The head has moved since this review. Check each finding against the "
+                    "current code before you change anything: the code may already fix it."
+                )
+            for f in findings:
+                where = f.get("location") or "general"
+                lines.append(f"- {f.get('severity')}, `{where}`: {f.get('body')}")
+            parts.append("\n".join(lines))
+    else:
+        findings = [f for f in findings if f.get("severity") == "blocking"]
+        if findings:
+            lines = [f"### Blocking findings from the {name} review"]
+            for f in findings:
+                where = f.get("location") or "general"
+                lines.append(f"- `{where}`: {f.get('body')}")
+            parts.append("\n".join(lines))
     entries = []
     for said in people or []:
         login = said["author"]
@@ -660,14 +689,30 @@ def texts(stage, inputs, shelf, state=None, words=None):
     elif stage == "fix":
         checks = inputs.get("checks") or {}
         version = ((state or {}).get("change") or {}).get("version")
-        context["feedback"] = feedback(
-            checks.get("results"),
-            checks.get("required"),
-            last if last and last["version"] == version else None,
-            talk.get("said"),
-            shelf,
-            words,
-        )
+        fix_round = history.get("fix_round")
+        # A person's fix round (`auto` false) shows every open finding, as the older
+        # version's too; a state without `fixRound` keeps the rule of an automatic round.
+        person = isinstance(fix_round, dict) and fix_round.get("auto") is False
+        if person and last:
+            context["feedback"] = feedback(
+                checks.get("results"),
+                checks.get("required"),
+                last,
+                talk.get("said"),
+                shelf,
+                words,
+                open_findings=True,
+                moved=last["version"] != version,
+            )
+        else:
+            context["feedback"] = feedback(
+                checks.get("results"),
+                checks.get("required"),
+                last if last and last["version"] == version else None,
+                talk.get("said"),
+                shelf,
+                words,
+            )
         results = evidence.get("results")
         context["evidence"] = results or None
         context["earlier_fixes"] = earlier_fixes(fixes)

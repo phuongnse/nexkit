@@ -19,7 +19,7 @@
       "const": "prompt"
     },
     "state": {
-      "$comment": "The fix and review prompts read the earlier fix rounds from `rounds.fixes`, the last review from `rounds.lastReview` and the change's current version from `change.version`; a request without a state, or whose state holds none of them, shows no earlier rounds. The newest fix record is the round a review follows.",
+      "$comment": "The fix and review prompts read the earlier fix rounds from `rounds.fixes`, the last review from `rounds.lastReview` and the change's current version from `change.version`, and whether a person started the fix round from `rounds.fixRound.auto` (false: the prompt shows every open finding of the last review); a request without a state, or whose state holds none of them, shows no earlier rounds. The newest fix record is the round a review follows.",
       "anyOf": [
         {
           "$ref": "../state.schema.json"

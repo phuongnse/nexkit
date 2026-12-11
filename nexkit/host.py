@@ -1778,7 +1778,23 @@ def requirements_note(gh, number, comments, pull_comments, since, pull):
     Each text is redacted, has its marker openings made inert and mentions no one, and the note
     is clipped to `HISTORY["note"]` characters. A comment counts when its author may write and is
     no bot (`autopilot._counts`) and it is no command."""
-    from .context import _history_text, edit_changes, edit_note, plan_edit_note
+    from .context import _history_text
+
+    entries = _requirement_entries(gh, number, comments, pull_comments, since, pull)
+    if not entries:
+        return "", None
+    note = "\n\n".join(f"`@{login}` {text}" for _, _, login, _, _, text in entries)
+    _, _, login, link, what, _ = entries[-1]
+    # The size that the engine keeps of a fix round's note.
+    return _history_text(note, "note"), (login, link, what)
+
+
+def _requirement_entries(gh, number, comments, pull_comments, since, pull):
+    """The writers' changes of requirements after `since`, oldest first, each (at, name, login,
+    link, what, text): `what` is "edited the issue", "edited their comment" and so on, or
+    "commented", and `text` is redacted, has its marker openings made inert and mentions no one.
+    The rules of what counts are those of `requirements_note`."""
+    from .context import edit_changes, edit_note, plan_edit_note
     from .redact import Redactor
     from .route import parse_command
     from .state import inert_markers
@@ -1816,12 +1832,7 @@ def requirements_note(gh, number, comments, pull_comments, since, pull):
         text = f"commented {link}:\n\n{body}".strip()
         entries.append((posted, f"comment-{raw['id']:020d}", login, link, "commented", text))
     entries.sort(key=lambda entry: entry[:2])
-    if not entries:
-        return "", None
-    note = "\n\n".join(f"`@{login}` {text}" for _, _, login, _, _, text in entries)
-    _, _, login, link, what, _ = entries[-1]
-    # The size that the engine keeps of a fix round's note.
-    return _history_text(note, "note"), (login, link, what)
+    return entries
 
 
 def ends_without_change(gh, cfg, number):
@@ -1984,6 +1995,7 @@ WHO_EDITED = "`@{login}` edited the issue"
 WHO_EDITED_COMMENT = "`@{login}` edited their comment"
 WHO_COMMENTED = "`@{login}` commented on the issue"
 WHO_UNKNOWN = "The issue changed"
+WHO_REQUIREMENTS = "The requirements changed"
 CHANGE_LINK = " ([what changed]({link}))"
 # A change that came while a plan or implement round ran, by the round's stage and whether
 # autopilot takes the issue: the change waits for the round to end.
@@ -2006,7 +2018,26 @@ CHANGE_DURING = {
         "`/nexkit plan` plans the issue again with it, or, when the round opened a pull "
         "request, `/nexkit fix <change>` carries it on there."
     ),
+    # A round of the issue's pull request: the fix round that carries the change on revises the
+    # plan's criteria with it.
+    ("fix", True): (
+        "{who} while this round ran{link}. The change waits for the round to end, then one fix "
+        "round carries it on and revises the plan's criteria."
+    ),
+    ("fix", False): (
+        "{who} while this round ran{link}. The change waits for the round to end, then "
+        "`/nexkit fix <change>` on this pull request carries it on."
+    ),
 }
+CHANGE_DURING[("review", True)] = CHANGE_DURING[("fix", True)]
+CHANGE_DURING[("review", False)] = CHANGE_DURING[("fix", False)]
+# What a reply says, without autopilot, while a change of requirements is stored and not yet
+# carried on. The bare `/nexkit fix` would carry the change into the code and never revise the
+# plan's criteria (`publish.revise_criteria` needs a note), so the reply names the note.
+CHANGE_REQUIREMENTS_REPLY = (
+    "{who}{link} while pull request #{pull} is open. `/nexkit fix <change>` on the pull "
+    "request carries the change on and revises the plan's criteria."
+)
 # A change after the plan, with no autopilot to plan again: in a reply, and in the run comment of
 # a `/nexkit go`, which implements the plan as it was.
 CHANGE_SINCE_PLAN = {
@@ -2038,25 +2069,56 @@ def _change_who(gh, number, said, edit):
     return who, CHANGE_LINK.format(link=link) if link else ""
 
 
-def change_notice(gh, cfg, number, comments, *, since=None, stage=None, reply=False):
-    """One line that says a change to issue `number` waits for a round or came after its plan,
-    or "" when there is none to say. It is display only: the engine decides what a change starts
-    (`on_textChanged`, `on_commented`), and nothing reads the line back. A change is a
-    collaborator's comment that is no command (`autopilot._commented_after`), an edit of the
-    title or text, or of a writer's own comment, that counts (`autopilot.changed_after`), after
-    the comment `since` or, with none, after the issue's latest plan.
+def _requirement_who(gh, entry):
+    """(who, link) of the change of requirements `entry` (`_requirement_entries`) for a notice,
+    as `_change_who` gives them: who is "`@alice` edited the issue" and link is the link to
+    the change, with its space, or "" when it is not on this repository's page. With no entry,
+    ("The requirements changed", "")."""
+    if entry is None:
+        return WHO_REQUIREMENTS, ""
+    _, _, login, url, what, _ = entry
+    link = progress._own_link(gh, url)
+    return f"`@{login}` {what}", CHANGE_LINK.format(link=link) if link else ""
 
-    With `since`, the run comment of a `stage` round (`plan` or `implement`) of the issue, the
-    line says that the newest change after it waits for the round to end, and what follows. With
-    no `since`, it is for an issue that autopilot does not take, where nothing plans again by
-    itself: it says that the issue changed after its plan and that `/nexkit plan` plans it again,
-    in the run comment of a `/nexkit go` or, with `reply`, in a reply, which it gives only while
-    that command works: the stored state holds no change (no open pull request) and no run of an
-    agent. The line is redacted, mentions no one and opens no marker (`progress.sanitised`).
-    Never raises: a GitHub error or a refusal gives ""."""
+
+def change_notice(
+    gh, cfg, number, comments, *, since=None, stage=None, reply=False, pull_comments=None, pull=None
+):
+    """One line that says a change to work item `number` waits for a round, came after its plan,
+    or changed its requirements while its pull request is open, or "" when there is none to say.
+    It is display only: the engine decides what a change starts (`on_textChanged`,
+    `on_commented`), and nothing reads the line back. A change is a collaborator's comment that
+    is no command (`autopilot._commented_after`), an edit of the title or text, or of a writer's
+    own comment, that counts (`autopilot.changed_after`), after the comment `since` or, with
+    none, after the issue's latest plan.
+
+    With `since`, the run comment of a `stage` round of the issue (`plan` or `implement`), the
+    line says that the newest change after it waits for the round to end, and what follows. A
+    `fix` or `review` round of the issue's pull request gives its comment as `since` and
+    `pull_comments`, the pull request's comments, and `pull` its number: the change is then a
+    writer's change of requirements after it (`requirements_note` counts them), and the line says
+    what carries it on. With no `since`, it is for an issue that autopilot does not take, where
+    nothing starts by itself, and only for a reply (`reply`) or the run comment of a `/nexkit go`.
+    A reply says only what works for its reader: while the stored state holds a change of
+    requirements (`requirementsChanged`, an open pull request) and no run of an agent, it says that
+    `/nexkit fix <change>` on the pull request carries it on, and once a fix round has carried
+    it on nothing; otherwise it says that the issue changed after its plan and that
+    `/nexkit plan` plans it again, while that command works: the stored state holds no change
+    and no run of an agent. The line is redacted, mentions no one and opens no marker
+    (`progress.sanitised`). Never raises: a GitHub error or a refusal gives ""."""
     try:
         taken = item_taken(gh, cfg, number)
         if since is not None:
+            if stage in ("fix", "review"):
+                if pull_comments is None or not since.get("created_at"):
+                    return ""
+                entries = _requirement_entries(
+                    gh, number, comments, pull_comments, since["created_at"], pull
+                )
+                if not entries:
+                    return ""
+                who, link = _requirement_who(gh, entries[-1])
+                return progress.sanitised(CHANGE_DURING[stage, taken].format(who=who, link=link))
             if stage not in ("plan", "implement"):
                 return ""
             if not any(comment["id"] == since["id"] for comment in comments):
@@ -2069,27 +2131,47 @@ def change_notice(gh, cfg, number, comments, *, since=None, stage=None, reply=Fa
             return progress.sanitised(CHANGE_DURING[stage, taken].format(who=who, link=link))
         if taken:
             return ""
-        plan = latest_plan(comments)
-        if plan is None:
-            return ""
-        said = autopilot._commented_after(comments, plan)
-        edit = _newer_edit(said, autopilot.changed_after(gh, number, comments, plan))
         doc = None
         try:
             doc = stored(gh, cfg, number)[1]
         except Refused:
             pass
+        running = any(action["kind"] == "runAgent" for action in (doc or {}).get("pending") or [])
+        if reply and "requirementsChanged" in (doc or {}) and (doc or {}).get("change"):
+            if running:
+                return ""
+            return _requirements_reply(gh, number, comments, doc)
+        plan = latest_plan(comments)
+        if plan is None:
+            return ""
+        said = autopilot._commented_after(comments, plan)
+        edit = _newer_edit(said, autopilot.changed_after(gh, number, comments, plan))
         if not said and not edit and not (doc or {}).get("waitingChange"):
             return ""
-        if reply and doc is not None:
-            running = any(action["kind"] == "runAgent" for action in doc.get("pending") or [])
-            if doc.get("change") or running:
-                return ""
+        if reply and doc is not None and (doc.get("change") or running):
+            return ""
         who, link = _change_who(gh, number, said, edit)
         notice = CHANGE_SINCE_PLAN["reply" if reply else "go"]
         return progress.sanitised(notice.format(who=who, link=link))
     except (GitHubError, Refused):
         return ""
+
+
+def _requirements_reply(gh, number, comments, doc):
+    """The reply's line for the change of requirements that state `doc` of issue `number` holds
+    while its pull request is open (`change_notice`): who changed what after the time
+    `requirementsChanged` holds, when that can be found, and what carries it on."""
+    try:
+        pull = int(doc["change"]["id"])
+    except (KeyError, TypeError, ValueError):
+        return ""
+    since = (doc["requirementsChanged"] or {}).get("since")
+    entries = (
+        _requirement_entries(gh, number, comments, gh.comments(pull), since, pull) if since else []
+    )
+    who, link = _requirement_who(gh, entries[-1] if entries else None)
+    notice = CHANGE_REQUIREMENTS_REPLY.format(who=who, link=link, pull=pull)
+    return progress.sanitised(notice)
 
 
 class _PlanView:

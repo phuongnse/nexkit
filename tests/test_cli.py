@@ -1471,6 +1471,61 @@ class PipelineCommandTests(unittest.TestCase):
         self.run_route("issue_comment", event)
         return [c for c in self.gh.comments(5) if c["user"]["login"] == BOT_LOGIN][-1]["body"]
 
+    def reply_on_pull(self, command, login="alice"):
+        event = {
+            "action": "created",
+            "issue": {"number": 6, "pull_request": {}},
+            "comment": {"id": 30, "body": command, "user": {"login": login}},
+        }
+        self.run_route("issue_comment", event)
+        return [c for c in self.gh.comments(6) if c["user"]["login"] == BOT_LOGIN][-1]["body"]
+
+    def edited_while_pull_request_is_open(self):
+        """Pull request 6 of issue 5 is open, and a writer edits the issue: the run of the next
+        event takes the edit and stores it as a change of requirements."""
+        self.gh.add_pull(6, 5, head_sha="b" * 40)
+        self.round_opened(6, "b" * 40)
+        self.gh.edit_issue(5, "Please add it, with a cache.", at="2099-01-01T00:00:00Z")
+
+    def test_a_reply_on_the_pull_request_names_the_fix_that_carries_a_changed_issue_on(self):
+        self.edited_while_pull_request_is_open()
+        body = self.reply_on_pull("/nexkit plan")
+        self.assertIn("\n\n`@alice` edited the issue", body)
+        self.assertIn("while pull request #6 is open", body)
+        self.assertTrue(
+            body.endswith(
+                "`/nexkit fix <change>` on the pull request carries the "
+                "change on and revises the plan's criteria."
+            )
+        )
+        self.assertIn("requirementsChanged", item_state.read(self.gh, 5)[1])
+        # A fix round that published has carried the change on: the same reply says no more.
+        read = item_state.read(self.gh, 5)
+        doc = {k: v for k, v in read[1].items() if k != "requirementsChanged"}
+        doc["revision"] += 1
+        self.assertTrue(item_state.write(self.gh, 5, doc, read))
+        self.assertNotIn("requirements changed", self.reply_on_pull("/nexkit plan"))
+        self.assertNotIn("`/nexkit fix <change>`", self.reply_on_pull("/nexkit plan"))
+
+    def test_a_reply_to_a_fix_on_the_pull_request_does_not_name_the_command_it_answers(self):
+        self.edited_while_pull_request_is_open()
+        # The first run in the item's group takes the edit and stores the change.
+        self.reply_on_pull("/nexkit plan")
+        self.assertIn("requirementsChanged", item_state.read(self.gh, 5)[1])
+        # The reply to the writer's `/nexkit fix` on pull request 6 would tell them to post it.
+        asked = {"reply": True, "actor": "alice", "item": 5}
+        for command, line in (("plan", True), ("fix", False)):
+            found = cli._change_notice(self.gh, self.config(), 6, command=command, **asked)
+            self.assertEqual("carries the change on" in found, line, command)
+        # On the issue, which `/nexkit fix` is not posted on, the line says where to post it.
+        found = cli._change_notice(self.gh, self.config(), 5, command="fix", **asked)
+        self.assertIn("`/nexkit fix <change>` on the pull request", found)
+
+    def test_a_reply_to_a_reader_on_the_pull_request_does_not_name_the_fix(self):
+        self.edited_while_pull_request_is_open()
+        body = self.reply_on_pull("/nexkit plan", login="bob")
+        self.assertNotIn("while pull request #6 is open", body)
+
     def test_a_reply_on_a_closed_issue_does_not_name_a_plan_that_is_refused(self):
         self.plan_then_edit()
         self.gh.close_issue(5)

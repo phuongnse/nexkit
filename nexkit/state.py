@@ -1261,6 +1261,7 @@ def render_run(run, text=""):
             f"### NexKit round {run['round']}: {run['trigger']}",
             "",
             *([why] + [""] if (why := why_line(run)) else []),
+            *([change] + [""] if (change := change_line(run)) else []),
             run_link(run),
             "",
             "| Commit | Checks | AI review | Tokens |",

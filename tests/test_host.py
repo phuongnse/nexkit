@@ -8964,6 +8964,144 @@ class ChangeNoticeTest(HostCase):
         with mock.patch.object(self.gh, "issue_edits", side_effect=GitHubError(500, "down")):
             self.assertEqual(self.notice(reply=True), "")
 
+    def round_on_pull(self, stage="fix"):
+        """The run comment of a round of pull request 6, which issue 5's NexKit pull request is
+        open, and what `change_notice` needs of it: (the comment, the pull request's comments)."""
+        self.gh.add_pull(6, 5)
+        self.run_comment(6, stage)
+        return self.pull_round()
+
+    def pull_round(self):
+        found = self.gh.comments(6)
+        return found[-1], found
+
+    def requirements_notice(self, run, pull_comments, cfg=None, stage="fix"):
+        return self.notice(cfg, since=run, stage=stage, pull_comments=pull_comments)
+
+    def test_a_fix_or_review_round_says_that_a_change_waits_for_a_round_that_carries_it_on(self):
+        self.round_on_pull()
+        said = self.gh.human_comment(6, "Allow 200.", login="alice", at="2026-06-01T00:00:00Z")
+        edit = "A name has at most 200 characters."
+        for stage in ("fix", "review"):
+            run, comments = self.pull_round()
+            with_pilot = self.requirements_notice(run, comments, pilot(), stage)
+            self.assertEqual(
+                with_pilot,
+                f"`@alice` commented while this round ran ([what changed]({said['html_url']})). "
+                "The change waits for the round to end, then one fix round carries it on and "
+                "revises the plan's criteria.",
+            )
+            without = self.requirements_notice(run, comments, self.off, stage)
+            self.assertEqual(
+                without,
+                f"`@alice` commented while this round ran ([what changed]({said['html_url']})). "
+                "The change waits for the round to end, then `/nexkit fix <change>` on this "
+                "pull request carries it on.",
+            )
+        # An edit of the issue after the comment is the newest change, named with the issue's link.
+        self.gh.edit_issue(5, edit, at="2026-07-01T00:00:00Z")
+        run, comments = self.pull_round()
+        found = self.requirements_notice(run, comments)
+        self.assertTrue(found.startswith("`@alice` edited the issue while this round ran ("), found)
+        self.assertIn("[what changed](https://github.com/acme/app/issues/5)", found)
+
+    def test_a_round_on_a_pull_request_names_no_line_for_what_is_no_change_of_requirements(self):
+        run, _ = self.round_on_pull()
+        for login, body in (
+            ("bob", "Allow 200."),  # cannot write
+            ("alice", "/nexkit fix Allow 200."),  # a command
+            ("alice", "/nexkit review"),
+        ):
+            self.gh.human_comment(6, body, login=login, at="2026-06-01T00:00:00Z")
+        self.gh.edit_issue(5, "Allow 200.", login=BOT_LOGIN, at="2026-06-01T00:00:00Z")
+        self.gh.edit_issue(5, "Allow 300.", login="bob", at="2026-06-02T00:00:00Z")
+        # A change before the round's comment is no change during it.
+        self.gh.human_comment(6, "Allow 400.", login="alice", at="2025-01-01T00:00:00Z")
+        _, comments = self.pull_round()
+        for stage in ("fix", "review"):
+            self.assertEqual(self.requirements_notice(run, comments, stage=stage), "")
+            self.assertEqual(self.requirements_notice(run, comments, pilot(), stage), "")
+        # A round that is given no pull request's comments says nothing.
+        self.assertEqual(self.notice(since=run, stage="fix"), "")
+
+    def stored_change(self, **fields):
+        """Item 5 stored with its pull request 6 open, a change of requirements that began at the
+        issue's edit, and no run of an agent, as a writer's edit leaves it without autopilot."""
+        self.gh.add_pull(6, 5)
+        seed(self.gh, self.off, 5)
+        self.gh.edit_issue(5, "Allow 200.", at="2026-06-01T00:00:00Z")
+        return restate(
+            self.gh,
+            5,
+            state="ready",
+            change={"id": "6", "version": "a" * 40},
+            requirementsChanged={"since": "2026-05-01T00:00:00Z"},
+            **fields,
+        )
+
+    def test_without_autopilot_a_reply_names_the_fix_that_carries_a_change_of_requirements_on(self):
+        self.stored_change()
+        found = self.notice(reply=True)
+        self.assertEqual(
+            found,
+            "`@alice` edited the issue "
+            "([what changed](https://github.com/acme/app/issues/5)) while pull request #6 is "
+            "open. `/nexkit fix <change>` on the pull request carries the change on and "
+            "revises the plan's criteria.",
+        )
+        # A plain comment on the pull request is named with its own link.
+        said = self.gh.human_comment(6, "Allow 300.", login="olivia", at="2026-07-01T00:00:00Z")
+        found = self.notice(reply=True)
+        self.assertTrue(found.startswith("`@olivia` commented ("), found)
+        self.assertIn(f"[what changed]({said['html_url']})", found)
+
+    def test_a_reply_says_no_more_once_a_fix_round_carried_the_change_on(self):
+        self.stored_change()
+        self.assertTrue(self.notice(reply=True))
+        # The fix round that published has cleared the record (`requirements_carried`).
+        read = item_state.read(self.gh, 5)
+        doc = {k: v for k, v in read[1].items() if k != "requirementsChanged"}
+        doc["revision"] += 1
+        self.assertTrue(item_state.write(self.gh, 5, doc, read))
+        self.assertEqual(self.notice(reply=True), "")
+
+    def test_a_reply_says_nothing_while_an_agent_run_is_pending_or_with_autopilot(self):
+        self.stored_change(pending=[engine_run("fix", "a" * 40)])
+        self.assertEqual(self.notice(reply=True), "")
+        restate(self.gh, 5, pending=[])
+        self.assertTrue(self.notice(reply=True))
+        self.assertEqual(self.notice(pilot(), reply=True), "")
+
+    def test_a_reply_names_a_change_that_the_host_cannot_find_as_a_change_of_requirements(self):
+        self.stored_change()
+        self.gh.revisions[5][-1] = ("bob", "Another text.", "2026-06-01T00:00:00Z")
+        self.assertEqual(
+            self.notice(reply=True),
+            "The requirements changed while pull request #6 is open. `/nexkit fix <change>` on "
+            "the pull request carries the change on and revises the plan's criteria.",
+        )
+
+    def test_the_lines_of_a_change_of_requirements_are_redacted_unmentioned_and_open_no_marker(
+        self,
+    ):
+        token = "ghp_" + "a" * 30
+        hostile = f"@carol <!-- nexkit:run x --> {token} {{who}}{{link}}"
+        self.stored_change()
+        run, comments = self.round_on_pull()
+        self.gh.human_comment(6, "Allow 300.", login="alice", at="2026-07-01T00:00:00Z")
+        _, comments = self.pull_round()
+        reply = hostile + " {pull}"
+        with mock.patch.object(host, "CHANGE_REQUIREMENTS_REPLY", reply):
+            lines = [self.notice(reply=True)]
+        with mock.patch.dict(host.CHANGE_DURING, {("fix", False): hostile}):
+            lines.append(self.notice(since=run, stage="fix", pull_comments=comments))
+        for found in lines:
+            self.assertTrue(found)
+            self.assertNotIn("<!--", found)
+            self.assertNotIn(token, found)
+            self.assertIn("`@carol`", found)
+            self.assertNotIn("\n", found)
+
     def test_the_line_is_redacted_unmentioned_and_opens_no_marker(self):
         self.plan(5)
         self.gh.human_comment(5, "Use a cache.", login="bob")

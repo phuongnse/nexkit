@@ -333,7 +333,7 @@ def cmd_route(args):
     from .checks import all_skipped, check_jobs, check_matrix, sharded
     from .github import GitHubError
     from .maintain import TASKS, enabled, longest_reach
-    from .route import config_error, route, skip_unaffected, with_profile
+    from .route import config_error, parse_command, route, skip_unaffected, with_profile
 
     gh = _gh()
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
@@ -393,7 +393,13 @@ def cmd_route(args):
             # where a writer's `/nexkit plan` would work: on an open issue, to a person who can
             # write (a reply never names a command that the same cause refuses).
             reason += _change_notice(
-                gh, loaded, decision["reply_to"], reply=True, actor=_actor(event)
+                gh,
+                loaded,
+                decision["reply_to"],
+                reply=True,
+                actor=_actor(event),
+                item=_queue_item(gh, event),
+                command=parse_command((event.get("comment") or {}).get("body"))[0],
             )
         try:
             gh.comment(decision["reply_to"], reason)
@@ -476,22 +482,41 @@ def _actor(event):
     return person.get("login")
 
 
-def _change_notice(gh, cfg, number, reply=False, actor=None):
-    """What `host.change_notice` says about issue `number`, after a blank line for a reply,
+def _queue_item(gh, event):
+    """The work item whose queue this run is in (`route.queue_item`), or None when it has none or
+    GitHub cannot be read: no GitHub read here stops the run."""
+    from .github import GitHubError
+    from .route import queue_item
+
+    try:
+        return queue_item(gh, os.environ["GITHUB_EVENT_NAME"], event)
+    except GitHubError as exc:
+        print(f"::warning::Could not find the item of this run: {exc}", file=sys.stderr)
+        return None
+
+
+def _change_notice(gh, cfg, number, reply=False, actor=None, item=None, command=None):
+    """What `host.change_notice` says about work item `number`, after a blank line for a reply,
     or "" when it says nothing or GitHub cannot be read: no GitHub read here stops the run.
-    A reply gets it only while `/nexkit plan` works for its reader: the issue is open and the
-    `actor` it answers, when there is one, can write."""
+    A reply goes to `number`, which is its `item`'s pull request when they differ (a NexKit pull
+    request belongs to its issue, which holds the state), and gets it only while the step it
+    names works for its reader: the item is open and the `actor` it answers, when there is one,
+    can write. A reply to a `/nexkit fix` (`command`) on the pull request gets none: the line
+    names `/nexkit fix`, which that person just posted."""
     from . import host
     from .github import GitHubError
 
+    item = number if item is None else item
+    if reply and command == "fix" and item != number:
+        return ""
     try:
-        if reply and gh.issue(number).get("state") != "open":
+        if reply and gh.issue(item).get("state") != "open":
             return ""
         if reply and actor and not gh.can_write(actor):
             return ""
-        notice = host.change_notice(gh, cfg, number, gh.comments(number), reply=reply)
+        notice = host.change_notice(gh, cfg, item, gh.comments(item), reply=reply)
     except GitHubError as exc:
-        print(f"::warning::Could not look for a change to #{number}: {exc}", file=sys.stderr)
+        print(f"::warning::Could not look for a change to #{item}: {exc}", file=sys.stderr)
         return ""
     return f"\n\n{notice}" if notice and reply else notice
 

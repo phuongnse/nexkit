@@ -2919,23 +2919,40 @@ def _ci_wait(gh, cfg, decision, checks, default_branch):
 
 
 def _say_change_waits(gh, decision, cfg):
-    """Let the run comment of a plan or implement round of an issue say that a writer's edit or a
-    collaborator's comment came while the round ran, and what follows (`host.change_notice`). The
-    change waits for the round to end: only the next run of the item takes it. A GitHub error
-    only warns, and a round with no change leaves the comment as it is."""
+    """Let the run comment of a round say that a writer's edit or a collaborator's comment came
+    while the round ran, and what follows (`host.change_notice`). The change waits for the round
+    to end: only the next run of the item takes it. A plan or implement round of an issue looks
+    at the issue's changes. A fix or review round of the issue's pull request that no person
+    started looks at writers' changes of requirements on the issue and the pull request, after
+    its comment. A GitHub error only warns, and a round with no change leaves the comment as it
+    is."""
     from . import host
     from .state import find_run
 
-    if decision.get("pr") or decision.get("action") not in ("plan", "implement") or cfg is None:
+    action, pull = decision.get("action"), decision.get("pr")
+    if cfg is None or (pull and (action not in ("fix", "review") or decision.get("person"))):
+        return
+    if not pull and action not in ("plan", "implement"):
         return
     try:
         number = decision["issue"]
         comments = gh.comments(number)
-        comment = next((c for c in comments if c["id"] == find_run(comments, run_url())[0]), None)
+        pull_comments = gh.comments(pull) if pull else None
+        round_comments = pull_comments if pull else comments
+        comment = next(
+            (c for c in round_comments if c["id"] == find_run(round_comments, run_url())[0]), None
+        )
         if comment is None:
             return
         notice = host.change_notice(
-            gh, cfg, number, comments, since=comment, stage=decision["action"]
+            gh,
+            cfg,
+            number,
+            comments,
+            since=comment,
+            stage=action,
+            pull_comments=pull_comments,
+            pull=pull,
         )
     except (GitHubError, KeyError) as exc:
         print(f"::warning::Could not look for a change during the round: {autopilot.logged(exc)}")
@@ -2953,6 +2970,9 @@ def report(gh, decision, cfg, needs, artifacts, *, workflow_ref, default_branch)
             autopilot.settle_earlier(gh, decision["pr"], run_url())
         except GitHubError as exc:
             print(f"::warning::Could not mark earlier runs as lost: {autopilot.logged(exc)}")
+    if decision.get("pr"):
+        # The round's report saves the round's comment, which says what changed meanwhile.
+        _say_change_waits(gh, decision, cfg)
     result = _report(gh, decision, cfg, needs, Path(artifacts), workflow_ref, default_branch)
     fields = {"outcome": result["outcome"]}
     kept = (
@@ -2972,7 +2992,8 @@ def report(gh, decision, cfg, needs, artifacts, *, workflow_ref, default_branch)
     for key in kept:
         if result.get(key):
             fields[key] = result[key]
-    _say_change_waits(gh, decision, cfg)
+    if not decision.get("pr"):
+        _say_change_waits(gh, decision, cfg)
     progress.finish(gh, decision, run_status(result["outcome"]), result["summary"], **fields)
     retry = result["outcome"] == autopilot.RETRY_WAITING
     wait_for_reset(gh, cfg, result.get("resume_at"), workflow_ref, default_branch, retry=retry)

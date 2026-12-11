@@ -129,6 +129,25 @@ def keyed(sites):
     return sorted(keyed_sites)
 
 
+def stored_refusals(sources=None, modules=("report",)):
+    """Each dict in the functions of `modules` (in `sources`, default the modules of `nexkit/`)
+    that has the key "refused", as (module, qualname, "stored", "refused", n), where n counts the
+    dicts of one function in line order, from 0. A merge refusal's step is stored so, as the value
+    of that key, and becomes the `merge_refused` mention."""
+    sources = sources or answers.real_sources()
+    index = answers.Index(sources)
+    sites = []
+    for function in index.functions.values():
+        if function.module not in modules:
+            continue
+        for node in function.nodes:
+            if isinstance(node, ast.Dict) and any(
+                isinstance(key, ast.Constant) and key.value == "refused" for key in node.keys
+            ):
+                sites.append((function.module, function.qualname, "stored", "refused", node.lineno))
+    return keyed(sites)
+
+
 def calls_of(name, modules=("report",), sources=None):
     """Each call of the function `name` (a bare name or the attribute of a bare name, as `f(...)`
     or `host.f(...)`) in the functions of `modules` in `sources` (default the modules of
@@ -243,7 +262,9 @@ ACTIONS = {
     "approve": re.compile(r"\bapprove the pull request\b"),
     "delete-state": re.compile(r"\bdelete the `### NexKit state` comment\b"),
     "push": re.compile(r"\bpush a (?:new )?commit to the pull request's branch\b"),
-    "merge-base": re.compile(r"\bmerge the base branch into (?:it|the pull request's branch)\b"),
+    "merge-base": re.compile(
+        r"\bmerge (?:the base branch|`[^`]+`) into (?:it|the pull request's branch)\b"
+    ),
 }
 # The actions that end the stored run that the item still holds. They come before the command that
 # the person posts after them.

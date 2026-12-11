@@ -272,6 +272,33 @@ class ProtocolTest(unittest.TestCase):
             "value.pending[0].stage is missing", protocol.check(state, "state.schema.json")
         )
 
+    def test_a_revision_of_a_split_fits_the_createParts_schemas(self):
+        action = example("actions/createParts.json")
+        for field in ("change", "drop"):
+            self.assertIn(field, action)
+        self.assertTrue(all("needsItems" in part for part in action["parts"]))
+        for schema in ("actions/createParts.schema.json", "action.schema.json"):
+            self.assertEqual(protocol.check(action, schema), [])
+        first = copy.deepcopy(action)
+        del first["change"], first["drop"]
+        for part in first["parts"]:
+            del part["needsItems"]
+        for schema in ("actions/createParts.schema.json", "action.schema.json"):
+            self.assertEqual(protocol.check(first, schema), [])
+        result = example("actions/createParts.result.json")
+        self.assertIn("kept", result)
+        self.assertEqual(protocol.check(result, "actions/createParts.result.schema.json"), [])
+
+    def test_a_revision_entry_without_its_fields_is_refused(self):
+        action = example("actions/createParts.json")
+        for schema in ("actions/createParts.schema.json", "action.schema.json"):
+            no_title = copy.deepcopy(action)
+            del no_title["change"][0]["title"]
+            self.assertEqual(protocol.check(no_title, schema), ["value.change[0].title is missing"])
+            no_item = copy.deepcopy(action)
+            del no_item["drop"][0]["item"]
+            self.assertEqual(protocol.check(no_item, schema), ["value.drop[0].item is missing"])
+
     def test_every_example_fits_its_schema(self):
         checked = set()
         for path in sorted(EXAMPLES.glob("*/*.json")):

@@ -39,7 +39,7 @@ This section lists the actions the engine asks a host to carry out, and what eac
 | `updateChange` | Brings the change up to date with the branch it was made on, without an agent: the same change at a new version | The change's id and new version, or why it could not |
 | `runChecks` | Runs its checks on a version of the change | Each result, its failure signature, whether it matches a known base failure, and the item about that failure when every failing check matches it |
 | `accept` | Accepts the change: a merge, or an accept of a draft | `accepted`, or refused with a kind: `transient`, `waitingForChecks`, `checkFailed`, `behind`, `headMoved`, `conflict`, `notAccepted`, `needsPerson` or `untrusted`; for `checkFailed`, the item about a base failure, as `runChecks` gives it |
-| `createParts` | Makes the parts of a split, each blocked by the earlier parts it needs | The parts' ids |
+| `createParts` | Makes the parts of a split, each blocked by the earlier parts it needs. A revision of a split (protocol 1.6) also names existing parts that a new part needs (`needsItems`), parts to rewrite (`change`) and open parts to close (`drop`). The engine does not send a revision yet | The parts' ids, and for a revision the dropped parts that the host left open because they have an open change (`kept`) |
 | `withdrawChange` | Withdraws the change that a split replaces, such as closing it as superseded | Done |
 | `close` | Ends the work item with its outcome | Done |
 | `cancel` | Stops an action that runs | Done |

@@ -1036,6 +1036,31 @@ class TakeTest(TestCase):
         self.assertEqual(event["text"], {"name": "title", "ref": "42"})
         self.assertEqual(self.taken_events(), [])
 
+    def test_a_person_s_pull_request_takes_its_events_with_no_issue_revisions_read(self):
+        gh = self.gh
+        gh.add_pull(7, 5, head_sha="b" * 40)
+        gh.pr_reviews[7] = []
+        self.assertTrue(host.store_created(gh, self.CFG, 7))
+        gh.pr_reviews[7].append(
+            {
+                "id": gh._id(),
+                "user": {"login": "olivia", "type": "User"},
+                "state": "CHANGES_REQUESTED",
+                "body": "Please fix.",
+                "submitted_at": LATER,
+                "commit_id": "b" * 40,
+            }
+        )
+        events = []
+
+        def step(state, event, found_policies):
+            events.append(event)
+            return {"state": state, "actions": [], "changed": False}
+
+        with mock.patch.object(host, "step", step):
+            self.assertEqual(host.take(gh, self.CFG, 7), [])
+        self.assertEqual([e["kind"] for e in events], ["changesRequested"])
+
     def test_an_edit_by_a_reader_a_bot_or_the_app_or_of_formatting_only_gives_no_event(self):
         gh = self.gh
         gh.edit_issue(42, "Please add it, with a limit.", login="bob", at=LATER)

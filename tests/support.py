@@ -661,6 +661,9 @@ class FakeGitHub:
         return list(self.edits.get(number, []))
 
     def issue_revisions(self, number):
+        if "pull_request" in self.issues.get(number, {}):
+            # GraphQL's `issue(number:)` answers a pull request's number with NOT_FOUND.
+            raise GitHubError(404, "Could not resolve to an Issue")
         return list(self.revisions.get(number, []))
 
     def edit_issue(self, number, body, login="alice", at="2026-01-01T00:00:00Z"):

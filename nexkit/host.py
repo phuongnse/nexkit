@@ -1274,7 +1274,9 @@ def _take(gh, cfg, number, tries, sleep):
     cursor = item_state.since(comment)
     comments = gh.comments(number)
     pull = _pull(doc)
-    changes = autopilot.issue_changes(gh, number)
+    # A person's own pull request is a work item too, but GitHub has no issue behind its
+    # number for `issue_revisions`, and its text is not an issue's to edit.
+    changes = [] if doc.get("itemKind") == "reviewOnly" else autopilot.issue_changes(gh, number)
     sources = [
         one for one in _sources(gh, number, pull, comments, changes) if _newer(one, cursor, comment)
     ]

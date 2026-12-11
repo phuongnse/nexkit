@@ -521,6 +521,20 @@ def earlier_parts(found):
     return {"parent": found["parent"], "parts": parts} if parts else None
 
 
+def current_parts(found):
+    """The own parts of a split item, in order, each text clipped, or None without any."""
+    parts = [
+        {
+            "number": part["id"],
+            "title": part.get("title") or "",
+            "state": part.get("state") or "",
+            "body": clip(part.get("body"), EARLIER_BODY),
+        }
+        for part in found or []
+    ]
+    return parts or None
+
+
 def _linked_entry(text, words):
     """The entry `_fit` shows of a linked text: a comment, a `plan` of the system or an
     `item`, in the host's `words`."""
@@ -649,6 +663,10 @@ def texts(stage, inputs, shelf, state=None, words=None):
         earlier = earlier_parts(inputs.get("parts"))
         if earlier:
             context["earlier"] = earlier
+        if stage == "plan":
+            split = current_parts(inputs.get("split"))
+            if split:
+                context["current_parts"] = split
         # Triage reads the notes on earlier commands too: a later note can change the
         # profile that an earlier comment asked for.
         # Its prompt has no tools to read a file with, so it names nothing it shortened.
@@ -929,6 +947,27 @@ def earlier_parts_text(context):
     return fill(
         template("plan_parts"), context, parent=earlier["parent"], parts="\n\n".join(blocks)
     )
+
+
+def current_parts_text(context):
+    """The plan prompt's section about the parts of an item that was split, and how to revise
+    the split, or "" for an item that is not split."""
+    parts = context.get("current_parts")
+    if not parts:
+        return ""
+    mark = context.get("id_mark", "")
+    states = {
+        "open": "open",
+        "openChange": f"open, with an open {context.get('change_kind', '')}",
+        "merged": "merged",
+        "closed": "closed without a merge",
+    }
+    blocks = [
+        f"### {mark}{part['number']}: {part['title']} "
+        f"({states.get(part['state'], part['state'])})\n\n{part['body']}"
+        for part in parts
+    ]
+    return fill(template("plan_split"), context, parts="\n\n".join(blocks))
 
 
 # What each stage does with the texts the system read for it, and with those it could not read.
@@ -1243,6 +1282,7 @@ def build(stage, context, settings, extra=None):
         ),
         "no_change_count": COUNTS[len(settings.get("no_change") or [1]) - 1],
         "earlier_parts": earlier_parts_text(context),
+        "current_parts": current_parts_text(context),
         "linked": linked_text(context, stage),
         "max_parts": settings.get("max_parts") or MAX_PARTS,
         **(extra or {}),

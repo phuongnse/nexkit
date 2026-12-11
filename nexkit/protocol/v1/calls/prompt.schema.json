@@ -151,6 +151,47 @@
             }
           ]
         },
+        "split": {
+          "$comment": "The item's own parts, in order, with the `parts` input kind: what a plan of an item that was split revises. Each has its id, title and text, and its state: `open`, `openChange` (an open change), `merged` or `closed`. Null or left out for an item that is not split.",
+          "anyOf": [
+            {
+              "type": "array",
+              "maxItems": 10,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "$ref": "#/$defs/number"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "body": {
+                    "type": "string"
+                  },
+                  "state": {
+                    "enum": [
+                      "open",
+                      "openChange",
+                      "merged",
+                      "closed"
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "title",
+                  "body",
+                  "state"
+                ]
+              }
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "x-since": "1.6"
+        },
         "diff": {
           "$ref": "#/$defs/diff"
         },

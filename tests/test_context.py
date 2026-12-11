@@ -108,6 +108,54 @@ class ContextTests(unittest.TestCase):
             "earlier", prompt_texts(self.gh, {"action": "plan", "issue": 5, "note": ""})
         )
 
+    def test_a_plan_of_a_split_issue_gets_each_part_with_its_state(self):
+        marker = "<!-- nexkit:part 5 -->\n"
+        texts = {11: "Open.", 12: "Has a change.", 13: "Merged.", 14: "Dropped."}
+        for number, text in texts.items():
+            self.gh.add_issue(number, title=f"Part {number}", body=f"{marker}{text}")
+            self.gh.parents[number] = 5
+        # Another issue's part, and a sub-issue a person made by hand, are no parts of issue 5.
+        self.gh.add_issue(15, title="Other", body="<!-- nexkit:part 4 -->\nOther.")
+        self.gh.add_issue(16, title="By hand", body="Made by hand.")
+        self.gh.parents[15] = self.gh.parents[16] = 5
+        self.gh.add_pull(21, 12)
+        self.gh.close_issue(13)
+        self.gh.add_pull(22, 13, state="closed")["merged_at"] = "2026-01-02T00:00:00Z"
+        self.gh.close_issue(14, "not_planned")
+        # A pull request that was closed without a merge protects no work.
+        self.gh.add_pull(23, 14, state="closed")
+        found = gather(self.gh, {"action": "plan", "issue": 5, "note": ""})
+        self.assertEqual(
+            found["inputs"]["split"],
+            [
+                {"id": 11, "title": "Part 11", "body": "Open.", "state": "open"},
+                {"id": 12, "title": "Part 12", "body": "Has a change.", "state": "openChange"},
+                {"id": 13, "title": "Part 13", "body": "Merged.", "state": "merged"},
+                {"id": 14, "title": "Part 14", "body": "Dropped.", "state": "closed"},
+            ],
+        )
+        shown = prompt_texts(self.gh, {"action": "plan", "issue": 5, "note": ""})
+        self.assertEqual(
+            [p["state"] for p in shown["current_parts"]],
+            ["open", "openChange", "merged", "closed"],
+        )
+        # Only a plan reads them, and an issue without parts has none.
+        implement = prompt_texts(self.gh, {"action": "implement", "issue": 5})
+        self.assertNotIn("current_parts", implement)
+        self.assertNotIn("split", gather(self.gh, {"action": "implement", "issue": 5})["inputs"])
+        self.assertNotIn("split", gather(self.gh, {"action": "plan", "issue": 11})["inputs"])
+        self.assertNotIn("split", gather(self.gh, {"action": "plan", "issue": 16})["inputs"])
+
+    def test_a_plan_shows_at_most_ten_parts_and_goes_on_when_the_parts_cannot_be_read(self):
+        for number in range(20, 34):
+            self.gh.add_issue(number, title=f"P{number}", body="<!-- nexkit:part 5 -->\nB")
+            self.gh.parents[number] = 5
+        found = gather(self.gh, {"action": "plan", "issue": 5, "note": ""})
+        self.assertEqual([p["id"] for p in found["inputs"]["split"]], list(range(20, 30)))
+        with mock.patch.object(self.gh, "sub_issues", side_effect=GitHubError(500, "no")):
+            found = gather(self.gh, {"action": "plan", "issue": 5, "note": ""})
+        self.assertNotIn("split", found["inputs"])
+
     def test_agents_read_the_comments_of_this_repository_that_the_issue_links_to(self):
         self.gh.add_issue(3, title="Design review")
         rule = self.gh.human_comment(

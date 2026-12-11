@@ -762,9 +762,9 @@ class ReportTests(ReportCase):
         self.assertEqual(outcome["outcome"], "retry_failed")
         self.assertEqual(
             outcome["attention"],
-            "post the command again once the cause has passed. The run stopped on a transient "
-            "error 4 times, the last after every wait of `retry.wait_minutes`: `the agent job "
-            "ended without a result`",
+            "once the cause has passed, comment `/nexkit plan`, which plans the issue again. The "
+            "run stopped on a transient error 4 times, the last after every wait of "
+            "`retry.wait_minutes`: `the agent job ended without a result`",
         )
         self.assertTrue(self.gh.comments_matching(5, "could not run"))
         self.write(
@@ -2695,7 +2695,8 @@ class ReportTests(ReportCase):
             "  - **Question:** Should validation run before this pull request's endpoint?",
             body,
         )
-        self.assertIn("`/nexkit fix` followed by your decisions", body)
+        self.assertIn("`/nexkit plan` followed by your decisions", body)
+        self.assertIn("`/nexkit fix` is refused while the round waits for answers", body)
         self.assertEqual(row["run"]["status"], "failure")
 
     def test_a_conflict_with_a_location_renders_the_comment_of_one_with_a_file(self):

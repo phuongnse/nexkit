@@ -15,7 +15,7 @@ Each kind of content has one home: write a fact there and link to it from everyw
 | Every command, in a comment and on your machine | [Commands](commands.md) |
 | How NexKit behaves on a repository | [How it works](how-it-works.md) and the pages it links |
 | Every setting, its default and what it does | The [configuration reference](configuration.md) and the pages it links |
-| Why a run stopped or waits, and what to do | [Troubleshooting](troubleshooting.md), [When a person is needed](needs-a-person.md), [When a plan needs a person](needs-a-person-plans.md) and [When autopilot waits](autopilot-waits.md) |
+| Why a run stopped or waits, and what to do | [Troubleshooting](troubleshooting.md), [When a person is needed](needs-a-person.md), [When a plan needs a person](needs-a-person-plans.md), [When a round of a pull request stops](needs-a-person-rounds.md) and [When autopilot waits](autopilot-waits.md) |
 | The engine, its protocol and its hosts | [The engine](engine.md) and the pages it links |
 | How NexKit is built | [Architecture](architecture.md) |
 | What NexKit trusts, and how each untrusted input is contained | [Security](security.md) |

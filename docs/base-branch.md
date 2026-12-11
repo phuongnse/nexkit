@@ -37,7 +37,7 @@ The round works in these steps:
 2. The prompt lists the conflicted files. The agent resolves the markers with the round's other feedback. When conflicts are the only problem, the round only resolves them. The agent keeps the intent of both sides when one answer is right, such as both sides adding different lines, or one side renaming something the other uses.
 3. When a conflict needs a choice, the agent does not guess. A choice is needed when both sides changed the same behaviour differently, or one side deleted code the other changed, and nothing in the plan, the issue, the feedback or the note settles it. The agent returns `blocked`, and NexKit pushes nothing.
 
-   The round's comment lists each open conflict: the file, what each side changed and the question. A person answers with a note on the same command, for example `/nexkit fix Keep main's validation in Program.cs and add this PR's endpoint after it.` The next round merges again, follows the note and resolves the rest itself.
+   The round's comment lists each open conflict: the file, what each side changed and the question. A person answers on the issue, for example `/nexkit plan Keep main's validation in Program.cs and add this PR's endpoint after it.` `/nexkit fix` is refused while the round waits for answers.
 4. `publish` commits the result as a merge commit. Its parents are the branch head and the exact base commit the agent merged, never a newer tip. It pushes normally, never with force, so the reviewed commits stay. A squash merge keeps the base branch's history clean.
 5. The checks and the review run on the merge commit. The round's comment says that the base branch was merged and which files had conflicts.
 

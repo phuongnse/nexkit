@@ -46,10 +46,10 @@ CASES = {
     ("autopilot", "_conflict_wait", "do", 2): [
         ("conflict_rounds_used", ("fix",)),
     ],
-    ("autopilot", "_pull_outcome", "<expr>", 1): [
+    ("autopilot", "_pull_outcome", "*REOPENED", 1): [
         ("reopened", ("push a commit, then review",)),
     ],
-    ("autopilot", "_pull_outcome", "<expr>", 2): [
+    ("autopilot", "_pull_outcome", "<expr>", 1): [
         ("round_failed", ("post its command",)),
     ],
     ("autopilot", "_released", "do", 1): [
@@ -61,7 +61,7 @@ CASES = {
     ("autopilot", "_merge_step", "do", 1): [
         ("checks_stuck", ("review",)),
     ],
-    ("autopilot", "<module>", "REPLAN_IN_PULL_DO", 1): [
+    ("autopilot", "REPLAN_IN_PULL", "REPLAN_IN_PULL_DO", 1): [
         ("replan_in_pull", ("plan",)),
     ],
     ("host", "stopped", "<expr>", 1): [
@@ -95,7 +95,7 @@ CASES = {
     ("autopilot", "_issue_outcome", "<expr>", 2): [
         ("pull_request_closed", ("reopen it", "delete the state, then plan")),
     ],
-    ("autopilot", "<module>", "TRUST_DO", 1): [
+    ("autopilot", "UNTRUSTED_REASON", "TRUST_DO", 1): [
         ("vouch_voided", ("vouch for it",)),
     ],
     ("autopilot", "_not_resumed", "do", 1): [
@@ -128,13 +128,13 @@ CASES = {
     ("autopilot", "_unrun", "do", 1): [
         ("unrun_fix", ("post the command",)),
     ],
-    ("autopilot", "<module>", "<expr>", 1): [
+    ("autopilot", "REPEATED", "<expr>", 1): [
         ("asked_again", ("comment a new answer",)),
     ],
-    ("autopilot", "<module>", "<expr>", 2): [
+    ("autopilot", "CLOSE_UNFOUNDED", "<expr>", 1): [
         ("close_recommended", ("another option", "the closing option")),
     ],
-    ("autopilot", "<module>", "<expr>", 3): [
+    ("autopilot", "QUESTIONS_REASON", "<expr>", 1): [
         ("plan_questions", ("answer with `/nexkit plan`",)),
     ],
     ("autopilot", "failed_reason", "<expr>", 1): [
@@ -255,7 +255,7 @@ class CoverageTests(unittest.TestCase):
             sites(reasons.found(sources)),
             [
                 ("autopilot", "_new_wait", "do", 1),
-                ("autopilot", "<module>", "<expr>", 1),
+                ("autopilot", "REASON", "<expr>", 1),
                 ("host", "vouched", "<expr>", 1),
             ],
         )

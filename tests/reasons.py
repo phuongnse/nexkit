@@ -52,12 +52,12 @@ def _name(func):
 
 
 def _first(call):
-    """What the first argument of a `person(` call is: the text of a name or an attribute, or
-    `<expr>`."""
+    """What the first argument of a `person(` call is: the text of a name, an attribute or a
+    starred name (`*NEED`), or `<expr>`."""
     if not call.args:
         return "<expr>"
     argument = call.args[0]
-    if isinstance(argument, (ast.Name, ast.Attribute)):
+    if isinstance(argument, (ast.Name, ast.Attribute, ast.Starred)):
         return ast.unparse(argument)
     return "<expr>"
 
@@ -66,7 +66,8 @@ def found(sources=None):
     """Each reason in `sources` (module name to text, default the modules of `nexkit/`) as
     (module, qualname, kind, key, lineno):
 
-    - "person": a call of `autopilot.person`, with the first argument's text as its key.
+    - "person": a call of `autopilot.person`, with the first argument's text as its key. A call
+      in the value of a module-level assignment to one name has that name as its qualname.
     - "do": a module-level assignment to a name ending in `_DO`, with that name as its key.
     - "refused": a call that constructs `Refused` or one of its subclasses, with the class as
       its key. The sources of `nexkit/` hold no call that builds a plain `Refused`.
@@ -99,7 +100,15 @@ def found(sources=None):
     for function in index.functions.values():
         calls(function.module, function.qualname, [n for n in function.nodes], function)
     for module, tree in index.trees.items():
-        calls(module, "<module>", answers._own(tree), None)
+        for stmt in tree.body:
+            # A constant that holds a reason is keyed by its name: `READY = person(...)`.
+            named = (
+                isinstance(stmt, ast.Assign)
+                and len(stmt.targets) == 1
+                and isinstance(stmt.targets[0], ast.Name)
+            )
+            qualname = stmt.targets[0].id if named else "<module>"
+            calls(module, qualname, answers._own(ast.Module([stmt], [])), None)
         for stmt in tree.body:
             if not isinstance(stmt, ast.Assign):
                 continue
@@ -107,6 +116,17 @@ def found(sources=None):
                 if isinstance(target, ast.Name) and target.id.endswith("_DO"):
                     reasons.append((module, "<module>", "do", target.id, stmt.lineno))
     return sorted(reasons)
+
+
+def keyed(sites):
+    """Each site of `found` as (module, qualname, kind, key, n), where n counts the sites before
+    it, in line order, that share its first four fields, from 0."""
+    counts, keyed_sites = {}, []
+    for module, qualname, kind, key, _ in sorted(sites, key=lambda site: site[4]):
+        place = (module, qualname, kind, key)
+        keyed_sites.append((*place, counts.get(place, 0)))
+        counts[place] = counts.get(place, 0) + 1
+    return sorted(keyed_sites)
 
 
 def comment_event(number, body, login="olivia", on_pull=False, comment_id=7):
@@ -122,14 +142,44 @@ def comment_event(number, body, login="olivia", on_pull=False, comment_id=7):
     }
 
 
-def steps(reply):
+# The command that a person posts for the action that a decision of `route` starts, and the
+# action that `route` decides for each command that a reply names.
+COMMAND_OF = {"plan": "plan", "implement": "go", "fix": "fix", "review": "review"}
+STARTS = {"plan": "plan", "go": "implement", "fix": "fix", "review": "review", "trust": "maintain"}
+# What a reply says to do on GitHub, besides a command: "post the command again" is the stopped
+# run's own command, and each other step is one action on the fake GitHub.
+AGAIN = re.compile(r"\bpost (?:the|its) command again\b")
+ACTIONS = {
+    "merge": re.compile(r"\bmerge (?:the pull request|it)\b"),
+    "close-pull": re.compile(r"\bclose (?:the pull request|it)\b"),
+    "close-issue": re.compile(r"\bclose the issue\b|\band its issue\b"),
+    "approve": re.compile(r"\bapprove the pull request\b"),
+    "delete-state": re.compile(r"\bdelete the `### NexKit state` comment\b"),
+    "push": re.compile(r"\bpush a commit to the pull request's branch\b"),
+}
+# The actions that end the stored run that the item still holds. They come before the command that
+# the person posts after them.
+PREPARE = ("delete-state", "push")
+
+
+def steps(reply, again=None, actions=False):
     """What `reply` tells a person to do, in its order: each `/nexkit` command it names, and
-    "delete" when it names deleting a comment."""
+    "delete" when it names deleting a comment. With `again`, a reply that says to post the
+    command again also gives `again`, the stopped run's own command. With `actions`, it also
+    gives each action of `ACTIONS` that it names, in the order of their first words."""
     # The quoted refusal is shown as written, whole, so it may hold a command in backticks: it is
     # not a step.
     reply = reply.split(REFUSAL_WHY, 1)[0]
     named = re.findall(r"`/nexkit (\w+)", reply)
-    return [*dict.fromkeys(named), *(["delete"] if re.search(r"\bdelete\b", reply) else [])]
+    # Deleting the item's state comment is an action of its own (`ACTIONS`), not a changed comment.
+    deleted = re.search(r"\bdelete\b(?! the `### NexKit state` comment)", reply)
+    found = [*dict.fromkeys(named), *(["delete"] if deleted else [])]
+    if again is not None and AGAIN.search(reply) and again not in found:
+        found.append(again)
+    if actions:
+        seen = [(m.start(), name) for name, rx in ACTIONS.items() if (m := rx.search(reply))]
+        found += [name for _, name in sorted(seen)]
+    return found
 
 
 def play(gh, cfg, number, command, pull=None, login="olivia"):
@@ -154,28 +204,83 @@ def delete_changed(gh, number, pull=None):
         ]
 
 
+def approve(gh, cfg, pull, login="olivia"):
+    """A writer's approval of the head of pull request `pull`: the review on the fake GitHub, and
+    the decision of `route` for its `pull_request_review` event."""
+    head = gh.pulls[pull]["head"]["sha"]
+    review = {"id": 90 + len(gh.pr_reviews[pull]), "state": "APPROVED", "commit_id": head}
+    gh.pr_reviews[pull].append({**review, "user": {"login": login}})
+    event = {
+        "action": "submitted",
+        "review": {**review, "state": "approved", "user": {"login": login, "type": "User"}},
+        "pull_request": {"number": pull, "head": gh.pulls[pull]["head"]},
+    }
+    return route.route(gh, "pull_request_review", event, cfg=cfg)
+
+
+def act_on_github(gh, cfg, number, step, pull, login):
+    """Carry out the action `step` of `ACTIONS` on the fake GitHub, as a person does on its
+    page: merging the pull request also closes its issue, as GitHub's closing keyword does."""
+    on_issue = step in ("close-issue", "delete-state")
+    assert pull is not None or on_issue, f"`{step}` names a pull request, none is open"
+    if step == "merge":
+        gh.merge(pull, gh.pulls[pull]["head"]["sha"])
+        gh.issues[number].update(state="closed", state_reason="completed")
+    elif step == "close-pull":
+        gh.close_pull(pull)
+    elif step == "close-issue":
+        gh.close_issue(number)
+    elif step == "delete-state":
+        gh.issue_comments[number] = [
+            c for c in gh.issue_comments[number] if not c["body"].startswith("### NexKit state")
+        ]
+    elif step == "push":
+        gh.pulls[pull]["head"]["sha"] = "f" * 40
+    else:
+        return approve(gh, cfg, pull, login)
+    return None
+
+
 def follow(
-    gh, cfg, number, reply, pull=None, login="olivia", only=None, now=None, act=None, where=None
+    gh,
+    cfg,
+    number,
+    reply,
+    pull=None,
+    login="olivia",
+    only=None,
+    now=None,
+    act=None,
+    where=None,
+    again=None,
+    actions=False,
 ):
-    """Follow `reply` on the fake GitHub as `steps` reads it, or only the step `only`. Each
+    """Follow `reply` on the fake GitHub as `steps` reads it, or only the step `only` (or the
+    steps that it lists). Each
     command of it is played through `route` as a writer's comment (`play`), and a deletion
     removes the changed comments of the App and runs autopilot's step for the item at `now`,
     in the scope `where`. A step that is no command, such as adding a milestone, is `act`: it is
-    called with the fake GitHub, then autopilot's step for the item runs. It returns [(step,
-    result)]: the route decision of a command, and autopilot's step for a deletion or for `act`
-    (as "act")."""
+    called with the fake GitHub, then autopilot's step for the item runs. With `again`, "post the
+    command again" plays that command. With `actions`, merging, closing and approving are done
+    on the fake GitHub (`act_on_github`) and give None, or the decision of `route` for an
+    approval; the caller reads `nexkit status` after them. It returns [(step, result)]: the route
+    decision of a command, and autopilot's step for a deletion or for `act` (as "act")."""
     open_pulls = {number: pull} if pull else {}
 
     def assessed():
         return autopilot._assess(gh, cfg, gh.issue(number), open_pulls, now=now, where=where)
 
     results = []
-    for step in steps(reply):
-        if only is not None and step != only:
+    wanted = (only,) if isinstance(only, str) else only
+    named = sorted(steps(reply, again, actions), key=lambda step: step not in PREPARE)
+    for step in named:
+        if wanted is not None and step not in wanted:
             continue
         if step == "delete":
             delete_changed(gh, number, pull)
             results.append((step, assessed()))
+        elif step in ACTIONS:
+            results.append((step, act_on_github(gh, cfg, number, step, pull, login)))
         else:
             results.append((step, play(gh, cfg, number, step, pull, login)))
     if act is not None:

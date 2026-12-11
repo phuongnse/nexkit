@@ -76,7 +76,7 @@ class RuleTests(unittest.TestCase):
                 self.cfg,
                 found={"pull": True, "questions": [{"question": "Which?"}]},
             ).startswith(
-                "answer the questions in the round's comment with `/nexkit fix <answers>`."
+                "answer the questions in the round's comment with `/nexkit plan <answers>`."
             )
         )
 
@@ -91,7 +91,8 @@ class RuleTests(unittest.TestCase):
         reason = needs_person("agent_blocked", self.cfg, found={"pull": True})
         self.assertEqual(reason, person(BLOCKED_NOTHING_PULL_DO, why))
         self.assertIn("in the run's comment", person(do, why))
-        self.assertIn("`/nexkit go <instructions>` or `/nexkit plan <changes>`", do)
+        self.assertIn("`/nexkit plan <changes>`", do)
+        self.assertNotIn("`/nexkit go", do)
         self.assertIn("round's comment", reason)
         self.assertIn("`/nexkit fix <instructions>`", reason)
         self.assertNotIn("questions in", reason)
@@ -445,9 +446,9 @@ class MentionTests(RoundCase):
             self.mentions(5),
             [
                 "@owner a person is needed: read why the agent stopped in the run's comment, "
-                "then answer with `/nexkit go <instructions>` or `/nexkit plan <changes>`. The "
-                "agent stopped before it finished and asked no question, and NexKit never runs "
-                "a blocked round again by itself."
+                "then answer with `/nexkit plan <changes>`. The agent stopped before it "
+                "finished and asked no question, and NexKit never runs a blocked round again "
+                "by itself."
             ],
         )
         self.assertTrue(self.gh.comments_matching(5, reason))
@@ -488,7 +489,7 @@ class MentionTests(RoundCase):
         d = decision("fix", pr=6, target=6, head=HEAD)
         self.run_report(d=d, cfg=make_config(notify=["owner"]), published=False)
         [text] = self.mentions(6)
-        self.assertIn("answer the questions in the round's comment with `/nexkit fix", text)
+        self.assertIn("answer the questions in the round's comment with `/nexkit plan", text)
         self.assertIn("1. `Which way?`", text)
         self.assertNotIn("asked no question", text)
 

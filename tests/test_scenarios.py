@@ -1095,6 +1095,32 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual({step["number"] for step in steps}, {"5"})
         self.assertTrue(pipe.gh.comments_matching(5, "NexKit autopilot finished milestone M1"))
 
+    def test_a_writers_comment_after_the_merge_gets_one_reply_and_starts_nothing(self):
+        def script(pipe, inputs):
+            return plan() if inputs["command"] == "plan" else done()
+
+        pipe = Pipeline(self, config(), script)
+        pipe.issue(5)
+        self.assertEqual(pipe.play(), [("plan", 5), ("go", 5)])
+        self.assertEqual(pipe.gh.issues[5]["state"], "closed")
+        # The fake merges at a fixed past time: the window of the reply runs from now.
+        now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        pipe.gh.pulls[6]["merged_at"] = pipe.gh.issues[5]["closed_at"]
+        pipe.gh.human_comment(5, "also allow 300 characters", at=now)
+        played, dispatched = list(pipe.played), len(pipe.gh.dispatches)
+        pipe.sweep()
+        [reply] = pipe.gh.comments_matching(5, "nexkit:after-close")
+        self.assertIn("[#6](https://github.com/acme/app/pull/6) had already merged", reply["body"])
+        self.assertIn("by `alice`", reply["body"])
+        self.assertNotIn("300 characters", reply["body"])
+        # It started no run, plan, round or merge, and the issue stays closed.
+        self.assertEqual(pipe.played, played)
+        self.assertEqual(len(pipe.gh.merged), 1)
+        self.assertEqual(pipe.gh.issues[5]["state"], "closed")
+        self.assertEqual([d["inputs"]["command"] for d in pipe.gh.dispatches[dispatched:]], [])
+        pipe.sweep()
+        self.assertEqual(len(pipe.gh.comments_matching(5, "nexkit:after-close")), 1)
+
     def edit_plan_after_it_was_posted(self, edit, login="olivia", script=None, history=None):
         """A pipeline in which `login` edits the plan comment of issue 5 as `edit` says, right
         after NexKit posted it and before anything went on. `script` is the agents' script, and

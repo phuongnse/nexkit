@@ -955,6 +955,14 @@ class GitHub:
         found = self.paginate(f"{self._repo}/issues", params, limit)
         return [item for item in found if "pull_request" not in item]
 
+    def closed_issues(self, since, limit=100):
+        """Closed issues updated since `since`, an ISO 8601 time, the most recently updated
+        first, without pull requests. GitHub lists pull requests among issues, so `limit`
+        counts them too."""
+        params = {"state": "closed", "since": since, "sort": "updated", "direction": "desc"}
+        found = self.paginate(f"{self._repo}/issues", params, limit)
+        return [item for item in found if "pull_request" not in item]
+
     def pulls_into(self, base):
         """Open pull requests whose base branch is `base`."""
         return self.paginate(f"{self._repo}/pulls", {"state": "open", "base": base})

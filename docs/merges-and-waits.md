@@ -18,7 +18,7 @@ The review approves only when no acceptance criterion is unmet. If it could not 
 
 Before it merges, NexKit sets the `nexkit/checks` and `nexkit/review` statuses, so you can require those two.
 
-After the merge, NexKit closes the issue the pull request implements. When GitHub's *Automatically delete head branches* setting is on, it also deletes the pull request's `nexkit/issue-<number>` branch. See [After the merge](merged-and-closed-work.md#after-the-merge).
+After the merge, NexKit closes the issue the pull request implements. When GitHub's *Automatically delete head branches* setting is on, it also deletes the pull request's `nexkit/issue-<number>` branch. See [After the merge](merged-and-closed-work.md#after-the-merge). A writer's comment or edit after the merge starts nothing. With autopilot, a sweep replies once that the work already merged and that a new issue carries the change: see [A change after the merge or the close](merged-and-closed-work.md#a-change-after-the-merge-or-the-close).
 
 A pull request whose issue a person closed meanwhile is not merged. The round's comment says so, and the pull request waits for a person to merge or close it.
 

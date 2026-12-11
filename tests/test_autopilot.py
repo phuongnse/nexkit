@@ -7560,3 +7560,163 @@ class StoredStateDecisionsTests(AutopilotCase):
         # issue 5's plan is already stored, so its step run stores nothing more.
         autopilot.step(self.gh, self.cfg, 5, "nexkit.yml", "main")
         self.assertEqual(self.revisions(), {5: 2, 6: 2, 7: 3})
+
+
+class AfterCloseTests(AutopilotCase):
+    """A writer's change after NexKit's pull request merged or its issue closed gets one reply
+    from the sweep, which starts nothing."""
+
+    def setUp(self):
+        super().setUp()
+        now = datetime.now(UTC)
+        self.merged = now - timedelta(hours=2)
+        self.later = iso(now - timedelta(hours=1))
+        self.issue(5, state="closed", reason="completed")
+        self.gh.issues[5]["closed_at"] = iso(self.merged)
+        self.pull = self.gh.add_pull(6, 5, state="closed")
+        self.pull.update(merged=True, merged_at=iso(self.merged))
+
+    def replies(self, number):
+        return self.gh.comments_matching(number, autopilot.AFTER_CLOSE_PREFIX)
+
+    def named(self, reply):
+        """The names of the changes that a reply's record holds."""
+        match = autopilot.AFTER_CLOSE_PATTERN.match(reply["body"])
+        return json.loads(base64.b64decode(match.group(1)))
+
+    def test_a_writers_comment_after_the_merge_gets_one_reply_that_starts_nothing(self):
+        comment = self.gh.human_comment(5, "also allow 300 characters", at=self.later)
+        self.sweep()
+        [reply] = self.replies(5)
+        self.assertIn("[#6](https://github.com/acme/app/pull/6) had already merged", reply["body"])
+        self.assertIn(f"[a comment]({comment['html_url']}) by `alice`", reply["body"])
+        self.assertIn("open a new issue", reply["body"])
+        self.assertNotIn("300 characters", reply["body"])
+        self.assertNotIn("@", reply["body"])
+        self.assertEqual(self.gh.dispatches, [])
+        self.assertEqual(self.replies(6), [])
+        self.assertEqual(self.gh.issues[5]["state"], "closed")
+
+    def test_a_second_sweep_posts_no_second_reply_and_a_new_change_gets_its_own(self):
+        first = self.gh.human_comment(5, "also allow 300 characters", at=self.later)
+        self.sweep()
+        self.sweep()
+        self.assertEqual(len(self.replies(5)), 1)
+        second = self.gh.human_comment(5, "and 400", at=self.later)
+        self.sweep()
+        [one, two] = self.replies(5)
+        self.assertEqual(self.named(one), [f"comment-{first['id']}"])
+        self.assertEqual(self.named(two), [f"comment-{second['id']}"])
+        self.assertNotIn(first["html_url"], two["body"])
+
+    def test_changes_found_together_get_one_reply_that_names_each(self):
+        one = self.gh.human_comment(5, "a", at=self.later)
+        two = self.gh.human_comment(5, "b", login="olivia", at=self.later)
+        self.sweep()
+        [reply] = self.replies(5)
+        self.assertEqual(
+            self.named(reply), sorted([f"comment-{one['id']}", f"comment-{two['id']}"])
+        )
+        self.assertIn("by `alice`", reply["body"])
+        self.assertIn("by `olivia`", reply["body"])
+
+    def test_someone_without_write_access_and_the_app_get_no_reply(self):
+        self.gh.human_comment(5, "also this", login="mallory", association="NONE", at=self.later)
+        self.gh.human_comment(5, "also that", login="bob", at=self.later)  # read access
+        self.gh.comment(5, "NexKit says something")
+        self.gh.human_comment(5, "robot", login="dependabot[bot]", at=self.later)
+        self.sweep()
+        self.assertEqual(self.replies(5), [])
+        self.assertEqual(self.gh.dispatches, [])
+
+    def test_a_command_and_a_comment_before_the_merge_get_no_reply(self):
+        self.gh.human_comment(5, "/nexkit fix change it", at=self.later)
+        self.gh.human_comment(5, "before", at=iso(self.merged - timedelta(hours=1)))
+        self.sweep()
+        self.assertEqual(self.replies(5), [])
+
+    def test_a_comment_on_the_merged_pull_request_is_answered_on_the_pull_request(self):
+        self.gh.human_comment(6, "please also do this", at=self.later)
+        self.sweep()
+        self.assertEqual(self.replies(5), [])
+        [reply] = self.replies(6)
+        self.assertIn("by `alice`", reply["body"])
+        self.sweep()
+        self.assertEqual(len(self.replies(6)), 1)
+
+    def test_an_edit_of_the_issue_text_title_or_plan_gets_one_reply_on_the_issue(self):
+        self.gh.edit_issue(5, "Please add it, but bigger.", at=self.later)
+        self.gh.rename_issue(5, "A bigger feature", at=self.later)
+        plan = self.gh.comment(5, f"{PLAN_MARKER}\n## Plan\n\n- [ ] It works.\n")
+        self.gh.edit_comment(
+            plan, plan["body"].replace("works", "works well"), login="alice", at=self.later
+        )
+        plan["editors"] = ["alice"]
+        self.sweep()
+        [reply] = self.replies(5)
+        self.assertIn("an edit of the issue's text by `alice`", reply["body"])
+        self.assertIn("an edit of the issue's title by `alice`", reply["body"])
+        self.assertIn(f"[an edit of the plan]({plan['html_url']}) by `alice`", reply["body"])
+        self.assertEqual(self.replies(6), [])
+        self.sweep()
+        self.assertEqual(len(self.replies(5)), 1)
+
+    def test_an_edit_of_a_writers_own_comment_gets_a_reply(self):
+        comment = self.gh.human_comment(5, "at most 200", at=iso(self.merged - timedelta(hours=1)))
+        self.gh.edit_comment(comment, "at most 300", at=self.later)
+        self.sweep()
+        [reply] = self.replies(5)
+        self.assertIn(f"[an edit of a comment]({comment['html_url']}) by `alice`", reply["body"])
+
+    def test_a_person_editing_the_reply_voids_its_marker(self):
+        self.gh.human_comment(5, "also allow 300 characters", at=self.later)
+        self.sweep()
+        [reply] = self.replies(5)
+        self.gh.edit_comment(reply, reply["body"] + "\nok", login="alice", at=self.later)
+        reply["editors"] = ["alice"]
+        self.sweep()
+        self.assertEqual(len(self.replies(5)), 2)
+        self.sweep()
+        self.assertEqual(len(self.replies(5)), 2)
+
+    def test_a_closed_issue_without_a_pull_request_gets_a_reply_only_when_nexkit_worked_on_it(self):
+        closed = iso(datetime.now(UTC) - timedelta(hours=2))
+        for number in (7, 8):
+            self.issue(number, state="closed", reason="not_planned")
+            self.gh.issues[number]["closed_at"] = closed
+            self.gh.human_comment(number, "but why", at=self.later)
+        self.gh.comment(8, render_run({"command": "plan", "status": "success"}))
+        self.sweep()
+        self.assertEqual(self.replies(7), [])
+        [reply] = self.replies(8)
+        self.assertIn("This issue had already closed before it.", reply["body"])
+        self.assertNotIn("/pull/", reply["body"])
+
+    def test_an_issue_that_closed_long_ago_is_left_alone(self):
+        old = iso(datetime.now(UTC) - timedelta(days=autopilot.AFTER_CLOSE_DAYS + 1))
+        self.gh.issues[5]["closed_at"] = old
+        self.pull["merged_at"] = old
+        self.gh.human_comment(5, "late", at=self.later)
+        self.sweep()
+        self.assertEqual(self.replies(5), [])
+
+    def test_a_pull_request_of_a_fork_is_not_nexkits_work(self):
+        self.pull["head"]["repo"]["full_name"] = "mallory/app"
+        self.gh.human_comment(5, "late", at=self.later)
+        self.sweep()
+        self.assertEqual(self.replies(5), [])
+
+    def test_a_thread_not_updated_since_the_merge_is_not_read(self):
+        self.gh.issues[5]["updated_at"] = iso(self.merged)
+        self.pull["updated_at"] = iso(self.merged)
+        with mock.patch.object(self.gh, "comments", wraps=self.gh.comments) as read:
+            self.assertEqual(autopilot.after_close(self.gh, self.cfg), [])
+        read.assert_not_called()
+
+    def test_a_failed_write_is_a_line_and_the_next_sweep_tries_again(self):
+        self.gh.human_comment(5, "also this", at=self.later)
+        with mock.patch.object(self.gh, "comment", side_effect=GitHubError(500, "boom")):
+            lines = self.sweep()
+        self.assertTrue(any("Could not look for changes to #5" in line for line in lines))
+        self.sweep()
+        self.assertEqual(len(self.replies(5)), 1)

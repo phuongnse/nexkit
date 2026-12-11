@@ -61,11 +61,12 @@
       "expect": {
         "attention.reason": "accept",
         "rounds.counted": 0,
+        "rounds.conflicts": 0,
         "observed.conflicts": false,
         "pending.0.kind": "needPerson",
         "pending.-1.kind": "needPerson"
       },
-      "note": "The host found the base merges cleanly. The round counts no fix round, and the item goes back to ready. Only the wait for a person is pending: no fix action is."
+      "note": "The host found the base merges cleanly. The round counts no fix round and gives back the conflict round it was counted as, and the item goes back to ready. Only the wait for a person is pending: no fix action is."
     },
     {
       "event": {
@@ -79,7 +80,7 @@
         "runAgent"
       ],
       "expect": {
-        "rounds.conflicts": 2,
+        "rounds.conflicts": 1,
         "pending.-1.stage": "fix"
       },
       "note": "The conflict cleared with the round, so a later conflict of the same version starts a new round."

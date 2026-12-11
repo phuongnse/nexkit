@@ -52,7 +52,9 @@ INVARIANTS = {
     "outbox": "each action answered is pending, whole, and leaves only with its result, its "
     "cancel or its loss; a close is pending only on a final item; a notice stands",
     "carried": "every open item has work, a wait, a hold or attention, so none is stuck",
-    "counts": "a fix round is counted when its run is issued, one at a time, within `fixRounds`",
+    "counts": "a fix round is counted when its run is issued, one at a time, within `fixRounds`; "
+    "a conflict round that ends `upToDate` gives its conflict round back, and the conflict "
+    "count falls in no other way",
     "budget": "each agent run's budget is its stage's, and an implement, fix or review run's is "
     "capped by what the item has left; none of those starts on a spent item budget, and an item "
     "fails for its budget only when it has none left",
@@ -1108,6 +1110,25 @@ class Walker:
                 flag("diagnosis", "repeated names a check that does not fail", info)
         # retry
         result = (event["result"] or {}) if finished else {}
+        # A conflict round (its record: the engine started it, no diagnosis, no automatic fix
+        # round, under `resolve`) that ends as `upToDate` gives its conflict round back, and
+        # nothing else lowers the count, except a reopened item, which resets all rounds.
+        record = old.get("fixRound") or {}
+        gave_back = bool(
+            done
+            and done["kind"] == "runAgent"
+            and done["stage"] == "fix"
+            and result.get("upToDate")
+            and record.get("auto")
+            and not record.get("diagnosis")
+            and not old.get("automatic")
+            and {**self.defaults, **eff}["conflicts"] == "resolve"
+        )
+        if gave_back:
+            if rounds["conflicts"] != max(old["conflicts"] - 1, 0):
+                flag("counts", "an upToDate conflict round did not give its round back", info)
+        elif rounds["conflicts"] < old["conflicts"] and event["kind"] != "reopened":
+            flag("counts", "the conflict count went down without an upToDate conflict round", info)
         # a run that never started: a fix goes where `ready` leads, and any other stage fails
         if done and done["kind"] == "runAgent" and result.get("notRun"):
             if done["stage"] == "fix":

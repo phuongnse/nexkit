@@ -29,7 +29,7 @@ from unittest import mock
 from nexkit import agent, autopilot, cli, host, item_state, progress, state
 from nexkit.checks import check_matrix
 from nexkit.github import GitHubError
-from nexkit.maintain import maintain, paused_runs, within_reach
+from nexkit.maintain import maintain, paused_runs, start_conflict_round, within_reach
 from nexkit.publish import issue_closed, publish_plan, store_round
 from nexkit.report import report
 from nexkit.route import (
@@ -5701,6 +5701,80 @@ class UpToDateConflictRoundTest(unittest.TestCase):
         self.assertEqual(after["rounds"]["counted"], 1)
         self.assertEqual(state.read_state(pipe.gh.comments(6))[1]["auto_fixes"], 1)
         pipe.check(quiet=True)
+
+    def test_a_conflict_round_that_github_starts_twice_counts_one_round(self):
+        """The first run resolves the conflict and loses its report. The runs after it find
+        nothing to merge, so they count no round: the engine's count and the comments' count
+        agree on the one round that ran an agent."""
+        ran = []
+
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                return plan()
+            if "conflicts" in inputs["auto"]:
+                ran.append(inputs["auto"])
+                pipe.gh.pulls[int(inputs["number"])]["mergeable"] = True
+                if len(ran) == 1:
+                    return {**done(), "unreported": True}
+                return {"agent": agent.up_to_date("main")}
+            return done()
+
+        pipe = Pipeline(self, config(merge={"auto": False}), script)
+        pipe.issue(5)
+        pipe.play()
+        pipe.gh.branches["main"] = "e" * 40
+        pipe.gh.pulls[6]["mergeable"] = False
+        maintain(
+            pipe.gh, route(pipe.gh, "push", self.EVENT), pipe.cfg, workflow="nexkit.yml", ref="main"
+        )
+        [first] = [d for d in pipe.gh.dispatches if d["inputs"]["auto"] == "conflicts"]
+        pipe.dispatched(first["workflow"], first["ref"], dict(first["inputs"]))
+        pipe.drain()
+        # The lost round's dispatch is sent again, and that run also finds nothing to merge.
+        up_to_date = [played for played in pipe.played if played[2] == "up_to_date"]
+        self.assertGreaterEqual(len(up_to_date), 1)
+        self.assertEqual(pipe.played[-1][2], "up_to_date")
+        stored = self.stored(pipe)
+        self.assertEqual(stored["rounds"]["conflicts"], 1)
+        rounds = [r for _, r in run_comments(pipe.gh.comments(6)) if "round" in r]
+        self.assertEqual(state.conflict_rounds_used(rounds), 1)
+        self.assertEqual(stored["state"], "ready")
+        self.assertEqual([a for a in stored["pending"] if a["kind"] == "runAgent"], [])
+        pipe.check(quiet=True)
+
+    def test_the_round_comment_of_a_merge_answer_is_marked_up_to_date(self):
+        """The engine's answer to the round's end is the merge, which GitHub refuses, so the
+        outcome is `merge_refused`. The marker still keeps the round out of the count."""
+        pipe = self.pipeline(owner=True)
+        self.assertEqual(len(self.push(pipe)), 1)
+        self.assertEqual(pipe.played[-1][2], "merge_refused")
+        rounds = [r for _, r in run_comments(pipe.gh.comments(6)) if "round" in r]
+        last = rounds[-1]
+        self.assertTrue(last["conflicts"])
+        self.assertEqual(last["outcome"], "merge_refused")
+        self.assertIs(last["up_to_date"], True)
+        self.assertEqual(self.stored(pipe)["rounds"]["conflicts"], 0)
+        self.assertEqual(state.conflict_rounds_used(rounds), 0)
+
+    def test_no_conflict_round_starts_again_on_the_base_commit_that_one_found_clean(self):
+        pipe = self.pipeline()
+        [first] = self.push(pipe, "e" * 40)
+        self.assertEqual(pipe.played[-1][2], "up_to_date")
+        pipe.gh.pulls[6]["mergeable"] = False
+        before = item_state.read(pipe.gh, 5)
+        dispatches = len(pipe.gh.dispatches)
+        started = start_conflict_round(
+            pipe.gh, 6, "main", "nexkit.yml", "main", pipe.cfg["conflicts"]["max_rounds"]
+        )
+        self.assertEqual(started, "")
+        self.assertEqual(len(pipe.gh.dispatches), dispatches)
+        self.assertEqual(item_state.read(pipe.gh, 5), before)
+        # A conflict dispatch that GitHub sends again is dropped by `route`.
+        pipe.dispatched(first["workflow"], first["ref"], dict(first["inputs"]))
+        pipe.drain()
+        self.assertEqual(pipe.played[-1][0], "fix")
+        self.assertIn("already ran", pipe.played[-1][2])
+        self.assertEqual(item_state.read(pipe.gh, 5), before)
 
 
 class DuplicateConflictRoundTest(unittest.TestCase):

@@ -69,6 +69,7 @@ from .state import (
     changed_by,
     ci_wait_reason,
     conflict_rounds_used,
+    formatting_only,
     inert_markers,
     is_bot,
     latest_plan,
@@ -1001,6 +1002,80 @@ def _commented_after(comments, since):
         and not by_bot(c)
         and parse_command(c.get("body"))[0] is None
     ]
+
+
+def issue_url(gh, number):
+    """The link to issue `number` on this GitHub server."""
+    server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
+    return f"{server}/{gh.repository}/issues/{number}"
+
+
+def _counts(gh, login):
+    """Whether a change by `login` counts as a person's: they can write now, and are neither
+    NexKit's App nor another bot."""
+    return bool(login) and not is_bot(login) and not login.endswith("[bot]") and gh.can_write(login)
+
+
+def issue_changes(gh, number, after=None):
+    """The changes to issue `number`'s title or text that count, oldest first, as dicts
+    {name, at, login, what, before, after}. `what` is "text" or "title", `before` and `after`
+    are the texts around the change, and None for a text GitHub did not give. A text change is
+    named `edit-<Unix seconds of its time>`, a title change by its issue event, as
+    `issue-event-<id>`. A change counts when its editor can write now and is no bot (the App
+    included), and it changes more than whitespace, Markdown formatting and checkbox states
+    (`state.formatting_only`): a change whose text is unknown counts, as a gap in an edit
+    history does (`state.record_editors`). With `after`, a time, only changes at or after it
+    count: one in the second that a comment was posted in is not told apart from one just after
+    it, and a change that plans again once too often costs less than one that is missed."""
+    limit = parse_iso(after) if after else None
+    found = []
+    revisions = gh.issue_revisions(number)
+    for (_, before, _), (login, text, at) in zip(revisions, revisions[1:], strict=False):
+        when = parse_iso(at)
+        if when is None or (limit and when < limit) or not _counts(gh, login):
+            continue
+        if before is not None and text is not None and formatting_only(before, text):
+            continue
+        name = f"edit-{int(when.timestamp())}"
+        found.append(
+            {
+                "name": name,
+                "at": at,
+                "login": login,
+                "what": "text",
+                "before": before,
+                "after": text,
+            }
+        )
+    for event in gh.issue_events(number):
+        if event.get("event") != "renamed":
+            continue
+        login = (event.get("actor") or {}).get("login") or ""
+        at, rename = event.get("created_at"), event.get("rename") or {}
+        when, old, new = parse_iso(at), rename.get("from"), rename.get("to")
+        if when is None or (limit and when < limit) or not _counts(gh, login):
+            continue
+        if not isinstance(event.get("id"), int) or event["id"] <= 0:
+            continue
+        if isinstance(old, str) and isinstance(new, str) and formatting_only(old, new):
+            continue
+        name = f"issue-event-{event['id']}"
+        found.append(
+            {"name": name, "at": at, "login": login, "what": "title", "before": old, "after": new}
+        )
+    return sorted(found, key=lambda change: (parse_iso(change["at"]), change["name"]))
+
+
+def edited_after(gh, number, since):
+    """The changes to issue `number`'s title or text that count (`issue_changes`) after the
+    comment `since`, oldest first. It reads the texts only when GitHub lists an edit by a
+    person after the comment, which `issue_edits` shows without them."""
+    at = parse_iso(since.get("created_at"))
+    for login, edited in gh.issue_edits(number):
+        when = parse_iso(edited)
+        if when is None or (login and not is_bot(login) and (at is None or when > at)):
+            return issue_changes(gh, number, since.get("created_at"))
+    return []
 
 
 # -- one issue -------------------------------------------------------------------
@@ -2904,8 +2979,7 @@ def _cause(gh, step):
     comment on the issue that the step followed (the first of its `basis`), else the issue."""
     if step.get("cause"):
         return step["cause"]
-    server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
-    issue = f"{server}/{gh.repository}/issues/{step['number']}"
+    issue = issue_url(gh, step["number"])
     latest = (step.get("basis") or [0])[0]
     return f"{issue}#issuecomment-{latest}" if latest else issue
 

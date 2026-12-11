@@ -147,6 +147,31 @@ def unticked(text):
     return CHECKBOX.sub(r"\1[ ]", text.replace("\r\n", "\n"))
 
 
+# What formatting adds at the start of a line (heading, quote and list markers, as often as they
+# repeat) and the delimiters of an emphasis or code span, which open a word or close it.
+LINE_MARKS = re.compile(r"^(?:#{1,6}[ \t]+|>[ \t]*|(?:[-*+]|\d+[.)])[ \t]+(?:\[ \][ \t]+)?)+")
+SPAN_OPEN = re.compile(r"(?<![\w*_~`])[*_~`]+(?=[^\s*_~`])")
+SPAN_CLOSE = re.compile(r"(?<=[^\s*_~`])[*_~`]+(?![\w*_~`])")
+
+
+def _plain(text):
+    """`text` without what only formats it: task-list boxes, line-start markers, the delimiters
+    that open or close an emphasis or code span, and any run of whitespace. A delimiter inside a
+    word, as in `max_rounds`, stays."""
+    lines = []
+    for line in unticked(text).split("\n"):
+        line = LINE_MARKS.sub("", line.strip())
+        lines.append(SPAN_CLOSE.sub("", SPAN_OPEN.sub("", line)))
+    return " ".join(" ".join(lines).split())
+
+
+def formatting_only(before, after):
+    """Whether `after` differs from `before` in nothing but whitespace, Markdown formatting
+    or the state of task-list boxes. It is a heuristic: a change that only adds or drops an
+    underscore or an asterisk at a word's edge counts as formatting."""
+    return _plain(before) == _plain(after)
+
+
 def record_editors(revisions):
     """The logins of the revisions of a comment that changed it beyond the state of its
     checkboxes, sorted. `revisions` is a list of (login, text or None), oldest first, as

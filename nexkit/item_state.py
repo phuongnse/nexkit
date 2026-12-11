@@ -48,8 +48,9 @@ SINCE_PATTERN = re.compile(
     r"<!-- nexkit:item-since (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ) ([a-z]+(?:-[a-z]+)*)-([0-9]+) -->\n"
     r"<!-- nexkit:item-state [A-Za-z0-9+/=]+ -->\s*\Z"
 )
-# The kinds of source that name an event, in the order that sources of one second take.
-SOURCES = ("comment", "review", "issue-event", "dispatch", "run")
+# The kinds of source that name an event, in the order that sources of one second take. An `edit`
+# is a writer's change of an issue's text, named by the second it was made.
+SOURCES = ("comment", "review", "issue-event", "dispatch", "run", "edit")
 # How many times `apply` answers an event after a write came first, and how many seconds it
 # waits before each try again, each wait from half to one and a half times as long, so that
 # two writers that met do not meet again.

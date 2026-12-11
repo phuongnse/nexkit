@@ -28,6 +28,7 @@ from nexkit.state import (
     TEXT_LIMIT,
     confirmed_criteria,
     criteria_boxes,
+    formatting_only,
     latest_plan,
     plan_comments,
     record_editors,
@@ -582,6 +583,36 @@ def bound(name):
         "KEY": KEY,
         "DIAGNOSES": DIAGNOSES,
     }[name]
+
+
+class FormattingOnlyTest(unittest.TestCase):
+    """An edit that changes only whitespace, Markdown formatting or checkbox states."""
+
+    def test_these_changes_are_formatting_only(self):
+        for before, after in (
+            ("a  b\n\n\nc", "a b\nc"),
+            ("a b\r\nc", "a b\nc"),
+            ("- [ ] one\n- [ ] two", "- [x] one\n- [ ] two"),
+            ("bold and code", "**bold** and `code`"),
+            ("an idea", "an _idea_"),
+            ("Title\nitem\nquote", "# Title\n- item\n> quote"),
+            ("one\ntwo", "1. one\n2) two"),
+            ("same", "same"),
+        ):
+            with self.subTest(before=before, after=after):
+                self.assertTrue(formatting_only(before, after))
+
+    def test_these_changes_are_not(self):
+        for before, after in (
+            ("snake_case", "snakecase"),
+            ("max_rounds 3", "max_rounds 4"),
+            ("use port 80", "use port 8080"),
+            ("", "a new line"),
+            ("a b", "ab"),
+            ("- [ ] one", "- [ ] two"),
+        ):
+            with self.subTest(before=before, after=after):
+                self.assertFalse(formatting_only(before, after))
 
 
 class RecordEditorsTest(unittest.TestCase):

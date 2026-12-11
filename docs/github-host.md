@@ -31,7 +31,7 @@ This section maps the engine's words onto GitHub.
 | Part | A sub-issue of the work item it was split from |
 | Blocker | Work that the item waits for, named by its *blocked by* links |
 | Trust | A writer's vouch, as [vouching for an issue](autopilot.md#vouching-for-an-issue) says |
-| Event ids | `comment-<id>` for a comment, whether it is a remark, an answer or a command; `review-<id>`; `issue-event-<id>` from the issue events API; `dispatch-<run id>`; `dispatch-<run id>-started` for the start of a dispatched run; and `run-<run id>` for an agent's result, so that the publish job, the report job and the sweep give one result the same id. An id is built only from GitHub's number, never from a text, and a comment and a review with one number stay apart by kind |
+| Event ids | `comment-<id>` for a comment, whether it is a remark, an answer or a command; `review-<id>`; `issue-event-<id>` from the issue events API, which also names a change of an issue's title; `edit-<seconds>` for a change of an issue's text, where `<seconds>` is the Unix time of the edit, since GitHub gives it no number; `dispatch-<run id>`; `dispatch-<run id>-started` for the start of a dispatched run; and `run-<run id>` for an agent's result, so that the publish job, the report job and the sweep give one result the same id. An id is built only from GitHub's number, or for an edit its time, never from a text, and a comment and a review with one number stay apart by kind |
 | Cursor | A hidden line before the state marker, with the time and the event id of the newest source taken |
 | State size | The state document as base64 in one comment, of at most 65,536 characters (`TEXT_LIMIT`) |
 | State for `prompt` | Built from the pull request's state comment |
@@ -107,10 +107,12 @@ issue. The workflow's `item` job derives the key with `nexkit item` (a person's 
 own item).
 
 A newer run may replace a run that waits, so a run in the group takes every event of the item still
-at its source (`host.take`): comments, reviews and hold-label changes after the state comment's
-cursor, oldest first, where the *Hold* row of [the table](#the-engines-words-on-github) says which
-hold-label changes count. Each has its stable id, so that it counts once ([Events and actions arrive
+at its source (`host.take`): comments, reviews, hold-label changes and writers' changes of the issue's title or text after the
+state comment's cursor, oldest first, where the *Hold* row of [the table](#the-engines-words-on-github)
+says which hold-label changes count. Each has its stable id, so that it counts once ([Events and actions arrive
 more than once](engine-duties.md#events-and-actions-arrive-more-than-once)).
+
+A change of the title or text is sent as `textChanged` only when its editor can write now, is neither NexKit's App nor another bot, and changes more than whitespace, Markdown formatting and task-list checkbox states. The text of each revision comes from GitHub's edit history. A run takes only the newest such change, since the newest text holds the earlier ones, and the re-plan's prompt lists each of them under *Since the last plan*. An edit waits for the next run on the issue or for the sweep, since NexKit adds no `edited` trigger.
 
 `nexkit route`, the first job of every run in the group, takes the events before the run's own work. It fails the run when every write loses, and the event stays for the next run.
 
@@ -172,8 +174,9 @@ GitHub, a configuration or an item.
 
 The sweep and the step run (`after_plan`) carry out the stored outbox after a plan: they send the
 engine only the plan's result, while the stored state still waits for that plan run and has seen
-neither its result nor a comment after the plan, and a collaborator's comment after the plan that
-the state has not taken. An item whose stored state holds nothing to carry out waits for a person.
+neither its result nor a comment after the plan, and the newest change after the plan that the
+state has not taken: a collaborator's comment, or a writer's change of the issue's title or text.
+The re-plan's run comment names who edited the issue and links it. An item whose stored state holds nothing to carry out waits for a person.
 
 ### Store a round's publish, checks and review
 
@@ -219,7 +222,7 @@ The run in `resume` that waits for paused commands writes nothing either. For ea
 
 A run that NexKit dispatches to carry out a pending action (a plan, go, fix or review) first stores `actionStarted` for that action, named `dispatch-<run id>-started` (`host.command`), and then carries the action out only while the stored state still holds it. A run attempted again has the same run id, so the engine answers its start as unchanged and the run carries the action out again.
 
-A collaborator's comment that the group took before the run's start replaces the automatic go with a plan. The dispatch is then a new request, which the engine refuses while the item plans, so no agent runs, and autopilot's next step starts `/nexkit plan`. A comment taken after the start leaves the go running.
+A collaborator's comment, or a writer's change of the issue's title or text, that the group took before the run's start replaces the automatic go with a plan. The dispatch is then a new request, which the engine refuses while the item plans, so no agent runs, and autopilot's next step starts `/nexkit plan`. The same holds for a person's `/nexkit go` that a change taken later in the same run replaced: it is refused. A comment or a change taken after the start leaves the go running.
 
 ### Answer a command from the stored state
 

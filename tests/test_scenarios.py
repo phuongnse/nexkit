@@ -1584,6 +1584,44 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(first["reason"], "`@alice` edited the issue after the plan")
         self.assertEqual(first["cause"], "https://github.com/acme/app/issues/5")
 
+    def test_a_writer_s_edit_of_their_earlier_comment_plans_again_with_the_new_rule(self):
+        prompts = []
+        asked = [{"question": "Which port?", "options": ["80", "8080"], "recommended": 0}]
+
+        def now():
+            return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        def script(pipe, inputs):
+            if inputs["command"] != "plan":
+                return done()
+            prompts.append(
+                support.prompt_texts(pipe.gh, {"action": "plan", "issue": 5, "note": ""})
+            )
+            # The first plan waits for a person: no question has a recommended option.
+            if len(prompts) == 1:
+                return plan(questions=asked, acceptance_criteria=["A name has at most 200."])
+            # The next plan holds the rule that the edit's diff shows.
+            rule = "300" if "+Names have at most 300" in prompts[-1]["since_plan"] else "200"
+            return plan(acceptance_criteria=[f"A name has at most {rule} characters."])
+
+        pipe = Pipeline(self, config(), script)
+        pipe.issue(5)
+        remark = pipe.gh.human_comment(5, "Names have at most 200 characters.")
+        self.assertEqual(pipe.play(), [("plan", 5)])
+        pipe.gh.edit_comment(remark, "Names have at most 300 characters.", at=now())
+        with mock.patch.object(autopilot, "start", wraps=autopilot.start) as started:
+            played = pipe.play()
+        self.assertEqual(played, [("plan", 5), ("plan", 5), ("go", 5)])
+        self.assertIn("-Names have at most 200", prompts[1]["since_plan"])
+        plans = [c["body"] for c in pipe.gh.issue_comments[5] if "A name has at most" in c["body"]]
+        self.assertIn("at most 300 characters", plans[-1])
+        # The re-plan starts for the author's edit, and its run comment links the comment.
+        first = started.call_args_list[0].args[1]
+        self.assertEqual(first["reason"], "`@alice` edited their comment after the plan")
+        self.assertEqual(first["cause"], remark["html_url"])
+        # The edited comment is one that NexKit took as a change, so it has 👀.
+        self.assertIn((remark["id"], "eyes"), pipe.gh.reactions)
+
     def test_an_edit_before_the_go_begins_plans_again_and_the_first_go_runs_no_agent(self):
         gos = []
 

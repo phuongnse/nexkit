@@ -110,6 +110,15 @@ class AutopilotReasonTests(unittest.TestCase):
         self.assertEqual(run["why"], line)
         self.assertIn(line, body)
 
+    def test_the_reason_of_a_plan_that_a_comment_edit_started_names_the_author_and_links_it(self):
+        cause = "https://github.com/acme/app/issues/5#issuecomment-31"
+        self.started("`@alice` edited their comment after the plan", cause=cause)
+        body, run = self.comment({})
+        reason = "`@alice` edited their comment after the plan"
+        line = f"autopilot started it: {reason} ([what caused it]({cause}))"
+        self.assertEqual(run["why"], line)
+        self.assertIn(line, body)
+
     def test_a_step_without_a_cause_links_the_run_comment_it_followed_or_the_issue(self):
         self.started("the plan needs nobody", basis=[41, 0])
         self.assertEqual(

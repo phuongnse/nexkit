@@ -17,6 +17,7 @@ from . import protocol
 from .autopilot import (
     LINEAGE,
     PART,
+    comment_changes,
     edited_after_vouch,
     in_repository,
     issue_changes,
@@ -47,6 +48,7 @@ from .state import (
 )
 from .textutil import clip as clip_text
 from .textutil import fence
+from .usage import parse_iso
 
 # The section of a NexKit pull request description that `publish.pull_body` writes from the
 # implement result's `outside_plan`.
@@ -156,20 +158,37 @@ def _line_diff(before, after):
     return "\n".join(list(lines)[2:])
 
 
-def edit_notes(gh, number, plan):
+def edit_notes(gh, number, plan, comments=()):
     """The changes that writers made to issue `number`'s title or text after the plan comment
-    `plan` (`autopilot.issue_changes`), as discussion entries of the kind `note`, oldest first.
-    A text change shows as a line diff and a title change as the old and the new title. What a
-    person wrote is untrusted: each text is redacted and has its marker openings made inert."""
+    `plan` (`autopilot.issue_changes`), and the edits that authors made to their own comments
+    `comments` (`autopilot.comment_changes`), as discussion entries of the kind `note`, oldest
+    first. A text change shows as a line diff and a title change as the old and the new title.
+    What a person wrote is untrusted: each text is redacted and has its marker openings made
+    inert."""
     redact = Redactor()
 
     def safe(text):
         return inert_markers(redact(text))
 
     notes = []
-    for change in issue_changes(gh, number, plan["created_at"]):
+    changes = [
+        *issue_changes(gh, number, plan["created_at"]),
+        *comment_changes(gh, comments, plan["created_at"]),
+    ]
+    for change in sorted(changes, key=lambda found: (parse_iso(found["at"]), found["name"])):
         before, after = change["before"], change["after"]
-        if change["what"] == "title":
+        if change["what"] == "comment":
+            link = change["url"]
+            if before is None or after is None:
+                text = (
+                    f"Edited their comment {link}. GitHub did not give the text of this edit, so "
+                    "the comment's text in this prompt is the current one."
+                )
+            else:
+                diff = safe(_line_diff(before, after))
+                ticks = fence(diff)
+                text = f"Edited their comment {link}:\n\n{ticks}diff\n{diff}\n{ticks}"
+        elif change["what"] == "title":
             old = safe(before) if isinstance(before, str) else "an earlier title"
             new = safe(after) if isinstance(after, str) else "another title"
             text = f'Changed the title from "{old}" to "{new}".'
@@ -775,9 +794,9 @@ def fetch(gh, decision, stage, fix_result=None, results=None, ci=None, cfg=None,
             before = len(entries(comments[:at]))
             text = plan_text({"body": rewritten["before"]}) if rewritten else plan_text(plan)
             previous.update(text=text, before=before)
-            # What writers changed in the issue's title or text since the plan, or in the plan
-            # comment itself, among what was said since it.
-            notes = edit_notes(gh, decision["issue"], plan)
+            # What writers changed in the issue's title or text, in their comments or in the
+            # plan comment itself, among what was said since it.
+            notes = edit_notes(gh, decision["issue"], plan, comments)
             notes += [plan_edit_note(rewritten)] if rewritten else []
             since = sorted([*on_item[before:], *notes], key=_at)
             inputs["discussion"]["item"] = [*on_item[:before], *since]

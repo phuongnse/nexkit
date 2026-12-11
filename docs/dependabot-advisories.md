@@ -10,7 +10,7 @@ Autopilot can turn Dependabot alerts into issues, without a relay of your own:
 "autopilot": {"enabled": true, "dependabot": "high"}
 ```
 
-Each sweep then opens one issue for each advisory of an open alert at or above that severity. It is opened as NexKit's App, in no milestone, with a marker of the advisory id. Its text names the advisory, the packages, their manifests and the patched versions, and mentions `notify`. Autopilot takes it in every scope, whatever `autopilot.priority` lists. It is labelled `nexkit:dependabot`.
+Each sweep then opens one issue for each advisory of an open alert at or above that severity. It is opened as NexKit's App, in no milestone, with a marker of the advisory id. Its text names the advisory, the packages, their manifests and the patched versions, and mentions `notify`. Autopilot takes it in every scope, whatever `autopilot.priority` lists. It is labelled `bug` and `nexkit:dependabot`. `autopilot.priority` orders it by the higher-ranked of those two labels that the list names (see [Order issues and steer them with labels](autopilot.md#order-issues-and-steer-them-with-labels)).
 
 - An advisory that an open issue marks gets no other issue, whatever its alerts.
 - A sweep opens at most five, so the first sweep on a repository with old alerts stays short. The next sweeps open the rest. It reads the oldest 100 alerts of those severities.

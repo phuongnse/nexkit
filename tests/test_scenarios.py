@@ -2342,6 +2342,17 @@ class ScenarioTests(unittest.TestCase):
         self.assertIn("And 400 for owners.", fixes[-1]["note"])
         self.assertNotIn("requirementsChanged", item_state.read(pipe.gh, 5)[1])
         self.assertEqual(item_state.read(pipe.gh, 5)[1]["rounds"]["counted"], 0)
+        # The first round's comment on the pull request says who changed what while it ran, links
+        # it, and says that one fix round carries the change on and revises the plan's criteria.
+        rounds = [c for c in pipe.gh.comments(6) if "### NexKit round" in c["body"]]
+        first = rounds[1]
+        self.assertIn("round 2: fix", first["body"])
+        line = (
+            f"**Change:** `@olivia` commented while this round ran "
+            f"([what changed]({late[-1]['html_url']})). The change waits for the round to end, "
+            "then one fix round carries it on and revises the plan's criteria."
+        )
+        self.assertIn(line, first["body"])
         bodies = [c["body"] for c in pipe.gh.comments(6)]
         self.assertTrue(all("Starting automatic fix round" not in body for body in bodies))
         self.assertTrue(any("Automatic fix rounds used: 0." in body for body in bodies))

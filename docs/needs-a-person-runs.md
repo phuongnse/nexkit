@@ -1,6 +1,6 @@
 # When a run's result needs a person
 
-Read this page when a run's result stopped an item: a failed publish, a question that waits for an answer, a run that kept hitting transient errors, or a review that gave no answer. Each section names one such stop, what it means and the step that carries the item on.
+Read this page when a run's result stopped an item: a failed publish, a question that waits for an answer, a run that kept hitting transient errors, or a review that gave no answer. Below, find the stop that matches the item and follow its step.
 
 For the other stops, see [When a person is needed](needs-a-person.md#when-nexkit-waits-for-a-person).
 

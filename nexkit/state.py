@@ -17,7 +17,7 @@ from .protocol.size import LONGEST
 from .runlog import NO_DATA, agent_text, stage_agent, tokens_text
 from .schema import filled
 from .textutil import MARKER_OPENING as MARKER_OPENING
-from .textutil import MAX_PARTS, clip, join_text, split_text
+from .textutil import MAX_PARTS, SPLIT_END, SPLIT_START, clip, join_text, split_text
 from .textutil import TEXT_LIMIT as TEXT_LIMIT
 
 ACTIONS_BOT = "github-actions[bot]"
@@ -260,6 +260,81 @@ def joined_plan(comments, first):
     head = CONTINUES.sub("", PLAN_DATA.sub("", body))
     text = join_text([head, *(found[number] for number in range(2, count + 1))])
     return {**first, "body": f"{text}\n\n{record}"}
+
+
+def plan_comments(comments, first):
+    """The raw comments of the plan whose first comment is `first`, in order: `first`, then
+    its continuations, by the same rules as `joined_plan` (the first copy of each number).
+    `[first]` when the plan has one comment, None when a continuation is missing."""
+    count = (plan_data(first) or {}).get("comments")
+    if type(count) is not int or count < 2:
+        return [first]
+    found = {}
+    for comment in comments:
+        part = _plan_part(comment)
+        if part and part[0].get("plan") == first["id"]:
+            found.setdefault(part[0]["part"], comment)
+    if any(number not in found for number in range(2, count + 1)):
+        return None
+    return [first, *(found[number] for number in range(2, count + 1))]
+
+
+_CRITERIA_HEADING = "### Acceptance criteria"
+_PLAN_CONTINUES = re.compile(r"\*The plan continues in the next \d+ comments?\.\*")
+# A line that starts one of these ends the criteria section.
+_SECTION_ENDS = ("### ", "<details>", "<!-- nexkit:")
+
+
+def criteria_boxes(texts):
+    """The task-list boxes of a plan's *Acceptance criteria*, in order across the plan's
+    comments: a list of (comment index, line index, ticked, text), one for each box line.
+    `texts` are the bodies of the plan's comments in order (see `plan_comments`). A line index
+    counts the lines of a body split at `\\n`, so `with_ticks` can use it. The section opens at
+    its heading and ends at the next heading, `<details>` or marker, but not at the lines
+    that only split a plan into comments, so a list that continues in the next comment stays
+    one."""
+    boxes, inside = [], False
+    for at, body in enumerate(texts):
+        header = False
+        for number, raw in enumerate(body.split("\n")):
+            line = raw.rstrip("\r")
+            if header:
+                # The line for people that follows a plan-part marker, up to a blank line.
+                header = line != ""
+                continue
+            if line.startswith(PLAN_PART_PREFIX):
+                header = True
+                continue
+            if (
+                SPLIT_START.fullmatch(line)
+                or SPLIT_END.fullmatch(line)
+                or _PLAN_CONTINUES.fullmatch(line)
+                or line.startswith(PLAN_DATA_PREFIX)
+            ):
+                continue
+            if line == _CRITERIA_HEADING:
+                inside = True
+            elif not inside:
+                continue
+            elif line.startswith(_SECTION_ENDS):
+                inside = False
+            else:
+                box = CHECKBOX.match(line)
+                if box:
+                    boxes.append(
+                        (at, number, line[box.end() - 2] in "xX", line[box.end() :].strip())
+                    )
+    return boxes
+
+
+def with_ticks(body, ticks):
+    """`body` with the box on each line of `ticks`, a dict of line index to the wanted state
+    (True ticks it, False clears it). Nothing else changes, not even a `\\r`, so `unticked`
+    reads the old and the new text alike."""
+    lines = body.split("\n")
+    for number, ticked in ticks.items():
+        lines[number] = CHECKBOX.sub(r"\1[x]" if ticked else r"\1[ ]", lines[number], count=1)
+    return "\n".join(lines)
 
 
 def latest_plan(comments):

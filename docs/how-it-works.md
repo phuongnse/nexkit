@@ -36,6 +36,7 @@ A person reviews a NexKit pull request before merging one that waits for them, a
 - Nothing in a protected path changed. NexKit rejects such a change from its agents, so this matters when someone pushed to the branch by hand.
 - When the change alters what `setup` downloads, the [`cache`](configuration.md#caches) entries change with it. They are in a protected path, so a person makes that change by hand.
 - An approved pull request whose review marked a criterion ❔ unverifiable does not merge by itself (see [Review](stages.md#review)). Check each criterion against the diff and the checks. If a test can show it, `/nexkit fix Add tests that show these criteria, so the review can verify them: <criteria>` lets the review verify it. If nothing can, the person who decides confirms it.
+- The ticked boxes of the acceptance criteria in the plan show what the AI review verified: each `met` criterion is ticked and every other box is cleared after each review. They are NexKit's own edits, so they start nothing and a person's tick confirms nothing.
 
 ## One run, ten jobs
 

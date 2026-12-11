@@ -973,6 +973,21 @@ class RouteTests(unittest.TestCase):
         other_bot = comment_event(5, "/nexkit go", login="ci[bot]", user_type="Bot")
         self.assertEqual(route(self.gh, "issue_comment", other_bot, cfg=self.cfg)["action"], "none")
 
+    def test_the_apps_edit_of_the_plan_comment_routes_to_no_action(self):
+        # NexKit's ticks of the plan's criteria edit its own comment: nothing may start.
+        plan = self.gh.comment(
+            5, "<!-- nexkit:plan -->\n## Plan\n\n### Acceptance criteria\n\n- [x] a"
+        )
+        event = {
+            "action": "edited",
+            "issue": {"number": 5},
+            "comment": {**plan, "user": {"login": BOT_LOGIN, "type": "Bot"}},
+            "sender": {"login": BOT_LOGIN, "type": "Bot"},
+        }
+        decision = route(self.gh, "issue_comment", event, cfg=self.cfg)
+        self.assertEqual(decision["action"], "none")
+        self.assertEqual(self.gh.dispatches, [])
+
     def test_closed_issue_and_unknown_command(self):
         self.gh.add_issue(6, state="closed")
         self.assertIn(

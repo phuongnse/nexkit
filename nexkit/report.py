@@ -40,17 +40,21 @@ from .state import (
     UNCOUNTED,
     clip,
     conflict_names,
+    criteria_boxes,
     empty_state,
     inert_markers,
+    latest_plan,
     option_marks,
     passed_checks,
     passed_lines,
+    plan_comments,
     protected_of,
     questions,
     read_state,
     round_questions,
     run_comments,
     stored_questions,
+    with_ticks,
 )
 from .textutil import TEXT_LIMIT, split_text
 from .usage import iso, parse_iso, shown
@@ -619,6 +623,34 @@ def post_review(gh, pr, head, body):
                 f"{autopilot.logged(exc)}"
             )
             return
+
+
+def tick_plan(gh, issue, criteria, keep=()):
+    """Edit the boxes of the *Acceptance criteria* in the plan comments of `issue`'s latest
+    plan, so that each shows what the review verified: ticked for a criterion the review
+    marked `met` or whose index is in `keep`, cleared for every other. Criteria and boxes
+    match by position. With a different count no box changes. Only box states change, so the
+    comments stay NexKit's record (`state.bot_record`) and the edit starts nothing."""
+    comments = gh.comments(issue)
+    plan = latest_plan(comments)
+    first = next((c for c in comments if plan and c["id"] == plan["id"]), None)
+    ordered = plan_comments(comments, first) if first else None
+    if not ordered:
+        return
+    boxes = criteria_boxes([c.get("body") or "" for c in ordered])
+    if len(boxes) != len(criteria):
+        print(
+            f"The plan of #{issue} has {len(boxes)} acceptance criteria and the review "
+            f"{len(criteria)}, so no box changed."
+        )
+        return
+    want = {i for i, c in enumerate(criteria) if criterion_status(c) == "met"} | set(keep)
+    changes = {}
+    for i, (at, line, ticked, _) in enumerate(boxes):
+        if ticked != (i in want):
+            changes.setdefault(at, {})[line] = i in want
+    for at, ticks in changes.items():
+        gh.update_comment(ordered[at]["id"], with_ticks(ordered[at].get("body") or "", ticks))
 
 
 def workflow_file(workflow_ref):
@@ -3064,6 +3096,21 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
         checks_ok, verdict = _set_statuses(gh, head, checks, review, url, failed, config_error)
     if given:
         post_review(gh, pr, head, review_body({"output": given}, checks, person))
+    # The plan's boxes show what the review verified. A carried-over review shows what the
+    # review of the commit it carries verified.
+    ticking = (review or {}).get("criteria") if given else None
+    if carried:
+        before = state.get("feedback") or {}
+        if before.get("head") == reviewed["carried"]:
+            ticking = (before.get("review") or {}).get("criteria")
+    if ticking and not person and decision.get("issue"):
+        try:
+            tick_plan(gh, decision["issue"], ticking)
+        except GitHubError as exc:
+            print(
+                "::warning::The plan's acceptance criteria could not be ticked: "
+                f"{autopilot.logged(exc)}"
+            )
 
     row.update(
         head=head,

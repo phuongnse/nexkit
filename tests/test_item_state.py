@@ -8,8 +8,9 @@ import json
 import re
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from nexkit import engine, item_state, protocol
+from nexkit import engine, item_state, protocol, publish
 from nexkit.engine.machine import blank
 from nexkit.protocol.size import (
     DIAGNOSES,
@@ -23,7 +24,15 @@ from nexkit.protocol.size import (
     fit,
     size,
 )
-from nexkit.state import TEXT_LIMIT, record_editors, unticked
+from nexkit.state import (
+    TEXT_LIMIT,
+    criteria_boxes,
+    latest_plan,
+    plan_comments,
+    record_editors,
+    unticked,
+    with_ticks,
+)
 from tests.support import BOT_LOGIN, FakeGitHub
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -630,6 +639,91 @@ class RecordEditorsTest(unittest.TestCase):
 
     def test_someone_unnamed_counts_as_the_empty_login(self):
         self.assertEqual(record_editors([("app", self.TEXT), ("", self.TEXT + "x")]), ["", "app"])
+
+
+class PlanBoxesTest(unittest.TestCase):
+    """The boxes of a plan's acceptance criteria, also when the plan continues in more
+    comments, and the ticks that change only their states."""
+
+    ITEMS = [f"criterion number {i} holds for the whole thing here" for i in range(30)]
+
+    def plan(self, items=None):
+        """The raw comments of a plan whose criteria list is split between its first comment
+        and a plan-part comment, with the hidden split lines between them."""
+        gh = FakeGitHub()
+        gh.add_issue(5)
+        output = {
+            "summary": "A plan.",
+            "acceptance_criteria": items or self.ITEMS,
+            "implementation_notes": ["Edit it."],
+        }
+        with mock.patch("nexkit.publish.TEXT_LIMIT", 1400):
+            publish.post_plan(gh, 5, output)
+        comments = gh.comments(5)
+        ordered = plan_comments(comments, comments[0])
+        return comments, ordered
+
+    def test_a_plan_in_one_comment_has_its_boxes_numbered_with_their_lines(self):
+        body = "### Acceptance criteria\n\n- [ ] one\n- [x] two\r\n\n### Checklist\n\n- [ ] no"
+        self.assertEqual(criteria_boxes([body]), [(0, 2, False, "one"), (0, 3, True, "two")])
+
+    def test_the_section_ends_at_a_heading_a_details_block_or_a_marker(self):
+        for end in ("### Checklist", "<details>", "<!-- nexkit:plan x -->"):
+            with self.subTest(end):
+                body = f"### Acceptance criteria\n\n- [ ] one\n{end}\n- [ ] other"
+                self.assertEqual(criteria_boxes([body]), [(0, 2, False, "one")])
+
+    def test_boxes_outside_the_section_and_other_items_are_not_criteria(self):
+        body = "- [ ] before\n### Acceptance criteria\n- a note\n  - [ ] nested?\n- [x] one"
+        self.assertEqual(criteria_boxes([body]), [(0, 3, False, "nested?"), (0, 4, True, "one")])
+
+    def test_a_list_that_continues_in_the_next_comment_is_numbered_across_them(self):
+        _, ordered = self.plan()
+        self.assertEqual(len(ordered), 2)
+        self.assertIn("<!-- nexkit:split-end 0 0 -->", ordered[0]["body"])
+        self.assertIn("<!-- nexkit:split-start 0 -->", ordered[1]["body"])
+        self.assertIn("*The plan continues in the next 1 comment.*", ordered[0]["body"])
+        boxes = criteria_boxes([c["body"] for c in ordered])
+        self.assertEqual([text for *_, text in boxes], self.ITEMS)
+        self.assertEqual({at for at, *_ in boxes}, {0, 1})
+        lines = [ordered[at]["body"].split("\n")[line] for at, line, *_ in boxes]
+        self.assertEqual(lines, [f"- [ ] {item}" for item in self.ITEMS])
+
+    def test_with_ticks_changes_only_the_named_boxes_and_keeps_the_record(self):
+        comments, ordered = self.plan()
+        boxes = criteria_boxes([c["body"] for c in ordered])
+        before = [c["body"] for c in ordered]
+        ticks = [{}, {}]
+        for i in (0, 20):
+            at, line, *_ = boxes[i]
+            ticks[at][line] = True
+        after = [with_ticks(body, t) for body, t in zip(before, ticks, strict=True)]
+        after_boxes = criteria_boxes(after)
+        self.assertEqual([b[2] for b in after_boxes], [i in (0, 20) for i in range(30)])
+        for old, new in zip(before, after, strict=True):
+            self.assertEqual(unticked(old), unticked(new))
+            self.assertEqual(len(old), len(new))
+        self.assertEqual(with_ticks(after[0], {boxes[0][1]: False}), before[0])
+        # The plan is whole and the App's record still.
+        for comment, body in zip(ordered, after, strict=True):
+            comment["body"] = body
+        self.assertEqual(latest_plan(comments)["id"], ordered[0]["id"])
+
+    def test_with_ticks_keeps_carriage_returns_and_other_text(self):
+        body = "a\r\n### Acceptance criteria\r\n- [ ] one\r\n- [x] two [x]\r\nend"
+        [(_, one, *_), (_, two, *_)] = criteria_boxes([body])
+        self.assertEqual(
+            with_ticks(body, {one: True, two: False}),
+            "a\r\n### Acceptance criteria\r\n- [x] one\r\n- [ ] two [x]\r\nend",
+        )
+        self.assertEqual(with_ticks(body, {}), body)
+
+    def test_a_plan_with_a_missing_part_has_no_comments(self):
+        comments, ordered = self.plan()
+        self.assertIsNone(plan_comments(comments[:1], comments[0]))
+        self.assertEqual(plan_comments(comments, ordered[0]), ordered)
+        one = {"id": 9, "body": "<!-- nexkit:plan -->\n## Plan", "user": comments[0]["user"]}
+        self.assertEqual(plan_comments([one], one), [one])
 
 
 class SizeTest(unittest.TestCase):

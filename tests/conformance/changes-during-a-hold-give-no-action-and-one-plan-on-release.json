@@ -1,0 +1,99 @@
+{
+  "policies": {
+    "planApproval": "autoWhenClean"
+  },
+  "steps": [
+    {
+      "event": {
+        "kind": "created"
+      },
+      "state": "new",
+      "changed": true
+    },
+    {
+      "event": {
+        "kind": "requested",
+        "what": "plan"
+      },
+      "state": "planning",
+      "changed": true
+    },
+    {
+      "event": {
+        "kind": "actionFinished",
+        "action": "runAgent",
+        "result": "@agent:planProtected"
+      },
+      "state": "awaitingApproval",
+      "changed": true,
+      "actions": [
+        "show",
+        "needPerson"
+      ]
+    },
+    {
+      "event": {
+        "kind": "held"
+      },
+      "state": "awaitingApproval",
+      "changed": true,
+      "actions": []
+    },
+    {
+      "event": {
+        "kind": "commented",
+        "by": {
+          "id": "rita",
+          "role": "reader"
+        }
+      },
+      "state": "awaitingApproval",
+      "changed": true,
+      "actions": [],
+      "expect": {
+        "waitingChange.since": "2026-11-23T15:01:11Z"
+      }
+    },
+    {
+      "event": {
+        "kind": "textChanged",
+        "by": {
+          "id": "olivia",
+          "role": "writer"
+        }
+      },
+      "state": "awaitingApproval",
+      "changed": false,
+      "actions": []
+    },
+    {
+      "event": {
+        "kind": "commented",
+        "by": {
+          "id": "rita",
+          "role": "reader"
+        }
+      },
+      "state": "awaitingApproval",
+      "changed": false,
+      "actions": []
+    },
+    {
+      "event": {
+        "kind": "released"
+      },
+      "state": "planning",
+      "changed": true,
+      "actions": [
+        "cancel",
+        "runAgent"
+      ],
+      "absent": [
+        "waitingChange"
+      ],
+      "expect": {
+        "hold": false
+      }
+    }
+  ]
+}

@@ -41,6 +41,22 @@
     },
     {
       "event": {
+        "kind": "actionFinished",
+        "action": "runAgent",
+        "result": "@agent:planRecommended"
+      },
+      "state": "awaitingApproval",
+      "changed": true,
+      "actions": [
+        "show",
+        "needPerson"
+      ],
+      "expect": {
+        "attention.reason": "askedAgain"
+      }
+    },
+    {
+      "event": {
         "kind": "commented",
         "by": {
           "id": "octocat",
@@ -49,7 +65,10 @@
       },
       "state": "planning",
       "changed": true,
-      "actions": [],
+      "actions": [
+        "cancel",
+        "runAgent"
+      ],
       "expect": {
         "asked": []
       }

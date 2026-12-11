@@ -228,6 +228,8 @@ class Again:
         output = result["output"]
         found = [] if output is None else self.misfits(output, stage)
         if result["error"] or result["noResult"] or output is None or found:
+            if stage == "implement" and self.follow_change():
+                return
             reason = self.failure_reason()
             self.move("failed")
             text = "; ".join(found[:3])

@@ -3182,10 +3182,10 @@ class AfterGoTest(HostCase):
         # The answer names the questions that the stored state holds, the ones the round asked.
         self.assertEqual(self.events[0]["asked"], stored["questions"]["ref"])
 
-    def test_a_writer_s_closing_answer_that_take_stored_as_a_comment_is_still_an_answer(self):
+    def test_a_writer_s_closing_answer_taken_as_a_comment_during_the_round_plans_again(self):
         self.stopped(5, [ASKED])
-        # The go's run began before the comment came: until the host reports that
-        # (`actionStarted`), the engine plans again on a comment while the automatic go is pending.
+        # The go's run began before the comment came: the comment is a change that waits for the
+        # round's end, and the round's end plans the item again instead of asking its questions.
         began = host._event("actionStarted", 5, None, "started-5", action=("runAgent", "implement"))
         support.store_steps(self.gh, self.cfg, 5, [began])
         self.gh.human_comment(5, "Close the issue", at=LATER)
@@ -3194,13 +3194,13 @@ class AfterGoTest(HostCase):
         sent, spy = self.spy()
         with mock.patch.object(host, "step", spy):
             step = self.after_go(5, write=True)
-        self.assertEqual(sent, ["actionFinished", "answered"])
-        self.assertEqual((step["state"], step["by"]), ("close", "alice"))
+        self.assertEqual(sent, ["actionFinished"])
+        self.assertEqual((step["state"], step["command"]), ("start", "plan"))
         # What the state holds is carried out again and sends nothing.
         sent.clear()
         with mock.patch.object(host, "step", spy):
             step = self.after_go(5, write=True)
-        self.assertEqual((sent, step["state"]), ([], "close"))
+        self.assertEqual((sent, step["state"], step["command"]), ([], "start", "plan"))
 
     def test_a_writer_s_closing_answer_that_take_stored_on_stored_questions_is_still_an_answer(
         self,

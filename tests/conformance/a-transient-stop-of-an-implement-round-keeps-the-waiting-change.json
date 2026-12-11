@@ -38,33 +38,15 @@
       },
       "state": "working",
       "changed": true,
-      "actions": [],
-      "expect": {
-        "pending.1.started": true
-      }
-    },
-    {
-      "event": {
-        "kind": "actionStarted",
-        "action": "runAgent",
-        "id": "e4"
-      },
-      "state": "working",
-      "changed": false,
       "actions": []
     },
     {
       "event": {
-        "kind": "actionStarted",
-        "action": "runAgent"
-      },
-      "state": "working",
-      "changed": false,
-      "actions": []
-    },
-    {
-      "event": {
-        "kind": "commented"
+        "kind": "commented",
+        "by": {
+          "id": "rita",
+          "role": "reader"
+        }
       },
       "state": "working",
       "changed": true,
@@ -77,31 +59,16 @@
       "event": {
         "kind": "actionFinished",
         "action": "runAgent",
-        "result": "@error"
+        "result": "@transient"
       },
-      "state": "failed",
+      "state": "working",
       "changed": true,
       "actions": [
-        "needPerson"
+        "wait"
       ],
       "expect": {
         "waitingChange.since": "2026-11-23T15:01:11Z"
       }
-    },
-    {
-      "event": {
-        "kind": "requested",
-        "what": "plan"
-      },
-      "state": "planning",
-      "changed": true,
-      "actions": [
-        "cancel",
-        "runAgent"
-      ],
-      "absent": [
-        "waitingChange"
-      ]
     }
   ]
 }

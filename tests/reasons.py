@@ -129,6 +129,69 @@ def keyed(sites):
     return sorted(keyed_sites)
 
 
+def _texts(node):
+    """The constant parts of a string expression: `value` for a text, each part of an f-string, or
+    None for any other expression."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return [node.value]
+    if isinstance(node, ast.JoinedStr):
+        return [p.value for p in node.values if isinstance(p, ast.Constant)]
+    return None
+
+
+def _step_pattern(node, constants):
+    """A regular expression for the text of the first item of a returned pair, when that item is
+    a step, or None. A step is a text with a space in it, an f-string with a space in a constant
+    part (each value in it matches anything), or a name ending in `_DO`, which stands for the
+    text of that module-level constant."""
+    if isinstance(node, ast.Name) and node.id.endswith("_DO"):
+        value = constants.get(node.id)
+        assert value is not None, f"{node.id} is no module-level text"
+        return re.compile(re.escape(value), re.DOTALL)
+    parts = _texts(node)
+    if parts is None or not any(" " in part for part in parts):
+        return None
+    if isinstance(node, ast.Constant):
+        return re.compile(re.escape(node.value), re.DOTALL)
+    found = ""
+    for part in node.values:
+        found += re.escape(part.value) if isinstance(part, ast.Constant) else ".*?"
+    return re.compile(found, re.DOTALL)
+
+
+def pairs(sources=None, modules=("refusal",)):
+    """Each (do, why) pair that a function of `modules` returns, from `sources` (the modules of
+    `nexkit/` by default), as {(module, qualname, "pair", n): pattern}: a `return` of two items
+    whose first is a step (`_step_pattern`). `n` counts the pairs of one function in line order,
+    from 0, and the pattern matches what the step's text starts with."""
+    sources = sources or answers.real_sources()
+    index = answers.Index(sources)
+    found = {}
+    for module in modules:
+        constants = {}
+        for stmt in index.trees[module].body:
+            if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1:
+                target, texts = stmt.targets[0], _texts(stmt.value)
+                if isinstance(target, ast.Name) and texts and isinstance(stmt.value, ast.Constant):
+                    constants[target.id] = stmt.value.value
+        for function in index.functions.values():
+            if function.module != module:
+                continue
+            returns = sorted(
+                (n for n in function.nodes if isinstance(n, ast.Return)),
+                key=lambda n: (n.lineno, n.col_offset),
+            )
+            number = 0
+            for node in returns:
+                if not isinstance(node.value, ast.Tuple) or len(node.value.elts) != 2:
+                    continue
+                pattern = _step_pattern(node.value.elts[0], constants)
+                if pattern is not None:
+                    found[(module, function.qualname, "pair", number)] = pattern
+                    number += 1
+    return found
+
+
 def comment_event(number, body, login="olivia", on_pull=False, comment_id=7):
     """The `issue_comment` event of a comment `body` that `login` posts on `number`."""
     issue = {"number": number}

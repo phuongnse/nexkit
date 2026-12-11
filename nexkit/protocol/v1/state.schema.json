@@ -5,7 +5,7 @@
   "type": "object",
   "properties": {
     "schemaVersion": {
-      "const": 2
+      "const": 3
     },
     "revision": {
       "type": "integer"
@@ -124,6 +124,26 @@
       "type": "object",
       "properties": {
         "since": {
+          "$ref": "common.schema.json#/$defs/time"
+        }
+      },
+      "required": [
+        "since"
+      ],
+      "additionalProperties": false
+    },
+    "requirementsChanged": {
+      "$comment": "A writer's change of requirements (an edit of the item's text or a comment from a `writer` or `decides`) on an item that has a change, not yet carried onto it: `since` is the time of the first one no round carries. `carrying` marks that an implement or fix round started after `since`, which reads everything up to then; `next` is the time of the first change that came after that round started, which the next round carries. The engine asks for no accept while it stands, and it clears when the carrying round publishes its result (`next`, when there is one, then takes its place as `since`). Under automatic approval with no hold it starts one fix round that a person asked for, which no counted round pays for. Otherwise a person's fix request carries it. A final state, or a split, ends it. Left out when there is none.",
+      "x-since": "1.5",
+      "type": "object",
+      "properties": {
+        "since": {
+          "$ref": "common.schema.json#/$defs/time"
+        },
+        "carrying": {
+          "const": true
+        },
+        "next": {
           "$ref": "common.schema.json#/$defs/time"
         }
       },

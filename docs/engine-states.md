@@ -2,7 +2,7 @@
 
 This page is for people who change what happens next to a work item, or who add an event or an action. After reading it, they can find the state a step leads to and the rule that decides it.
 
-The calls, the state document and the sweep are in [the engine](engine.md). [Runners, policies and hosts](engine-hosts.md) say what a host brings. The events a host sends and the actions the engine asks for are in [events and actions](engine-events.md).
+The calls, the state document and the sweep are in [the engine](engine.md). How a plan is split, and what happens to an item that runs out of time, are in [splits and time-outs](engine-splits.md#splits-and-time-outs). [Runners, policies and hosts](engine-hosts.md) say what a host brings. The events a host sends and the actions the engine asks for are in [events and actions](engine-events.md).
 
 
 ## States
@@ -32,7 +32,7 @@ The usual path runs through `new`, `planning`, `awaitingApproval`, `working`, `c
 
 - **Approval leads to the change that exists.** An approved plan goes to `working` with no change, or to `fixing` with one. A plan with questions waits for answers, even on an item made with a plan.
 - **A person decides a plan.** Under `planApproval` `person`, a person decides every plan: one that is too large or finds no change, a hand-made change, answers, or a clean plan. Under either policy, a person decides the plan an item is made with (`created`), since no agent of the engine wrote it. Under `planApproval` `autoWhenClean`, the engine decides a plan its own agent wrote:
-  - A plan that is too large is split, or waits for a person, as [Splits and time-outs](#splits-and-time-outs) says.
+  - A plan that is too large is split, or waits for a person, as [Splits and time-outs](engine-splits.md#splits-and-time-outs) says.
   - Otherwise a plan with no change ends the item in `noChange`. One that needs paths only a person changes waits for that person. A clean plan is approved.
   - Questions wait for a person unless `answers` is `recommended` and every question has a recommended option. Then the engine answers and plans again, once in a row. If that plan asks again with no person acting since, a person decides (`askedAgain`). A recommended option that only closes the item is always a person's to pick. The engine's answers count only for the plan they started: a plan that ends without a result, such as one that fails, forgets them, and the next plan's questions are answered again.
   - A person's comment on a plan that waits, on an item with no change, plans it again, since the plan did not hold what the comment says. So does an edit of the item's text by a `writer` or `decides` person, which acts as a comment does in every case below. An edit by a `reader` or `outside` person changes nothing.
@@ -50,22 +50,6 @@ The usual path runs through `new`, `planning`, `awaitingApproval`, `working`, `c
     - A recommended option that changes the item's scope, such as a split, plans the item again, and that round is not answered again. With a change, a person decides (`replanRecommended`).
     - Otherwise the round runs again with the answers.
   - Under `autoWhenClean`, a person's comment on questions the engine could not answer, on an item with no change, plans it again, since the round stopped where the plan did not say what the comment says. The end of the blocking item does the same. A comment on questions asked again lets the engine answer them again.
-
-### Splits and time-outs
-
-- **A split.** Under `autoWhenClean`, with `splits` on, a plan that is too large is split into all its parts when the item has no change. It is also split when the item has a change and the plan is the one a time-out asked for (`supersede`). A split withdraws the change, so nothing is left with no end. A person's approval of a plan that its split rules refuse, or of a plan for an item with a change, goes on as one change.
-- **Refusals.** A split is refused for an item at `splitDepth` levels of parts, which waits for a person. It is also refused for a plan with more than `splitParts` parts, no parts, or a part titled as the item's own title or starting with it, ignoring case, spaces and end punctuation. Each of the last three is planned once more, and a second such plan waits for a person.
-- **A plan too large that is not split.** When `splits` is off, or the item has a change and the plan is not the one a time-out asked for, the plan waits for a person (`approval`).
-- **A split a writer stated.** A `partEnded` event may carry `stated`, the parts that a writer named for a split made by hand. It moves an item in `new`, `awaitingApproval` or `failed` with no change to `split` with those parts, when the ended part is one of them. The part's end counts at once, and the split ends as *A split's end* says. In any other state, on an item with a change, or when the part is not stated, the field changes nothing. An item that is already `split` keeps its own parts.
-- **A split's end.** Under `parentEnd` `whenPartAccepted`, a split ends as `accepted` once every part ended and one was accepted. Under `parentEnd` `person`, or when no part was accepted, a person decides (`splitIncomplete`).
-- **An agent that runs out of time** in an implement or fix stage asks once for a split when
-  `splits` is on, and the state records that it asked. Otherwise, the second time, or at
-  `splitDepth` levels of parts, the item goes to `failed` for a person.
-
-  A host says the item above a part already asked, with `splitAsked` in `created`. An item with a
-  change asks too, after a fix round, and marks that plan `supersede`. If the plan is too large, the
-  split rules apply and `withdrawChange` ends the change. Any other plan goes on as one change. The
-  mark is dropped once a fix or implement run starts, or the item is split.
 
 ### Rounds and their count
 
@@ -152,14 +136,15 @@ The usual path runs through `new`, `planning`, `awaitingApproval`, `working`, `c
 - **Refusals that wait for a person.** An accept refused as `headMoved`, `transient` or `needsPerson` goes to `ready` with `acceptRefused`, and one refused as `notAccepted` goes to `failed`. A host that read a newer version sends it as an observation before the refusal, which the engine checks as any push: the item goes to `checking`, the pending accept is cancelled, and the refusal changes nothing. A `headMoved` with no newer observation waits for a person.
 - **Tried again when acceptable.** A refused accept that waits for a person is tried again once an
   observation of the current version says it is acceptable and does not conflict (`acceptable`).
-  This applies in `ready` with `acceptRefused`, for an item that is not review-only and has no hold.
-  The item goes to `accepting`, and the engine asks for the accept whatever the `accept` policy
-  says, since the refusal held it back.
+  This applies in `ready` with `acceptRefused`, for an item that is not review-only and has no hold
+  or change of requirements. The item goes to `accepting`, and the engine asks for the accept
+  whatever the `accept` policy says, since the refusal held it back.
 
   A version refused while an observation said it was acceptable (`refusedAcceptable`) is not tried
   again. The engine drops `refusedAcceptable` with the version, so a
   new version may be tried.
 - **A person's approval.** A person's approval of a change that waits for its accept (`changeApproved` in `ready` with attention `accept`, `acceptRefused` or `reopened`) accepts it under the `autoWhenPassed` accept policy. Under `person`, it changes nothing, since that person accepts it themselves. After `acceptRefused` or `reopened`, it is of any version. For `accept`, it is of the change's version. It also changes nothing while the latest observation says the change conflicts, or for an item that is only reviewed. Otherwise it goes to `accepting`, which a hold keeps back.
+- **A change of requirements.** A writer's edit or comment on an item with a change is recorded in `requirementsChanged`. While it stands, the engine asks for no accept, and the item waits in `ready` with `accept`. Under `autoWhenClean` with no hold, one fix round that a person asked for, counted toward no `fixRounds`, carries it onto the change. [Events](engine-events.md#events) says when each change records and starts it.
 
 ### Stops and limits
 

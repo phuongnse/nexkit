@@ -137,6 +137,9 @@ INVARIANTS = {
     "the item",
     "started": "a comment or an edit never cancels an agent run or checks whose run the host "
     "reported began (`actionStarted`)",
+    "requirements": "no `accept` is asked for while a change of requirements stands, none is "
+    "kept in `accepting` or in a final state, and a writer's edit or comment that starts a fix "
+    "round on an item that waits to accept starts a person's round, counting no round",
 }
 
 # What each agent run spends in a walk: the item's own budget counts it.
@@ -521,6 +524,10 @@ class Walker:
             kind = "actionFinished"
         if state["state"] in ("new", "awaitingApproval") and rng.random() < 0.3:
             kind = "requested"
+        # A writer's change on an item with a change, in the states that carry it on or wait.
+        if state["change"] and state["state"] in ("ready", "accepting", "fixing", "checking"):
+            if rng.random() < 0.1:
+                kind = rng.choice(["commented", "textChanged"])
         # A go, which a comment or an edit may cancel until its run is reported begun.
         if state["state"] == "working" and any(
             a["kind"] == "runAgent" and a["stage"] == "implement" for a in state["pending"]
@@ -980,6 +987,30 @@ class Walker:
             for action in actions:
                 if action["kind"] == "cancel" and action["action"] in begun:
                     flag("started", "a comment or an edit cancelled a run that began", info)
+        # requirements
+        if "requirementsChanged" in new:
+            if any(a["kind"] == "accept" for a in actions):
+                flag(
+                    "requirements",
+                    "an accept was asked for while a change of requirements stood",
+                    info,
+                )
+            if new["state"] in (*tc.FINAL, "accepting"):
+                flag("requirements", f"a change of requirements stands in {new['state']}", info)
+        if (
+            state is not None
+            and event["kind"] in ("commented", "textChanged")
+            and event["by"]["role"] in ("decides", "writer")
+            and state["state"] in ("ready", "accepting", "fixing")
+        ):
+            for run in (a for a in actions if a["kind"] == "runAgent" and a["stage"] == "fix"):
+                if run.get("by") != "person":
+                    flag(
+                        "requirements", "a change of requirements started the engine's round", info
+                    )
+            if actions and any(a["kind"] == "runAgent" for a in actions):
+                if new["rounds"]["counted"] != state["rounds"]["counted"]:
+                    flag("requirements", "a change of requirements counted a round", info)
         # waiting
         if new["state"] in tc.FINAL and "waitingChange" in new:
             flag("waiting", "a change waits on a final item", info)
@@ -1570,6 +1601,9 @@ class Walker:
         if not calm or event.get("changeVersion") != state["change"]["version"]:
             return
         new = answer["state"]
+        if self.stopped_for_budget(state, new):
+            # A conflict round on a spent item budget fails the item (`budget` checks it).
+            return
         attention = new["attention"] or {}
         left = state["rounds"]["conflicts"] < given["conflictRounds"]
         policy = given["conflicts"] if kind == "conflict" else "person"

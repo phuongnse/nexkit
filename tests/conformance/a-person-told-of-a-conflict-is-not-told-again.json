@@ -119,8 +119,13 @@
         }
       },
       "state": "ready",
-      "changed": false,
-      "actions": []
+      "changed": true,
+      "actions": [],
+      "expect": {
+        "requirementsChanged.since": "2026-11-23T15:01:11Z",
+        "attention.reason": "acceptRefused",
+        "attention.ref": "v1"
+      }
     }
   ]
 }

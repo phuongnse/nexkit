@@ -14,7 +14,11 @@
   "steps": [
     {
       "event": {
-        "kind": "commented"
+        "kind": "commented",
+        "by": {
+          "id": "octocat",
+          "role": "reader"
+        }
       },
       "state": "awaitingApproval",
       "changed": false,

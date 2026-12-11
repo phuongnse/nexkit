@@ -20,6 +20,10 @@ class Rounds:
         rounds = self.s["rounds"]
         # The round's checks or review judged it, so its count stands.
         rounds.pop("automatic", None)
+        if self.carry_requirements():
+            # The round that carries a change of requirements is a person's, and takes the place
+            # of the automatic one.
+            return
         if rounds.get("recheck") == self.version:
             if self.conflicted():
                 return
@@ -268,6 +272,8 @@ class Rounds:
             return
         before = self.version
         self.took_change(result)
+        if action["stage"] in ("implement", "fix"):
+            self.requirements_carried()
         # A fix round that left the change as it was found the cause outside it: its checks
         # and review run again on the same version, and what still fails is a person's.
         rounds = self.s["rounds"]
@@ -287,6 +293,18 @@ class Rounds:
             # have none of this round's to compare with.
             for key in ("failing", "repeated", "fixed"):
                 rounds.pop(key, None)
+
+    def requirements_carried(self):
+        """The round that started after a change of requirements published its result, whether or
+        not it changed the version: the change is carried on. A change that came after the round
+        started waits for the next one."""
+        record = self.s.get("requirementsChanged")
+        if not record or "carrying" not in record:
+            return
+        if "next" in record:
+            self.s["requirementsChanged"] = {"since": record["next"]}
+        else:
+            del self.s["requirementsChanged"]
 
     def check(self):
         if self.conflicted():

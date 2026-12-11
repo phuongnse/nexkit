@@ -102,6 +102,11 @@ ENDS = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~ \t\n\r\x0b\x0c"
 # Who may close the item by an answer: closing is a write, so a reader's answer that picks
 # the option that only closes it plans it again.
 WRITERS = ("decides", "writer")
+# What a change waits for that has a writer's change of requirements no round carried onto it
+# yet: the accept does not run, and a fix round carries the change on first.
+REQUIREMENTS = (
+    "The requirements changed, and a fix round carries them onto the change before its accept."
+)
 # What the engine's answers to a round's questions keep in `asked`: that it answered, and that
 # its answers started a new plan, whose round they start too.
 ANSWERED = ("answers", "replan")
@@ -160,6 +165,11 @@ MARKERS = {
     # The first change that came during a plan or implement round on an item with no change.
     # A plan run clears it (`Step.run`); only a final state ends it, `failed` and `split` too.
     ("waitingChange",): (OPEN, None),
+    # A writer's change of requirements on an item with a change, which no round carried onto it
+    # yet. A round that started after it clears it when it publishes (`Step.finished_publish`),
+    # a split drops it with the change (`Step.start_split`), and only a final state ends it
+    # otherwise, `failed` too.
+    ("requirementsChanged",): (OPEN, None),
 }
 # The records of `rounds` that the item keeps across states: what a version or a checks result
 # ends, or that stays for the prompts, and so that no state ends.
@@ -188,7 +198,7 @@ class EngineError(ValueError):
 def blank(item):
     """The state document of a work item before its `created` event."""
     return {
-        "schemaVersion": 2,
+        "schemaVersion": 3,
         "revision": 0,
         "item": item,
         "itemKind": "change",

@@ -2,7 +2,15 @@
 
 from __future__ import annotations
 
-from .common import CHECKS_RETRY, CONFLICT_AT_ONCE, UNTRUSTED, WORK, EngineError, observation
+from .common import (
+    CHECKS_RETRY,
+    CONFLICT_AT_ONCE,
+    REQUIREMENTS,
+    UNTRUSTED,
+    WORK,
+    EngineError,
+    observation,
+)
 
 
 class Accepts:
@@ -10,6 +18,8 @@ class Accepts:
         # The round's checks or review judged it, so its count stands.
         self.s["rounds"].pop("automatic", None)
         if self.conflicted():
+            return
+        if self.requirements_wait():
             return
         self.move("ready")
         if "unverifiable" in self.s["rounds"]["criteria"]:
@@ -31,6 +41,51 @@ class Accepts:
                 self.do("accept", changeVersion=self.version, by="engine")
         else:
             self.need("accept", "The change passed, and a person decides its accept.")
+
+    def carry_requirements(self):
+        """Start the one fix round that carries a writer's change of requirements onto the item's
+        change, when it may: the change of requirements has no round that carries it yet
+        (`requirementsChanged` has no `carrying`, or has a `next` that came after the carrying
+        round started), approval is automatic, no hold is on, and no untrusted edit stopped the
+        item. It is a person's round, so it counts no automatic round, and it replaces a due one.
+        Whether it started."""
+        record = self.s.get("requirementsChanged")
+        if (
+            not record
+            or ("carrying" in record and "next" not in record)
+            or not self.s["change"]
+            or self.review_only
+            or self.p["planApproval"] != "autoWhenClean"
+            or self.s["hold"]
+            or (self.s["attention"] or {}).get("reason") == "untrusted"
+        ):
+            return False
+        self.s["rounds"].pop("recheck", None)
+        self.by = "person"
+        self.s["used"]["since"] = self.at
+        # A round of its own, with the policies given now, as a person's fix request starts one.
+        self.s["policies"], self.p = {}, self.given
+        self.move("fixing")
+        self.run("fix", by="person")
+        return True
+
+    def requirements_wait(self):
+        """Keep the accept back while a change of requirements stands: a fix round that carries
+        it starts when it may (`carry_requirements`), and otherwise the item waits in `ready`
+        for a person's fix request, with attention `accept`. Whether a change of requirements
+        stands, which is whether the accept is kept back."""
+        if "requirementsChanged" not in self.s:
+            return False
+        if self.carry_requirements():
+            return True
+        attention = self.s["attention"] or {}
+        if self.state != "ready" or (attention.get("reason"), attention.get("text")) != (
+            "accept",
+            REQUIREMENTS,
+        ):
+            self.move("ready")
+            self.need("accept", REQUIREMENTS)
+        return True
 
     def conflicted(self):
         """Apply the conflict policy when the item would go on to its checks or be ready and the
@@ -122,6 +177,7 @@ class Accepts:
             and not observed["conflicts"]
             and observed["version"] == self.version
             and self.s.get("refusedAcceptable") != self.version
+            and "requirementsChanged" not in self.s
         )
 
     def update_behind(self):

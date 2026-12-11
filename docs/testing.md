@@ -47,7 +47,8 @@ mistake. A plan and a review check a change against each of them.
   `outbox`, `carried`, `counts`, `budget`, `give-back`, `due`, `automatic`, `diagnosis`,
   `usage-limit`, `retry`, `lost`, `not-run`, `hold`, `answers`, `questions`, `after-failure`, `split`,
   `parent-end`, `trust`, `start`, `accept-conflict`, `sweep`, `required-checks`, `accept-behind`,
-  `behind-checks`, `setup-update`, `accept-again`, `approvals`, `refusals`, `started` and `waiting`.
+  `behind-checks`, `setup-update`, `accept-again`, `approvals`, `refusals`, `started`, `waiting`
+  and `requirements`.
 
   A rule that only the
   GitHub host observes comes with a unit test that fails when it is broken. A new workflow job

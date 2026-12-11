@@ -84,8 +84,8 @@ MUTANTS = {
     # and the walker see it.
     "release-ignores-waiting-change": {
         "path": EVENTS,
-        "old": "        if not self.plan_on_release():\n",
-        "new": "        if True:\n",
+        "old": "        if not self.plan_on_release() and not (",
+        "new": "        if True and not (",
     },
     # An implement round that fails with an error ends as before, while a change waits. The
     # conformance suite sees it.
@@ -457,8 +457,9 @@ MUTANTS = {
         "path": EVENTS,
         "old": """        if event["by"]["role"] not in WRITERS:
             return False
-        return self.follow_person(True)""",
-        "new": """        return self.follow_person(True)""",
+        # The change of requirements first: a round that `follow_person` starts then carries it.
+        return self.requirements_changed(event) | self.follow_person(True)""",
+        "new": """        return self.requirements_changed(event) | self.follow_person(True)""",
     },
     # An edit leaves a go that a person asked for, as a comment does. The conformance suite and
     # the walker see it.
@@ -769,6 +770,50 @@ MUTANTS = {
         "old": """            if not (action["kind"] == "updateChange" and self.state == "fixing"):
                 self.forget_lost()""",
         "new": """            self.forget_lost()""",
+    },
+    # An item with a change of requirements asks for its accept as if none stood
+    # (`requirements`). The conformance suite and the walker see it.
+    "requirements-do-not-hold-the-accept": {
+        "path": ACCEPTS,
+        "old": """        if self.requirements_wait():
+            return
+        self.move("ready")""",
+        "new": """        self.move("ready")""",
+    },
+    # A person's approval accepts an item whose change of requirements stands. The walker sees it.
+    "approval-accepts-over-a-change-of-requirements": {
+        "path": EVENTS,
+        "old": """            or "requirementsChanged" in self.s
+            or self.p["accept"]""",
+        "new": """            or self.p["accept"]""",
+    },
+    # The round that carries a change of requirements is the engine's own, so it counts. The
+    # walker sees it.
+    "requirements-round-is-the-engine-s": {
+        "path": ACCEPTS,
+        "old": """        self.run("fix", by="person")
+        return True""",
+        "new": """        self.issue_fix()
+        return True""",
+    },
+    # A round's publish leaves the change of requirements it carried standing, so the accept
+    # stays held. The conformance suite and the walker see it.
+    "requirements-stay-after-the-round-published": {
+        "path": ROUNDS,
+        "old": """        if "next" in record:
+            self.s["requirementsChanged"] = {"since": record["next"]}
+        else:
+            del self.s["requirementsChanged"]""",
+        "new": """        return""",
+    },
+    # A tick in `accepting` asks for the accept while a change of requirements stands. The
+    # conformance suite and the walker see it.
+    "tick-accepts-over-a-change-of-requirements": {
+        "path": AGAIN_RULES,
+        "old": """            if self.requirements_wait():
+                return
+""",
+        "new": "",
     },
 }
 

@@ -287,7 +287,7 @@ class ProgramTest(unittest.TestCase):
             )
         self.assertIn("error", engine.answer({"protocol": 2, "call": "describe"}))
 
-    def test_a_state_of_version_1_is_read_as_version_2_by_step_and_prompt(self):
+    def test_a_state_of_version_1_is_read_as_version_3_by_step_and_prompt(self):
         gold = Path(__file__).parent / "golden" / "state" / "v1"
         old = json.loads((gold / "awaitingApproval.json").read_text())
         tick = {
@@ -297,12 +297,12 @@ class ProgramTest(unittest.TestCase):
         }
         stepped = engine.answer({**request(event=tick), "call": "step", "state": old})
         self.assertNotIn("error", stepped)
-        self.assertEqual(stepped["state"]["schemaVersion"], 2)
+        self.assertEqual(stepped["state"]["schemaVersion"], 3)
         self.assertEqual(old["schemaVersion"], 1)
         asked = json.loads((EXAMPLES / "calls" / "prompt.json").read_text())
         with mock.patch.object(engine.prompt, "answer", return_value={}) as answer:
             engine.answer({**asked, "state": old})
-        self.assertEqual(answer.call_args.args[0]["state"], {**old, "schemaVersion": 2})
+        self.assertEqual(answer.call_args.args[0]["state"], {**old, "schemaVersion": 3})
 
     def test_a_broken_state_of_version_1_is_refused_by_step_and_prompt(self):
         gold = Path(__file__).parent / "golden" / "state" / "v1"
@@ -888,12 +888,267 @@ class ImportsOutsideTheEngineTest(unittest.TestCase):
                 self.assertFalse(engine_imports(module, f"{source}\n"))
 
 
+class Played:
+    """One item played through the engine's `step` call, event by event, as a host sends them."""
+
+    def __init__(self, policies, state=None):
+        self.policies, self.state, self.number, self.answer = policies, state, 0, None
+
+    def send(self, short):
+        self.number += 1
+        self.answer = go(self.state, short, self.policies, self.number)
+        assert "error" not in self.answer, self.answer
+        self.before, self.state = self.state, self.answer["state"]
+        return self
+
+    def kinds(self):
+        return [action["kind"] for action in self.answer["actions"]]
+
+    def run(self, stage):
+        """The agent run of `stage` that the last answer asked for."""
+        runs = [a for a in self.answer["actions"] if a["kind"] == "runAgent"]
+        assert [a["stage"] for a in runs] == [stage], self.answer["actions"]
+        return runs[0]
+
+    def finish(self, kind, result):
+        return self.send({"kind": "actionFinished", "action": kind, "result": result})
+
+    def publish(self, version):
+        change = {"id": "308", "version": version}
+        observed = {"changeId": "308", "version": version, "conflicts": False}
+        observed |= {"merged": False, "empty": False}
+        return self.finish("publish", {"change": change, "refused": None, "observed": observed})
+
+    def checks(self):
+        check = {"name": "t", "passed": True, "skipped": False, "signature": None}
+        return self.finish("runChecks", {"checks": [{**check, "knownBaseFailure": False}]})
+
+    def to_ready(self):
+        """The item with its change published, checked and reviewed with no finding."""
+        self.send({"kind": "created"}).send({"kind": "requested", "what": "go"})
+        self.finish("runAgent", "@agent:implement").publish("v1").checks()
+        return self.finish("runAgent", "@agent:review")
+
+    def round(self, version):
+        """A fix round that has just been issued, run to its review's end with no finding."""
+        self.finish("runAgent", "@agent:fix").publish(version).checks()
+        return self.finish("runAgent", "@agent:review")
+
+
+WRITER = {"id": "octocat", "role": "writer"}
+
+
+def changed(by=WRITER, kind="textChanged"):
+    return {"kind": kind, "by": by}
+
+
+class RequirementsTest(unittest.TestCase):
+    """A writer's change on an item with a change (docs/engine-states.md#accepts)."""
+
+    auto = {"planApproval": "autoWhenClean"}
+
+    def test_a_writers_change_on_a_ready_item_starts_a_fix_round_that_a_person_asked_for(self):
+        item = Played(self.auto).to_ready()
+        self.assertEqual(item.state["state"], "ready")
+        for kind in ("textChanged", "commented"):
+            with self.subTest(kind=kind):
+                again = Played(self.auto, item.state)
+                again.number = item.number
+                again.send(changed(kind=kind))
+                run = again.run("fix")
+                self.assertEqual(run["by"], "person")
+                self.assertEqual(again.state["state"], "fixing")
+                self.assertEqual(again.state["rounds"]["counted"], item.state["rounds"]["counted"])
+                self.assertFalse(again.state["rounds"]["fixRound"]["auto"])
+                self.assertNotIn("automatic", again.state["rounds"])
+                self.assertEqual(again.state["requirementsChanged"].get("carrying"), True)
+                self.assertEqual(protocol.check(again.state, "state.schema.json"), [])
+
+    def test_the_round_clears_the_change_when_it_publishes_and_keeps_the_count(self):
+        item = Played(self.auto).to_ready().send(changed())
+        counted = item.state["rounds"]["counted"]
+        item.finish("runAgent", "@agent:fix")
+        self.assertIn("requirementsChanged", item.state)
+        item.publish("v2")
+        self.assertNotIn("requirementsChanged", item.state)
+        item.checks().finish("runAgent", "@agent:review")
+        self.assertEqual(item.state["state"], "ready")
+        self.assertEqual(item.state["rounds"]["counted"], counted)
+        self.assertEqual(item.kinds(), ["needPerson"])
+
+    def test_a_round_that_leaves_the_version_as_it_was_clears_the_change_too(self):
+        item = Played(self.auto).to_ready().send(changed())
+        item.finish("runAgent", "@agent:fix").publish("v1")
+        self.assertNotIn("requirementsChanged", item.state)
+
+    def test_three_changes_during_a_running_round_start_one_fix_round_after_its_review(self):
+        item = Played(self.auto).to_ready()
+        item.send({"kind": "changesRequested"})
+        item.run("fix")
+        for _ in range(3):
+            item.send(changed(kind="commented"))
+            self.assertEqual(item.answer["actions"], [])
+        self.assertEqual(list(item.state["requirementsChanged"]), ["since"])
+        item.finish("runAgent", "@agent:fix").publish("v2").checks()
+        self.assertEqual(item.answer["actions"][0]["stage"], "review")
+        item.finish("runAgent", "@agent:review")
+        self.assertEqual(item.run("fix")["by"], "person")
+        self.assertEqual(item.state["rounds"]["counted"], 0)
+        # That round carries every change, and nothing else is left to run after it.
+        item.round("v3")
+        self.assertNotIn("requirementsChanged", item.state)
+        self.assertEqual(item.kinds(), ["needPerson"])
+
+    def test_a_change_during_the_carrying_round_waits_for_one_more_round_after_it(self):
+        item = Played(self.auto).to_ready().send(changed())
+        item.send(changed())
+        record = item.state["requirementsChanged"]
+        self.assertEqual(sorted(record), ["carrying", "next", "since"])
+        item.send(changed())
+        self.assertEqual(item.state["requirementsChanged"], record)
+        self.assertEqual(item.answer["actions"], [])
+        item.finish("runAgent", "@agent:fix").publish("v2")
+        self.assertEqual(item.state["requirementsChanged"], {"since": record["next"]})
+        item.checks().finish("runAgent", "@agent:review")
+        self.assertEqual(item.run("fix")["by"], "person")
+
+    def test_changes_during_a_hold_start_one_fix_round_when_it_ends(self):
+        item = Played(self.auto).to_ready().send({"kind": "held"})
+        for _ in range(3):
+            item.send(changed())
+            self.assertEqual(item.answer["actions"], [])
+        self.assertEqual(item.state["state"], "ready")
+        item.send({"kind": "released"})
+        self.assertEqual(item.run("fix")["by"], "person")
+        self.assertEqual(item.state["rounds"]["counted"], 0)
+
+    def test_a_change_that_a_hold_kept_back_replaces_the_due_automatic_round(self):
+        item = Played({**self.auto, "reviewAfterFailingChecks": "onlyAfterPassing"})
+        item.send({"kind": "created"}).send({"kind": "requested", "what": "go"})
+        item.finish("runAgent", "@agent:implement").publish("v1").send({"kind": "held"})
+        failing = {"name": "t", "passed": False, "skipped": False, "signature": "x"}
+        item.finish("runChecks", {"checks": [{**failing, "knownBaseFailure": False}]})
+        self.assertTrue(item.state["rounds"]["due"])
+        item.send(changed())
+        self.assertEqual(item.answer["actions"], [])
+        item.send({"kind": "released"})
+        self.assertEqual(item.run("fix")["by"], "person")
+        self.assertEqual(item.state["rounds"]["counted"], 0)
+
+    def test_a_failing_review_after_a_change_starts_the_persons_round_not_a_counted_one(self):
+        item = Played(self.auto)
+        item.send({"kind": "created"}).send({"kind": "requested", "what": "go"})
+        item.finish("runAgent", "@agent:implement").publish("v1").checks().send(changed())
+        self.assertEqual(item.answer["actions"], [])
+        item.finish("runAgent", "@agent:reviewChanges")
+        self.assertEqual(item.run("fix")["by"], "person")
+        self.assertEqual(item.state["rounds"]["counted"], 0)
+
+    def test_without_automatic_approval_the_change_blocks_the_accept_and_starts_nothing(self):
+        policies = {"accept": "autoWhenPassed"}
+        item = Played(policies)
+        item.send({"kind": "created"}).send({"kind": "requested", "what": "go"})
+        item.finish("runAgent", "@agent:implement").publish("v1").checks().send(changed())
+        self.assertEqual(item.answer["actions"], [])
+        item.finish("runAgent", "@agent:review")
+        self.assertEqual(item.state["state"], "ready")
+        self.assertEqual(item.state["attention"]["reason"], "accept")
+        self.assertNotIn("accept", item.kinds())
+        approved = {"kind": "changeApproved", "changeVersion": "v1"}
+        item.send({**approved, "by": WRITER})
+        self.assertEqual(item.answer["actions"], [])
+        self.assertEqual(item.state["state"], "ready")
+        # A fix request carries the change on, and the item then accepts as usual.
+        item.send({"kind": "changesRequested"})
+        item.run("fix")
+        item.round("v2")
+        self.assertEqual(item.kinds(), ["accept"])
+
+    def test_a_tick_in_accepting_asks_for_no_accept_while_a_change_stands(self):
+        accepting = json.loads((EXAMPLES / "state" / "accepting.json").read_text())
+        accepting["pending"] = []
+        accepting["requirementsChanged"] = {"since": "2026-11-23T15:00:00Z"}
+        tick = {"kind": "tick", "wait": accepting["waits"][0]["id"]}
+        item = Played({"accept": "autoWhenPassed"}, accepting).send(tick)
+        self.assertEqual(item.answer["actions"][0]["kind"], "needPerson")
+        self.assertNotIn("accept", item.kinds())
+        self.assertEqual(item.state["state"], "ready")
+        self.assertEqual(item.state["attention"]["reason"], "accept")
+
+    def test_a_change_cancels_the_accept_that_waits_and_a_writer_starts_a_round_for_it(self):
+        accepting = json.loads((EXAMPLES / "state" / "accepting.json").read_text())
+        for policies, kinds in (({"accept": "autoWhenPassed"}, ["cancel", "needPerson"]),):
+            with self.subTest(policies=policies):
+                item = Played(policies, accepting).send(changed())
+                self.assertEqual(item.kinds(), kinds)
+                self.assertEqual(item.state["state"], "ready")
+        item = Played({**self.auto, "accept": "autoWhenPassed"}, accepting).send(changed())
+        self.assertEqual(item.kinds(), ["cancel", "runAgent"])
+        self.assertEqual(item.state["state"], "fixing")
+
+    def test_a_round_that_ends_without_publishing_leaves_the_accept_to_a_person(self):
+        for result in ("@uptodate", "@notrun"):
+            with self.subTest(result=result):
+                item = Played({**self.auto, "accept": "autoWhenPassed"}).to_ready()
+                item.send(changed())
+                item.finish("runAgent", result)
+                self.assertEqual(item.kinds()[-1:], ["needPerson"])
+                self.assertIn("requirementsChanged", item.state)
+                self.assertNotIn("accept", item.kinds())
+                self.assertEqual(item.state["state"], "ready")
+                item.send({"kind": "changesRequested"})
+                self.assertEqual(item.run("fix")["by"], "person")
+
+    def test_a_change_by_anyone_else_or_on_a_closed_item_changes_nothing(self):
+        ready = Played(self.auto).to_ready().state
+        merged = json.loads((EXAMPLES / "state" / "accepted.json").read_text())
+        dropped = json.loads((EXAMPLES / "state" / "dropped.json").read_text())
+        reader = {"id": "octocat", "role": "reader"}
+        outside = {"id": "octocat", "role": "outside"}
+        for name, state, short in (
+            ("outside edit", ready, changed(outside)),
+            ("reader edit", ready, changed(reader)),
+            ("reader comment", ready, changed(reader, "commented")),
+            ("outside comment", ready, changed(outside, "commented")),
+            ("merged", merged, changed()),
+            ("merged comment", merged, changed(kind="commented")),
+            ("dropped", dropped, changed()),
+        ):
+            with self.subTest(name):
+                item = Played(self.auto, state).send(short)
+                self.assertEqual(item.answer["actions"], [])
+                self.assertFalse(item.answer["changed"])
+                self.assertEqual(item.state, state)
+
+    def test_a_change_to_an_item_with_no_change_or_a_review_only_item_records_nothing(self):
+        planning = json.loads((EXAMPLES / "state" / "planning.json").read_text())
+        self.assertIsNone(planning["change"])
+        item = Played(self.auto, planning).send(changed())
+        self.assertNotIn("requirementsChanged", item.state)
+        only = Played(self.auto)
+        change = {"id": "308", "version": "v1"}
+        only.send({"kind": "created", "itemKind": "reviewOnly", "change": change})
+        only.send(changed())
+        self.assertNotIn("requirementsChanged", only.state)
+
+    def test_a_change_in_a_state_that_rests_for_a_person_is_recorded_and_waits(self):
+        failed = json.loads((EXAMPLES / "state" / "failed.json").read_text())
+        self.assertIsNotNone(failed["change"])
+        item = Played(self.auto, failed).send(changed())
+        self.assertEqual(item.answer["actions"], [])
+        self.assertEqual(item.state["state"], "failed")
+        self.assertIn("since", item.state["requirementsChanged"])
+        # The next round that starts carries it on.
+        item.send({"kind": "requested", "what": "retry"})
+        self.assertEqual(item.state["requirementsChanged"].get("carrying"), True)
+
+
 class MarkersTest(unittest.TestCase):
     """`machine.MARKERS` says where each short-lived marker lives, and `Step.move` reads it."""
 
     def schema_markers(self):
         state = protocol.load("state.schema.json")["properties"]
-        found = {("checksSince",), ("questions",), ("waitingChange",)}
+        found = {("checksSince",), ("questions",), ("waitingChange",), ("requirementsChanged",)}
         found |= {("rounds", key) for key in state["rounds"]["properties"]}
         found |= {("asked", value) for value in state["asked"]["items"]["enum"]}
         found |= {("again", key) for key in state["again"]["properties"]}
@@ -922,6 +1177,8 @@ class MarkersTest(unittest.TestCase):
             state["checksSince"] = {"version": "v1", "at": "2026-01-01T00:00:00Z"}
         elif marker == ("waitingChange",):
             state["waitingChange"] = {"since": "2026-01-01T00:00:00Z"}
+        elif marker == ("requirementsChanged",):
+            state["requirementsChanged"] = {"since": "2026-01-01T00:00:00Z"}
         else:
             state["questions"] = {}
 

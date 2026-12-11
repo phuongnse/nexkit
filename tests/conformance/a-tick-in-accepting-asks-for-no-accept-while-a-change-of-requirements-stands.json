@@ -1,0 +1,28 @@
+{
+  "policies": {},
+  "state": {
+    "example": "accepting",
+    "set": {
+      "pending": [],
+      "requirementsChanged": {
+        "since": "2026-11-23T15:00:00Z"
+      }
+    }
+  },
+  "steps": [
+    {
+      "event": {
+        "kind": "tick",
+        "wait": "w7.1"
+      },
+      "state": "ready",
+      "changed": true,
+      "actions": [
+        "needPerson"
+      ],
+      "expect": {
+        "attention.reason": "accept"
+      }
+    }
+  ]
+}

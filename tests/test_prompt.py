@@ -1022,6 +1022,26 @@ class PromptInputTests(unittest.TestCase):
             with self.subTest(policy=name):
                 self.assertIn(f"`{name}`", bullet)
 
+    def test_the_diff_and_workspace_rows_name_each_property_of_their_schema_objects(self):
+        # The `diff` and `workspace` rows of the input table name each property of the schema's
+        # `diff` object and of a workspace check, so a property added to either must be named
+        # there too.
+        text = (ROOT / "docs" / "engine-prompt.md").read_text(encoding="utf-8")
+        table = text.split("\n## The prompt\n", 1)[1].split("\n\n")[1]
+        rows = {}
+        for row in table.splitlines()[2:]:
+            if row.startswith("|"):
+                rows[row.split("|")[1].strip().strip("`")] = row
+        checks = self.defs["workspace"]["properties"]["checks"]["items"]["properties"]
+        for input_name, properties in (
+            ("diff", self.defs["diff"]["properties"]),
+            ("workspace", checks),
+        ):
+            self.assertIn(input_name, rows)
+            for name in properties:
+                with self.subTest(input=input_name, property=name):
+                    self.assertIn(f"`{name}`", rows[input_name])
+
     def fix_state(self, version="v", fixes=None, last=None, auto=None):
         """The state document of a change whose fix rounds, and last review if `last`, the
         prompt reads, and the round under way as one `auto` started if it is not None. It is

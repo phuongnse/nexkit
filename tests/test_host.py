@@ -864,6 +864,13 @@ class CommentEditTest(HostCase):
         # The stored state took it: it is sent once.
         self.assertEqual(self.sent_after_plan(7), [])
 
+    def test_the_reason_of_a_plan_that_replaced_a_lost_go_names_the_comment_s_author(self):
+        remark = self.planned(7)
+        self.gh.edit_comment(remark, self.NEW, at=self.EDITED)
+        reason, fields = host._replaced_reason(self.gh, 7)
+        self.assertEqual(reason, "`@alice` edited their comment after the plan")
+        self.assertEqual(fields, {"cause": remark["html_url"]})
+
     def test_a_preview_adds_no_reaction(self):
         remark = self.planned(7)
         self.gh.edit_comment(remark, self.NEW, at=self.EDITED)
@@ -3433,6 +3440,27 @@ class AfterGoTest(HostCase):
             "collaborators commented after the stopped `/nexkit go`, so autopilot plans again",
             step["reason"],
         )
+
+    def test_a_go_stopped_plans_again_after_an_author_s_edit_of_their_own_comment(self):
+        self.issue(5)
+        remark = self.gh.human_comment(5, "Names have at most 200 characters.")
+        self.plan_stored(5)
+        run = {"outcome": "agent_error", "attention": "The agent crashed."}
+        self.stored(5, **run)
+        edited_at = "2026-01-02T00:00:00Z"
+        self.gh.edit_comment(remark, "Names have at most 300 characters.", at=edited_at)
+        seconds = int(datetime.fromisoformat("2026-01-02T00:00:00+00:00").timestamp())
+        kinds = [(r["event"]["kind"], r["event"]["id"]) for r in self.requests(5)]
+        self.assertEqual(kinds[-1], ("commented", f"comment-edit-{seconds}"))
+        self.assertEqual(self.gh.reactions, [])
+        step = self.after_go(5, write=True)
+        self.assertEqual((step["state"], step["command"]), ("start", "plan"))
+        who = "`@alice` edited their comment after the stopped `/nexkit go`"
+        self.assertEqual(step["reason"], f"{who}, so autopilot plans again")
+        self.assertEqual(step["cause"], remark["html_url"])
+        # The sweep took the edit, so its comment gets 👀, and the engine hears it once.
+        self.assertEqual(self.gh.reactions, [(remark["id"], "eyes")])
+        self.assertIn(f"comment-edit-{seconds}", item_state.read(self.gh, 5)[1]["recentEvents"])
 
     def test_a_go_blocked_with_nothing_to_answer_plans_again_after_a_blocker_closes(self):
         comment = self.blocked(5)

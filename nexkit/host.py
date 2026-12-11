@@ -2501,12 +2501,15 @@ class _RoundView:
         if stage != "plan":
             raise Unfit(f"The engine starts {stage} after a blocked round with no answers.")
         cause = {}
-        if self.by_event == "commented":
-            reason = "collaborators commented after the stopped `/nexkit go`"
-        elif self.edit and not self.closed:
+        # A change to the issue is sent only when no comment came after the round, so an edit
+        # here is the newest change, even when it is an author's edit of their own comment,
+        # which the engine hears as a `commented` event.
+        if self.edit and not self.closed:
             what = _edited_what(self.edit)
             reason = f"`@{self.edit['login']}` edited {what} after the stopped `/nexkit go`"
             cause = {"cause": self.link}
+        elif self.by_event == "commented":
+            reason = "collaborators commented after the stopped `/nexkit go`"
         else:
             listed = ", ".join(f"#{n}" for n in self.closed)
             reason = f"{listed}, which blocked it, closed after the stopped `/nexkit go`"

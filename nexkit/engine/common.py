@@ -60,7 +60,8 @@ UNTRUSTED = "An edit by someone without write access stopped it, and a writer vo
 # as each `default` (docs/engine-hosts.md#what-a-host-decides). Plans, accepts, conflicts and
 # failures wait for a person, and splits are off. Two fix rounds and three retries run
 # automatically. `parentEnd` ends a split parent once a part was accepted, since nothing is
-# left to do then. `reviseSplits` is off: the engine does not read it yet.
+# left to do then. `reviseSplits` is off. When on, a writer's change to a split item plans it
+# again, and the new plan waits for a person in `split`.
 DEFAULTS = {
     "planApproval": "person",
     "reviewAfterFailingChecks": "always",

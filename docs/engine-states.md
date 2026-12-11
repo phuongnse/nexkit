@@ -23,7 +23,7 @@ The usual path runs through `new`, `planning`, `awaitingApproval`, `working`, `c
 | `ready` | The change passed, or a person decides | `accepting`, `fixing`, `checking` |
 | `accepting` | The host accepts the change | `accepted`, `ready`, `checking`, `fixing`, `working`, `failed` |
 | `accepted` | The change is in | `new`, when a person reopens it |
-| `split` | The parts carry the work | `accepted`, `dropped` |
+| `split` | The parts carry the work | `planning`, when a writer changes the item while it waits on its parts, with splits revised; `accepted`, `dropped` |
 | `noChange` | Nothing needs to change | `new`, when a person reopens it |
 | `dropped` | A person ended the work | `new`, when a person reopens it |
 | `failed` | A step failed, or a budget ran out. The change is kept, and a person decides, except on a merge or an emptied change | `planning` when a person asks, when a writer vouches after an untrusted stop, when the failure policy plans an item with no change again, or when a hold ends while a change waits; `fixing` and `checking` only when a person asks, or a writer vouches after an untrusted stop; `ready` when a writer vouches and no automatic fix round is left; `split` on an item with no change, when a part of a split that a writer stated ends; `dropped` |

@@ -145,7 +145,7 @@ With `autopilot.answer: "recommended"` and a recommendation for every question, 
 
 Autopilot answers once in a row. If the plan or round its answers started asks again, with no comment by a person since, it waits for a person. So the same question cannot start another run.
 
-Text in `no_change` alone never closes an issue. Autopilot answers no round or plan that recommends closing otherwise, which a person decides. [Let autopilot answer questions](autopilot.md#let-autopilot-answer-questions) has the other answer rules, and [A question without a recommended option, or asked again](needs-a-person.md#a-question-without-a-recommended-option-or-asked-again) says what a person does.
+Text in `no_change` alone never closes an issue. Autopilot answers no round or plan that recommends closing otherwise, which a person decides. [Let autopilot answer questions](autopilot.md#let-autopilot-answer-questions) has the other answer rules, and [A question without a recommended option, or asked again](needs-a-person-runs.md#a-question-without-a-recommended-option-or-asked-again) says what a person does.
 
 A plan that is too large becomes sub-issues, in order: every part it lists, or none. Each part names the earlier parts it needs (`depends_on`). NexKit keeps only earlier parts, so the parts cannot wait for each other in a cycle, and it records each as a *blocked by* relationship. Parts that need no other part start together, in the sweep that the splitting `step` run starts.
 

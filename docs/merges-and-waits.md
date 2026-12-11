@@ -34,7 +34,9 @@ A person's approval can merge a pull request that GitHub refused to merge, so no
 
 With autopilot, each sweep also merges the pull request once GitHub reports the pull request as mergeable (`clean`, `unstable` for a check it does not require, or `has_hooks` when the server runs hooks before a push). A head that GitHub reported as mergeable and still refused is not tried again by sweeps.
 
-Each try after a refusal has every merge's guards. Nothing merges when the issue closed, when someone without write access edited the vouched issue after a writer vouched for it, when a label holds the issue, when the base branch already holds the change, or when a writer changed the requirements since the review and no round carried it on. A head that moved gets `/nexkit review` instead. A refusal for another reason stays `merge_refused`, and the new mention says why. A pull request that a person merged or closed meanwhile is left as it is, with no mention (`pull_closed`).
+Each try after a refusal has the guards of every merge. Nothing merges when the issue closed, when an edit by someone without write access came to the vouched issue after a writer vouched for it, when a label holds the issue, or when the base branch already holds the change. A head that moved gets `/nexkit review` instead. A refusal for another reason stays `merge_refused`, and the new mention says why. A pull request that a person merged or closed meanwhile is left as it is, with no mention (`pull_closed`).
+
+A pull request also does not merge when a writer changed the requirements since the review and no round carried the change on, as [Automatic merge](#automatic-merge) says.
 
 ### Rules that block a merge
 

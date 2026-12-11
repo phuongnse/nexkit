@@ -141,7 +141,7 @@ With `usage_limit.resume` off, or a reset further away than `usage_limit.wait_mi
 - **Replans.** An option that changes the scope, such as splitting the issue or doing other work first, is named in `replans`. A blocked `/nexkit go` that recommends one gets `/nexkit plan` with the answers, and that plan's `/nexkit go` counts as the round its answers started. A blocked fix round with such an option waits for a person. An option that waits for work no issue holds yet is marked as such, so autopilot never waits for a missing issue.
 - **Closing option.** An option that only closes the issue closes it as not planned when a person picks it, with `/nexkit go`, `/nexkit plan` or a plain comment. No agent runs. Autopilot never picks it without a round's finding.
 
-The marker comment, the other bots' comments and the counting of replans are in [Answers and splits](work-without-a-command.md#answers-and-splits). [A question without a recommended option, or asked again](needs-a-person.md#a-question-without-a-recommended-option-or-asked-again) says what a person does.
+The marker comment, the other bots' comments and the counting of replans are in [Answers and splits](work-without-a-command.md#answers-and-splits). [A question without a recommended option, or asked again](needs-a-person-runs.md#a-question-without-a-recommended-option-or-asked-again) says what a person does.
 
 ### Commands autopilot starts
 

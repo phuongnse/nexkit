@@ -690,6 +690,14 @@ class FakeGitHub:
         issue["body"] = body
         self._touch(number)
 
+    def rewrite_issue(self, number, title, body):
+        """The App changes an issue's title and text, as GitHub keeps it: a `renamed` event when
+        the title changes, and the revision of the text (`edit_issue`)."""
+        if title != self.issues[number]["title"]:
+            self.rename_issue(number, title, login=BOT_LOGIN)
+        self.edit_issue(number, body, login=BOT_LOGIN)
+        return self.issues[number]
+
     def edit_comment(self, comment, body, login=None, at="2026-01-01T00:00:00Z"):
         """`login`, the comment's author by default, changes `comment`'s text to `body` at `at`,
         as GitHub keeps the edit: the first time it seeds the comment's `revisions` with the

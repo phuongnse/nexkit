@@ -146,6 +146,7 @@ WRITES = frozenset(
         "react",
         "create_issue",
         "update_issue",
+        "rewrite_issue",
         "add_labels",
         "add_sub_issue",
         "add_blocked_by",

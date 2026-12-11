@@ -224,11 +224,13 @@ completed, under `parentEnd`. It builds no document from GitHub's sub-issues. Be
 own end, one row sends the end of every other sub-issue that GitHub shows closed and the stored
 parts still hold as open, so that an end that never reached the parent's group still counts, and,
 while the stored state waits for its parts to
-be filed (`createParts`), the result that names the sub-issues autopilot filed. Two guards only
-keep a parent open: a sub-issue that GitHub shows open and the stored parts do not list, such as
-an eleventh or one added after the split, keeps it open, and a parent whose stored state is not
-`split`, because it was stored before it had sub-issues, is refused, so that a person decides its
-end (the merge's own `accepted` result is stored before, whatever its parent). A parent whose
+be filed (`createParts`), the result that names the sub-issues autopilot filed, and for a revised
+split the dropped parts that are still open (`kept`), which `parts_revised` reports as soon as
+autopilot carries the revision out. Two guards only keep a parent open: a sub-issue that GitHub
+shows open and the stored parts do not list, such as an eleventh or one added after the split
+(but not the parts that a pending revision adds), keeps it open, and a parent whose stored state is
+not `split`, because it was stored before it had sub-issues, is refused, so that a person decides
+its end (the merge's own `accepted` result is stored before, whatever its parent). A parent whose
 own plan found no change is refused there too, when a sub-issue closes, but its own `step`
 closes it as the plan decided (`autopilot._assess` skips the parent rule for it). The
 run of the part only previews that answer, and sends the end
@@ -669,7 +671,8 @@ def policies(cfg, profile=None, taken=None):
         "splits": taken,
         "splitParts": cfg["autopilot"]["max_parts"],
         "splitDepth": cfg["autopilot"]["max_depth"],
-        # The GitHub host does not revise a split yet.
+        # The host carries out a revision (`autopilot.revise`), but nothing on GitHub plans a
+        # split issue again yet: it turns this on once a writer's change starts that plan.
         "reviseSplits": False,
         "retryWaits": list(cfg["retry"]["wait_minutes"]),
         "lostWaits": [int(wait.total_seconds() // 60) for wait in autopilot.AGAIN] if taken else [],
@@ -1936,6 +1939,8 @@ def after_plan(gh, cfg, issue, plan, run, record, start, comments, pull=None, wr
     after = [name for name in state["asked"] if name in REMEMBER]
     limits = (cfg["autopilot"]["max_parts"], cfg["autopilot"]["max_depth"])
     view = _PlanView(issue, plan, data, run, start, pull, picked, said, limits)
+    view.listed = [held["item"] for held in state["parts"]]
+    view.cause = record.get("cause") or ""
     if edit:
         view.edit, view.link = edit, _change_link(gh, number, edit)
     return view.carry(state["pending"], before, after)
@@ -2171,6 +2176,9 @@ class _PlanView:
         # The newest change to the issue's title or text after the plan, when it is newer than
         # the comments after the plan, and the link to the issue that shows it.
         self.edit, self.link = None, ""
+        # The items that the stored state lists as parts, and the link to the writer's change
+        # that led to the plan, for a revised split (`split`).
+        self.listed, self.cause = [], ""
 
     def carry(self, pending, before, after):
         """The step for what the stored outbox `pending` holds, the first action of each kind
@@ -2226,9 +2234,63 @@ class _PlanView:
         # The parts the engine files, as the plan's record holds them, which needs no more
         # than the earlier parts that each part's `needs` names.
         recorded = self.data.get("split") or []
+        if "drop" in create:
+            return self.revision(create)
         parts = [recorded[part["key"] - 1] for part in create["parts"]]
         fields = {"parts": parts, "plan_url": self.plan.get("html_url") or "", "pull": self.pull}
         return self.step("split", "the plan splits the issue", **fields, **self.start)
+
+    def revision(self, create):
+        """The step that revises a split, from the engine's `createParts` that carries `change`
+        and `drop`: the parts it adds, the numbers of the parts it changes with the texts of
+        the plan's record, and the numbers of the parts it drops. A key that the record has
+        no part for, or an item that is no issue number, is refused."""
+        recorded = self.data.get("split") or []
+
+        def entry(key):
+            if not isinstance(key, int) or not 0 < key <= len(recorded):
+                raise Unfit(
+                    f"The engine's revision names part {key}, which the plan does not list."
+                )
+            return recorded[key - 1]
+
+        def number(item):
+            if not str(item).isdigit():
+                raise Unfit(f"The engine's revision names {item}, which is no issue number.")
+            return int(item)
+
+        added = [
+            {
+                **entry(part["key"]),
+                "key": part["key"],
+                "needs": list(part["needs"]),
+                "needs_items": [number(item) for item in part.get("needsItems") or []],
+            }
+            for part in create["parts"]
+        ]
+        change = []
+        for found in create.get("change") or []:
+            name = (found.get("body") or {}).get("name") or ""
+            key = int(name[5:]) if name.startswith("part-") and name[5:].isdigit() else None
+            part = entry(key)
+            change.append(
+                {
+                    "number": number(found["item"]),
+                    "key": key,
+                    "title": part["title"],
+                    "body": part["body"],
+                }
+            )
+        fields = {
+            "action": create["id"],
+            "parts": added,
+            "change": change,
+            "drop": [number(found["item"]) for found in create["drop"]],
+            "listed": self.listed,
+            "plan_url": self.plan.get("html_url") or "",
+            "cause": self.cause,
+        }
+        return self.step("revise", "the new plan revises the split", **fields, **self.start)
 
     def started(self, run, shown, asked):
         start = self.start
@@ -4509,6 +4571,29 @@ def on_base_found(gh, cfg, decision, write=False):
     raise Unfit(f"The engine answers {kinds} to a change that its base branch already holds.")
 
 
+def parts_revised(gh, cfg, parent, action_id, made, kept, write=True):
+    """Tell the engine the result of the revision of `parent`'s split that its `createParts`
+    `action_id` asked for, right after the host carried it out: `made`, the issue numbers of the
+    parts it added by key, and `kept`, the numbers of the dropped parts that it left open for a
+    person. The engine then asks a person about each kept part at once
+    (`splitIncomplete`). The stored state is left as it was when it holds no such pending
+    revision, such as one that `part_ended` already reported. With `write`, the answer is stored.
+    Raises `Refused`."""
+
+    def row(doc):
+        pending = [a for a in doc["pending"] if a["kind"] == "createParts" and a["id"] == action_id]
+        if not pending or "drop" not in pending[0]:
+            return []
+        result = {
+            "parts": [{"key": key, "item": str(item)} for key, item in sorted(made.items())],
+            "kept": [{"item": str(item)} for item in kept],
+        }
+        fields = {"action": action_id, "changeVersion": None, "result": result}
+        return [_event("actionFinished", parent, None, f"parts-{parent}-{action_id}", **fields)]
+
+    decide_all(gh, cfg, parent, row, found_policies=parent_policies(cfg), write=write)
+
+
 def part_ended(gh, cfg, parent, subs, part, state, write=False):
     """Whether the parent issue `parent` ends once its sub-issue `part`, which closed as
     `state`, ended, as the engine decides it on the parent's stored state alone
@@ -4525,7 +4610,13 @@ def part_ended(gh, cfg, parent, subs, part, state, write=False):
     parent's group still counts. When the stored state still waits for its parts to be filed
     (`createParts`, which autopilot carries out and reports nowhere else), the row starts with
     that action's result: the sub-issues that autopilot filed for this parent
-    (`autopilot._part_of`), by number, matched to the action's part keys in order.
+    (`autopilot._part_of`), by number, matched to the action's part keys in order. For a
+    revision (`createParts` with `drop`), which `parts_revised` reports as soon as it is carried
+    out, the keys go only to the sub-issues that the stored parts do not list, and `kept` holds
+    the dropped parts that are still open: the engine keeps them as the parent's open parts. A
+    revision that autopilot has not carried out, which its split record newer than the latest
+    plan shows (`autopilot.revision_carried_out`), answers `stays` with nothing sent or stored,
+    so that the parent's own `revise` step files its parts and closes its dropped ones first.
 
     The host guards two facts that no event carries, only in the direction of keeping the parent
     open (D10). A sub-issue other than `part` that GitHub shows open and the stored `parts` do
@@ -4554,6 +4645,16 @@ def part_ended(gh, cfg, parent, subs, part, state, write=False):
     if doc["state"] not in ("split", "accepted"):
         stated, problem = autopilot.stated_split(gh, parent, subs)
     listed = set(stated) or {held["item"] for held in doc["parts"]}
+    revising = [a for a in doc["pending"] if a["kind"] == "createParts" and "drop" in a]
+    if revising:
+        # The sub-issues that autopilot filed for a revision that its report never told the engine
+        # are the revision's added parts, as many as it adds.
+        new = sorted(
+            sub["number"]
+            for sub in subs
+            if autopilot._part_of(sub, parent) and str(sub["number"]) not in listed
+        )
+        listed |= {str(number) for number in new[: len(revising[0]["parts"])]}
     unlisted = [
         sub
         for sub in subs
@@ -4562,6 +4663,12 @@ def part_ended(gh, cfg, parent, subs, part, state, write=False):
         and str(sub["number"]) not in listed
     ]
     if unlisted:
+        return "stays"
+    if revising and not autopilot.revision_carried_out(gh, parent):
+        # A revision that is stored but not carried out yet, such as when this part ended just
+        # after the re-plan or the parent's `revise` step was replaced, files nothing and
+        # closes nothing. Reporting it now would give the engine no added parts and every open
+        # dropped part as kept, so the parent's own step carries it out first.
         return "stays"
     if doc["state"] == "accepted":
         return "close"
@@ -4585,13 +4692,27 @@ def part_ended(gh, cfg, parent, subs, part, state, write=False):
         filing = [a for a in stored_state.get("pending") or [] if a["kind"] == "createParts"]
         if filing:
             keys = [made["key"] for made in filing[0]["parts"]]
-            filed = sorted(sub["number"] for sub in subs if autopilot._part_of(sub, parent))
+            revision = "drop" in filing[0]
+            known = set(ended) if revision else set()
+            filed = sorted(
+                sub["number"]
+                for sub in subs
+                if autopilot._part_of(sub, parent) and str(sub["number"]) not in known
+            )
             pairs = zip(keys, filed, strict=False)
             named = [{"key": key, "item": str(item)} for key, item in pairs]
             result = {"parts": named}
+            name = f"parts-{parent}"
+            if revision:
+                open_ = {str(sub["number"]) for sub in subs if sub.get("state") == "open"}
+                dropped = [found["item"] for found in filing[0]["drop"] if found["item"] in open_]
+                result["kept"] = [{"item": item} for item in dropped]
+                name = f"parts-{parent}-{filing[0]['id']}"
+                ended = {**ended, **{made["item"]: None for made in named}}
+            else:
+                ended = {made["item"]: ended.get(made["item"]) for made in named[: MOST["split"]]}
             fields = {"action": filing[0]["id"], "changeVersion": None, "result": result}
-            events.append(_event("actionFinished", parent, None, f"parts-{parent}", **fields))
-            ended = {made["item"]: ended.get(made["item"]) for made in named[: MOST["split"]]}
+            events.append(_event("actionFinished", parent, None, name, **fields))
         for sub in subs:
             number, how = str(sub["number"]), autopilot.part_end(sub)
             if number != own and how and number in ended and ended[number] is None:

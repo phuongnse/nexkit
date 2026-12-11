@@ -409,6 +409,25 @@ class ParentTests(AutopilotCase):
         why = autopilot.unfiled(self.gh, 5, self.gh.sub_issues(5))
         self.assertEqual(why, "its plan lists 3 parts, but it has 2 sub-issues")
 
+    def record_split(self, at):
+        """Autopilot's record of the split of `#5`, saved at the time `at`."""
+        step = {"number": 5, "basis": [0, 0]}
+        record = {"command": "split", "target": 5, "parts": [6, 7]}
+        autopilot._save_record(self.gh, step, record, "NexKit autopilot split it.", at)
+
+    def test_a_plan_after_autopilots_split_record_is_not_a_split_cut_short(self):
+        self.autopilot_parts()
+        legacy_plan(self.gh, 5, parts=3)
+        self.record_split(datetime(2025, 12, 31, tzinfo=UTC))
+        self.assertEqual(autopilot.unfiled(self.gh, 5, self.gh.sub_issues(5)), "")
+
+    def test_a_plan_before_autopilots_split_record_is_still_a_split_cut_short(self):
+        self.autopilot_parts()
+        legacy_plan(self.gh, 5, parts=3)
+        self.record_split(datetime(2026, 2, 1, tzinfo=UTC))
+        why = autopilot.unfiled(self.gh, 5, self.gh.sub_issues(5))
+        self.assertEqual(why, "its plan lists 3 parts, but it has 2 sub-issues")
+
     def test_a_parent_whose_plan_split_is_all_filed_is_closed(self):
         cfg = make_config(autopilot={"enabled": True}, close_parent_issues=True)
         self.autopilot_parts()

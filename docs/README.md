@@ -66,6 +66,7 @@ For people, and agents, who change NexKit itself.
 | [Events and actions](engine-events.md) | The events a host sends the engine and the actions the engine asks for, with their results | You add an event or action, or build how a host sends events and carries out actions |
 | [Runners, policies and hosts](engine-hosts.md) | The runners and their contract, the policies a host decides, and what a host gives the engine, with an application as example | You change a runner, a policy or what a host does |
 | [The GitHub host](github-host.md) | How GitHub carries out the engine's work: its words, policies and settings, and how an item's runs take and store events | You change `nexkit/host.py` or a job of the GitHub host |
+| [A revised split on GitHub](github-host-splits.md) | How the GitHub host rewrites, files, closes and keeps the parts of a split that the engine revises, and tells the engine | You change how the host carries out a revised split |
 | [GitHub's runner and what it observes](github-host-runner.md) | How GitHub runs a stage's agent, and the facts that only GitHub shows the engine | You change the agent job or what the host sends from GitHub |
 | [Roadmap](roadmap.md) | NexKit's features, one milestone each, done and under way | You need a feature's milestone or the work under way |
 | [Delivery](delivery.md) | Which issue a session takes, pull requests, labels and milestones, NexKit on this repository, and releases | You take an issue, open a pull request or prepare a release |

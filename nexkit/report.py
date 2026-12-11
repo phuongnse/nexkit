@@ -2648,7 +2648,14 @@ def _ci_wait(gh, cfg, decision, checks, default_branch):
 
 
 def report(gh, decision, cfg, needs, artifacts, *, workflow_ref, default_branch):
-    """Post the outcome. Returns a short machine-readable summary for logs and tests."""
+    """Post the outcome. Returns a short machine-readable summary for logs and tests. A round
+    of a pull request first marks each earlier round of it that ended without a report as lost
+    (`autopilot.settle_earlier`); a GitHub error there is logged and never stops the report."""
+    if decision.get("pr"):
+        try:
+            autopilot.settle_earlier(gh, decision["pr"], run_url())
+        except GitHubError as exc:
+            print(f"::warning::Could not mark earlier runs as lost: {autopilot.logged(exc)}")
     result = _report(gh, decision, cfg, needs, Path(artifacts), workflow_ref, default_branch)
     fields = {"outcome": result["outcome"]}
     kept = (

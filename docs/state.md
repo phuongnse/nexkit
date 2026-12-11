@@ -55,7 +55,7 @@ A person meets these outcomes in run comments and in `nexkit status --json`. [Wh
 | `retry` | A transient error stopped the run, and the command started again at once. |
 | `retry_waiting` | A transient error stopped the run, and the command waits for the next of `retry.wait_minutes`. See [Transient errors](merges-and-waits.md#transient-errors). |
 | `paused` | The agent hit its usage limit, or GitHub's rate limit stopped the run's report. The command runs again after the reset, unless `usage_limit.resume` is `false`. See [Usage limits](merges-and-waits.md#usage-limits). |
-| `lost` | An automatic run ended without a report. With autopilot, NexKit starts the command again, and a person decides once the starts are used up. See [Failure handling](failure-handling.md#failure-handling). |
+| `lost` | An automatic run ended without a report. With autopilot, NexKit starts the command again, and a person decides once the starts are used up. See [Failure handling](failure-handling.md#failure-handling). When a later round of the pull request reports, it also marks an earlier round that ended without a report as `lost`. That round mentions no one and starts nothing. |
 | `needs_merge` | NexKit writes it on no round. A round whose comment holds it counts against neither `fix.max_auto_rounds` nor `conflicts.max_rounds`. |
 | `conflicting` | The round's commit conflicts with the base branch, and `conflicts.max_rounds` are used up, so no conflict round starts. |
 | `branch_updated` | GitHub refused the merge because the branch was behind its base. NexKit merged the base branch in and started `/nexkit review`. |

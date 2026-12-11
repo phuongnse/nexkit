@@ -1686,15 +1686,41 @@ def settle_ended(gh, number, comment, run):
     return True
 
 
+def settle_earlier(gh, number, own_url):
+    """Show each earlier round comment on pull request `number` that still says running, and
+    whose workflow run has completed, as lost, and return how many. A pull request's runs take
+    turns in one group, so when a later round reports, an earlier run that completed lost its
+    report. The comment of the run at `own_url` is skipped. The settled round mentions no one
+    and sets no status: the later run owns the current head."""
+    settled = 0
+    for comment, run in run_comments(gh.comments(number)):
+        if "round" not in run or run.get("url") == own_url:
+            continue
+        if run.get("status") == RUNNING and _ended(gh, run):
+            settle(gh, {"stale": {"number": number, "comment": comment["id"]}, "carried_on": True})
+            settled += 1
+    return settled
+
+
 def settle(gh, step):
     """Show the run of a stale step as ended without a report, with its pending statuses
-    as errors, so it no longer shows as running."""
+    as errors, so it no longer shows as running. A step that `carried_on` is the round that a
+    later run of the pull request replaced: it shows as lost, mentions no one and sets no
+    status, since the later run owns the head."""
     stale = step.get("stale")
     if not stale:
         return
     comments = gh.comments(stale["number"])
     for comment, run in run_comments(comments):
         if comment["id"] != stale["comment"] or run.get("status") != RUNNING:
+            continue
+        if step.get("carried_on"):
+            run.update(status=FAILURE, outcome="lost")
+            line = (
+                "The run ended without a report, and a later run carried the pull request on. "
+                "Its job log has what happened."
+            )
+            edit_run(gh, stale["number"], comment, run, line, comments)
             continue
         run.update(status=FAILURE, outcome="lost", attention=REPORTLESS)
         line = "The run ended without a report. Its job log has what happened."

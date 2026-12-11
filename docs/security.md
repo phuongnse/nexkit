@@ -120,7 +120,10 @@ hold:
 
   NexKit reads the edit history only of the comments of bots that were edited, which needs only
   the read access every job's token has. It reads the texts of the revisions only of a comment
-  that someone other than the App edited.
+  that someone other than the App edited. For a collaborator's comment that was edited after the
+  cursor or the plan, it reads the whole history with its texts, to tell the author's edit from
+  another's. The edit's text is untrusted: it is redacted and its marker openings are made inert
+  before a prompt shows it.
 - **It stands where NexKit writes it.** A record, such as the state of a pull request, a run's or
   autopilot's record, a plan's record and the markers that end a CI report, counts only where it
   ends the comment or issue. A marker that names what an issue or comment is, and the people a

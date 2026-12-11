@@ -1066,6 +1066,77 @@ def issue_changes(gh, number, after=None):
     return sorted(found, key=lambda change: (parse_iso(change["at"]), change["name"]))
 
 
+def comment_changes(gh, comments, after=None):
+    """The edits that count of the comments `comments` of an issue, oldest first, as dicts
+    {name, at, login, what, comment, url, before, after}. `what` is "comment", `comment` the
+    comment's id, and `before` and `after` the texts around the edit, None for one that GitHub
+    did not give. An edit is named `comment-edit-<Unix seconds of its time>`. It counts as a new
+    comment when the comment's author made it, who can write now and is no bot (`_counts`),
+    beyond whitespace, Markdown formatting and checkbox states (`state.formatting_only`), on a
+    comment of a collaborator that is no bot's and no `/nexkit` command, before or after the
+    edit. With `after`, a time, only edits at or after it count, and only of comments posted
+    then or before: one posted later is taken as a comment, with the text it has now. A comment
+    whose whole edit history GitHub does not give is skipped, since without it no one can tell
+    who edited it; one revision with no text counts as a gap does (`issue_changes`). It reads a
+    history only for a comment that changed after `after`, which its `updated_at` shows."""
+    limit = parse_iso(after) if after else None
+    found = {}
+    for comment in comments:
+        author = (comment.get("user") or {}).get("login") or ""
+        if (
+            by_bot(comment)
+            or (comment.get("user") or {}).get("type") == "Bot"
+            or not author
+            or comment.get("author_association") not in TRUSTED_ASSOCIATIONS
+            or not comment.get("updated_at")
+            or comment["updated_at"] == comment.get("created_at")
+        ):
+            continue
+        if limit:
+            changed, posted = parse_iso(comment["updated_at"]), parse_iso(comment.get("created_at"))
+            if changed is None or changed < limit or (posted is not None and posted > limit):
+                continue
+        revisions = gh.comment_revisions(comment)
+        if revisions is None:
+            print(
+                f"::warning::The edit history of comment {comment['id']} is incomplete, "
+                "so its edits count for nothing."
+            )
+            continue
+        for (_, before, _), (login, text, at) in zip(revisions, revisions[1:], strict=False):
+            when = parse_iso(at)
+            if when is None or (limit and when < limit) or login != author:
+                continue
+            if not _counts(gh, login):
+                continue
+            if before is not None and text is not None and formatting_only(before, text):
+                continue
+            if any(parse_command(known)[0] for known in (before, text) if known is not None):
+                continue
+            name = f"comment-edit-{int(when.timestamp())}"
+            found[name] = {
+                "name": name,
+                "at": at,
+                "login": login,
+                "what": "comment",
+                "comment": comment["id"],
+                "url": comment.get("html_url") or "",
+                "before": before,
+                "after": text,
+            }
+    return sorted(found.values(), key=lambda change: (parse_iso(change["at"]), change["name"]))
+
+
+def changed_after(gh, number, comments, since):
+    """The changes that count (`issue_changes`, `comment_changes`) after the comment `since`:
+    those of issue `number`'s title or text, which it reads only when GitHub lists an edit by a
+    person after the comment (`edited_after`), and edits of the comments `comments`, oldest
+    first."""
+    after = since.get("created_at")
+    found = [*edited_after(gh, number, since), *comment_changes(gh, comments, after)]
+    return sorted(found, key=lambda change: (parse_iso(change["at"]), change["name"]))
+
+
 def edited_after(gh, number, since):
     """The changes to issue `number`'s title or text that count (`issue_changes`) after the
     comment `since`, oldest first. It reads the texts only when GitHub lists an edit by a

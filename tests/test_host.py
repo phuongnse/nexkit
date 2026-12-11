@@ -803,6 +803,231 @@ class AfterPlanTest(HostCase):
             self.assertEqual(item_state.read(self.gh, number), stored[number])
 
 
+class CommentEditTest(HostCase):
+    """An author's edit of their own comment on an issue counts as a new comment
+    (`autopilot.comment_changes`): `take` and the sweep's step after a plan send it as a
+    `commented` event of a writer, and NexKit adds 👀 to each comment it takes as a change."""
+
+    EDITED = "2026-01-02T00:00:00Z"
+    OLD, NEW = "Names have at most 200 characters.", "Names have at most 300 characters."
+
+    def setUp(self):
+        super().setUp()
+        self.cfg = pilot(answer="recommended")
+
+    def after_plan(self, number, **options):
+        comments = self.gh.comments(number)
+        plan = latest_plan(comments)
+        run = {"url": "https://github.com/acme/app/actions/runs/1", "command": "plan"}
+        start = {"basis": "b", "target": number, "note": "", "remember": {}}
+        return host.after_plan(
+            self.gh, self.cfg, self.gh.issues[number], plan, run, {}, start, comments, **options
+        )
+
+    def spied(self):
+        seen, real = [], host.step
+
+        def spy(state, event, found_policies):
+            found = real(state, event, found_policies)
+            seen.append(event)
+            return found
+
+        return seen, spy
+
+    def planned(self, number, body=None, **comment):
+        """An issue with a collaborator's comment, then its plan, whose run is on its way."""
+        self.issue(number)
+        remark = self.gh.human_comment(number, body or self.OLD, **comment)
+        self.plan(number)
+        plan_running(self.gh, self.cfg, number)
+        return remark
+
+    def sent_after_plan(self, number):
+        """The kinds and ids of the events that the step after the plan sends the engine, which
+        stores its answers."""
+        seen, spy = self.spied()
+        with mock.patch.object(host, "step", spy):
+            self.after_plan(number, write=True)
+        return [(event["kind"], event["id"]) for event in seen if event["kind"] != "actionFinished"]
+
+    def test_an_author_s_own_edit_after_the_plan_plans_again_and_its_comment_gets_eyes(self):
+        remark = self.planned(7)
+        self.gh.edit_comment(remark, self.NEW, at=self.EDITED)
+        seconds = int(datetime.fromisoformat(self.EDITED.replace("Z", "+00:00")).timestamp())
+        name = f"comment-edit-{seconds}"
+        self.assertEqual(self.sent_after_plan(7), [("commented", name)])
+        step = self.after_plan(7, write=True)
+        self.assertEqual((step["state"], step["command"]), ("start", "plan"))
+        self.assertEqual(step["reason"], "`@alice` edited their comment after the plan")
+        self.assertEqual(step["cause"], remark["html_url"])
+        self.assertEqual(self.gh.reactions, [(remark["id"], "eyes")])
+        # The stored state took it: it is sent once.
+        self.assertEqual(self.sent_after_plan(7), [])
+
+    def test_a_preview_adds_no_reaction(self):
+        remark = self.planned(7)
+        self.gh.edit_comment(remark, self.NEW, at=self.EDITED)
+        step = self.after_plan(7)
+        self.assertEqual(step["reason"], "`@alice` edited their comment after the plan")
+        self.assertEqual(self.gh.reactions, [])
+
+    def test_a_newer_comment_is_the_change_that_the_step_names(self):
+        remark = self.planned(7)
+        self.gh.edit_comment(remark, self.NEW, at=self.EDITED)
+        newer = self.gh.human_comment(7, "Make it slow.", login="olivia", at="2026-01-03T00:00:00Z")
+        self.assertEqual(self.sent_after_plan(7), [("commented", host.event_id("comment", newer))])
+
+    def test_the_edit_of_a_comment_posted_after_the_plan_is_that_comment_s_text(self):
+        self.planned(7)
+        later = self.gh.human_comment(7, self.OLD, at=self.EDITED)
+        self.gh.edit_comment(later, self.NEW, at="2026-01-03T00:00:00Z")
+        # The comment counts with the text it has now, and its edit adds nothing.
+        self.assertEqual(self.sent_after_plan(7), [("commented", host.event_id("comment", later))])
+
+    def uncounted(self, **options):
+        """The events that the step after the plan sends for an edit that `options` describe,
+        of a comment of alice's that she posted before the plan."""
+        number = 8 + len(self.gh.issues)
+        remark = self.planned(number, options.pop("old", self.OLD))
+        self.gh.edit_comment(remark, options.pop("new", self.NEW), **{"at": self.EDITED, **options})
+        return self.sent_after_plan(number)
+
+    def test_an_edit_by_someone_else_starts_nothing(self):
+        self.assertEqual(self.uncounted(login="olivia"), [])
+
+    def test_an_edit_of_a_comment_whose_author_cannot_write_starts_nothing(self):
+        number = 20
+        remark = self.planned(number, login="bob")
+        self.gh.edit_comment(remark, self.NEW, at=self.EDITED)
+        self.assertEqual(self.sent_after_plan(number), [])
+
+    def test_an_edit_of_formatting_whitespace_or_checkboxes_starts_nothing(self):
+        self.assertEqual(self.uncounted(new="Names have  at most **200** characters."), [])
+        self.assertEqual(
+            self.uncounted(
+                old="- [ ] Names have at most 200.", new="- [x] Names have at most 200."
+            ),
+            [],
+        )
+
+    def test_an_edit_of_a_command_starts_nothing(self):
+        self.assertEqual(
+            self.uncounted(old="/nexkit plan Keep it", new="/nexkit plan Keep it, short"), []
+        )
+        self.assertEqual(self.uncounted(new="/nexkit plan " + self.NEW), [])
+        self.assertEqual(self.uncounted(old="/nexkit go", new=self.NEW), [])
+
+    def test_an_edit_of_a_comment_of_a_bot_starts_nothing(self):
+        number = 21
+        self.issue(number)
+        robot = self.gh.human_comment(number, self.OLD, login="some-app[bot]")
+        robot["user"]["type"] = "Bot"
+        self.plan(number, {"questions": [ASKED]})
+        plan_running(self.gh, self.cfg, number)
+        self.gh.edit_comment(robot, self.NEW, at=self.EDITED)
+        self.assertEqual(self.sent_after_plan(number), [])
+
+    def test_an_edit_of_a_comment_of_a_non_collaborator_starts_nothing(self):
+        number = 22
+        remark = self.planned(number, association="NONE")
+        self.gh.edit_comment(remark, self.NEW, at=self.EDITED)
+        self.assertEqual(self.sent_after_plan(number), [])
+
+    def test_an_edit_before_the_plan_starts_nothing(self):
+        number = 23
+        self.issue(number)
+        remark = self.gh.human_comment(number, self.OLD, at="2025-12-01T00:00:00Z")
+        self.gh.edit_comment(remark, self.NEW, at="2025-12-02T00:00:00Z")
+        self.plan(number, {"questions": [ASKED]})
+        plan_running(self.gh, self.cfg, number)
+        self.assertEqual(self.sent_after_plan(number), [])
+
+    def test_a_comment_whose_edit_history_is_incomplete_counts_for_nothing(self):
+        remark = self.planned(7)
+        self.gh.edit_comment(remark, self.NEW, at=self.EDITED)
+        out = io.StringIO()
+        with mock.patch.object(self.gh, "comment_revisions", return_value=None):
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(self.sent_after_plan(7), [])
+        self.assertIn(f"edit history of comment {remark['id']} is incomplete", out.getvalue())
+
+    def test_an_edit_whose_text_github_did_not_give_counts_as_a_change(self):
+        remark = self.planned(7)
+        self.gh.edit_comment(remark, self.NEW, at=self.EDITED)
+        remark["revisions"][-1] = ("alice", None, self.EDITED)
+        [(kind, _)] = self.sent_after_plan(7)
+        self.assertEqual(kind, "commented")
+
+    def test_an_edit_by_an_author_who_lost_write_access_starts_nothing(self):
+        remark = self.planned(7)
+        self.gh.edit_comment(remark, self.NEW, at=self.EDITED)
+        self.gh.roles["alice"] = "read"
+        self.assertEqual(self.sent_after_plan(7), [])
+
+    def test_eyes_go_on_each_comment_taken_as_a_change_and_on_no_other(self):
+        self.issue(5)
+        edited = self.gh.human_comment(5, self.OLD)
+        outsider = self.gh.human_comment(5, "Why not?", login="eve", association="NONE")
+        format_only = self.gh.human_comment(5, "Keep it short.", login="olivia")
+        self.plan_stored(5, {"questions": [ASKED]})
+        # A comment that arrives after the plan is a change, and so is an edit of an old one.
+        added = self.gh.human_comment(5, "Make it slow.", login="olivia")
+        self.gh.edit_comment(edited, self.NEW, at=self.EDITED)
+        self.gh.edit_comment(format_only, "Keep it  **short**.", at=self.EDITED)
+        self.gh.human_comment(5, "Fine.", login="eve", association="NONE")
+        host.take(self.gh, self.cfg, 5)
+        self.assertEqual(
+            sorted(self.gh.reactions), sorted([(added["id"], "eyes"), (edited["id"], "eyes")])
+        )
+        self.assertNotIn(outsider["id"], [id_ for id_, _ in self.gh.reactions])
+
+    def test_eyes_go_on_a_comment_that_joins_a_change_waiting_for_a_round(self):
+        self.issue(5)
+        self.plan(5, {"questions": [ASKED]})
+        plan_running(self.gh, self.cfg, 5)
+        first = self.gh.human_comment(5, "Use port 8080.")
+        second = self.gh.human_comment(5, "And log it.", login="olivia")
+        host.take(self.gh, self.cfg, 5)
+        self.assertIn("waitingChange", item_state.read(self.gh, 5)[1])
+        self.assertEqual(
+            sorted(self.gh.reactions), sorted([(first["id"], "eyes"), (second["id"], "eyes")])
+        )
+
+    def test_a_comment_that_changes_nothing_gets_no_reaction(self):
+        cfg = make_config(autopilot={"enabled": False})
+        self.issue(5)
+        self.plan_stored(5, {"questions": [ASKED]}, cfg=cfg)
+        self.gh.human_comment(5, "Make it slow.", login="olivia")
+        host.take(self.gh, cfg, 5)
+        self.assertEqual(self.gh.reactions, [])
+
+    def test_take_sends_one_event_for_an_authors_own_counted_edit(self):
+        self.issue(5)
+        remark = self.gh.human_comment(5, self.OLD)
+        self.plan_stored(5, {"questions": [ASKED]})
+        self.gh.edit_comment(remark, self.NEW, at=self.EDITED)
+        events = []
+        real = host.step
+
+        def spy(state, event, found_policies):
+            events.append(event)
+            return real(state, event, found_policies)
+
+        with mock.patch.object(host, "step", spy):
+            host.take(self.gh, self.cfg, 5)
+        seconds = int(datetime.fromisoformat(self.EDITED.replace("Z", "+00:00")).timestamp())
+        [event] = events
+        self.assertEqual((event["kind"], event["id"]), ("commented", f"comment-edit-{seconds}"))
+        self.assertEqual(event["by"], {"id": "alice", "role": "writer"})
+        self.assertEqual(event["text"], {"name": "comment", "ref": str(remark["id"])})
+        cursor = item_state.since(item_state.read(self.gh, 5)[0])
+        self.assertEqual(cursor, (self.EDITED, f"comment-edit-{seconds}"))
+        # Taken once: a later run sends nothing.
+        with mock.patch.object(host, "step", spy):
+            host.take(self.gh, self.cfg, 5)
+        self.assertEqual(len(events), 1)
+
+
 class EventIdTest(HostCase):
     def test_a_source_gives_the_same_id_each_time_and_no_two_share_one(self):
         comment, review, event = {"id": 7}, {"id": 7, "state": "approved"}, {"id": 9}

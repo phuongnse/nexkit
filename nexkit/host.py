@@ -983,18 +983,21 @@ def _pull(doc):
 def _sources(gh, number, pull, comments, changes=()):
     """The `_Source`s of work item `number`, whose change is the pull request `pull`, oldest
     first, in the order the cursor keeps: its comments (`comments`) and those of its pull
-    request, the reviews of the pull request, the item's issue events and the changes to its
-    text that count (`changes`, from `autopilot.issue_changes`), each an `edit` that GitHub
-    names by no number, so the Unix second of its time is its number."""
+    request, the reviews of the pull request, the item's issue events and the changes that count
+    (`changes`, from `autopilot.issue_changes` and `autopilot.comment_changes`): a change of the
+    item's text is an `edit` and an author's change of their own comment a `comment-edit`, each
+    named by no number of GitHub's, so the Unix second of its time is its number."""
     found = [("comment", raw, number) for raw in comments]
     if pull:
         found += [("comment", raw, pull) for raw in gh.comments(pull)] if pull != number else []
         found += [("review", raw, pull) for raw in gh.reviews(pull)]
     found += [("issue-event", raw, number) for raw in gh.issue_events(number)]
     for change in changes:
+        raw = {"id": int(change["name"].rpartition("-")[2]), "created_at": change["at"]}
         if change["what"] == "text":
-            raw = {"id": int(change["name"].rpartition("-")[2]), "created_at": change["at"]}
             found.append(("edit", raw, number))
+        elif change["what"] == "comment":
+            found.append(("comment-edit", raw, number))
     sources = []
     for kind, raw, on in found:
         try:
@@ -1008,20 +1011,26 @@ def _sources(gh, number, pull, comments, changes=()):
 def _newer(one, cursor, stored):
     """Whether the source `one` is after the cursor, or, while there is none, after the state
     comment `stored`: the first state counts what came before the comment, and of the comment's
-    own second only a comment with a higher id follows, and an edit of the text, which GitHub
-    times to the second and gives no id to compare, since a change that plans again once too often
-    costs less than one that is missed."""
+    own second only a comment with a higher id follows, and an edit of the text or of a comment,
+    which GitHub times to the second and gives no id to compare, since a change that plans again
+    once too often costs less than one that is missed."""
     if cursor:
         return one.place > item_state.order(cursor)
     at = stored.get("created_at") or NO_TIME
-    if one.at == at and one.kind == "edit":
+    if one.at == at and one.kind in ("edit", "comment-edit"):
         return True
     return one.at > at or (one.at == at and one.kind == "comment" and one.raw["id"] > stored["id"])
 
 
 def _edit_event(number, change):
-    """The `textChanged` event of the change `change` to an item's title or text
-    (`autopilot.issue_changes`)."""
+    """The event of the change `change` that counts: `textChanged` for a change to an item's
+    title or text (`autopilot.issue_changes`), and `commented` for an author's edit of their own
+    comment (`autopilot.comment_changes`), which counts as a new comment, from a writer, with
+    the comment as its text."""
+    if change["what"] == "comment":
+        text = {"name": "comment", "ref": str(change["comment"])}
+        by = _person(change["login"], "writer")
+        return _event("commented", number, change["at"], change["name"], by=by, text=text)
     name = "title" if change["what"] == "title" else "body"
     text = {"name": name, "ref": str(number)}
     return _event(
@@ -1043,13 +1052,17 @@ def _taken_event(gh, number, pull, comments, holds, one, taken=lambda: True, cha
     autopilot reads one only then (`autopilot.held`). Removing one always counts: the engine
     ignores `released` while the item is not held, and without it a hold stored while autopilot
     took the issue could never end. `changes` are the changes to the item's title or text that
-    count (`autopilot.issue_changes`): an `edit` source or a `renamed` issue event gives a
-    `textChanged` event only when one names it, so an edit by someone who cannot write, by a bot
-    or that changes only formatting gives none. What each event does is the engine's to decide."""
+    count (`autopilot.issue_changes`, `autopilot.comment_changes`): an `edit` source or a
+    `renamed` issue event gives a `textChanged` event, and a `comment-edit` source a `commented`
+    event, only when one names it, so an edit by someone who cannot write, by a bot, that changes
+    only formatting or that is not its comment's author's gives none. What each event does is the
+    engine's to decide."""
     raw, name, at = one.raw, one.name, one.at
     user = raw.get("user") or {}
     login = user.get("login") or ""
-    if one.kind == "edit" or (one.kind == "issue-event" and raw.get("event") == "renamed"):
+    if one.kind in ("edit", "comment-edit") or (
+        one.kind == "issue-event" and raw.get("event") == "renamed"
+    ):
         return next((_edit_event(number, c) for c in changes if c["name"] == name), None)
     if one.kind == "issue-event":
         label = (raw.get("label") or {}).get("name")
@@ -1276,7 +1289,15 @@ def _take(gh, cfg, number, tries, sleep):
     pull = _pull(doc)
     # A person's own pull request is a work item too, but GitHub has no issue behind its
     # number for `issue_revisions`, and its text is not an issue's to edit.
-    changes = [] if doc.get("itemKind") == "reviewOnly" else autopilot.issue_changes(gh, number)
+    changes = []
+    if doc.get("itemKind") != "reviewOnly":
+        # What an author's edit of their own comment changes after the cursor, or after the state
+        # comment while there is none, which `_newer` takes as it does the other sources.
+        after = cursor[0] if cursor else comment.get("created_at")
+        changes = [
+            *autopilot.issue_changes(gh, number),
+            *autopilot.comment_changes(gh, comments, after),
+        ]
     sources = [
         one for one in _sources(gh, number, pull, comments, changes) if _newer(one, cursor, comment)
     ]
@@ -1359,12 +1380,28 @@ def _take(gh, cfg, number, tries, sleep):
             stored[:] = [changed, event]
             return found["state"], [*actions, *found["actions"]], changed
 
-        _, actions = item_state.apply(
+        state, actions = item_state.apply(
             gh, number, answer, tries=tries, sleep=sleep, since=one.cursor
         )
+        if stored and (stored[0] or "waitingChange" in state):
+            _acknowledge(gh, stored[1])
         if stored and stored[0]:
             taken.append((stored[1], actions))
     return taken
+
+
+def _acknowledge(gh, event):
+    """Add 👀 to the comment that the event `event` takes as a change: a `commented` event of a
+    comment, new or edited, whose author is not `outside`. The caller adds it only after the
+    engine's answer to the event is stored, when that answer changed the state or the state
+    holds a change that waits for a round (`waitingChange`), so a comment that changes nothing
+    gets none. `GitHub.react` gives a reaction once, however often it is called."""
+    text = event.get("text") or {}
+    if event["kind"] != "commented" or text.get("name") != "comment":
+        return
+    if event["by"]["role"] == "outside":
+        return
+    gh.react(int(text["ref"]), "eyes")
 
 
 def _moved_head(item, doc, request, head):
@@ -1699,9 +1736,10 @@ def after_plan(gh, cfg, issue, plan, run, record, start, comments, pull=None, wr
         raise Unread(NO_CONFIG)
     number, data = issue["number"], plan_data(plan)
     said = [] if pull else autopilot._commented_after(comments, plan)
-    edits = [] if pull else autopilot.edited_after(gh, number, plan)
-    # The newest change after the plan, a comment or an edit of the issue's title or text: the
-    # engine is sent that one, since it holds the earlier ones.
+    edits = [] if pull else autopilot.changed_after(gh, number, comments, plan)
+    # The newest change after the plan, a comment, an edit of the issue's title or text or an
+    # author's edit of their own comment: the engine is sent that one, since it holds the earlier
+    # ones.
     edit = _newer_edit(said, edits)
     picked = _picked(said[-1].get("body"), data) if said and not edit else None
     result_id = _run_event_id(run.get("url"))
@@ -1732,19 +1770,38 @@ def after_plan(gh, cfg, issue, plan, run, record, start, comments, pull=None, wr
     def named(events):
         return [("runAgent", "plan") if e["kind"] == "actionFinished" else None for e in events]
 
-    state, _ = decide_all(gh, cfg, number, row, pull=pull, action=named, write=write)
+    state, answers, changed = decide_all(
+        gh, cfg, number, row, pull=pull, action=named, write=write, with_changed=True
+    )
+    if write and (changed or "waitingChange" in state):
+        for sent, _ in answers:
+            _acknowledge(gh, sent)
     before = [name for name, key in REMEMBER.items() if record.get(key)]
     after = [name for name in state["asked"] if name in REMEMBER]
     limits = (cfg["autopilot"]["max_parts"], cfg["autopilot"]["max_depth"])
     view = _PlanView(issue, plan, data, run, start, pull, picked, said, limits)
     if edit:
-        view.edit, view.link = edit, autopilot.issue_url(gh, number)
+        view.edit, view.link = edit, _change_link(gh, number, edit)
     return view.carry(state["pending"], before, after)
 
 
+def _change_link(gh, number, change):
+    """The link to what the change `change` changed: the comment that its author edited, or
+    issue `number`, whose title or text it changed."""
+    if change["what"] == "comment":
+        return change["url"]
+    return autopilot.issue_url(gh, number)
+
+
+def _edited_what(change):
+    """What `change`, an edit that counts, edited, as a run comment's reason says it: "the
+    issue", or "their comment" when its author edited their own comment."""
+    return "their comment" if change["what"] == "comment" else "the issue"
+
+
 def _newer_edit(said, edits):
-    """The newest of the changes to an item's title or text `edits` (`autopilot.issue_changes`)
-    when it is after the newest of the collaborators' comments `said`, otherwise None."""
+    """The newest of the changes `edits` (`autopilot.changed_after`) when it is after the newest
+    of the collaborators' comments `said`, otherwise None."""
     if not edits:
         return None
     if not said:
@@ -1845,7 +1902,7 @@ class _PlanView:
         if not asked:
             reason, cause = "collaborators commented after the plan", {}
             if self.edit:
-                reason = f"`@{self.edit['login']}` edited the issue after the plan"
+                reason = f"`@{self.edit['login']}` edited {_edited_what(self.edit)} after the plan"
                 cause = {"cause": self.link}
             elif self.said:
                 said = self.said[-1]
@@ -2246,13 +2303,13 @@ def after_go(gh, cfg, issue, comment, run, record, start, comments, write=False)
     number = issue["number"]
     said = autopilot._commented_after(comments, comment)
     # With no comment after the round, a change to the issue's title or text counts as one.
-    edits = [] if said else autopilot.edited_after(gh, number, comment)
+    edits = [] if said else autopilot.changed_after(gh, number, comments, comment)
     edit = edits[-1] if edits else None
     picked = _picked(said[-1].get("body"), run) if said else None
     by = ((said[-1].get("user") or {}).get("login") or "") if picked else ""
     view = _RoundView(issue, run, start, said, picked)
     if edit:
-        view.edit, view.link = edit, autopilot.issue_url(gh, number)
+        view.edit, view.link = edit, _change_link(gh, number, edit)
     doc = stored(gh, cfg, number)[1] if cfg is not None else None
     if doc is None:
         raise Unfit("The item has no state to decide on.")
@@ -2330,6 +2387,8 @@ def after_go(gh, cfg, issue, comment, run, record, start, comments, write=False)
         if found:
             actions = found
             view.by_event = sent["kind"]
+            if write:
+                _acknowledge(gh, sent)
     if restart:
         # A request shows no answers, though the state says that autopilot's answers started it.
         actions = _with_answers(actions, state)
@@ -2445,7 +2504,8 @@ class _RoundView:
         if self.by_event == "commented":
             reason = "collaborators commented after the stopped `/nexkit go`"
         elif self.edit and not self.closed:
-            reason = f"`@{self.edit['login']}` edited the issue after the stopped `/nexkit go`"
+            what = _edited_what(self.edit)
+            reason = f"`@{self.edit['login']}` edited {what} after the stopped `/nexkit go`"
             cause = {"cause": self.link}
         else:
             listed = ", ".join(f"#{n}" for n in self.closed)
@@ -4575,12 +4635,13 @@ def _replaced_reason(gh, number):
     plan = latest_plan(comments)
     if plan:
         edit = _newer_edit(
-            autopilot._commented_after(comments, plan), autopilot.edited_after(gh, number, plan)
+            autopilot._commented_after(comments, plan),
+            autopilot.changed_after(gh, number, comments, plan),
         )
         if edit:
             return (
-                f"`@{edit['login']}` edited the issue after the plan",
-                {"cause": autopilot.issue_url(gh, number)},
+                f"`@{edit['login']}` edited {_edited_what(edit)} after the plan",
+                {"cause": _change_link(gh, number, edit)},
             )
     return reason, {}
 

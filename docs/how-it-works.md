@@ -86,6 +86,8 @@ Every text that NexKit quotes in a comment, an issue or `nexkit status` is shown
 
 ✅ means the run did its work, even when checks fail or the review asks for changes; the round's columns show that. ❌ means it stopped on an error. A run started by a comment ends with 🚀 or 😕 on that comment. Runs started by a dispatch or a *Request changes* review have no comment to react to. ⏸️ means the stage's agent, and each of its fallback agents, stopped at a usage limit; the run waits for the limit to reset (see [Usage limits](usage-limits.md#usage-limits)), and its command comment keeps 👀. ⏭️ `continued` replaces ⏸️ once a later run carries the command on.
 
+A comment that is no command, new or edited, also gets 👀 when NexKit takes it as a change to the plan ([Change a plan](stages.md#change-a-plan)).
+
 ### When a person is needed
 
 `report` decides from the run's outcome and the agents' structured output. It records the reason in the run comment's hidden marker, and with `notify` set it mentions the people in a new comment ([Mentions](merges-and-waits.md#mentions)). The reason says what to do and why NexKit does not do it itself ([What a mention says](needs-a-person.md#what-a-mention-says)).

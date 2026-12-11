@@ -102,7 +102,9 @@ round: it waits for `route` only and runs for the events and commands that `rout
 With
 `parallel_checks`, one `verify` job runs for each check job, all at once. Jobs that do not apply to
 a command are skipped. `route` also takes the item's waiting events from their sources
-(`host.take`) at the start of each run in the item's group, so every job waits for that.
+(`host.take`) at the start of each run in the item's group, so every job waits for that. It adds
+👀 to a collaborator's comment, new or edited, whose answer changed the state or joined a change
+that waits for a round. The sweep's step run does the same, and a preview adds none.
 [One run, ten jobs](how-it-works.md#one-run-ten-jobs) says what each job does and lists
 every trigger of `maintain`.
 

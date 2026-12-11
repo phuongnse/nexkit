@@ -679,6 +679,21 @@ class FakeGitHub:
         issue["body"] = body
         self._touch(number)
 
+    def edit_comment(self, comment, body, login=None, at="2026-01-01T00:00:00Z"):
+        """`login`, the comment's author by default, changes `comment`'s text to `body` at `at`,
+        as GitHub keeps the edit: the first time it seeds the comment's `revisions` with the
+        text its author wrote, then it adds the new revision, and the comment's `updated_at`
+        moves, which `comment_revisions` of the real client reads to find a changed comment."""
+        author = comment["user"]["login"]
+        if "revisions" not in comment:
+            comment["revisions"] = [(author, comment["body"], comment.get("created_at"))]
+        comment["revisions"].append((login or author, body, at))
+        comment["body"] = body
+        comment["updated_at"] = at
+        for number, comments in self.issue_comments.items():
+            if comment in comments:
+                self._touch(number)
+
     def rename_issue(self, number, title, login="alice", at="2026-01-01T00:00:00Z"):
         """`login` changes an issue's title to `title` at `at`: a `renamed` issue event."""
         issue = self.issues[number]

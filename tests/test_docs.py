@@ -98,6 +98,9 @@ CONFIG_PAGE = DOCS / "configuration.md"
 WORKFLOW_PAGE = DOCS / "workflow-file.md"
 CHECKS_PAGE = DOCS / "checks.md"
 AUTOPILOT_PAGE = DOCS / "autopilot.md"
+CI_PAGE = DOCS / "ci-on-the-default-branch.md"
+# The sentence of the CI page that gives the default order of autopilot.priority, by its labels.
+DEFAULT_ORDER = re.compile(r"By default that order is ((?:`[\w:-]+`(?:,? then )?)+)")
 # A field, as the bullets of a field list name it: a check's on the checks page, a cache entry's
 # in the configuration reference.
 FIELD = re.compile(r"^- `([a-z_]+)`:", re.M)
@@ -2159,6 +2162,39 @@ class AutopilotPageTests(unittest.TestCase):
                     f"docs/autopilot.md shows autopilot.{key} as {listed[key]!r}, "
                     f"but config.DEFAULTS defaults it to {defined[key]!r}",
                 )
+
+
+class CiPageTests(unittest.TestCase):
+    def test_the_page_lists_each_default_priority_label_in_the_code_s_order_and_no_other(self):
+        # Lines are wrapped, so the page is searched with its spaces made one each.
+        text = " ".join(CI_PAGE.read_text().split())
+        match = DEFAULT_ORDER.search(text)
+        self.assertIsNotNone(
+            match,
+            "docs/ci-on-the-default-branch.md does not give the default order "
+            "of autopilot.priority",
+        )
+        listed = re.findall(r"`([\w:-]+)`", match.group(1))
+        code = config.DEFAULTS["autopilot"]["priority"]
+        for name in sorted(set(listed) - set(code)):
+            with self.subTest(label=name):
+                self.fail(
+                    f"docs/ci-on-the-default-branch.md lists {name}, "
+                    "which the default autopilot.priority does not hold"
+                )
+        for name in sorted(set(code) - set(listed)):
+            with self.subTest(label=name):
+                self.fail(
+                    f"docs/ci-on-the-default-branch.md does not list {name} "
+                    "of the default autopilot.priority"
+                )
+        if set(listed) == set(code):
+            self.assertEqual(
+                listed,
+                code,
+                "docs/ci-on-the-default-branch.md gives the default priority in another order "
+                "than config.DEFAULTS does",
+            )
 
 
 class ArchitectureTests(unittest.TestCase):

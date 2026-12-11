@@ -31,7 +31,7 @@ This section maps the engine's words onto GitHub.
 | Part | A sub-issue of the work item it was split from |
 | Blocker | Work that the item waits for, named by its *blocked by* links |
 | Trust | A writer's vouch, as [vouching for an issue](autopilot.md#vouching-for-an-issue) says |
-| Event ids | `comment-<id>` for a comment, whether it is a remark, an answer or a command; `review-<id>`; `issue-event-<id>` from the issue events API, which also names a change of an issue's title; `edit-<seconds>` for a change of an issue's text, where `<seconds>` is the Unix time of the edit, since GitHub gives it no number; `dispatch-<run id>`; `dispatch-<run id>-started` for the start of a dispatched run; and `run-<run id>` for an agent's result, so that the publish job, the report job and the sweep give one result the same id. An id is built only from GitHub's number, or for an edit its time, never from a text, and a comment and a review with one number stay apart by kind |
+| Event ids | `comment-<id>` for a comment, whether it is a remark, an answer or a command; `review-<id>`; `issue-event-<id>` from the issue events API, which also names a change of an issue's title; `edit-<seconds>` for a change of an issue's text and `plan-edit-<seconds>` for a writer's change of the plan comment, where `<seconds>` is the Unix time of the edit, since GitHub gives it no number; `dispatch-<run id>`; `dispatch-<run id>-started` for the start of a dispatched run; and `run-<run id>` for an agent's result, so that the publish job, the report job and the sweep give one result the same id. An id is built only from GitHub's number, or for an edit its time, never from a text, and a comment and a review with one number stay apart by kind |
 | Cursor | A hidden line before the state marker, with the time and the event id of the newest source taken |
 | State size | The state document as base64 in one comment, of at most 65,536 characters (`TEXT_LIMIT`) |
 | State for `prompt` | Built from the pull request's state comment |
@@ -112,7 +112,7 @@ state comment's cursor, oldest first, where the *Hold* row of [the table](#the-e
 says which hold-label changes count. Each has its stable id, so that it counts once ([Events and actions arrive
 more than once](engine-duties.md#events-and-actions-arrive-more-than-once)).
 
-A change of the title or text is sent as `textChanged` only when its editor can write now, is neither NexKit's App nor another bot, and changes more than whitespace, Markdown formatting and task-list checkbox states. The text of each revision comes from GitHub's edit history. A run takes only the newest such change, since the newest text holds the earlier ones, and the re-plan's prompt lists each of them under *Since the last plan*. An edit waits for the next run on the issue or for the sweep, since NexKit adds no `edited` trigger.
+A change of the title, the text or, with no open pull request, the plan comment (as `plan-edit`) is sent as `textChanged` only when its editor can write now, is neither NexKit's App nor another bot, and changes more than whitespace, Markdown formatting and task-list checkbox states. The text of each revision comes from GitHub's edit history. A run takes only the newest such change, and the re-plan's prompt lists each of them under *Since the last plan*. An edit waits for the next run on the issue or for the sweep, since NexKit adds no `edited` trigger.
 
 `nexkit route`, the first job of every run in the group, takes the events before the run's own work. It fails the run when every write loses, and the event stays for the next run.
 
@@ -176,7 +176,7 @@ The sweep and the step run (`after_plan`) carry out the stored outbox after a pl
 engine only the plan's result, while the stored state still waits for that plan run and has seen
 neither its result nor a comment after the plan, and the newest change after the plan that the
 state has not taken: a collaborator's comment, or a writer's change of the issue's title or text.
-The re-plan's run comment names who edited the issue and links it. An item whose stored state holds nothing to carry out waits for a person.
+The re-plan's run comment names who edited the issue or its plan and links it. An item whose stored state holds nothing to carry out waits for a person.
 
 ### Store a round's publish, checks and review
 

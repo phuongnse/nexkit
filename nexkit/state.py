@@ -19,6 +19,7 @@ from .schema import filled
 from .textutil import MARKER_OPENING as MARKER_OPENING
 from .textutil import MAX_PARTS, SPLIT_END, SPLIT_START, clip, join_text, split_text
 from .textutil import TEXT_LIMIT as TEXT_LIMIT
+from .usage import parse_iso
 
 ACTIONS_BOT = "github-actions[bot]"
 # Who writes as NexKit: the App that `use_app` names, and only it. A pull request's own CI
@@ -335,6 +336,58 @@ def with_ticks(body, ticks):
     for number, ticked in ticks.items():
         lines[number] = CHECKBOX.sub(r"\1[x]" if ticked else r"\1[ ]", lines[number], count=1)
     return "\n".join(lines)
+
+
+def confirmed_criteria(histories, since, writes):
+    """Who confirmed each acceptance criterion of a plan, as {criterion index: login}, the
+    index counting the boxes across the plan's comments (see `criteria_boxes`).
+    `histories` holds one edit history (see `GitHub.comment_revisions`: a list of (login,
+    text, edited_at), oldest first, or None) for each comment of the plan, in order. The last
+    revision of each is the comment as it is now. `since` is when the head's latest round
+    started, an ISO time or None.
+
+    A box counts when it is ticked now and the newest revision that set it, whether by
+    adding the box or by changing its state or its text, was made by a login that is not the
+    App, that `writes` says may write, at a time after `since`. A box is matched across the
+    revisions of its comment by its place there, so a revision that adds or drops a box
+    changes every box after it. Nothing is confirmed without a `since` or a time that
+    parses, by a comment whose history is missing or has a revision without text, or by
+    anyone `writes` refuses. A comment whose current text is unknown leaves the numbering of
+    the comments after it unknown, so they confirm nothing either. `writes` is asked only
+    for a login that passes the other rules."""
+    since_at = parse_iso(since) if since else None
+    if since_at is None:
+        return {}
+    texts = []
+    for history in histories:
+        if not history or history[-1][1] is None:
+            break
+        texts.append(history[-1][1])
+    counts = [0] * len(texts)
+    for box in criteria_boxes(texts):
+        counts[box[0]] += 1
+    confirmed = {}
+    for at, history in enumerate(histories[: len(texts)]):
+        if not history or any(text is None for _, text, _ in history):
+            continue
+        boxes = []
+        for _, text, _ in history:
+            replaced = [*texts[:at], text, *texts[at + 1 :]]
+            boxes.append([(box[2], box[3]) for box in criteria_boxes(replaced) if box[0] == at])
+        for place, now in enumerate(boxes[-1]):
+            if not now[0]:
+                continue
+            newest = 0
+            for r in range(len(boxes) - 1, 0, -1):
+                if place >= len(boxes[r - 1]) or boxes[r - 1][place] != boxes[r][place]:
+                    newest = r
+                    break
+            login, _, edited_at = history[newest]
+            when = parse_iso(edited_at)
+            if when is None or when <= since_at or is_bot(login) or not writes(login):
+                continue
+            confirmed[sum(counts[:at]) + place] = login
+    return confirmed
 
 
 def latest_plan(comments):

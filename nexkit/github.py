@@ -550,6 +550,19 @@ class GitHub:
     def _revision_editors(self, comment):
         """`state.record_editors` of `comment`'s whole edit history with its texts, or None
         when GitHub's answer is incomplete, so that everyone who edited it counts."""
+        revisions = self.comment_revisions(comment)
+        if revisions is None:
+            return None
+        return state.record_editors([(login, text) for login, text, _ in revisions])
+
+    def comment_revisions(self, comment):
+        """`comment`'s whole edit history as a list of (login, text, edited_at), oldest first,
+        or None when GitHub's answer is incomplete. A bot's login has the `[bot]` suffix that
+        REST gives it. `text` is None when GitHub gives none. A comment that was never edited
+        has one revision, its own text, and costs no call."""
+        if comment.get("updated_at") == comment.get("created_at") or not comment.get("node_id"):
+            login = (comment.get("user") or {}).get("login") or ""
+            return [(login, comment.get("body") or "", comment.get("created_at"))]
         gathered = []
         after = None
         while True:
@@ -576,8 +589,8 @@ class GitHub:
             login = editor.get("login") or ""
             if editor.get("__typename") == "Bot" and login:
                 login = f"{login}[bot]"
-            revisions.append((login, node.get("diff")))
-        return state.record_editors(revisions)
+            revisions.append((login, node.get("diff"), node.get("editedAt")))
+        return revisions
 
     def _edit_logins(self, comment, node):
         # A comment GitHub gives no edits for is one it cannot vouch for.

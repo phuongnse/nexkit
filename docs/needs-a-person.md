@@ -161,6 +161,8 @@ The reason under *Needs a person* names who changed which comment of NexKit's, o
 
 Ticking or clearing a task-list checkbox, such as a plan's acceptance criterion, is no change: the comment stays NexKit's and the item goes on. NexKit's own ticks after a review, which show the criteria it verified, change nothing either and start no run. Any other edit is one, and so is a revision whose text GitHub no longer shows.
 
+A writer's tick of a criterion the review could not verify stays ticked on the current head, and NexKit clears every other tick at its next edit. It changes nothing by itself: the pull request still waits for a person to approve it.
+
 Read the comment and its history. Then either:
 
 - Delete the comment, which hands the item back to autopilot. A deleted pull request state comment starts the state again from nothing, including the count of automatic fix rounds, so check that `fix.max_auto_rounds` still bounds what you want. A deleted `### NexKit state` comment of an item is stored again by the item's next run, as a new work item, and nothing of the old one is kept. Until then, NexKit takes none of the item's comments, reviews or labels.

@@ -39,6 +39,7 @@ from .state import (
     TROUBLESHOOTING,
     UNCOUNTED,
     clip,
+    confirmed_criteria,
     conflict_names,
     criteria_boxes,
     empty_state,
@@ -625,12 +626,18 @@ def post_review(gh, pr, head, body):
             return
 
 
-def tick_plan(gh, issue, criteria, keep=()):
+def tick_plan(gh, issue, criteria, keep=(), since=None):
     """Edit the boxes of the *Acceptance criteria* in the plan comments of `issue`'s latest
     plan, so that each shows what the review verified: ticked for a criterion the review
     marked `met` or whose index is in `keep`, cleared for every other. Criteria and boxes
     match by position. With a different count no box changes. Only box states change, so the
-    comments stay NexKit's record (`state.bot_record`) and the edit starts nothing."""
+    comments stay NexKit's record (`state.bot_record`) and the edit starts nothing.
+
+    A writer's tick of a criterion the review marked `unverifiable` stays when it was made
+    after `since`, the start of the head's latest round (see `state.confirmed_criteria`).
+    The edit history of the plan's comments is read only when `since` is set and a box is
+    ticked that the review did not mark `met`. A history that does not show the comment as it
+    is now confirms nothing. Only the issue's latest plan is read."""
     comments = gh.comments(issue)
     plan = latest_plan(comments)
     first = next((c for c in comments if plan and c["id"] == plan["id"]), None)
@@ -645,6 +652,23 @@ def tick_plan(gh, issue, criteria, keep=()):
         )
         return
     want = {i for i, c in enumerate(criteria) if criterion_status(c) == "met"} | set(keep)
+    if since and any(
+        ticked and criterion_status(criteria[i]) != "met"
+        for i, (_, _, ticked, _) in enumerate(boxes)
+    ):
+        bodies = [c.get("body") or "" for c in ordered]
+        now = [(box[0], box[2], box[3]) for box in boxes]
+        histories = []
+        for at, comment in enumerate(ordered):
+            history = gh.comment_revisions(comment)
+            # The history must end where the comment stands, or who ticked is unknown.
+            if history and history[-1][1] is not None:
+                last = [*bodies[:at], history[-1][1], *bodies[at + 1 :]]
+                if [(b[0], b[2], b[3]) for b in criteria_boxes(last)] != now:
+                    history = None
+            histories.append(history)
+        unverifiable = {i for i, c in enumerate(criteria) if criterion_status(c) == "unverifiable"}
+        want |= set(confirmed_criteria(histories, since, gh.can_write)) & unverifiable
     changes = {}
     for i, (at, line, ticked, _) in enumerate(boxes):
         if ticked != (i in want):
@@ -3105,7 +3129,12 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
             ticking = (before.get("review") or {}).get("criteria")
     if ticking and not person and decision.get("issue"):
         try:
-            tick_plan(gh, decision["issue"], ticking)
+            # A writer's tick counts from the start of this head's latest round.
+            since = next(
+                (c.get("created_at") for c in comments if round_id and c["id"] == round_id),
+                None,
+            )
+            tick_plan(gh, decision["issue"], ticking, since=since)
         except GitHubError as exc:
             print(
                 "::warning::The plan's acceptance criteria could not be ticked: "

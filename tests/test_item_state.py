@@ -26,6 +26,7 @@ from nexkit.protocol.size import (
 )
 from nexkit.state import (
     TEXT_LIMIT,
+    confirmed_criteria,
     criteria_boxes,
     latest_plan,
     plan_comments,
@@ -724,6 +725,164 @@ class PlanBoxesTest(unittest.TestCase):
         self.assertEqual(plan_comments(comments, ordered[0]), ordered)
         one = {"id": 9, "body": "<!-- nexkit:plan -->\n## Plan", "user": comments[0]["user"]}
         self.assertEqual(plan_comments([one], one), [one])
+
+
+class ConfirmedCriteriaTests(unittest.TestCase):
+    """Who confirmed each acceptance criterion, from the edit history of a plan's comments."""
+
+    SINCE = "2026-01-02T00:00:00Z"
+    BEFORE, AFTER = "2026-01-01T12:00:00Z", "2026-01-03T00:00:00Z"
+    WRITERS = {"olivia", "alice"}
+
+    @staticmethod
+    def plan(*ticks, texts=("one", "two", "three")):
+        boxes = "\n".join(
+            f"- [{'x' if t else ' '}] {text}" for t, text in zip(ticks, texts, strict=False)
+        )
+        return f"<!-- nexkit:plan -->\n### Acceptance criteria\n\n{boxes}\n\n### Notes\n"
+
+    def confirmed(self, *histories, since=SINCE):
+        return confirmed_criteria(list(histories), since, lambda login: login in self.WRITERS)
+
+    def test_a_writers_tick_after_the_start_is_confirmed(self):
+        history = [
+            (BOT_LOGIN, self.plan(False, False, False), self.BEFORE),
+            ("olivia", self.plan(False, False, True), self.AFTER),
+        ]
+        self.assertEqual(self.confirmed(history), {2: "olivia"})
+
+    def test_the_app_ticking_another_box_leaves_the_writers_tick_confirmed(self):
+        history = [
+            (BOT_LOGIN, self.plan(False, False, False), self.BEFORE),
+            ("olivia", self.plan(False, False, True), self.AFTER),
+            (BOT_LOGIN, self.plan(True, False, True), self.AFTER),
+        ]
+        self.assertEqual(self.confirmed(history), {2: "olivia"})
+
+    def test_a_tick_of_someone_without_write_access_confirms_nothing(self):
+        history = [
+            (BOT_LOGIN, self.plan(False, False, False), self.BEFORE),
+            ("bob", self.plan(False, False, True), self.AFTER),
+        ]
+        self.assertEqual(self.confirmed(history), {})
+
+    def test_a_tick_before_the_start_confirms_nothing(self):
+        history = [
+            (BOT_LOGIN, self.plan(False, False, False), self.BEFORE),
+            ("olivia", self.plan(False, False, True), self.BEFORE),
+        ]
+        self.assertEqual(self.confirmed(history), {})
+        # Neither does one at the very start, or with no start or time that reads.
+        history[1] = ("olivia", history[1][1], self.SINCE)
+        self.assertEqual(self.confirmed(history), {})
+        history[1] = ("olivia", history[1][1], self.AFTER)
+        self.assertEqual(self.confirmed(history, since=None), {})
+        self.assertEqual(self.confirmed(history, since="soon"), {})
+        history[1] = ("olivia", history[1][1], "later")
+        self.assertEqual(self.confirmed(history), {})
+
+    def test_the_apps_own_tick_confirms_nothing(self):
+        history = [
+            (BOT_LOGIN, self.plan(False, False, False), self.BEFORE),
+            (BOT_LOGIN, self.plan(False, False, True), self.AFTER),
+        ]
+        self.assertEqual(self.confirmed(history), {})
+
+    def test_a_tick_whose_criterion_text_changed_afterwards_confirms_nothing(self):
+        history = [
+            (BOT_LOGIN, self.plan(False, False, False), self.BEFORE),
+            ("olivia", self.plan(False, False, True), self.AFTER),
+            (BOT_LOGIN, self.plan(False, False, True, texts=("one", "two", "3")), self.AFTER),
+        ]
+        self.assertEqual(self.confirmed(history), {})
+
+    def test_a_cleared_tick_confirms_nothing(self):
+        history = [
+            (BOT_LOGIN, self.plan(False, False, False), self.BEFORE),
+            ("olivia", self.plan(False, False, True), self.AFTER),
+            ("olivia", self.plan(False, False, False), self.AFTER),
+        ]
+        self.assertEqual(self.confirmed(history), {})
+
+    def test_a_tick_that_a_writer_set_again_after_another_cleared_it_is_the_last_ones(self):
+        history = [
+            (BOT_LOGIN, self.plan(False, False, False), self.BEFORE),
+            ("olivia", self.plan(False, False, True), self.AFTER),
+            ("bob", self.plan(False, False, False), self.AFTER),
+            ("alice", self.plan(False, False, True), self.AFTER),
+        ]
+        self.assertEqual(self.confirmed(history), {2: "alice"})
+
+    def test_a_criterion_added_before_a_box_moves_every_box_after_it(self):
+        history = [
+            (BOT_LOGIN, self.plan(False, True, texts=("one", "two")), self.BEFORE),
+            ("olivia", self.plan(False, False, True, texts=("one", "new", "two")), self.AFTER),
+        ]
+        # The tick is on the box that "two" moved to, which the writer's revision moved.
+        self.assertEqual(self.confirmed(history), {2: "olivia"})
+        history = [
+            ("olivia", self.plan(False, True, texts=("one", "two")), self.AFTER),
+            (BOT_LOGIN, self.plan(False, False, True, texts=("one", "new", "two")), self.AFTER),
+        ]
+        self.assertEqual(self.confirmed(history), {})
+
+    def test_a_history_that_is_missing_or_has_no_text_confirms_nothing(self):
+        ticked = (
+            [(BOT_LOGIN, self.plan(False), self.BEFORE), ("olivia", self.plan(True), self.AFTER)],
+        )
+        self.assertEqual(self.confirmed(*ticked), {0: "olivia"})
+        self.assertEqual(self.confirmed(None), {})
+        self.assertEqual(self.confirmed([]), {})
+        self.assertEqual(
+            self.confirmed(
+                [(BOT_LOGIN, None, self.BEFORE), ("olivia", self.plan(True), self.AFTER)]
+            ),
+            {},
+        )
+
+    def test_writes_is_asked_only_for_a_login_that_passes_the_other_rules(self):
+        asked = []
+        history = [
+            (BOT_LOGIN, self.plan(False), self.BEFORE),
+            ("early", self.plan(True), self.BEFORE),
+        ]
+        confirmed_criteria([history], self.SINCE, lambda login: asked.append(login) or True)
+        history = [
+            (BOT_LOGIN, self.plan(False), self.BEFORE),
+            (BOT_LOGIN, self.plan(True), self.AFTER),
+        ]
+        confirmed_criteria([history], self.SINCE, lambda login: asked.append(login) or True)
+        self.assertEqual(asked, [])
+
+    def test_the_criteria_are_numbered_across_a_plan_that_continues(self):
+        gh = FakeGitHub()
+        gh.add_issue(5)
+        items = [f"criterion number {i} holds for the whole thing here" for i in range(30)]
+        output = {"summary": "A plan.", "acceptance_criteria": items, "implementation_notes": []}
+        with mock.patch("nexkit.publish.TEXT_LIMIT", 1400):
+            publish.post_plan(gh, 5, output)
+        comments = gh.comments(5)
+        ordered = plan_comments(comments, comments[0])
+        old = [c["body"] for c in ordered]
+        boxes = criteria_boxes(old)
+        # olivia ticks the first box of each comment, alice the last, after the start.
+        first = next(i for i, b in enumerate(boxes) if b[0] == 1)
+        new = list(old)
+        for index in (0, first, 29):
+            at, line, *_ = boxes[index]
+            new[at] = with_ticks(new[at], {line: True})
+        histories = [
+            [
+                (BOT_LOGIN, old[at], self.BEFORE),
+                ("olivia" if at == 0 else "alice", new[at], self.AFTER),
+            ]
+            for at in (0, 1)
+        ]
+        self.assertEqual(self.confirmed(*histories), {0: "olivia", first: "alice", 29: "alice"})
+        # A second comment with no history leaves the first's numbering alone.
+        self.assertEqual(self.confirmed(histories[0], None), {0: "olivia"})
+        # A first comment with none leaves the numbering of the second unknown.
+        self.assertEqual(self.confirmed(None, histories[1]), {})
 
 
 class SizeTest(unittest.TestCase):

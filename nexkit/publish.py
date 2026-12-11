@@ -335,6 +335,7 @@ def revise_criteria(gh, decision, result):
         decision.get("action") != "fix"
         or decision.get("person")
         or decision.get("auto")
+        or decision.get("autopilot")
         or not (decision.get("note") or "").strip()
     ):
         return False

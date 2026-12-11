@@ -1431,7 +1431,13 @@ class ReviseCriteriaTests(unittest.TestCase):
 
     def test_a_round_without_a_note_or_for_a_persons_pull_request_leaves_the_plan_as_it_is(self):
         self.post(["A."])
-        for kw in ({"note": ""}, {"note": "  \n"}, {"person": True}, {"auto": True}):
+        for kw in (
+            {"note": ""},
+            {"note": "  \n"},
+            {"person": True},
+            {"auto": True},
+            {"autopilot": True},
+        ):
             with self.subTest(**kw), mock.patch.object(self.gh, "update_comment") as write:
                 self.assertFalse(self.fix(["B."], **kw))
                 write.assert_not_called()

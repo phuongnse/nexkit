@@ -1,0 +1,70 @@
+{
+  "note": "A writer's comment on a split item plans it again with its parts kept. A reader's comment starts nothing. The new plan waits for a person in split, and the parts' ends still count.",
+  "policies": {
+    "planApproval": "autoWhenClean",
+    "splits": true,
+    "reviseSplits": true
+  },
+  "state": {
+    "example": "split"
+  },
+  "steps": [
+    {
+      "event": {
+        "kind": "commented",
+        "by": {
+          "id": "r",
+          "role": "reader"
+        }
+      },
+      "state": "split",
+      "changed": false,
+      "actions": []
+    },
+    {
+      "event": {
+        "kind": "commented"
+      },
+      "state": "planning",
+      "changed": true,
+      "actions": [
+        "runAgent"
+      ],
+      "expect": {
+        "parts.0.state": "accepted",
+        "parts.1.state": null
+      }
+    },
+    {
+      "event": {
+        "kind": "actionFinished",
+        "action": "runAgent",
+        "result": "@agent:planSplit"
+      },
+      "state": "split",
+      "changed": true,
+      "actions": [
+        "show",
+        "needPerson"
+      ],
+      "expect": {
+        "attention.reason": "approval",
+        "waits.0.for": "parts",
+        "parts.1.state": null
+      }
+    },
+    {
+      "event": {
+        "kind": "partEnded",
+        "part": "44",
+        "state": "accepted"
+      },
+      "state": "accepted",
+      "changed": true,
+      "actions": [
+        "cancel",
+        "close"
+      ]
+    }
+  ]
+}

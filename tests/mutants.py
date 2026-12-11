@@ -458,8 +458,10 @@ MUTANTS = {
         "old": """        if event["by"]["role"] not in WRITERS:
             return False
         # The change of requirements first: a round that `follow_person` starts then carries it.
-        return self.requirements_changed(event) | self.follow_person(True)""",
-        "new": """        return self.requirements_changed(event) | self.follow_person(True)""",
+        return self.requirements_changed(event) | self.follow_person(True, True)""",
+        "new": """        return (
+            self.requirements_changed(event) | self.follow_person(True, True)
+        )""",
     },
     # An edit leaves a go that a person asked for, as a comment does. The conformance suite and
     # the walker see it.
@@ -814,6 +816,24 @@ MUTANTS = {
                 return
 """,
         "new": "",
+    },
+    # A reader's comment plans a split item again, since the writer check is dropped. The
+    # conformance suite sees it (the case's first step).
+    "reader-replans-a-split": {
+        "path": EVENTS,
+        "old": """        if not (writer and self.revises_splits()):
+""",
+        "new": """        if not self.revises_splits():
+""",
+    },
+    # A new plan of a split item skips the fallback, so it files its parts again as new ones.
+    # The conformance suite sees it (the case's third step).
+    "replan-of-split-files-parts": {
+        "path": PLANS,
+        "old": """        if self.s["parts"] and self.revises_splits():
+            # A plan of an item that lists parts never""",
+        "new": """        if False:
+            # A plan of an item that lists parts never""",
     },
 }
 

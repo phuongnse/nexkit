@@ -113,9 +113,17 @@ class Plans:
             # split or closed. One new plan holds the change, or waits for a person under a
             # hold, which `released` ends. The engine's answers do not carry on to it.
             if self.s["hold"]:
-                self.plan_waits()
+                if self.s["parts"] and self.revises_splits():
+                    self.split_waits()
+                else:
+                    self.plan_waits()
             else:
                 self.start_plan()
+            return
+        if self.s["parts"] and self.revises_splits():
+            # A plan of an item that lists parts never files or changes them here: the item goes
+            # back to `split` and a person decides what the plan changes.
+            self.split_waits()
             return
         if self.p["planApproval"] != "autoWhenClean":
             self.plan_waits()
@@ -202,6 +210,18 @@ class Plans:
         else:
             self.need("approval", "The plan waits for its approval.", ref)
 
+    def split_waits(self):
+        """A new plan of a split item waits for a person in `split`, where its parts' ends still
+        count: the parts stay as they are."""
+        self.move("split")
+        self.wait("parts")
+        self.need(
+            "approval",
+            "A person decides what the new plan changes in the split.",
+            self.s["plan"]["text"]["ref"],
+        )
+        self.parts_ended()
+
     def finished_createParts(self, result, action):
         ended = {part["item"]: part["state"] for part in self.s["parts"]}
         self.s["parts"] = [
@@ -210,3 +230,12 @@ class Plans:
         ]
         self.wait("parts")
         self.parts_ended()
+        if (
+            self.state == "split"
+            and self.waiting("parts")
+            and "waitingChange" in self.s
+            and not self.s["hold"]
+            and self.revises_splits()
+        ):
+            # A change that came while the parts were filed plans the item once.
+            self.start_plan()

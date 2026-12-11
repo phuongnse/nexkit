@@ -173,8 +173,15 @@ class Events:
         an item that waits for a person's approval or answers, or that failed for nothing
         (`fails_for_nothing`) or, after a blocked or failed implement round, under automatic
         approval. A go that a person asked for runs, and any other failure waits for a person.
+        A split item plans again when it revises splits (`revises_splits`) and waits on its parts.
         Whether it planned."""
         if "waitingChange" not in self.s or self.s["change"]:
+            return False
+        if self.state == "split":
+            # A split item plans again only while it waits on its parts and none are being filed.
+            if self.revises_splits() and self.waiting("parts") and not self.creating_parts():
+                self.start_plan()
+                return True
             return False
         auto = self.p["planApproval"] == "autoWhenClean"
         if self.unstarted_go() is not None:
@@ -206,8 +213,17 @@ class Events:
         return True
 
     def on_partEnded(self, event):
+        parts = self.s["parts"]
+        match = [part for part in parts if part["item"] == event["part"]]
+        open_part = bool(match) and match[0]["state"] is None
+        if self.state != "split" and self.state not in FINAL and open_part:
+            # A part ends while its parent is planned again, or in another state that is not the
+            # split: the end is kept, and the split's end is decided once it is back in `split`.
+            match[0]["state"] = event["state"]
+            return True
         if self.state != "split" and event.get("stated") and not self.take_stated(event):
             return False
+        # `take_stated` may have listed the parts.
         parts = self.s["parts"]
         match = [part for part in parts if part["item"] == event["part"]]
         if self.state != "split" or (match and match[0]["state"] is not None):
@@ -238,6 +254,9 @@ class Events:
         for action in list(self.s["pending"]):
             if action["kind"] == "close":
                 self.cancel(action)
+        # The parts of an earlier split are gone with it, so that a later plan of the item is not
+        # taken for a plan of that split (`finished_plan`).
+        self.s["parts"] = []
         self.move("new")
         self.need("reopened", "The work item was opened again.")
         return True
@@ -288,7 +307,7 @@ class Events:
         if event["by"]["role"] not in WRITERS:
             return False
         # The change of requirements first: a round that `follow_person` starts then carries it.
-        return self.requirements_changed(event) | self.follow_person(True)
+        return self.requirements_changed(event) | self.follow_person(True, True)
 
     def on_commented(self, event):
         """A person's comment: the engine may answer the next plan's questions again, and with
@@ -300,7 +319,8 @@ class Events:
         under `afterFailure` `replan` (`fails_for_nothing`)."""
         if event["by"]["role"] == "outside":
             return False
-        return self.requirements_changed(event) | self.follow_person(False)
+        writer = event["by"]["role"] in WRITERS
+        return self.requirements_changed(event) | self.follow_person(False, writer)
 
     def requirements_changed(self, event):
         """A writer's edit or comment on an item that has a change is a change of requirements,
@@ -389,14 +409,48 @@ class Events:
         self.start_plan()
         return True
 
-    def follow_person(self, person_go):
+    def revises_splits(self):
+        """Whether a writer's change to a split item plans it again: `reviseSplits`, `splits` and
+        automatic approval are on, and the item is not review-only."""
+        return bool(
+            self.p["reviseSplits"]
+            and self.p["splits"]
+            and self.p["planApproval"] == "autoWhenClean"
+            and not self.review_only
+        )
+
+    def creating_parts(self):
+        """Whether the host is still filing the item's parts."""
+        return any(action["kind"] == "createParts" for action in self.s["pending"])
+
+    def split_changed(self, writer):
+        """What a change does to a split item that revises splits: a `writer`'s or `decides`
+        person's change plans it again while it waits on its parts, with the parts kept. While
+        the parts are being filed, or during a hold, it is only recorded (`hold_change`), and
+        plans once when the hold is released (`plan_on_release`) or the parts are filed
+        (`finished_createParts`). Anyone else's change, or one on an item that waits on no parts,
+        changes nothing. Whether the state changed."""
+        if not (writer and self.revises_splits()):
+            return False
+        creating = self.creating_parts()
+        if not creating and not self.waiting("parts"):
+            return False
+        if creating or self.s["hold"]:
+            return self.hold_change()
+        self.start_plan()
+        return True
+
+    def follow_person(self, person_go, writer):
         """What a comment or a writer's edit does (`on_commented`). With `person_go`, an edit
         also replaces a go that a person asked for, not only the engine's own. A change that
         cancels nothing during a plan or implement round is recorded (`record_change`). A change
         that would plan the item during a hold is recorded too (`plan_or_hold`), and a go that
-        it would cancel runs on."""
+        it would cancel runs on. A split item follows only a change by a `writer`
+        (`split_changed`)."""
         answered = "answers" in self.s["asked"]
         self.forget_answers()
+        if self.state == "split":
+            return self.split_changed(writer) or answered
         done = self.round_commented()
         if done is not None:
             return done or answered

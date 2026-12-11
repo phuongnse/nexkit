@@ -2806,6 +2806,32 @@ def _ci_wait(gh, cfg, decision, checks, default_branch):
         return None
 
 
+def _say_change_waits(gh, decision, cfg):
+    """Let the run comment of a plan or implement round of an issue say that a writer's edit or a
+    collaborator's comment came while the round ran, and what follows (`host.change_notice`). The
+    change waits for the round to end: only the next run of the item takes it. A GitHub error
+    only warns, and a round with no change leaves the comment as it is."""
+    from . import host
+    from .state import find_run
+
+    if decision.get("pr") or decision.get("action") not in ("plan", "implement") or cfg is None:
+        return
+    try:
+        number = decision["issue"]
+        comments = gh.comments(number)
+        comment = next((c for c in comments if c["id"] == find_run(comments, run_url())[0]), None)
+        if comment is None:
+            return
+        notice = host.change_notice(
+            gh, cfg, number, comments, since=comment, stage=decision["action"]
+        )
+    except (GitHubError, KeyError) as exc:
+        print(f"::warning::Could not look for a change during the round: {autopilot.logged(exc)}")
+        return
+    if notice:
+        decision["changed"] = notice
+
+
 def report(gh, decision, cfg, needs, artifacts, *, workflow_ref, default_branch):
     """Post the outcome. Returns a short machine-readable summary for logs and tests. A round
     of a pull request first marks each earlier round of it that ended without a report as lost
@@ -2832,6 +2858,7 @@ def report(gh, decision, cfg, needs, artifacts, *, workflow_ref, default_branch)
     for key in kept:
         if result.get(key):
             fields[key] = result[key]
+    _say_change_waits(gh, decision, cfg)
     progress.finish(gh, decision, run_status(result["outcome"]), result["summary"], **fields)
     retry = result["outcome"] == autopilot.RETRY_WAITING
     wait_for_reset(gh, cfg, result.get("resume_at"), workflow_ref, default_branch, retry=retry)

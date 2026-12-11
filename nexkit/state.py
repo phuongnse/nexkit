@@ -1137,6 +1137,14 @@ def why_line(run):
     return f"**Why:** {inert_markers(why)}" if why else None
 
 
+def change_line(run):
+    """`**Change:** …`, the line that says a change to the issue waits for the round or came
+    after its plan, or None for a run with no such change. Display only, like `why_line`: the
+    text is one line with nothing that opens a marker, even if the marker was edited."""
+    changed = " ".join(str(run.get("changed") or "").split())
+    return f"**Change:** {inert_markers(changed)}" if changed else None
+
+
 def render_run(run, text=""):
     """A run comment: what started the run, why, its status and link, and the result text."""
     if "round" in run:
@@ -1163,8 +1171,9 @@ def render_run(run, text=""):
             labels.append(f"retry {retry if type(retry) is int else 1}")
         by = f" ({', '.join(labels)})" if labels else ""
         lines = [f"### NexKit `/nexkit {run['command']}`{by}", ""]
-        if why := why_line(run):
-            lines += [why, ""]
+        for line in (why_line(run), change_line(run)):
+            if line:
+                lines += [line, ""]
         lines.append(run_link(run))
     agents = agents_text(run.get("agents") or [])
     if agents:

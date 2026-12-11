@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -17,7 +18,7 @@ import xml.etree.ElementTree as ET
 from datetime import UTC, datetime
 from pathlib import Path
 
-from .gitutil import GitError, git, has_commit, is_ancestor
+from .gitutil import TRANSIENT, GitError, git, has_commit, is_ancestor
 from .gitutil import names as file_names
 from .globs import unaffected
 from .redact import Redactor
@@ -69,6 +70,25 @@ VOLATILE = (
     re.compile(r"\d+"),
 )
 SIGNATURE_LIMIT = 200
+# How many of its last non-blank lines of output tell one failed `setup` from another.
+SETUP_LINES = 20
+# What differs between two runs of the same `setup` failure. Unlike VOLATILE, the other
+# numbers stay, so that `HTTP 404` and `HTTP 500` differ.
+SETUP_VOLATILE = (
+    re.compile(r"\x1b\[[0-9;]*[A-Za-z]"),
+    re.compile(
+        r"\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?"
+    ),
+    re.compile(r"\b\d{1,2}:\d{2}:\d{2}(?:\.\d+)?\b"),
+    re.compile(r"(?:[A-Za-z]:)?[\\/](?:[^\s\\/:'\"]+[\\/])+"),
+    *VOLATILE[:4],
+)
+# Output that reads like an outage, which a repeat does not change: another try may pass.
+OUTAGE = re.compile(
+    r"ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|ENETUNREACH|socket hang up"
+    r"|timed? ?out|temporarily unavailable|Name or service not known|\b(?:50[0-4]|429)\b",
+    re.IGNORECASE,
+)
 # A test reporter names a test by its path of describe blocks, such as
 # "OrderHistory > pages through more than twenty orders"; the last segment is the test.
 TEST_SEGMENT = re.compile(r"\s+(?:›|>)\s+")
@@ -283,6 +303,26 @@ def failure_signature(output):
     for pattern in VOLATILE:
         line = pattern.sub("", line)
     return " ".join(line.split())[:SIGNATURE_LIMIT]
+
+
+def setup_signature(failed):
+    """What tells one failure of a `setup` command from another across runs, or None when a
+    repeat proves nothing: a short hash of the command, its exit code and the last
+    SETUP_LINES non-blank lines of its output, without color codes, the folder part of
+    paths, dates, times, durations, UUIDs and hex ids, which differ between runs, and
+    without runs of whitespace. Output that reads like an outage has none, since another
+    try may pass it (see docs/merges-and-waits.md#transient-errors)."""
+    lines = [x for x in str(failed.get("output") or "").splitlines() if x.strip()]
+    lines = lines[-SETUP_LINES:]
+    if not lines or OUTAGE.search("\n".join(lines)) or TRANSIENT.search("\n".join(lines)):
+        return None
+    normal = []
+    for line in lines:
+        for pattern in SETUP_VOLATILE:
+            line = pattern.sub("<dir>/" if pattern is SETUP_VOLATILE[3] else "", line)
+        normal.append(" ".join(line.split()))
+    text = f"{failed.get('run')}\n{failed.get('exit_code')}\n" + "\n".join(normal)
+    return hashlib.sha256(text.encode()).hexdigest()[:32]
 
 
 def failing_signatures(results):

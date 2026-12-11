@@ -894,6 +894,62 @@ class FailedTestsTests(unittest.TestCase):
         self.assertEqual(results[0]["failed_tests"], [])
 
 
+class SetupSignatureTests(unittest.TestCase):
+    """A `setup` failure has the same signature on two runs when only what changes between
+    runs differs (docs/merges-and-waits.md#transient-errors)."""
+
+    def failed(self, output, run="dotnet restore", exit_code=1):
+        return {"run": run, "exit_code": exit_code, "output": output}
+
+    def test_paths_times_durations_and_ids_do_not_count(self):
+        first = (
+            "\x1b[31mrestoring\x1b[0m\n"
+            "2026-12-01T10:15:30.123Z start 1500ms\n"
+            "/home/runner/work/app/app/App.csproj : error NU1903: Package 'X' has a known "
+            "vulnerability\n"
+            "run 3f2a9c1e7 at 10:15:31 took 2.5s\n"
+        )
+        again = (
+            "restoring\n"
+            "2026-12-02 08:00:01 start 900ms\n"
+            "/runner/_work/other/src/App.csproj : error NU1903: Package 'X' has a known "
+            "vulnerability\n"
+            "run 9b8c7d6e5 at 08:00:02 took 4s\n"
+        )
+        signature = checks.setup_signature(self.failed(first))
+        self.assertEqual(len(signature), 32)
+        self.assertEqual(checks.setup_signature(self.failed(again)), signature)
+
+    def test_only_the_last_lines_count(self):
+        tail = "".join(f"line {i}\n" for i in range(checks.SETUP_LINES))
+        first = checks.setup_signature(self.failed("early noise\n" + tail))
+        self.assertEqual(checks.setup_signature(self.failed("other noise\n" + tail)), first)
+
+    def test_another_command_exit_code_number_or_line_is_another_failure(self):
+        output = "error NU1903: Package 'X' has a known vulnerability\nrestore failed: 404\n"
+        signature = checks.setup_signature(self.failed(output))
+        for other in (
+            self.failed(output, run="dotnet build"),
+            self.failed(output, exit_code=2),
+            self.failed(output.replace("404", "410")),
+            self.failed(output.replace("Package 'X'", "Package 'Y'")),
+        ):
+            self.assertNotEqual(checks.setup_signature(other), signature)
+
+    def test_output_that_reads_like_an_outage_has_no_signature(self):
+        for output in (
+            "npm ERR! 503 Service Unavailable\n",
+            "npm ERR! code ECONNRESET\n",
+            "curl: (28) Connection timed out\n",
+            "fatal: unable to access: Could not resolve host: github.com\n",
+            "getaddrinfo EAI_AGAIN registry.npmjs.org\n",
+            "error: HTTP 429 too many requests\n",
+            "",
+            "\n  \n",
+        ):
+            self.assertIsNone(checks.setup_signature(self.failed(output)), output)
+
+
 class FailureSignatureTests(unittest.TestCase):
     """The same failure has the same signature in two runs; another failure does not."""
 

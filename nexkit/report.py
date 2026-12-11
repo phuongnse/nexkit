@@ -11,7 +11,14 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from . import autopilot, progress, refusal, textutil
-from .checks import failing_signatures, recorded, skipped_line, skipped_names, with_skipped
+from .checks import (
+    failing_signatures,
+    recorded,
+    setup_signature,
+    skipped_line,
+    skipped_names,
+    with_skipped,
+)
 from .config import CONFIG_PATH, after_workflows
 from .github import GitHubError, dispatched_runs_url, run_url
 from .maintain import (
@@ -1155,6 +1162,12 @@ def needs_person(
     if outcome == "agent_blocked" and questions(found.get("questions")):
         where = "the round's comment" if found.get("pull") else "the run's comment"
         why = _listed(why, _question_lines(found["questions"]), where)
+    if outcome == "agent_error" and found.get("setup_repeated"):
+        why = (
+            f"`setup` fails the same way on each try: {textutil.inline(found['setup_repeated'])} "
+            "stopped with the same error as the run before, so the base branch may need a fix "
+            "before any run can pass"
+        )
     if outcome == "agent_error" and found.get("timed_out"):
         do = (
             "comment `/nexkit plan` to split the issue into parts that each fit one session, "
@@ -1305,10 +1318,10 @@ def _retry(gh, decision, command, number, workflow_ref, default_branch, answer):
     return inputs
 
 
-def _earlier_errors(gh, decision):
-    """The transient errors that the runs before this run again stopped on, oldest first:
-    one for each run since the person's or NexKit's command they repeat. A review that a
-    stage of `/nexkit go` handed on keeps that stage's errors on the issue."""
+def _earlier_runs(gh, decision):
+    """The markers of the runs before this run again that stopped on a transient error,
+    oldest first: one for each run since the person's or NexKit's command they repeat. A
+    review that a stage of `/nexkit go` handed on keeps that stage's runs on the issue."""
     count = int(decision.get("retry") or 0)
     if not count:
         return []
@@ -1319,12 +1332,36 @@ def _earlier_errors(gh, decision):
             if run.get("transient_error") and run.get("url") != run_url():
                 found.append((comment.get("created_at") or "", comment["id"], run))
     found.sort(key=lambda item: item[:2])
-    errors = []
+    runs = []
     for _, _, run in found:
         # A `/nexkit go` that went on in its pull request shows its error in both places.
-        if not errors or errors[-1][0] != run.get("url"):
-            errors.append((run.get("url"), run["transient_error"]))
-    return [error for _, error in errors[-count:]]
+        if not runs or runs[-1].get("url") != run.get("url"):
+            runs.append(run)
+    return runs[-count:]
+
+
+def _earlier_errors(gh, decision):
+    """The transient errors that the runs before this run again stopped on, oldest first."""
+    return [run["transient_error"] for run in _earlier_runs(gh, decision)]
+
+
+def _setup_signature(agent):
+    """The signature of the `setup` failure that `agent` stopped on (`checks.setup_signature`),
+    or None when it stopped on anything else or on output that reads like an outage."""
+    failed = (agent or {}).get("setup")
+    if not isinstance(failed, dict) or (agent or {}).get("status") != "error":
+        return None
+    return setup_signature(failed)
+
+
+def _repeated_setup(gh, decision, signature):
+    """Whether the run before this run again stopped on a `setup` failure with `signature`,
+    the same command, exit code and error output, so that another try fails the same way
+    (see docs/merges-and-waits.md#transient-errors)."""
+    if not signature or not int(decision.get("retry") or 0):
+        return False
+    earlier = _earlier_runs(gh, decision)
+    return bool(earlier) and earlier[-1].get("setup_failure") == signature
 
 
 def errors_text(errors):
@@ -1387,6 +1424,9 @@ def _retrying(gh, cfg, decision, result, error, again, message):
     if len(errors) > 1:
         message += f"\n\n{errors_text(errors)}"
     fields = {"transient_error": str(error)}
+    signature = _setup_signature(result)
+    if signature:
+        fields["setup_failure"] = signature
     if again.get("at"):
         return autopilot.RETRY_WAITING, message, {**fields, "resume": again}
     return "retry", message, {**fields, "next": again}
@@ -2784,6 +2824,7 @@ def report(gh, decision, cfg, needs, artifacts, *, workflow_ref, default_branch)
         "timed_out",
         "questions",
         "transient_error",
+        "setup_failure",
         "next",
         "no_change",
         "protected_paths",
@@ -2946,6 +2987,14 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
         if failure:
             outcome, message = failure
             fields = {}
+            repeated = False
+            if action in ("implement", "fix"):
+                signature = _setup_signature(agent)
+                repeated = _repeated_setup(gh, decision, signature)
+            if repeated:
+                # `setup` failed the same way on the run before: another try cannot pass, so
+                # the engine hears an error that is no transient one.
+                agent = {**agent, "transient": False}
             error = _transient(decision, agent, publish, needs)
             command = progress.COMMANDS[action]
             now, refused, failed, again = datetime.now(UTC), None, False, None
@@ -2977,6 +3026,12 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
                 )
             elif failed:
                 outcome, message = "retry_failed", _retried(gh, decision, error, message)
+            elif repeated:
+                message += (
+                    "\n\n`setup` failed the same way as on the run before, so NexKit does not run "
+                    "the command again."
+                )
+                message = _retried(gh, decision, agent["error"], message)
             found = {
                 "pull": bool(decision.get("pr")),
                 "go": action == "implement" and not decision.get("pr"),
@@ -2985,6 +3040,7 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
                 "timed_out": bool((agent or {}).get("timed_out")),
                 "error": error if outcome == "retry_failed" else _failure_error(agent, publish),
                 "stops": int(decision.get("retry") or 0) + 1,
+                "setup_repeated": agent["setup"]["run"] if repeated else "",
             }
             reason = needs_person(outcome, cfg, found=found)
             if agent and agent.get("unchanged"):

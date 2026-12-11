@@ -632,8 +632,14 @@ def _agent(args, decision, stage, out):
                 "error": f"Setup command `{failed['run']}` failed with exit code "
                 f"{failed['exit_code']}:\n```\n{failed['output'][-2000:]}\n```",
                 # A registry or mirror that was down: one more try costs a setup, not an
-                # agent run.
+                # agent run. `report` stops early when the failure repeats the run before's
+                # (docs/merges-and-waits.md#transient-errors).
                 "transient": True,
+                "setup": {
+                    "run": failed["run"],
+                    "exit_code": failed["exit_code"],
+                    "output": failed["output"][-2000:],
+                },
             }
             (out / "result.json").write_text(json.dumps(result, indent=2))
             write_summary(summary(result, []), redact)

@@ -1386,6 +1386,12 @@ RETRY_LINE = (
     "The error looks transient, from the service, the network or the runner rather than the "
     "work, so NexKit runs the command {when}."
 )
+# A `setup` command that failed (`cli._agent` marks it transient): NexKit never reads its
+# output to judge that, so the line says only why it counts as transient.
+SETUP_RETRY_LINE = (
+    "A registry or mirror may have been down, so NexKit counts a `setup` failure as "
+    "transient and runs the command {when}."
+)
 # A session that gave no result that fits (`agent.unfit`), even when asked for it alone.
 UNFIT_RETRY_LINE = (
     "The agent gave no result that fits{asked}. Another run may give one, so NexKit runs "
@@ -1395,7 +1401,8 @@ UNFIT_RETRY_LINE = (
 
 def retry_line(result, again=None, total=1):
     """Why NexKit runs a stage's command again after `result`, and when: `again` is what
-    `_retry` returned, and `total` how many runs again `retry.wait_minutes` allows."""
+    `_retry` returned, and `total` how many runs again `retry.wait_minutes` allows. A
+    session that gave no fitting result, or a `setup` failure, has its own line."""
     result, again = result or {}, again or {}
     number = again.get("retry") or 1
     if again.get("at"):
@@ -1404,11 +1411,13 @@ def retry_line(result, again=None, total=1):
         when = f"again now: run again {number} of {total}"
     else:
         when = "once more"
-    if not result.get("unfit"):
-        line = RETRY_LINE.format(when=when)
-    else:
+    if result.get("unfit"):
         asked = ", even when asked for it alone" * bool(result.get("asked_again"))
         line = UNFIT_RETRY_LINE.format(asked=asked, when=when)
+    elif isinstance(result.get("setup"), dict):
+        line = SETUP_RETRY_LINE.format(when=when)
+    else:
+        line = RETRY_LINE.format(when=when)
     if again.get("at"):
         line += " A new command here replaces this."
     return line

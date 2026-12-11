@@ -20,7 +20,8 @@ its task-list checkboxes (see `state.record_editors`) counts for nothing, and `f
 `Edited` for it, so that nothing posts a second state comment over it and the item waits for a
 person. Only a writer's `/nexkit plan` or `/nexkit go` goes on: it sets the comment aside
 (`set_aside`) and stores the item's first state again. A state comment of the App whose
-document the current schema refuses, at any schema version, or that does not decode, stops the
+document neither the current schema nor, for version 1, its own kept schema accepts
+(`protocol.current_state` moves a valid one to version 2), or that does not decode, stops the
 item the same way: `find` raises `StateError` for it, and no host builds the item's state again
 over it. Every other marker counts only in a comment that `state.bot_record` accepts, as
 docs/security.md#comments-and-markers says.
@@ -116,7 +117,8 @@ def _document(comment):
         state = decoded(base64.b64decode(match.group(1)))
     except ValueError as error:
         raise StateError(f"Comment {comment['id']} holds no state document: {error}") from None
-    found = protocol.check(state, "state.schema.json", "state")
+    state, found = protocol.current_state(state, "state")
+    found = found or protocol.check(state, "state.schema.json", "state")
     if found:
         raise StateError(f"Comment {comment['id']} holds a broken state document: {found[0]}")
     return state

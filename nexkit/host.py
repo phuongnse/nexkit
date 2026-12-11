@@ -2190,9 +2190,15 @@ def after_go(gh, cfg, issue, comment, run, record, start, comments, write=False)
     if said:
         at, name = said[-1].get("created_at"), event_id("comment", said[-1])
         login = (said[-1].get("user") or {}).get("login") or ""
-        if name in seen:
-            # `take` stored it: a writer's pick on the questions as an answer (`_closing_answer`),
-            # any other comment as a comment.
+        # `take` stored it: a writer's pick on the questions as an answer (`_closing_answer`),
+        # any other comment as a comment. A comment that `take` stored before the questions
+        # existed, while the round ran, is a change of the state (`waitingChange`), so it is
+        # among the recent events, and its pick is still answered while the state waits for
+        # answers or for the round's result, under a name of its own.
+        taken = name in seen
+        answers_name = f"{name}-answer" if taken else name
+        pending = send_result or _waiting_asked(doc) is not None
+        if answers_name in seen or (taken and not (picked and by and pending)):
             heard = "commented"
         elif picked and by and gh.can_write(by):
             # Closing is a write: a collaborator who may only read comments on the questions.
@@ -2202,7 +2208,9 @@ def after_go(gh, cfg, issue, comment, run, record, start, comments, write=False)
                 raise Unfit("The round has no questions that the answer names.")
             answers = [{"question": picked[0], "option": picked[1]}]
             fields = {"by": _person(by, "writer"), "answers": answers, "note": "", "asked": asked}
-            events.append(_event("answered", number, at, name, **fields))
+            events.append(_event("answered", number, at, answers_name, **fields))
+        elif taken:
+            heard = "commented"
         else:
             # A collaborator, as `autopilot._commented_after` reads them.
             text = {"name": "comment", "ref": str(said[-1]["id"])}

@@ -739,7 +739,7 @@ def _empty(item):
     """The state document of an item before anything happened to it, at revision 1: the
     document that the prompt call carries the earlier rounds in."""
     return {
-        "schemaVersion": 1,
+        "schemaVersion": 2,
         "revision": 1,
         "item": item,
         "itemKind": "change",

@@ -30,6 +30,20 @@ WRITES = ("publish", "replaceChange", "updateChange", "accept", "createParts", "
 ROUND = ("working", "fixing", "checking", "reviewing")
 # The waits that a tick ends: those for a time.
 TIMED = ("time", "usageLimit", "requiredChecks")
+# The states that are not final: a marker that only a final state ends stays in each of them.
+OPEN = (
+    "new",
+    "planning",
+    "awaitingApproval",
+    "working",
+    "fixing",
+    "checking",
+    "reviewing",
+    "ready",
+    "accepting",
+    "failed",
+    "split",
+)
 # The states of a fix round: a count it took stands only once its review ends.
 COUNTING = ("fixing", "checking", "reviewing")
 # How long after the first refusal for required checks that have not passed the item stops
@@ -143,6 +157,9 @@ MARKERS = {
     ("again", "once"): (None, None),
     # A run that waited for a person's request runs again as theirs, once (`Step.resume`).
     ("again", "person"): ((), None),
+    # The first change that came during a plan or implement round on an item with no change.
+    # A plan run clears it (`Step.run`); only a final state ends it, `failed` and `split` too.
+    ("waitingChange",): (OPEN, None),
 }
 # The records of `rounds` that the item keeps across states: what a version or a checks result
 # ends, or that stays for the prompts, and so that no state ends.
@@ -171,7 +188,7 @@ class EngineError(ValueError):
 def blank(item):
     """The state document of a work item before its `created` event."""
     return {
-        "schemaVersion": 1,
+        "schemaVersion": 2,
         "revision": 0,
         "item": item,
         "itemKind": "change",

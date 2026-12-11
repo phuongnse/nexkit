@@ -5,7 +5,7 @@
   "type": "object",
   "properties": {
     "schemaVersion": {
-      "const": 1
+      "const": 2
     },
     "revision": {
       "type": "integer"
@@ -117,6 +117,20 @@
     },
     "hold": {
       "type": "boolean"
+    },
+    "waitingChange": {
+      "$comment": "A change (a writer's edit or a comment from anyone but `outside`) that came during a plan or implement round on an item with no change: `since` is the time of the first. A later change keeps it, every plan run clears it, and a final state ends it. Nothing starts from it yet, so a host can say that the item changed since its plan. Left out when there is none.",
+      "x-since": "1.5",
+      "type": "object",
+      "properties": {
+        "since": {
+          "$ref": "common.schema.json#/$defs/time"
+        }
+      },
+      "required": [
+        "since"
+      ],
+      "additionalProperties": false
     },
     "refusedAcceptable": {
       "$comment": "The version whose accept was refused while the latest observation of it said it was acceptable (`acceptable`): the engine does not accept it again for that observation, since a second refusal of it would only repeat (docs/engine-states.md#states). The engine drops it when the item's version changes. Left out when there is none.",

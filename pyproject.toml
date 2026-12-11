@@ -24,6 +24,7 @@ nexkit = [
     "templates/*",
     "protocol/v1/*.schema.json",
     "protocol/v1/*/*.schema.json",
+    "protocol/v1/state.1.json",
 ]
 
 [tool.ruff]

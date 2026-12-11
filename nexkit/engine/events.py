@@ -277,9 +277,20 @@ class Events:
             return False
         return self.follow_person(False)
 
+    def record_change(self):
+        """A change during a plan or implement round on an item with no change waits, once, with
+        the time of the first (`waitingChange`). Nothing starts from it. Whether it recorded."""
+        if self.state not in ("planning", "working") or self.s["change"]:
+            return False
+        if "waitingChange" in self.s:
+            return False
+        self.s["waitingChange"] = {"since": self.at}
+        return True
+
     def follow_person(self, person_go):
         """What a comment or a writer's edit does (`on_commented`). With `person_go`, an edit
-        also replaces a go that a person asked for, not only the engine's own."""
+        also replaces a go that a person asked for, not only the engine's own. A change that
+        cancels nothing during a plan or implement round is recorded (`record_change`)."""
         answered = "answers" in self.s["asked"]
         self.forget_answers()
         if self.round_commented():
@@ -290,6 +301,8 @@ class Events:
         if self.unstarted_go(person_go) is not None:
             self.start_plan()
             self.s["rounds"]["started"] = max(self.s["rounds"]["started"] - 1, 0)
+            return True
+        if self.record_change():
             return True
         plan = self.s["plan"]
         if (

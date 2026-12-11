@@ -160,13 +160,45 @@ class ProtocolTest(unittest.TestCase):
         self.assertIn("usd", " ".join(protocol.check(old, "state.schema.json")))
         path = HERE / "golden" / "state" / "v1" / "reviewing-with-findings.json"
         old = json.loads(path.read_text())
-        self.assertEqual(protocol.check(old, "state.schema.json"), [])
+        self.assertEqual(protocol.check(old, "state.1.json"), [])
         finding = old["rounds"]["lastReview"]["findings"][0]
         placed = {"severity": "blocking", "file": "a.py", "line": 3, "body": finding["body"]}
         old["rounds"]["lastReview"]["findings"][0] = placed
-        found = " ".join(protocol.check(old, "state.schema.json"))
+        found = " ".join(protocol.check(old, "state.1.json"))
         self.assertIn("file", found)
         self.assertIn("location is missing", found)
+        stepped, problems = protocol.current_state(old)
+        self.assertIs(stepped, old)
+        self.assertIn("location is missing", " ".join(problems))
+
+    def test_a_state_document_of_version_1_steps_to_version_2(self):
+        folder = HERE / "golden" / "state" / "v1"
+        for path in sorted(folder.glob("*.json")):
+            with self.subTest(path.name):
+                old = json.loads(path.read_text())
+                stepped, problems = protocol.current_state(old)
+                self.assertEqual(problems, [])
+                self.assertEqual(stepped, {**old, "schemaVersion": 2})
+                self.assertEqual(protocol.check(stepped, "state.schema.json"), [])
+                self.assertEqual(old["schemaVersion"], 1)
+
+    def test_the_step_refuses_a_version_1_document_with_a_waiting_change(self):
+        old = json.loads((HERE / "golden" / "state" / "v1" / "planning.json").read_text())
+        old["waitingChange"] = {"since": "2026-11-23T15:00:00Z"}
+        stepped, problems = protocol.current_state(old, "request.state")
+        self.assertIs(stepped, old)
+        self.assertIn("request.state.waitingChange", " ".join(problems))
+
+    def test_the_step_leaves_any_other_version_for_the_current_schema(self):
+        doc = example("state/planning.json")
+        for version in (True, 3, 1.0, "1", None):
+            with self.subTest(version=version):
+                state = {**doc, "schemaVersion": version}
+                self.assertEqual(protocol.current_state(state), (state, []))
+                self.assertIn("schemaVersion", " ".join(protocol.check(state, "state.schema.json")))
+        self.assertEqual(protocol.current_state(doc), (doc, []))
+        self.assertEqual(protocol.current_state(None), (None, []))
+        self.assertEqual(protocol.current_state([1]), ([1], []))
 
     def test_a_finding_location_is_the_file_and_the_line(self):
         self.assertEqual(protocol.finding_location("a.py", 3), "a.py:3")
@@ -228,7 +260,7 @@ class ProtocolTest(unittest.TestCase):
                 {**new, "schemaVersion": True, "itemKind": "pull"},
                 "state.schema.json",
                 [
-                    "value.schemaVersion must be 1",
+                    "value.schemaVersion must be 2",
                     "value.itemKind must be one of 'change', 'reviewOnly'",
                 ],
             ),
@@ -419,7 +451,8 @@ class ProtocolTest(unittest.TestCase):
         package = HERE.parent / "nexkit"
         files = [str(path.relative_to(package)) for path in (package / "protocol").rglob("*")]
         shipped = {name for name in files if any(fnmatch.fnmatch(name, g) for g in globs)}
-        self.assertEqual(shipped, {f"protocol/v1/{name}" for name in schema_files()})
+        kept = {"protocol/v1/state.1.json"}
+        self.assertEqual(shipped, {f"protocol/v1/{name}" for name in schema_files()} | kept)
 
     def test_the_page_lists_the_attention_reasons_and_the_waits(self):
         reasons = protocol.load("common.schema.json")["$defs"]["attentionReason"]["enum"]

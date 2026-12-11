@@ -1912,6 +1912,11 @@ def merge_pull(gh, cfg, target, row, message, workflow, default_branch):
         if commit:
             row["on_base"] = commit
         return outcome, f"✅ Checks and AI review passed on `{head[:7]}`.\n\n{text}"
+    # Last, since a sweep notices a writer's change only when it runs: the events not taken yet
+    # are taken here, and a change of requirements that no round carried on stops the merge.
+    stopped = _requirements_guard(gh, cfg, target, message)
+    if stopped:
+        return stopped
     for attempt in range(MERGE_TRIES):
         tip = _tip(gh, target["base"])
         try:
@@ -1955,6 +1960,61 @@ def merge_pull(gh, cfg, target, row, message, workflow, default_branch):
         started = "\n".join(filter(None, [started, *swept]))
     parts = ["\n".join(lines), started]
     return "merged", message + "".join(f"\n\n{part}" for part in parts if part)
+
+
+def _requirements_guard(gh, cfg, target, message):
+    """None when the merge of `target`'s pull request may go on, else (outcome, message) of a merge
+    that a change of requirements stops. It takes the events of the issue that its stored state
+    has not taken yet (`host.take`), which the engine answers: a writer's edit of the issue or of
+    their own comment, or a plain comment, after the review, cancels the pending `accept` and
+    stores `requirementsChanged`. Nothing here tells the engine a refusal, since its answer is what
+    stopped the accept. With a person's fix round stored, autopilot's sweep starts it and the
+    pull request merges after its next review (`carry_on`); otherwise a person comments
+    `/nexkit fix <the change>` (`merge_refused`). A take that fails only warns, and the merge
+    decides on the state as stored, as every run does (`cli._take`): the sweep and the next run
+    still find a change that was not taken."""
+    from . import item_state
+    from .host import Refused, stored, take
+
+    issue, pr = target["issue"], target["pr"]
+    try:
+        take(gh, cfg, issue)
+    except (Refused, item_state.StateError, GitHubError) as exc:
+        why = autopilot.logged(exc)
+        print(f"::warning::Could not take the events of #{issue} before the merge: {why}")
+    try:
+        doc = stored(gh, cfg, issue)[1]
+    except Refused as exc:
+        why = autopilot.logged(exc)
+        print(f"::warning::Could not read the state of #{issue} before the merge: {why}")
+        return None
+    if not doc or "requirementsChanged" not in doc:
+        return None
+    stop = " NexKit did not merge it: the requirements changed since the review"
+    carried = any(
+        action["kind"] == "runAgent" and action.get("stage") == "fix" and not action.get("started")
+        for action in doc.get("pending") or []
+    )
+    if carried:
+        text = (
+            f"{stop}. A fix round carries the change on and revises the plan's criteria, then "
+            "the checks and the review run again."
+        )
+        return "carry_on", (message + text).strip()
+    do = (
+        f"comment `/nexkit fix <the change>` on pull request #{pr} to carry the change of "
+        "requirements onto it"
+    )
+    why = (
+        "the requirements changed since the review, and NexKit merges no pull request before a "
+        "fix round carries the change on"
+    )
+    target["found"] = {"refused": (do, why)}
+    text = (
+        f"{stop}, and no round carries the change on yet. Comment `/nexkit fix <the change>` "
+        "on this pull request to carry it on."
+    )
+    return "merge_refused", (message + text).strip()
 
 
 def _ended(pull):

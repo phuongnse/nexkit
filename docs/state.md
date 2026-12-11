@@ -116,7 +116,7 @@ A person meets these outcomes in run comments and in `nexkit status --json`. [Wh
 | `ready` | Checks and the AI review passed. A person decides what follows. |
 | `merged` | NexKit merged the pull request after checks and review passed. |
 | `auto_fix` | Checks or the review found something, and an automatic fix round started, up to `fix.max_auto_rounds`. |
-| `carry_on` | A writer changed the requirements while the round ran, and a fix round that carries the change on starts next. It is a person's round and counts no automatic round. |
+| `carry_on` | A writer changed the requirements while the round ran, or before its merge, which did not happen. A fix round that carries the change on starts next. It is a person's round and counts no automatic round. |
 | `conflict_fix` | The pull request conflicts with its base branch, and a round to resolve it started. |
 | `up_to_date` | Git merges the base branch cleanly and GitHub does not report a conflict, so the round had nothing to do. The pull request goes back to where its checks and review left it: ready, merged when `merge.auto` is on, or reviewed again on the same commit when they were of another commit or did not pass. The round counts against neither `fix.max_auto_rounds` nor `conflicts.max_rounds`. |
 | `held` | A label holds the issue, so the round waits. A sweep starts it once no label holds the issue. |
@@ -147,6 +147,6 @@ A person meets these outcomes in run comments and in `nexkit status --json`. [Wh
 | `publish_failed` | NexKit could not publish the agent's result. |
 | `review_failed` | The AI review did not complete. A person posts `/nexkit review` again. |
 | `needs_human` | Checks or the AI review still need attention, and no automatic fix round remains. |
-| `merge_refused` | GitHub refused the automatic merge. A person decides how to unblock it. |
+| `merge_refused` | GitHub refused the automatic merge, or the requirements changed since the review and no fix round carries the change on, so NexKit did not try it. A person decides how to unblock it. |
 | `retry_failed` | A transient error stopped the run again after every wait of `retry.wait_minutes`. |
 | `close_failed`, `on_base_failed` | GitHub refused NexKit's close, or the engine refused to decide the end, though no change is needed or the base branch already holds it. A person closes the issue, or the pull request and its issue. |

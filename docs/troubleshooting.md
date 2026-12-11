@@ -158,7 +158,7 @@ The secret the agent names does not hold a working credential. It is a subscript
 
 NexKit shows this when the agent finished, but its structured result lacks a field or has one of the wrong type. NexKit shows "stopped (error_max_structured_output_retries)" instead when Claude Code gives up on a result that fits the schema after its retries.
 
-NexKit handles either case itself, as [a result that does not fit](agents-and-profiles.md#a-result-that-does-not-fit) says. When the result still does not fit, NexKit runs the command again, as after a transient error. A person is needed only when the run after the last wait of `retry.wait_minutes` stops the same way (see [a run kept stopping on a transient error](needs-a-person.md#a-run-kept-stopping-on-a-transient-error)). Then run the command again. If it keeps happening with one model, use a stronger model for that stage.
+NexKit handles either case itself, as [a result that does not fit](agents-and-profiles.md#a-result-that-does-not-fit) says. When the result still does not fit, NexKit runs the command again, as after a transient error. A person is needed only when the run after the last wait of `retry.wait_minutes` stops the same way (see [a run kept stopping on a transient error](needs-a-person-runs.md#a-run-kept-stopping-on-a-transient-error)). Then run the command again. If it keeps happening with one model, use a stronger model for that stage.
 
 ### The agent timed out
 

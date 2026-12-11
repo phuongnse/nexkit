@@ -2285,6 +2285,47 @@ class ScenarioTests(unittest.TestCase):
         self.assertIn("`@olivia` commented while pull request #6 is open", started["body"])
         self.assertIn("revises the plan's criteria", started["body"])
 
+    def test_a_writers_edit_while_the_go_round_reviews_stops_its_merge_until_a_fix_round_carries_it(
+        self,
+    ):
+        revised = "A name has at most 200 characters."
+        fixes = []
+
+        def edit(pipe, pull):
+            at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+            pipe.gh.edit_issue(5, "Please add it.\nA name has at most 200 characters.", at=at)
+
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                return plan(acceptance_criteria=["A name has at most 100 characters."])
+            if inputs["command"] == "go":
+                return {**done(), "meanwhile": edit}
+            fixes.append(inputs)
+            found = done()
+            found["agent"]["output"] = {
+                "status": "done",
+                "summary": "Allowed 200.",
+                "checks_run": [],
+                "changes": [],
+                "testing": "",
+                "acceptance_criteria": [revised],
+            }
+            return found
+
+        pipe = Pipeline(self, config(merge={"auto": True}), script)
+        pipe.issue(5)
+        played = pipe.play()
+        # The go round did not merge: the fix round carried the change on, and then 6 merged once.
+        self.assertEqual(played, [("plan", 5), ("go", 5), ("fix", 6)])
+        [fix] = fixes
+        self.assertEqual(fix["auto"], "autopilot,requirements")
+        self.assertEqual(len(pipe.gh.merged), 1)
+        self.assertEqual(pipe.gh.merged[0][0], 6)
+        self.assertIn(f"- [ ] {revised}", latest_plan(pipe.gh.comments(5))["body"])
+        [go_round] = pipe.gh.comments_matching(6, "the requirements changed since the review")
+        self.assertIn("A fix round carries the change on", go_round["body"])
+        self.assertNotIn("requirementsChanged", item_state.read(pipe.gh, 5)[1])
+
     def test_a_comment_of_a_reader_and_an_edit_of_the_app_start_no_fix_round(self):
         def now():
             return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")

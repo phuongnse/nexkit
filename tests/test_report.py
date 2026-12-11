@@ -1268,6 +1268,28 @@ class ReportTests(ReportCase):
         self.assertEqual(self.stored_state(cfg)["rounds"].get("updates", 0), 0)
         self.assertNotIn("updated_branch", self.gh.run_comments(6)[-1]["run"])
 
+    def test_a_second_command_on_the_same_head_updates_after_a_refused_update(self):
+        cfg, d = self.behind_setup()
+        refusal = GitHubError(403, "Resource not accessible by integration")
+        with mock.patch.object(self.gh, "update_branch", side_effect=refusal):
+            outcome = self.run_report(d=d, cfg=cfg, published=False, start=True)
+        self.assertEqual(outcome["outcome"], "retry_waiting")
+        self.assertEqual(self.gh.updated, [])
+        # A person's second `/nexkit fix` on the same head: the engine leaves the item in
+        # `fixing` with the run pending and no wait, and keeps the events it took before.
+        read = item_state.read(self.gh, 5)
+        doc = copy.deepcopy(read[1])
+        doc.update(state="fixing", waits=[], pending=[engine_run("fix", HEAD)], again={})
+        doc["revision"] += 1
+        assert item_state.write(self.gh, 5, doc, read)
+        self.setup_failure(
+            "10:00:00 restoring in 3s\n/runner/_work/b/b/App.csproj: NU1903 advisory\n"
+        )
+        outcome = self.run_report(d=d, cfg=cfg, published=False, start=True)
+        self.assertEqual(outcome["outcome"], "retry")
+        self.assertEqual(self.gh.updated, [(6, HEAD)])
+        self.assertEqual(self.stored_state(cfg)["change"]["version"], "e" * 40)
+
     def test_a_setup_failure_whose_head_does_not_move_gets_the_first_wait(self):
         cfg, d = self.behind_setup()
         with (

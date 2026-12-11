@@ -4602,12 +4602,14 @@ def setup_updated(gh, cfg, decision, head, why=None, write=False):
     answered `("update",)`), as it decides it (`report._setup_update`): `head` is the pull
     request's new head, or `why` GitHub's refusal, or the words that the head did not move, with
     `head` None. The result answers the `updateChange` that the stored state holds as pending,
-    with its id and change version. The answer is `("now", count)` for the fix to run again on
-    the new head at once, `("later", until, count)` or `("failed",)` after a refusal, as
-    `stage_transient` says. It decides on the stored state alone. `write` stores the answer
-    (`decide_all`). Raises `Refused`, also when the stored state holds no pending
+    with its id and change version, under an event id that holds the run's id, so that a second
+    command on the same head is not taken for the first. The answer is `("now", count)` for the
+    fix to run again on the new head at once, `("later", until, count)` or `("failed",)` after a
+    refusal, as `stage_transient` says. It decides on the stored state alone. `write` stores the
+    answer (`decide_all`). Raises `Refused`, also when the stored state holds no pending
     `updateChange`, and then stores nothing."""
     number, pr, old = decision["issue"], decision["pr"], _stage_version(decision)
+    name = f"setup-update-{pr}-{old}-{_run_event_id()}"
 
     def row(state):
         pending = _pending_action(state, "updateChange")
@@ -4623,7 +4625,7 @@ def setup_updated(gh, cfg, decision, head, why=None, write=False):
             "changeVersion": pending.get("changeVersion"),
             "result": result,
         }
-        return [_event("actionFinished", number, None, f"setup-update-{pr}-{old}", **fields)]
+        return [_event("actionFinished", number, None, name, **fields)]
 
     state, answers = decide_all(gh, cfg, number, row, pull=pr, write=write)
     actions = [action for _, found in answers for action in found]

@@ -41,7 +41,7 @@ This section maps the engine's words onto GitHub.
 | One event at a time | One concurrency group for each issue, which takes each event of the item in turn, as [Take and store events one at a time](#take-and-store-events-one-at-a-time) says |
 | One writer of the state | The item's concurrency group is the state comment's only writer, which stands for the compare-and-set, as [Take and store events one at a time](#take-and-store-events-one-at-a-time) says |
 
-What exists only because of GitHub stays in the GitHub host: the GitHub App, statuses, branch clean-up, watching CI and flaky runs, Dependabot, shards, artifacts, carrying a review over a base merge, and up-to-date rules. Each reaches the engine as an event or a result. A failure the base branch has is a `runChecks` result. A branch behind its base is an `accept` refused as `behind`, or an observation while its checks run, which the engine answers with an `updateChange` that the host carries out by merging the base into the branch.
+What exists only because of GitHub stays in the GitHub host: the GitHub App, statuses, branch clean-up, watching CI and flaky runs, Dependabot, shards, artifacts, carrying a review over a base merge, and up-to-date rules. Each reaches the engine as an event or a result. A failure the base branch has is a `runChecks` result. A branch behind its base is an `accept` refused as `behind`, or an observation sent while its checks run or with a fix round's `setup` stop. The engine answers with an `updateChange`, which the host carries out by merging the base into the branch.
 
 ## Policies and settings
 

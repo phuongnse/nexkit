@@ -145,7 +145,14 @@ def comment_event(number, body, login="olivia", on_pull=False, comment_id=7):
 # The command that a person posts for the action that a decision of `route` starts, and the
 # action that `route` decides for each command that a reply names.
 COMMAND_OF = {"plan": "plan", "implement": "go", "fix": "fix", "review": "review"}
-STARTS = {"plan": "plan", "go": "implement", "fix": "fix", "review": "review", "trust": "maintain"}
+STARTS = {
+    "plan": "plan",
+    "go": "implement",
+    "fix": "fix",
+    "review": "review",
+    "trust": "maintain",
+    "split": "maintain",
+}
 # What a reply says to do on GitHub, besides a command: "post the command again" is the stopped
 # run's own command, and each other step is one action on the fake GitHub.
 AGAIN = re.compile(r"\bpost (?:the|its) command again\b")
@@ -155,11 +162,12 @@ ACTIONS = {
     "close-issue": re.compile(r"\bclose the issue\b|\band its issue\b"),
     "approve": re.compile(r"\bapprove the pull request\b"),
     "delete-state": re.compile(r"\bdelete the `### NexKit state` comment\b"),
-    "push": re.compile(r"\bpush a commit to the pull request's branch\b"),
+    "push": re.compile(r"\bpush a (?:new )?commit to the pull request's branch\b"),
+    "merge-base": re.compile(r"\bmerge the base branch into (?:it|the pull request's branch)\b"),
 }
 # The actions that end the stored run that the item still holds. They come before the command that
 # the person posts after them.
-PREPARE = ("delete-state", "push")
+PREPARE = ("delete-state", "push", "merge-base")
 
 
 def steps(reply, again=None, actions=False):
@@ -234,7 +242,7 @@ def act_on_github(gh, cfg, number, step, pull, login):
         gh.issue_comments[number] = [
             c for c in gh.issue_comments[number] if not c["body"].startswith("### NexKit state")
         ]
-    elif step == "push":
+    elif step in ("push", "merge-base"):
         gh.pulls[pull]["head"]["sha"] = "f" * 40
     else:
         return approve(gh, cfg, pull, login)

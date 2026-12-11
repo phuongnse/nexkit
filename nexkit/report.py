@@ -207,11 +207,16 @@ NO_CHANGE_PLAN = autopilot.person(
     "the plan finds that no change is needed, and NexKit closes an issue by itself only with "
     "autopilot",
 )
-TOO_LARGE = autopilot.person(
-    autopilot.SPLIT_DO, "the plan says the issue is too large for one session"
+# Where autopilot does not carry the item on, a plain comment plans nothing again, so the way to
+# make the issue smaller is `/nexkit plan` (autopilot's own waits keep `autopilot.SPLIT_DO`).
+TOO_LARGE_DO = (
+    "split the issue by hand into parts that each fit one session, with the `request` skill, "
+    "then comment `/nexkit split` on it, or make it smaller and comment `/nexkit plan <the "
+    "change>`"
 )
+TOO_LARGE = autopilot.person(TOO_LARGE_DO, "the plan says the issue is too large for one session")
 READY = autopilot.person(
-    "review the pull request, then merge it or close it",
+    "review the pull request, then merge it, or comment `/nexkit fix <what to change>` on it",
     "checks and the AI review passed, and with `merge.auto` off a person decides the merge",
 )
 PAUSED_REASON = autopilot.person(
@@ -1438,7 +1443,7 @@ def _up_to_date(gh, cfg, decision, agent, message, workflow_ref, default_branch)
                 "the round found nothing to merge and its checks and review did not pass this "
                 f"commit, and NexKit could not start a review: {autopilot.quoted(error)}"
             )
-            reason = autopilot.person("comment `/nexkit review` on the pull request", why)
+            reason = autopilot.person(PUSH_REVIEW, why)
         else:
             fields["next"] = inputs
             message += (

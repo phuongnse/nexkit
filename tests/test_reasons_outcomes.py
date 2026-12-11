@@ -6,6 +6,11 @@ close passes when the mention's reason, listed by `nexkit status` before the ste
 A cause outside GitHub, which the fake injects for the setup, is cleared before the step is played.
 The test fails when `NEEDS_PERSON` has an outcome with no case, and when a case names an outcome
 that it no longer has.
+
+`REASONS` holds the cases of the other reasons of report.py, maintain.py and status.py, which are
+followed the same way. A second test reads the three modules for every `person(` call and `*_DO`
+step, and fails when one has no case in `SITES` or a case has no reason. The functions of the merge
+paths are named in `MERGE_PATHS` and left to a later test.
 """
 
 import json
@@ -14,11 +19,15 @@ import unittest
 from datetime import UTC, datetime, timedelta
 from unittest import mock
 
-from nexkit import autopilot, host, item_state, progress, refusal, report, status
+from nexkit import agent, autopilot, host, item_state, progress, refusal, report, status
+from nexkit import maintain as maintain_module
 from nexkit.github import GitHubError
-from nexkit.state import empty_state, render_state
+from nexkit.maintain import maintain, resolve_conflicts
+from nexkit.state import empty_state, render_run, render_state, setup_fingerprint
 from tests import reasons
-from tests.support import FIX_OUTPUT, FakeGitHub, make_config, store_fields
+from tests.support import FIX_OUTPUT, FakeGitHub, make_config, play_steps, store_fields
+from tests.test_conflicts import CHECKED, NEW_BASE
+from tests.test_host import ACCEPT_ATTENTION, engine_run, round_stored
 from tests.test_report import (
     HEAD,
     TOKENS,
@@ -38,13 +47,17 @@ class Stop:
     stopped, the configuration, the pull request that is open for it or None, and what clears a
     cause that the setup injected on the fake GitHub, called before a step is played."""
 
-    def __init__(self, outcome, d, cfg, pull=None, clear=None):
+    def __init__(self, outcome, d, cfg, pull=None, clear=None, reply=None, again=None):
         self.outcome, self.decision, self.cfg = outcome, d, cfg
         self.pull, self.clear = pull, clear
+        self.given = reply
+        # The command that "post the command again" posts: the stopped run's own.
+        self.again = again or (reasons.COMMAND_OF[d["action"]] if d else None)
 
     @property
     def reply(self):
-        return self.outcome["attention"]
+        """The reason that the case is about: the mention's, or what `nexkit status` lists."""
+        return self.given if self.given is not None else self.outcome["attention"]
 
 
 def config(**settings):
@@ -70,11 +83,12 @@ class OutcomeCase(ReportCase):
         self.setUp()
 
     def stopped(self, name):
-        """The `Stop` of case `name` on a new fake GitHub."""
+        """The `Stop` of case `name` of `CASES` or of `REASONS` on a new fake GitHub."""
         self.fresh()
-        outcome, method = CASES[name]
+        outcome, method = CASES[name] if name in CASES else (None, REASONS[name])
         stop = getattr(self, method)()
-        self.assertEqual(stop.outcome["outcome"], outcome, name)
+        if outcome:
+            self.assertEqual(stop.outcome["outcome"], outcome, name)
         self.assertTrue(stop.reply, name)
         return stop
 
@@ -386,6 +400,277 @@ class OutcomeCase(ReportCase):
             outcome = self.run_report(d, cfg, published=False, stored=True)
         return Stop(outcome, d, cfg, pull=6)
 
+    # The other reasons of `report`: a plan, a ready pull request, a pause and a review that
+    # could not start.
+
+    def planned(self, plan, cfg=None, comment=1):
+        """A plan run whose agent gave `plan`, without autopilot (`config_off`), so that the plan
+        waits for a person. The issue has no pull request."""
+        cfg = cfg or config_off()
+        result = {"status": "done", "tokens": TOKENS, "output": plan}
+        self.write("nexkit-agent", "result.json", result)
+        posted = {
+            "published": True,
+            "comment": f"https://github.com/acme/app/issues/5#issuecomment-{comment}",
+        }
+        needs = {"publish": {"outputs": {"result": json.dumps(posted)}}}
+        outcome = self.needing(needs, decision("plan"), cfg)
+        self.without_pull()
+        # `report` sends a plan's result to the engine only for an item that autopilot takes. Here
+        # the engine has taken it, as it has for such an item whose plan still waits for a person,
+        # so that a writer's command decides on the plan and not on the plan run that is pending.
+        host.plan_carried_on(self.gh, cfg, self.gh.issue(5), decision("plan"), plan, write=True)
+        return Stop(outcome, decision("plan"), cfg)
+
+    def plan_no_change(self):
+        stop = self.planned({"no_change": "Done by 8b9cb87."})
+        self.assertEqual(stop.reply, report.NO_CHANGE_PLAN)
+        return stop
+
+    def plan_too_large(self):
+        stop = self.planned({"too_large": True, "split": []})
+        self.assertEqual(stop.reply, report.TOO_LARGE)
+        # The parts that a person files by hand, as a plan that is too large asks for.
+        for part in (7, 8):
+            self.gh.add_issue(part)
+            self.gh.parents[part] = 5
+        return stop
+
+    def plan_questions(self):
+        stop = self.planned({"questions": [QUESTION]})
+        self.assertTrue(
+            stop.reply.startswith("answer the plan's questions with `/nexkit plan <answers>`")
+        )
+        return stop
+
+    def ready_merge_by_hand(self):
+        self.candidate()
+        cfg = config()
+        stop = Stop(self.run_report(cfg=cfg), decision(), cfg, pull=6)
+        self.assertEqual(stop.reply, report.READY)
+        return stop
+
+    def criterion(self, status, name="floats add"):
+        review = review_result()
+        review["output"]["criteria"].append(
+            {"criterion": name, "status": status, "test": "", "evidence": "No float test."}
+        )
+        return review
+
+    def ready_confirm(self, auto):
+        self.candidate(review=self.criterion("unverifiable", "passes five runs in a row"))
+        cfg = config(merge={"auto": auto}, notify=["olivia"])
+        stop = Stop(self.run_report(cfg=cfg), decision(), cfg, pull=6)
+        self.assertTrue(stop.reply.startswith("confirm from the diff and the checks"), stop.reply)
+        return stop
+
+    def ready_confirm_auto(self):
+        return self.ready_confirm(True)
+
+    def ready_confirm_by_hand(self):
+        return self.ready_confirm(False)
+
+    def ready_decide(self, auto, confirm=False):
+        """A review that finds a checklist item that only a person decides not met, which no
+        fix round takes up."""
+        accepted = "The change adds no exception to a check and loosens none"
+        review = self.criterion("unverifiable") if confirm else review_result()
+        review["output"]["verdict"] = "request_changes"
+        review["output"]["findings"] = []
+        entry = {"number": 1, "answer": "not_met", "evidence": "scan.json:3", "item": accepted}
+        review["output"]["checklist"] = [{**entry, "person": True}]
+        self.candidate(review=review)
+        checklist = [{"text": accepted, "person": True}]
+        cfg = config(merge={"auto": auto}, review={"checklist": checklist}, notify=["olivia"])
+        stop = Stop(self.run_report(cfg=cfg), decision(), cfg, pull=6)
+        self.assertTrue(stop.reply.startswith("decide the checklist items"), stop.reply)
+        return stop
+
+    def ready_decide_auto(self):
+        return self.ready_decide(True)
+
+    def ready_decide_by_hand(self):
+        return self.ready_decide(False)
+
+    def paused(self):
+        """A plan that stopped at the usage limit, which NexKit does not resume."""
+        limit = {
+            "status": "paused",
+            "error": "Claude hit the account's usage limit: You've hit your session limit",
+            "limit": "You've hit your session limit · resets 4:40am (UTC)",
+            "resume_at": "2026-10-11T04:40:00Z",
+            "reset_known": True,
+        }
+        self.write("nexkit-agent", "result.json", limit)
+        cfg, d = config_off(usage_limit={"resume": False}), decision("plan")
+        stop = Stop(self.run_report(d=d, cfg=cfg, published=False, start=True), d, cfg)
+        self.without_pull()
+        self.assertEqual(stop.reply, report.PAUSED_REASON)
+        return stop
+
+    def up_to_date_review(self):
+        """A conflict round that found nothing to do, whose review of the head could not start:
+        the review is of an earlier version, and the dispatch fails."""
+        cfg = config(merge={"auto": True})
+        last = {"round": 1, "version": "b" * 40, "verdict": "approve", "findings": []}
+        rounds = {"lastReview": last, "criteria": ["met"], "conflicts": 1}
+        round_stored(
+            self.gh,
+            cfg,
+            5,
+            6,
+            HEAD,
+            state="fixing",
+            pending=[engine_run("fix", HEAD)],
+            rounds=rounds,
+        )
+        self.write("nexkit-agent", "result.json", agent.up_to_date("main"))
+        d = decision("fix", pr=6, target=6, head=HEAD, auto=True, conflicts=True)
+        refused = mock.patch.object(self.gh, "dispatch", side_effect=GitHubError(503, "down"))
+        with refused:
+            outcome = self.run_report(d=d, cfg=cfg, published=False)
+        stop = Stop(outcome, d, cfg, pull=6)
+        stop.clear = lambda: None
+        self.assertTrue(stop.reply.startswith(report.PUSH_REVIEW))
+        return stop
+
+    # The reasons of `maintain`: a stop whose next round could not start, and a close that
+    # GitHub refused.
+
+    def superseded(self, **row):
+        """A fix round of pull request 6 that is in its checks on `CHECKED` when the base branch
+        moves under it, as `SupersededTests.setUp` builds it, with the fields `row` in its run
+        comment. Gives the configuration."""
+        cfg = config(setup=["npm ci"])
+        self.gh = gh = FakeGitHub()
+        gh.add_issue(5)
+        gh.add_pull(6, 5, head_sha=CHECKED)
+        gh.comment(6, render_state({"version": 2, "issue": 5, "auto_fixes": 1}))
+        first = {"round": 1, "trigger": "implement", "status": "success", "outcome": "auto_fix"}
+        gh.comment(6, render_run({**first, "url": "https://x/runs/1", "head": "a" * 40}))
+        fix = {
+            "round": 2,
+            "trigger": "fix (auto)",
+            "status": "running",
+            "url": "https://github.com/acme/app/actions/runs/50",
+            "head": "a" * 40,
+            "setup": setup_fingerprint(cfg["setup"]),
+            **row,
+        }
+        gh.comment(6, render_run(fix))
+        round_stored(gh, cfg, 5, 6, head=CHECKED, rounds={"counted": 1, "automatic": True})
+        order = ["route", "agent", "publish", "shards", "verify", "combine", "review", "report"]
+        jobs = [{"name": f"nexkit / {job}", "status": "completed"} for job in order]
+        jobs = jobs[: order.index("verify")]
+        jobs.append({"name": "nexkit / verify (unit)", "status": "completed"})
+        jobs.append({"name": "nexkit / verify (e2e)", "status": "in_progress"})
+        gh.jobs[50] = jobs
+        gh.runs[50] = {"status": "in_progress", "run_attempt": 1}
+        # `main` moved since the round published `CHECKED`.
+        gh.branches["main"] = NEW_BASE
+        return cfg
+
+    def stop_sweep(self, cfg):
+        """The sweep that stops the round, and the stop that it left on the pull request."""
+        with mock.patch("nexkit.maintain.time.sleep"):
+            resolve_conflicts(self.gh, "main", "nexkit.yml", "main", 3, delay=0)
+        run = self.gh.run_comments(6)[-1]["run"]
+        self.assertEqual((run["status"], run["outcome"]), ("failure", "stop_failed"))
+        self.assertEqual(run["attention"], maintain_module.STOP_FAILED_REASON)
+        return Stop(run, None, cfg, pull=6, reply=run["attention"], again="review")
+
+    def stop_failed_behind(self):
+        """The rules want pull requests up to date, the head lacks the base branch, and GitHub
+        refuses to update the branch."""
+        cfg = self.superseded()
+        self.gh.strict = True
+        self.gh.compares[(NEW_BASE, CHECKED)] = {"behind_by": 1}
+        refused = mock.patch.object(self.gh, "update_branch", side_effect=GitHubError(422, "no"))
+        with refused:
+            return self.stop_sweep(cfg)
+
+    def stop_failed_conflicting(self):
+        """The pull request conflicts with the base branch, and a conflict round started on this
+        commit of the base branch already, so none starts again."""
+        cfg = self.superseded(conflicts_started=NEW_BASE)
+        self.gh.pulls[6]["mergeable"] = False
+        return self.stop_sweep(cfg)
+
+    def base_close_failed(self):
+        """A pull request whose base branch already holds its change, that GitHub refuses to
+        close, as `OnBaseTests.setUp` builds it."""
+        self.gh = gh = FakeGitHub()
+        gh.add_issue(5)
+        gh.add_pull(6, 5, head_sha="e" * 40)
+        gh.on_base.add("e" * 40)
+        row = {"round": 1, "trigger": "review (auto)", "url": "https://x/6/1", "status": "success"}
+        gh.comment(6, render_run({**row, "outcome": "branch_updated"}))
+        found = {"action": "maintain", "task": "on_base", "issue": 5, "pr": 6, "base": "main"}
+        found.update(head="e" * 40, merge_base="c" * 40)
+        cfg = config()
+        refused = mock.patch.object(gh, "close_pull", side_effect=GitHubError(403, "No"))
+        with refused:
+            lines = maintain(gh, found, cfg, workflow="nexkit.yml", ref="main")
+        self.assertEqual(lines, ["#6: on_base_failed."])
+        run = gh.run_comments(6)[-1]["run"]
+        self.assertEqual(run["attention"], maintain_module.ON_BASE_FAILED)
+        return Stop(run, None, cfg, pull=6, reply=run["attention"])
+
+    # The reasons that `nexkit status` gives a pull request from its rounds.
+
+    def listed_pull(self, cfg):
+        """The reason that `nexkit status` lists for pull request 6, or None."""
+        found = status.collect(self.gh, cfg, workers=1)["needs_person"]
+        return next((item["reason"] for item in found if item["number"] == 6), None)
+
+    def pull_status(
+        self, rounds, cfg, state="ready", conflicting=False, attention=ACCEPT_ATTENTION
+    ):
+        """Pull request 6 whose round comments are `rounds`, stored as `state` with `attention`,
+        and the reason that `nexkit status` lists for it: a case of `pull_item`."""
+        self.gh.pulls[6]["mergeable"] = not conflicting
+        for number, row in enumerate(rounds, 1):
+            url = f"https://github.com/acme/app/actions/runs/{number}"
+            self.gh.comment(6, render_run({"round": number, "url": url, "trigger": "fix", **row}))
+        pending = [] if state in ("ready", "failed") else None
+        extra = {"attention": attention} if attention else {}
+        round_stored(self.gh, cfg, 5, 6, HEAD, state=state, pending=pending, **extra)
+        reason = self.listed_pull(cfg)
+        self.assertTrue(reason, "nexkit status lists no reason for the pull request")
+        return Stop(None, None, cfg, pull=6, reply=reason, again="fix")
+
+    def conflict_off(self):
+        cfg = config(conflicts={"auto_resolve": False})
+        stop = self.pull_status([{"status": "success", "outcome": "ready"}], cfg, conflicting=True)
+        self.assertIn("with `conflicts.auto_resolve` off", stop.reply)
+        return stop
+
+    def conflict_used(self):
+        cfg = config(conflicts={"auto_resolve": True, "max_rounds": 1})
+        used = {"status": "success", "outcome": "ready", "conflicts": True}
+        stop = self.pull_status([used], cfg, conflicting=True)
+        self.assertIn("its automatic conflict rounds are used up", stop.reply)
+        return stop
+
+    def reopened(self):
+        """A pull request that was closed when its round was to merge it, and that a person
+        reopened."""
+        cfg = config()
+        row = {"status": "success", "outcome": autopilot.PULL_CLOSED, "head": HEAD}
+        attention = {"reason": "reopened", "text": "The pull request was closed.", "ref": None}
+        stop = self.pull_status([row], cfg, attention=attention)
+        self.assertEqual(stop.reply, autopilot.person(*autopilot.REOPENED))
+        return stop
+
+    def failed_round(self):
+        """A round that failed and recorded no reason."""
+        cfg = config()
+        stop = self.pull_status(
+            [{"status": "failure", "outcome": "agent_error"}], cfg, "failed", attention=None
+        )
+        self.assertTrue(stop.reply.startswith("read the last round's comment for why"))
+        return stop
+
 
 # The cases whose mention asks for every one of its steps, not for any one of them.
 TOGETHER = {
@@ -436,6 +721,109 @@ CASES = {
     "recheck failed": ("recheck_failed", "recheck_failed"),
 }
 
+# The other reasons of `report`, `maintain` and `status` that ask a person to act, by the name of
+# the case. The case of a reason whose steps are not each followed alone has its `GROUPS`.
+REASONS = {
+    "plan finds no change": "plan_no_change",
+    "plan too large": "plan_too_large",
+    "plan with questions": "plan_questions",
+    "ready, merge.auto off": "ready_merge_by_hand",
+    "ready, criteria to confirm, merge.auto on": "ready_confirm_auto",
+    "ready, criteria to confirm, merge.auto off": "ready_confirm_by_hand",
+    "ready, items to decide, merge.auto on": "ready_decide_auto",
+    "ready, items to decide, merge.auto off": "ready_decide_by_hand",
+    "paused, not resumed": "paused",
+    "up to date, review not started": "up_to_date_review",
+    "stop failed, behind the base branch": "stop_failed_behind",
+    "stop failed, conflicting": "stop_failed_conflicting",
+    "close of a pull request refused": "base_close_failed",
+    "status: conflict, conflicts.auto_resolve off": "conflict_off",
+    "status: conflict, automatic rounds used up": "conflict_used",
+    "status: reopened": "reopened",
+    "status: failed round, no reason": "failed_round",
+}
+GROUPS = {
+    # With `merge.auto` off, an approval accepts the items and the person merges after it.
+    "ready, items to decide, merge.auto off": [["approve", "merge"], ["fix"]],
+    # `/nexkit review` checks the commit that a person pushed, and starts nothing before it.
+    "up to date, review not started": [["push", "review"]],
+    # `/nexkit fix` is refused while the stopped round's checks are pending, so the reply names the
+    # merge of the base branch, which a person pushes, and then the review of that head.
+    "stop failed, behind the base branch": [["merge-base", "review"]],
+    "stop failed, conflicting": [["merge-base", "review"]],
+    "close of a pull request refused": [["close-pull", "close-issue"]],
+    "status: reopened": [["push", "review"]],
+}
+
+
+# Each reason of report.py, maintain.py and status.py that asks a person to act, as `reasons.keyed`
+# keys its site, with the cases that follow it. `needs_person`'s one `person(do, why)` call gives
+# every outcome of `report.NEEDS_PERSON`, so each case of `CASES` follows it.
+READY_ITEMS = ("ready, items to decide, merge.auto on", "ready, items to decide, merge.auto off")
+READY_CRITERIA = (
+    "ready, criteria to confirm, merge.auto on",
+    "ready, criteria to confirm, merge.auto off",
+)
+STOP_FAILED = ("stop failed, behind the base branch", "stop failed, conflicting")
+SITES = {
+    ("maintain", "ON_BASE_FAILED", "person", "*ON_BASE_FAILED_NEED", 0): [
+        "close of a pull request refused"
+    ],
+    ("maintain", "STOP_FAILED_REASON", "person", "<expr>", 0): list(STOP_FAILED),
+    ("report", "<module>", "do", "BLOCKED_NOTHING_PULL_DO", 0): [
+        "blocked, nothing to answer, on a pull request"
+    ],
+    ("report", "<module>", "do", "TOO_LARGE_DO", 0): ["plan too large"],
+    ("report", "NO_CHANGE_PLAN", "person", "<expr>", 0): ["plan finds no change"],
+    ("report", "PAUSED_REASON", "person", "<expr>", 0): ["paused, not resumed"],
+    ("report", "READY", "person", "<expr>", 0): ["ready, merge.auto off"],
+    ("report", "TOO_LARGE", "person", "TOO_LARGE_DO", 0): ["plan too large"],
+    ("report", "_planned", "person", "<expr>", 0): ["plan with questions"],
+    ("report", "_up_to_date", "person", "PUSH_REVIEW", 0): ["up to date, review not started"],
+    ("report", "needs_person", "person", "<expr>", 0): list(READY_ITEMS),
+    ("report", "needs_person", "person", "<expr>", 1): list(READY_CRITERIA),
+    ("report", "needs_person", "person", "do", 0): list(CASES),
+    ("status", "pull_item", "person", "*autopilot.REOPENED", 0): ["status: reopened"],
+    ("status", "pull_item", "person", "<expr>", 0): ["status: failed round, no reason"],
+    ("status", "pull_item", "person", "fix", 0): ["status: conflict, conflicts.auto_resolve off"],
+    ("status", "pull_item", "person", "fix", 1): ["status: conflict, automatic rounds used up"],
+}
+# The modules whose reasons the cases cover, and the kinds of site that count as a reason.
+MODULES = ("report", "maintain", "status")
+KINDS = ("person", "do")
+# The functions of the merge paths of report.py, whose reasons a later test covers with
+# refusal.py's steps, so that no case here does. Each must still hold a reason, so that this list
+# cannot go stale.
+MERGE_PATHS = {
+    ("report", "_seen"),
+    ("report", "_engine_refused"),
+    ("report", "_refused"),
+    ("report", "_update_branch"),
+}
+
+
+def scope(sources=None):
+    """(the keyed reason sites of `MODULES` outside `MERGE_PATHS`, the functions of `MERGE_PATHS`
+    that hold a reason), from `sources` (the modules of `nexkit/` by default)."""
+    sites = [
+        site
+        for site in reasons.keyed(reasons.found(sources))
+        if site[0] in MODULES and site[2] in KINDS
+    ]
+    held = {(module, function) for module, function, *_ in sites} & MERGE_PATHS
+    return {site for site in sites if site[:2] not in MERGE_PATHS}, held
+
+
+def problems(table, sources=None):
+    """What is wrong between the reasons of the code and the sites of `table`: a reason with no
+    case, a case for a site the code no longer has, and a merge-path function with no reason."""
+    found, held = scope(sources)
+    return {
+        "no case": found - set(table),
+        "no reason": set(table) - found,
+        "merge path without a reason": MERGE_PATHS - held,
+    }
+
 
 class OutcomeTests(OutcomeCase):
     def entries(self, stop):
@@ -450,7 +838,7 @@ class OutcomeTests(OutcomeCase):
 
     def follow(self, stop, only):
         """Follow the steps `only` of the mention of `stop` and check what each did."""
-        again = reasons.COMMAND_OF[stop.decision["action"]]
+        again = stop.again
         before = self.listed(stop)
         if stop.clear:
             stop.clear()
@@ -461,6 +849,12 @@ class OutcomeTests(OutcomeCase):
         for step, found in followed:
             if step in reasons.PREPARE:
                 continue
+            if step == "approve":
+                # An approval only sends a step to the item's queue: it accepts, and merges
+                # where the repository lets NexKit, when that step runs.
+                self.assertEqual(found["action"], "maintain", (step, found))
+                maintain(self.gh, found, stop.cfg, workflow="nexkit.yml", ref="main")
+                play_steps(self.gh, stop.cfg)
             if step in reasons.ACTIONS:
                 self.assertIn(stop.reply, before, f"{step}: the reason was not listed before")
             else:
@@ -478,6 +872,90 @@ class OutcomeTests(OutcomeCase):
             for group in groups:
                 with self.subTest(case=name, steps=group):
                     self.follow(self.stopped(name), group)
+
+    def test_each_step_of_each_other_reason_gets_the_item_out_of_it(self):
+        for name in REASONS:
+            probe = self.stopped(name)
+            named = reasons.steps(probe.reply, probe.again, actions=True)
+            self.assertTrue(named, f"{name}: the reason names no step to follow")
+            groups = GROUPS.get(name) or [[step] for step in named]
+            self.assertEqual({step for group in groups for step in group} - set(named), set(), name)
+            for group in groups:
+                with self.subTest(case=name, steps=group):
+                    self.follow(self.stopped(name), group)
+
+    def test_each_reason_of_the_code_has_a_case_and_each_case_a_reason(self):
+        self.assertEqual(
+            problems(SITES),
+            {"no case": set(), "no reason": set(), "merge path without a reason": set()},
+        )
+        named = {name for names in SITES.values() for name in names}
+        self.assertEqual(named - set(CASES) - set(REASONS), set(), "a site names no case")
+        self.assertEqual(set(REASONS) - named, set(), "a case that no site names")
+        self.assertEqual(set(CASES) - named, set(), "a case that no site names")
+
+    def test_the_scope_check_reports_a_reason_with_no_case_and_a_case_with_no_reason(self):
+        sources = {
+            "host": "class Refused(Exception): pass\n",
+            "autopilot": "def person(do, why): return do\n",
+            "report": (
+                "from . import autopilot\n"
+                "READY = autopilot.person('merge it', 'why')\n"
+                "PAUSED = autopilot.person('post it again', 'why')\n"
+                "TOO_LARGE_DO = 'split it'\n"
+                "def _seen(do):\n"
+                "    return autopilot.person(do, 'why')\n"
+                "def _refused(do):\n"
+                "    return autopilot.person(do, 'why')\n"
+            ),
+            "status": "from . import autopilot\ndef f():\n    return autopilot.person('x', 'y')\n",
+        }
+        table = {
+            ("report", "READY", "person", "<expr>", 0): ["a case"],
+            ("report", "TOO_LARGE_DO", "person", "<expr>", 0): ["a case of a reason that is gone"],
+            ("status", "f", "person", "<expr>", 0): ["a case"],
+        }
+        found = problems(table, sources)
+        # The merge paths are left out: `_seen` and `_refused` need no case.
+        self.assertEqual(
+            found["no case"],
+            {
+                ("report", "PAUSED", "person", "<expr>", 0),
+                ("report", "<module>", "do", "TOO_LARGE_DO", 0),
+            },
+        )
+        self.assertEqual(found["no reason"], {("report", "TOO_LARGE_DO", "person", "<expr>", 0)})
+        # Two of the four merge-path functions hold no reason here.
+        self.assertEqual(
+            found["merge path without a reason"],
+            {("report", "_engine_refused"), ("report", "_update_branch")},
+        )
+        sites, held = scope(sources)
+        self.assertNotIn(("report", "_seen", "person", "do", 0), sites)
+        self.assertEqual(held, {("report", "_seen"), ("report", "_refused")})
+
+    def test_a_criterion_that_a_person_confirms_by_approving_is_merged_when_the_queue_runs(self):
+        stop = self.stopped("ready, criteria to confirm, merge.auto on")
+        self.assertIn(stop.reply, self.listed(stop))
+        [(step, found)] = reasons.follow(self.gh, stop.cfg, 5, stop.reply, 6, actions=True)
+        self.assertEqual((step, found["action"]), ("approve", "maintain"))
+        # The approval only sends a step to the item's queue: nothing merges before it runs.
+        self.assertEqual(self.gh.merged, [])
+        maintain(self.gh, found, stop.cfg, workflow="nexkit.yml", ref="main")
+        play_steps(self.gh, stop.cfg)
+        self.assertEqual([(number, sha) for number, sha, _ in self.gh.merged], [(6, HEAD)])
+        self.assertNotIn(stop.reply, self.listed(stop))
+
+    def test_the_mention_of_a_plan_that_is_too_large_names_the_command_that_plans_it_again(self):
+        stop = self.stopped("plan too large")
+        self.assertIn("comment `/nexkit plan <the change>`", stop.reply)
+        self.assertNotIn("comment the change on it", stop.reply)
+        self.assertEqual(reasons.steps(stop.reply), ["split", "plan"])
+        [(_, split)] = reasons.follow(self.gh, stop.cfg, 5, stop.reply, only="split")
+        self.assertEqual((split["action"], split["task"]), ("maintain", "split"))
+        self.gh.issues[5]["body"] = "Only the parser."
+        [(_, plan)] = reasons.follow(self.gh, stop.cfg, 5, stop.reply, only="plan")
+        self.assertEqual(plan["action"], "plan")
 
     def test_the_cases_are_the_outcomes_that_need_a_person(self):
         cases = {outcome for outcome, _ in CASES.values()}

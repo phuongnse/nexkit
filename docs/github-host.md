@@ -165,6 +165,8 @@ The re-plan's run comment names who edited and links it. An item whose stored st
 
 The step run takes the events, stores that round and starts it as `/nexkit fix` with the `auto` input `autopilot,requirements`, and nothing counts it. The note holds the diffs of edits and the plain comments of writers since the first change it carries, each with its author, redacted, with markers inert, clipped as a fix round's note is (`host.requirements_note`). Autopilot's record names the newest author and links the change. A change that comes while it runs gets one round after it (`carry_on`).
 
+`report.merge_pull` takes the events before `gh.merge` and does not merge while the stored state holds `requirementsChanged`: the round ends as `carry_on` when the engine stored a person's fix round, and as `merge_refused`, with `/nexkit fix <the change>` as its step, otherwise. It sends the engine nothing: its answer to the change cancelled the accept. A take that fails only warns, and the merge decides on the stored state.
+
 ### Store a round's publish, checks and review
 
 The publish job of an implement or fix round stores its agent's result and then the publish result of a commit that does not conflict, as one write right after it pushes the commit, each only while the stored state has that action pending, so that the state waits for the round's checks on the published head. The round's `report` finds it stored and sends nothing again, or stores it when the publish job could not. A conflicting commit's publish result is sent by the decision about the conflict (`host.round_published`).

@@ -22,13 +22,19 @@ After the merge, NexKit closes the issue the pull request implements. When GitHu
 
 A pull request whose issue a person closed meanwhile is not merged. The round's comment says so, and the pull request waits for a person to merge or close it.
 
+Just before every automatic merge, NexKit takes the issue's events that it has not taken yet, since a sweep notices a change only when it runs. When a writer changed the requirements since the review, that is, edited the issue or their own comment, or posted a plain comment, and no round carried the change on, NexKit does not merge.
+
+With autopilot, the round ends as `carry_on`: its comment says that the requirements changed since the review, and a fix round carries the change on and revises the plan's criteria ([Change a plan](stages.md#change-a-plan)). The pull request merges after its checks and review pass again.
+
+Without autopilot, or while a label holds the issue, the round ends as `merge_refused`, and its comment and mention say to comment `/nexkit fix <the change>` on the pull request. A pull request with no such change merges as before, also when the only new comments come from people who cannot write.
+
 ### Merge after a person's part
 
 A person's approval can merge a pull request that GitHub refused to merge, so no merge by hand is needed. Which approvals merge, and on which head, is in [Merging after an approval](work-without-a-command.md#merging-after-an-approval). The approval needs the workflow's `pull_request_review` trigger, its job condition and the approvals' own concurrency group, as `nexkit init` writes them. `nexkit doctor` says when any of them is missing.
 
 With autopilot, each sweep also merges the pull request once GitHub reports the pull request as mergeable (`clean`, `unstable` for a check it does not require, or `has_hooks` when the server runs hooks before a push). A head that GitHub reported as mergeable and still refused is not tried again by sweeps.
 
-Each try after a refusal has the guards of every merge. Nothing merges when the issue closed, when an edit by someone without write access came to the vouched issue after a writer vouched for it, when a label holds the issue, or when the base branch already holds the change. A head that moved gets `/nexkit review` instead. A refusal for another reason stays `merge_refused`, and the new mention says why. A pull request that a person merged or closed meanwhile is left as it is, with no mention (`pull_closed`).
+Each try after a refusal has every merge's guards. Nothing merges when the issue closed, when someone without write access edited the vouched issue after a writer vouched for it, when a label holds the issue, when the base branch already holds the change, or when a writer changed the requirements since the review and no round carried it on. A head that moved gets `/nexkit review` instead. A refusal for another reason stays `merge_refused`, and the new mention says why. A pull request that a person merged or closed meanwhile is left as it is, with no mention (`pull_closed`).
 
 ### Rules that block a merge
 

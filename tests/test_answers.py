@@ -21,9 +21,12 @@ class NoWriteWithoutTheEngine(unittest.TestCase):
 
     def test_the_retry_of_a_stage_with_no_engine_call_before_it_is_found_in_the_real_code(self):
         modules = real_sources()
-        call = "answer = host.stage_transient(gh, cfg, decision, now, error, label, write=True)"
+        call = "answer = host.stage_transient("
         self.assertIn(call, modules["report"])
-        modules["report"] = modules["report"].replace(call, "answer = ('retry',)")
+        report = modules["report"]
+        start = report.index(call)
+        end = report.index("\n                    )\n", start) + len("\n                    )")
+        modules["report"] = report[:start] + "answer = ('retry',)" + report[end:]
         self.assertEqual(unanswered_writes(modules), ["cli.cmd_report"])
 
     def test_the_modules_read_are_those_outside_the_engine(self):

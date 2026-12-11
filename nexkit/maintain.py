@@ -1032,7 +1032,7 @@ def _running_round(gh, number, issue):
     return None
 
 
-def _behind(gh, tip, head):
+def is_behind(gh, tip, head):
     """Whether `head` lacks the base branch's tip. False when GitHub cannot say."""
     try:
         return (gh.compare(tip, head).get("behind_by") or 0) > 0
@@ -1113,7 +1113,7 @@ def stop_superseded(gh, pull, base, conflicting, strict, workflow, ref, max_roun
     tip = gh.branch_sha(base)
     if conflicting:
         why = f"`{head[:7]}` conflicts with it"
-    elif strict() and _behind(gh, tip, head):
+    elif strict() and is_behind(gh, tip, head):
         why = f"the rules of `{base}` want pull requests up to date, and `{head[:7]}` lacks it"
     else:
         return ""

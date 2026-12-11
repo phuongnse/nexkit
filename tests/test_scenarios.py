@@ -2639,6 +2639,51 @@ class ScenarioTests(unittest.TestCase):
         self.assertIn("`setup` fails the same way on each try", mention["body"])
         self.assertIn("`dotnet restore`", mention["body"])
 
+    def test_a_fix_round_whose_setup_fails_on_a_head_behind_its_base_updates_it_and_runs_again(
+        self,
+    ):
+        fixes, seen = itertools.count(), []
+
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                return plan()
+            if inputs["command"] == "go":
+                return done(checks=False)
+            seen.append(inputs)
+            if next(fixes):
+                return done()
+            # The base branch moved on, and its change fixes what `setup` needs.
+            head = pipe.gh.pulls[6]["head"]["sha"]
+            pipe.gh.compares[(pipe.gh.branch_sha("main"), head)] = {"behind_by": 2}
+            output = "09:00:01 restoring in 3.5s\n/runner/_work/x/x/A.csproj: NU1903"
+            found = error(transient=True)
+            found["agent"]["error"] = f"Setup command `dotnet restore` failed:\n```\n{output}\n```"
+            found["agent"]["setup"] = {"run": "dotnet restore", "exit_code": 1, "output": output}
+            return found
+
+        pipe = Pipeline(self, config(), script)
+        pipe.issue(5)
+        pipe.play()
+        [(pull, old)] = pipe.gh.updated
+        self.assertEqual(pull, 6)
+        [first, again] = seen
+        self.assertEqual(first["command"], again["command"])
+        self.assertNotIn("retry", first["auto"])
+        self.assertIn("retry", again["auto"])
+        rounds = [run["run"] for run in pipe.gh.run_comments(6) if run["run"]["action"] == "fix"]
+        self.assertEqual(rounds[0]["outcome"], "retry")
+        self.assertTrue(rounds[0]["updated_branch"])
+        body = next(r["body"] for r in pipe.gh.run_comments(6) if r["run"]["outcome"] == "retry")
+        self.assertIn(
+            f"`setup` failed on `{old[:7]}`, which is behind `main`: NexKit merged `main` into "
+            "the branch through GitHub's update-branch call and runs `/nexkit fix` again on "
+            f"`{'e' * 7}`.",
+            body,
+        )
+        state = item_state.read(pipe.gh, 5)[1]
+        self.assertEqual(state["rounds"]["updates"], 1)
+        self.assertFalse(pipe.gh.comments_matching(5, "a person is needed"))
+
     def test_a_go_whose_review_waits_to_run_again_needs_nobody_meanwhile(self):
         # The review job leaves no result, as on 2026-11-09: the review runs again on the
         # pull request after the first wait, and the issue's `/nexkit go` waits for it.

@@ -148,10 +148,12 @@ commit. The facts that only this page holds:
 - Jobs that run the agent's code restore caches but never save one, so nothing they produce
   reaches later runs.
 - `report`'s token holds `contents: write` in every run, and `report` never pushes with git. It
-  uses the write for three things:
+  uses the write for four things:
   - With `merge.auto` on, merging an approved pull request. With `conflicts.auto_resolve` also on,
     it updates a branch that is behind its base, through GitHub's update-branch call, which adds a
     merge commit.
+  - With `conflicts.auto_resolve` on, updating a branch that is behind its base the same way after
+    a fix round's `setup` failed on it, so that the round runs again on the new head.
   - Closing a pull request whose base branch already holds its change. A fix round does this
     whatever `merge.auto` says.
   - Deleting a NexKit head branch after its pull request merges or closes, when the repository

@@ -1182,6 +1182,50 @@ class ReportTests(ReportCase):
         self.assertEqual(outcome["outcome"], "agent_error")
         self.assertIn("`setup` fails the same way on each try", outcome["attention"])
 
+    def test_a_setup_failure_says_a_registry_may_be_down_and_not_that_the_error_looks_transient(
+        self,
+    ):
+        self.setup_failure("09:00:00 restoring in 3s\n/x/App.csproj: NU1903 advisory\n")
+        outcome = self.run_report(published=False, start=True)
+        self.assertEqual(outcome["outcome"], "retry_waiting")
+        body = self.gh.run_comments(5)[-1]["body"]
+        self.assertIn(
+            "A registry or mirror may have been down, so NexKit counts a `setup` failure as "
+            "transient and runs the command again after",
+            body,
+        )
+        self.assertNotIn("looks transient", body)
+        self.assertNotIn("from the service, the network or the runner", body)
+
+    def test_a_transient_error_that_is_no_setup_failure_keeps_its_line(self):
+        self.write(
+            "nexkit-agent",
+            "result.json",
+            {"status": "error", "error": "API 529", "transient": True},
+        )
+        outcome = self.run_report(published=False, start=True)
+        self.assertEqual(outcome["outcome"], "retry_waiting")
+        body = self.gh.run_comments(5)[-1]["body"]
+        self.assertIn(
+            "The error looks transient, from the service, the network or the runner rather than "
+            "the work, so NexKit runs the command again after",
+            body,
+        )
+        self.assertNotIn("registry or mirror", body)
+
+    def test_the_retry_line_of_a_setup_failure_names_the_wait_and_the_new_command(self):
+        setup = {"setup": {"run": "dotnet restore", "exit_code": 1, "output": "x"}}
+        self.assertEqual(
+            retry_line(setup),
+            "A registry or mirror may have been down, so NexKit counts a `setup` failure as "
+            "transient and runs the command once more.",
+        )
+        waited = retry_line(setup, {"at": "2026-12-11T12:00:00Z", "retry": 1}, 3)
+        self.assertTrue(waited.startswith("A registry or mirror may have been down"))
+        self.assertIn("runs the command again after", waited)
+        self.assertTrue(waited.endswith(" A new command here replaces this."))
+        self.assertTrue(retry_line({}).startswith("The error looks transient"))
+
     def test_a_run_again_that_passes_goes_on_as_usual_and_shows_its_number(self):
         self.candidate()
         outcome = self.run_report(d=decision(retry=2))

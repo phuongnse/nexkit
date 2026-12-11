@@ -16,14 +16,17 @@ from .gitutil import git, git_retrying, is_ancestor, merge_tree, names
 from .runlog import stage_agent
 from .schema import filled
 from .state import (
+    CRITERIA_REVISED,
     MAX_PARTS,
     PLAN_MARKER,
     PROTECTED_ENTRY,
     TEXT_LIMIT,
     clip,
     continues_line,
+    criteria_boxes,
     depends_on,
     inert_markers,
+    latest_plan,
     option_marks,
     passed_lines,
     plan_data_record,
@@ -32,6 +35,10 @@ from .state import (
     profile_text,
     protected_of,
     questions,
+    revised_criteria,
+)
+from .state import (
+    plan_comments as comments_of_plan,
 )
 from .textutil import inline, split_text
 
@@ -300,6 +307,72 @@ def post_plan(gh, issue, output, profile=None, replan=False, passed=(), most=MAX
     return first
 
 
+def _revision_line(gh, decision, counts):
+    """The line under a plan's revised criteria: who asked, the link to their comment or review
+    and how many criteria changed, were added or dropped (state.CRITERIA_REVISED opens it)."""
+    from .progress import _own_link
+
+    actor = decision.get("actor")
+    who = f"`@{actor}`'s" if actor else "a writer's"
+    link = _own_link(gh, decision.get("comment_url") or decision.get("review_url"))
+    asked = f"[request]({link})" if link else "request"
+    words = ("changed", "added", "dropped")
+    named = [f"{count} {word}" for count, word in zip(counts, words, strict=True) if count]
+    return f"{CRITERIA_REVISED}{who} {asked}: {', '.join(named)}.*"
+
+
+def revise_criteria(gh, decision, result):
+    """Rewrite the *Acceptance criteria* of the issue's latest plan comment with the revised
+    list that a fix round returned in `acceptance_criteria`, when a person's note started the
+    round and the list differs from the plan's. Criteria it leaves word for word keep their
+    ticks, the others start unticked, and a line under the list says who asked, with a link to
+    their comment. The App edits its own comment, so it stays NexKit's record. A round with no
+    note, an automatic round, a person's pull request, a missing or empty list, or the same list
+    changes nothing. A rewrite that would pass a comment's size limit is not written. Returns
+    whether it wrote the plan."""
+    output = result.get("output") or {}
+    if (
+        decision.get("action") != "fix"
+        or decision.get("person")
+        or decision.get("auto")
+        or decision.get("autopilot")
+        or not (decision.get("note") or "").strip()
+    ):
+        return False
+    listed = output.get("acceptance_criteria")
+    if not isinstance(listed, list):
+        return False
+    new = [" ".join(item.split()) for item in inert_markers(listed) if isinstance(item, str)]
+    new = [item for item in new if item]
+    if not new:
+        return False
+    issue = decision["issue"]
+    comments = gh.comments(issue)
+    plan = latest_plan(comments)
+    first = next((c for c in comments if plan and c["id"] == plan["id"]), None)
+    found = comments_of_plan(comments, first) if first else None
+    if not found:
+        return False
+    texts = [c.get("body") or "" for c in found]
+    if [box[3] for box in criteria_boxes(texts)] == new:
+        return False
+    rewritten = revised_criteria(texts, new, "")
+    if rewritten is None:
+        return False
+    line = _revision_line(gh, decision, rewritten[1])
+    bodies, counts = revised_criteria(texts, new, line)
+    if any(len(body) > TEXT_LIMIT for body in bodies):
+        print(
+            f"::warning::The revised criteria of #{issue}'s plan would pass the {TEXT_LIMIT} "
+            "characters of a comment, so the plan stays as it is."
+        )
+        return False
+    for comment, old, body in zip(found, texts, bodies, strict=False):
+        if body != old:
+            gh.update_comment(comment["id"], body)
+    return True
+
+
 def publish_plan(gh, decision, result, context, cfg):
     profile = render_profile(result, cfg) if cfg["profiles"] else None
     passed = result.get("passed_since")
@@ -511,6 +584,12 @@ def publish(gh, decision, result, context, cfg, repo, out_dir):
         up_to_date=wants_up_to_date(gh, decision["base"]),
     )
     pr = decision["pr"]
+    if decision["action"] == "fix":
+        try:
+            revise_criteria(gh, decision, result)
+        except GitHubError as exc:
+            # The commit is pushed: the round goes on with the plan's old criteria.
+            print(f"::warning::The plan of #{decision['issue']} was not revised: {exc}")
     if decision["action"] == "implement":
         pull = open_pull(
             gh,

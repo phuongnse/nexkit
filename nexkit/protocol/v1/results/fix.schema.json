@@ -66,6 +66,14 @@
     "cause_outside": {
       "type": "boolean"
     },
+    "acceptance_criteria": {
+      "$comment": "Only when the round's note changes the requirements: the plan's whole revised list of acceptance criteria, each untouched one word for word. Empty or left out when the note changes none.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "x-since": "1.6"
+    },
     "open_conflicts": {
       "type": "array",
       "items": {

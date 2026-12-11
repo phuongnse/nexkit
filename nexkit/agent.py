@@ -81,6 +81,7 @@ OPTIONAL = {
         "protected": [],
         "cause": "",
         "cause_outside": False,
+        "acceptance_criteria": [],
         "open_conflicts": [],
     },
 }

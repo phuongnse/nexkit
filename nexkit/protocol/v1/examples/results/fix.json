@@ -9,5 +9,8 @@
   "protected": [],
   "cause": "The test read a stale fake issue.",
   "cause_outside": false,
+  "acceptance_criteria": [
+    "A name has at most 200 characters."
+  ],
   "open_conflicts": []
 }

@@ -193,6 +193,14 @@
             "string",
             "null"
           ]
+        },
+        "criteria": {
+          "$comment": "The approved plan's acceptance criteria, in order, as the host holds them now. The fix prompt shows them when the round has a note.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "x-since": "1.6"
         }
       },
       "required": [

@@ -100,7 +100,7 @@ Every change to a plan goes into the plan or the round that implements it. The p
 - A change that comes while a plan or implement round runs waits for the round to end. The round's run comment says so in a **Change:** line, naming who changed it and linking the change. With autopilot, one more plan follows the round, however many changes came, unless the round opened a pull request, where `/nexkit fix <change>` carries the change on. Changes made while a hold label is on start nothing, and one plan follows when the label is removed.
 - Without autopilot, nothing plans again by itself after a change. NexKit's next reply on the issue, to a person who can write, while the issue is open, no run is pending and no pull request is open, says that the issue changed since its plan and that `/nexkit plan` plans it again. The run comment of a `/nexkit go` on such an issue says it too, and that the round implements the plan as it was.
 - NexKit adds 👀 to each comment it takes as a change, also one that waits for a running round. Deleting a comment does not undo its change: comment the new rule instead.
-- Once `/nexkit go` has started, post the change on the pull request as `/nexkit fix <change>`.
+- Once `/nexkit go` has started, post the change on the pull request as `/nexkit fix <change>`. The fix round decides which acceptance criteria the change adds, changes or drops, and NexKit rewrites the plan's *Acceptance criteria* to match, as [Implement and fix](#implement-and-fix) says.
 - After the pull request merged or the issue closed, nothing carries a change on. Open a new issue for it. With autopilot, a writer's comment or edit then gets one reply that says so: see [A change after the merge or the close](merged-and-closed-work.md#a-change-after-the-merge-or-the-close).
 - State only the changes. A re-plan keeps what no newer comment changes, so accepted choices need no comment. Write one short line per change, with the exact values, names and rules, and link what the issue or the docs already say. For example: `Change: limit 2,000 characters; trim before saving; no new endpoint.`
 - To change the profile, comment `/nexkit plan Use the <profile> profile` (see [Profiles](agents-and-profiles.md#profiles)).
@@ -127,6 +127,14 @@ Every fix round's prompt also lists the pull request's earlier fix rounds, from 
 
 Besides `summary`, a fix result has `cause`: the cause of the failures the round addressed, with the evidence that shows it, such as trace, log or output lines, or an empty string. It also has `cause_outside`: whether that cause lies outside the code. Only an automatic round after failing checks uses `cause_outside` (see [Failing checks the base branch fixed](base-branch.md#failing-checks-the-base-branch-fixed)). The round's comment and commit message show a cause when there is one, and so does the next review's *Previous round* section.
 
+A fix round that a person's note started, such as `/nexkit fix Allow names up to 200 characters`, also shows the plan's acceptance criteria and asks which of them the note adds, changes or drops. When the note changes any, the fix result lists the whole revised criteria in `acceptance_criteria`, each untouched criterion word for word. When it changes none, as "fix the typo in the error message" does, the list is empty or left out.
+
+Failing checks and review findings are no change of requirements, so a round without a note, such as an automatic one, shows no criteria and revises none.
+
+After the round pushes its commit, NexKit's App rewrites the *Acceptance criteria* of the issue's latest plan comment with the revised list. A line under the list names who asked, links their comment and counts the criteria changed, added and dropped. A criterion that the list keeps word for word keeps its tick, and a new or changed one starts unticked, so the review checks it again.
+
+The plan comment stays NexKit's record, so autopilot and commands go on as before. A list that equals the plan's criteria, or no list, leaves the comment as it is. A rewrite that would pass a comment's size limit, or a GitHub call that fails, only warns, since the commit is already pushed, and the review goes on checking the plan's earlier criteria.
+
 When the base branch moves during a round, [When the base branch moves](base-branch.md) says what happens.
 
 ### The pull request NexKit opens
@@ -137,7 +145,7 @@ The new pull request also gets the issue's labels, except those that `autopilot.
 
 ## Review
 
-The review reads the pull request with read-only access, like the plan. It returns `approve` or `request_changes`. It gives a status for each acceptance criterion, with the test that covers it and the evidence. Its findings are marked `blocking` or `suggestion`. It answers each item of the [`review.checklist`](configuration.md#review-checklist). The prompt tells the reviewer not to block on things the implementer cannot change, such as PR text or CI files.
+The review reads the pull request with read-only access, like the plan. It returns `approve` or `request_changes`. It gives a status for each acceptance criterion, with the test that covers it and the evidence. Its findings are marked `blocking` or `suggestion`. It checks the criteria as the plan comment holds them when the round starts, so criteria that a [fix round revised](#implement-and-fix) are the ones it checks. It answers each item of the [`review.checklist`](configuration.md#review-checklist). The prompt tells the reviewer not to block on things the implementer cannot change, such as PR text or CI files.
 
 A criterion is `met` or `unmet` when the diff, its tests or the check results show either. It is `unverifiable` when they show neither, such as a step only the implementing agent could run. NexKit decides from the criteria as well as the verdict:
 

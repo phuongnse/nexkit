@@ -206,10 +206,14 @@ def case_implement(world):
     }
 
 
-def fix_state(world, **fields):
+def fix_state(world, criteria=(), **fields):
     gh = world.gh
     gh.add_issue(5, title="Fix add", body="add() subtracts.")
-    gh.comment(5, "<!-- nexkit:plan -->\n## Plan\n\nChange add to return a + b.")
+    plan = "<!-- nexkit:plan -->\n## Plan\n\nChange add to return a + b."
+    if criteria:
+        boxes = "\n".join(f"- [ ] {text}" for text in criteria)
+        plan += f"\n\n### Acceptance criteria\n\n{boxes}"
+    gh.comment(5, plan)
     gh.human_comment(5, "Please keep the API stable.", login="olivia")
     gh.add_pull(6, 5, head_sha=HEAD)
     state = empty_state(5)
@@ -222,6 +226,7 @@ def case_fix(world):
     long = output_lines(1_000)[-12_000:]
     fix_state(
         world,
+        criteria=["add(2, 3) returns 5.", "add(-1, 1) returns 0."],
         feedback={
             "head": HEAD,
             "run_id": 77,
@@ -1089,6 +1094,35 @@ class PromptInputTests(unittest.TestCase):
         shown = engine.answer(self.request("fix", inputs))["text"]
         self.assertIn(none, shown)
         self.assertNotIn("### Round 2: fix", shown)
+
+    def test_a_fix_prompt_shows_the_plans_criteria_only_for_a_round_with_a_note(self):
+        heading = "## Acceptance criteria of the plan"
+        inputs = self.needs("fix")
+        criteria = ["A name has at most 100 characters.", "A name is not empty."]
+        asked = {**inputs, "notes": "Allow names up to 200 characters"}
+        asked["item"] = {**inputs["item"], "criteria": criteria}
+
+        def shown(found):
+            return engine.answer(self.request("fix", found))["text"]
+
+        text = shown(asked)
+        self.assertIn(heading, text)
+        self.assertIn("<untrusted>\n1. A name has at most 100 characters.\n2. A name is not", text)
+        self.assertIn("`acceptance_criteria`", text)
+        self.assertIn("Ledger rewrites the plan's criteria with your list", text)
+        self.assertLess(text.index("## Note from the person"), text.index(heading))
+        self.assertLess(text.index(heading), text.index("## Approved plan"))
+        # An empty list is shown as none, so that the agent may add the first criterion.
+        none = shown({**asked, "item": {**asked["item"], "criteria": []}})
+        self.assertIn(f"{heading}\n\nThe criteria that the approved plan below lists", none)
+        self.assertIn("<untrusted>\nNone.\n</untrusted>", none)
+        for name, found in {
+            "without a note": {**asked, "notes": ""},
+            "with a blank note": {**asked, "notes": "  \n"},
+            "without criteria": {**asked, "item": inputs["item"]},
+        }.items():
+            with self.subTest(name):
+                self.assertNotIn(heading, shown(found))
 
     def test_a_fix_prompt_lists_the_last_reviews_blocking_findings_only_for_its_version(self):
         last = {

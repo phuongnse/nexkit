@@ -44,6 +44,8 @@ class Again:
         elif self.state == "checking":
             self.check()
         elif self.state == "accepting":
+            if self.requirements_wait():
+                return
             # A conflict observed meanwhile acts at once in `accepting`: `step` reconciles
             # after this and takes the accept back.
             self.do("accept", changeVersion=self.version, by="engine")

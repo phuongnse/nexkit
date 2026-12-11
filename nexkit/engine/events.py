@@ -163,7 +163,7 @@ class Events:
         if not self.s["hold"]:
             return False
         self.s["hold"] = False
-        if not self.plan_on_release():
+        if not self.plan_on_release() and not (self.resting() and self.carry_requirements()):
             self.resume()
         return True
 
@@ -287,7 +287,8 @@ class Events:
         run the host has not reported begun. An edit by anyone else changes nothing."""
         if event["by"]["role"] not in WRITERS:
             return False
-        return self.follow_person(True)
+        # The change of requirements first: a round that `follow_person` starts then carries it.
+        return self.requirements_changed(event) | self.follow_person(True)
 
     def on_commented(self, event):
         """A person's comment: the engine may answer the next plan's questions again, and with
@@ -299,7 +300,54 @@ class Events:
         under `afterFailure` `replan` (`fails_for_nothing`)."""
         if event["by"]["role"] == "outside":
             return False
-        return self.follow_person(False)
+        return self.requirements_changed(event) | self.follow_person(False)
+
+    def requirements_changed(self, event):
+        """A writer's edit or comment on an item that has a change is a change of requirements,
+        which a fix round carries onto it: it is kept as `requirementsChanged`, with the time of
+        the first that no round carries yet, or as `next` when a round that started after that
+        one runs. An item that rests starts the round at once under automatic approval with no
+        hold (`carry_requirements`), and one that waits to accept stops waiting for it. Anyone
+        else's change, a review-only item's and a merged or emptied change's start nothing.
+        Whether the state changed."""
+        observed = self.observed() or {}
+        if (
+            self.review_only
+            or not self.s["change"]
+            or event["by"]["role"] not in WRITERS
+            or observed.get("merged")
+            or observed.get("empty")
+        ):
+            return False
+        record, recorded = self.s.get("requirementsChanged"), True
+        if record is None:
+            self.s["requirementsChanged"] = {"since": self.at}
+        elif "carrying" in record and "next" not in record:
+            record["next"] = self.at
+        else:
+            recorded = False
+        if not self.resting():
+            return recorded
+        if self.carry_requirements():
+            return True
+        if self.state == "accepting":
+            # The accept that waits or is asked for stops: the change waits for a person.
+            self.requirements_wait()
+            return True
+        return recorded
+
+    def resting(self):
+        """Whether the item waits for the next step of its change with nothing running: in
+        `ready` or `accepting`, or in `fixing` with a fix round that is due and not yet
+        issued."""
+        if self.state in ("ready", "accepting"):
+            return True
+        busy = ("runAgent", "publish", "replaceChange", "updateChange")
+        return (
+            self.state == "fixing"
+            and bool(self.s["rounds"].get("due"))
+            and not any(action["kind"] in busy for action in self.s["pending"])
+        )
 
     def record_change(self):
         """A change during a plan or implement round on an item with no change waits, once, with
@@ -627,6 +675,7 @@ class Events:
         accept. A conflict that the host observed is the conflict policy's, never an approval's."""
         if (
             self.review_only
+            or "requirementsChanged" in self.s
             or self.p["accept"] != "autoWhenPassed"
             or (reason == "accept" and event["changeVersion"] != self.version)
             or (self.observed() or {}).get("conflicts")

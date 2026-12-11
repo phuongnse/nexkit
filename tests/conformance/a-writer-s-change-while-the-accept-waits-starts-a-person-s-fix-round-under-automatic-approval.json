@@ -1,0 +1,29 @@
+{
+  "policies": {
+    "planApproval": "autoWhenClean"
+  },
+  "state": {
+    "example": "accepting"
+  },
+  "steps": [
+    {
+      "event": {
+        "kind": "textChanged",
+        "by": {
+          "id": "olivia",
+          "role": "writer"
+        }
+      },
+      "state": "fixing",
+      "changed": true,
+      "actions": [
+        "cancel",
+        "runAgent"
+      ],
+      "expect": {
+        "rounds.counted": 0,
+        "requirementsChanged.carrying": true
+      }
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "policies": {},
+  "state": {
+    "example": "accepting"
+  },
+  "steps": [
+    {
+      "event": {
+        "kind": "commented",
+        "by": {
+          "id": "olivia",
+          "role": "writer"
+        }
+      },
+      "state": "ready",
+      "changed": true,
+      "actions": [
+        "cancel",
+        "needPerson"
+      ],
+      "expect": {
+        "attention.reason": "accept",
+        "requirementsChanged.since": "2026-11-23T15:01:11Z"
+      }
+    }
+  ]
+}

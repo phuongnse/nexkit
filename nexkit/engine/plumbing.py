@@ -38,6 +38,9 @@ class Plumbing:
         self.p = {**DEFAULTS, **state["policies"]} if running else self.given
         self.p = {**self.p, **{name: self.given[name] for name in NOW}}
         self.actions = []
+        # The record of a change of requirements before each round that marked it as carrying
+        # it, by the round's action, so that a round the step takes back leaves it as it was.
+        self.carried = {}
         self.issued = 0
         self.waits = 0
         # The time of the event being handled: the engine reads no clock.
@@ -136,6 +139,9 @@ class Plumbing:
         if action["kind"] == "runAgent" and action["stage"] == "fix":
             # The host never got the round, so it has no record to keep.
             self.s["rounds"].pop("fixRound", None)
+        if action["id"] in self.carried:
+            # Nor did it carry the change of requirements on.
+            self.s["requirementsChanged"] = self.carried.pop(action["id"])
         self.give_back(action)
 
     def cancel(self, action):
@@ -281,6 +287,12 @@ class Plumbing:
                 "diagnosis": bool(fields["diagnose"]),
                 "note": clip_text(note, HISTORY["note"]),
             }
+        record = self.s.get("requirementsChanged")
+        before = copy.deepcopy(record)
+        if stage in ("implement", "fix") and not again and record:
+            # The round reads the item as it is now, so it carries every change so far on.
+            record["carrying"] = True
+            record.pop("next", None)
         limits = self.p["budgets"].get(stage) or {}
         budget = {"tokens": limits.get("tokens"), "seconds": limits.get("seconds")}
         if stage != "plan":
@@ -291,7 +303,7 @@ class Plumbing:
         if limits.get("modelCalls") is not None:
             budget["modelCalls"] = limits["modelCalls"]
         chosen = self.p["agents"].get(stage) or {}
-        self.do(
+        action = self.do(
             "runAgent",
             stage=stage,
             changeVersion=self.version,
@@ -306,6 +318,8 @@ class Plumbing:
             resume=False,
             **fields,
         )
+        if record and record != before:
+            self.carried[action["id"]] = before
         return True
 
     def forget_again(self, *names):
@@ -367,6 +381,8 @@ class Plumbing:
         ]
         self.do("createParts", parts=parts)
         change = self.s["change"]
+        # The parts carry the requirements, not a change.
+        self.s.pop("requirementsChanged", None)
         if change:
             # The parts carry the work of the change, which a split would leave with nothing
             # to end it (`timed_out`).

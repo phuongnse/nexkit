@@ -45,10 +45,13 @@ The detail is in [The engine](../engine.md), [Hosts](../engine-hosts.md#hosts) a
 - A host whose change is not files, such as an application that edits its own records, uses the
   protocol as it is, with no field to fake.
 - A second host in the tests, whose change is records, carries work items through the engine.
-  The first prompt of each stage is kept as a golden in `tests/app-prompts/`, so a change to it
-  fails a test. A person reads those goldens to see where the engine still assumes files, git or
-  one platform. No test looks for words of files or git in a prompt, for the reason the first
-  alternative gives.
+  The first plan, implement, fix and review prompts of a request are kept as goldens in
+  `tests/app-prompts/`, which are saved copies that a test compares with. A change to a golden
+  fails a test, and a person reads them to see where the engine still assumes files, git or one
+  platform.
+- Other tests build prompts with another host's words and workspace texts. They check that no
+  git, CI, repository, path or GitHub word is left in them. Those checks read the prompts a host
+  builds, not the engine's code, so they differ from the list that the first alternative rejects.
 - The GitHub host gives its own words and workspace to every prompt, so the prompts that its
   agents read stay as they are.
 - A stage whose agent needs a platform's detail, such as a branch or a CI run, gets it from the
@@ -59,10 +62,11 @@ The detail is in [The engine](../engine.md), [Hosts](../engine-hosts.md#hosts) a
 
 ## Alternatives
 
-- **A list of words that a test forbids in the engine.** It catches words, not assumptions: a
-  field named `file` passes it, while an ordinary word such as "issued" fails it and asks for an
-  exception. When a host's terms reach the engine only as the host's input, no such list is
-  needed.
+- **A list of words that a test forbids in the engine's code and templates.** It catches words,
+  not assumptions: a field named `file` passes it, while an ordinary word such as "issued" fails
+  it and asks for an exception. When a host's terms reach the engine only as the host's input,
+  no such list is needed. Checking a prompt that a host builds with its own words for leftover
+  words is a different check, and the tests do that.
 - **A protocol for code changes now, and one for other changes in a later major version.** Hosts
   would build on a contract known to be too narrow, and then move once more.
 - **Prompts written wholly by each host.** Each host could word its prompts freely, but each stage's

@@ -163,4 +163,5 @@ For the call's signature and its purity, see [The engine](engine.md#the-engine).
   the engine refuses one without it. It also refuses a plan or implement call without `noChange`, as
   in `request.policies.noChange is missing`.
 - **A result that did not fit.** With `unfit`, why a session's result did not fit its schema, the
-  call writes the prompt that asks the same session for its result alone.
+  call writes the prompt that asks the same session for its result alone. That prompt holds only
+  the engine's own words, the same for every host, so the call needs no `words`.

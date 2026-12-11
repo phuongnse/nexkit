@@ -358,7 +358,7 @@ class Accepts:
             else:
                 self.move("ready")
                 self.need(
-                    "acceptRefused", f"Its {limit} automatic updates of the branch are used up."
+                    "acceptRefused", f"Its {limit} automatic updates of the change are used up."
                 )
         elif result["refusal"] == "notAccepted":
             self.move("failed")

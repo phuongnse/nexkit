@@ -441,6 +441,11 @@ def show_command(gh, decision, status, text="", comments=None, **fields):
     why = decision.get("started_by") or (previous or {}).get("why")
     if why:
         run["why"] = why
+    # A change that waits for the round or came after the plan, which only the run's start and
+    # its report know: the report's, when it has one, else the start's.
+    changed = decision.get("changed") or (previous or {}).get("changed")
+    if changed:
+        run["changed"] = changed
     if decision.get("autopilot"):
         run["autopilot"] = True
     if decision.get("retry"):

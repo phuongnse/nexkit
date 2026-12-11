@@ -464,7 +464,7 @@ import os
 import re
 import time
 
-from . import autopilot, item_state, program, protocol, textutil, usage
+from . import autopilot, item_state, program, progress, protocol, textutil, usage
 from . import config as configuration
 from .checks import failing_signatures
 from .github import TRUSTED_ASSOCIATIONS, GitHubError
@@ -1783,6 +1783,117 @@ def _newer_edit(said, edits):
     return edits[-1] if latest is None or (when is not None and when > latest) else None
 
 
+# What a person is told about a change that a writer or a collaborator made to an issue after its
+# plan (`change_notice`). `{who}` is `WHO_*`, `{link}` the link to the change, with its space.
+WHO_EDITED = "`@{login}` edited the issue"
+WHO_COMMENTED = "`@{login}` commented on the issue"
+WHO_UNKNOWN = "The issue changed"
+CHANGE_LINK = " ([what changed]({link}))"
+# A change that came while a plan or implement round ran, by the round's stage and whether
+# autopilot takes the issue: the change waits for the round to end.
+CHANGE_DURING = {
+    ("plan", True): (
+        "{who} while this round ran{link}. The change waits for the round to end, then "
+        "autopilot plans the issue again with it."
+    ),
+    ("plan", False): (
+        "{who} while this round ran{link}. The change waits for the round to end, then "
+        "`/nexkit plan` plans the issue again with it."
+    ),
+    ("implement", True): (
+        "{who} while this round ran{link}. The change waits for the round to end: autopilot "
+        "then plans the issue again with it, unless the round opened a pull request, where "
+        "`/nexkit fix <change>` carries it on."
+    ),
+    ("implement", False): (
+        "{who} while this round ran{link}. The change waits for the round to end, then "
+        "`/nexkit plan` plans the issue again with it, or, when the round opened a pull "
+        "request, `/nexkit fix <change>` carries it on there."
+    ),
+}
+# A change after the plan, with no autopilot to plan again: in a reply, and in the run comment of
+# a `/nexkit go`, which implements the plan as it was.
+CHANGE_SINCE_PLAN = {
+    "reply": ("{who} after its plan{link}. `/nexkit plan` plans the issue again with the change."),
+    "go": (
+        "{who} after its plan{link}, and this round implements the plan as it was. To carry the "
+        "change on, comment `/nexkit fix <change>` on the round's pull request, or "
+        "`/nexkit plan` once the round ends without one."
+    ),
+}
+
+
+def _change_who(gh, number, said, edit):
+    """(who, link) of the change that a notice names: the newest change after the plan, which
+    is `edit` (a change to the title or text) or else the newest comment of `said`, or no one
+    when GitHub shows none. The link is one on this repository's page, with its space."""
+    if edit:
+        who = WHO_EDITED.format(login=edit["login"])
+        url = autopilot.issue_url(gh, number)
+    elif said:
+        login = (said[-1].get("user") or {}).get("login")
+        who = WHO_COMMENTED.format(login=login) if login else WHO_UNKNOWN
+        url = said[-1].get("html_url")
+    else:
+        return WHO_UNKNOWN, ""
+    link = progress._own_link(gh, url)
+    return who, CHANGE_LINK.format(link=link) if link else ""
+
+
+def change_notice(gh, cfg, number, comments, *, since=None, stage=None, reply=False):
+    """One line that says a change to issue `number` waits for a round or came after its plan,
+    or "" when there is none to say. It is display only: the engine decides what a change starts
+    (`on_textChanged`, `on_commented`), and nothing reads the line back. A change is a
+    collaborator's comment that is no command (`autopilot._commented_after`) or an edit of the
+    title or text that counts (`autopilot.edited_after`), after the comment `since` or, with
+    none, after the issue's latest plan.
+
+    With `since`, the run comment of a `stage` round (`plan` or `implement`) of the issue, the
+    line says that the newest change after it waits for the round to end, and what follows. With
+    no `since`, it is for an issue that autopilot does not take, where nothing plans again by
+    itself: it says that the issue changed after its plan and that `/nexkit plan` plans it again,
+    in the run comment of a `/nexkit go` or, with `reply`, in a reply, which it gives only while
+    that command works: the stored state holds no change (no open pull request) and no run of an
+    agent. The line is redacted, mentions no one and opens no marker (`progress.sanitised`).
+    Never raises: a GitHub error or a refusal gives ""."""
+    try:
+        taken = item_taken(gh, cfg, number)
+        if since is not None:
+            if stage not in ("plan", "implement"):
+                return ""
+            if not any(comment["id"] == since["id"] for comment in comments):
+                return ""
+            said = autopilot._commented_after(comments, since)
+            edit = _newer_edit(said, autopilot.edited_after(gh, number, since))
+            if not said and not edit:
+                return ""
+            who, link = _change_who(gh, number, said, edit)
+            return progress.sanitised(CHANGE_DURING[stage, taken].format(who=who, link=link))
+        if taken:
+            return ""
+        plan = latest_plan(comments)
+        if plan is None:
+            return ""
+        said = autopilot._commented_after(comments, plan)
+        edit = _newer_edit(said, autopilot.edited_after(gh, number, plan))
+        doc = None
+        try:
+            doc = stored(gh, cfg, number)[1]
+        except Refused:
+            pass
+        if not said and not edit and not (doc or {}).get("waitingChange"):
+            return ""
+        if reply and doc is not None:
+            running = any(action["kind"] == "runAgent" for action in doc.get("pending") or [])
+            if doc.get("change") or running:
+                return ""
+        who, link = _change_who(gh, number, said, edit)
+        notice = CHANGE_SINCE_PLAN["reply" if reply else "go"]
+        return progress.sanitised(notice.format(who=who, link=link))
+    except (GitHubError, Refused):
+        return ""
+
+
 class _PlanView:
     """What autopilot does for one answer of the engine after a plan, in the GitHub host's own
     words. `limits` is `autopilot.max_parts` and `autopilot.max_depth`, which its notes and
@@ -1872,7 +1983,8 @@ class _PlanView:
             reason = "autopilot answers the plan's questions"
             return self.step("start", reason, command="plan", answers=found, **start, **cause)
         if not asked:
-            reason, cause = "collaborators commented after the plan", {}
+            # Neither a comment nor an edit after the plan: a change that came while the plan ran.
+            reason, cause = "the issue changed while its plan ran, so autopilot plans again", {}
             if self.edit:
                 reason = edit_reason(self.edit)
                 cause = {"cause": self.link}

@@ -389,8 +389,12 @@ def cmd_route(args):
     if decision["action"] == "none" and decision.get("reply_to"):
         reason = decision["reason"]
         if loaded and not problem:
-            # Without autopilot, the reply says when the issue changed since its plan.
-            reason += _change_notice(gh, loaded, decision["reply_to"], reply=True)
+            # Without autopilot, the reply says when the issue changed since its plan, but only
+            # where a writer's `/nexkit plan` would work: on an open issue, to a person who can
+            # write (a reply never names a command that the same cause refuses).
+            reason += _change_notice(
+                gh, loaded, decision["reply_to"], reply=True, actor=_actor(event)
+            )
         try:
             gh.comment(decision["reply_to"], reason)
         except GitHubError as exc:
@@ -465,13 +469,26 @@ def cmd_route(args):
     return 0
 
 
-def _change_notice(gh, cfg, number, reply=False):
+def _actor(event):
+    """The login of the person that the event's reply answers: the comment's author, else the
+    event's sender, or None when the event names no one."""
+    person = (event.get("comment") or {}).get("user") or event.get("sender") or {}
+    return person.get("login")
+
+
+def _change_notice(gh, cfg, number, reply=False, actor=None):
     """What `host.change_notice` says about issue `number`, after a blank line for a reply,
-    or "" when it says nothing or GitHub cannot be read: no GitHub read here stops the run."""
+    or "" when it says nothing or GitHub cannot be read: no GitHub read here stops the run.
+    A reply gets it only while `/nexkit plan` works for its reader: the issue is open and the
+    `actor` it answers, when there is one, can write."""
     from . import host
     from .github import GitHubError
 
     try:
+        if reply and gh.issue(number).get("state") != "open":
+            return ""
+        if reply and actor and not gh.can_write(actor):
+            return ""
         notice = host.change_notice(gh, cfg, number, gh.comments(number), reply=reply)
     except GitHubError as exc:
         print(f"::warning::Could not look for a change to #{number}: {exc}", file=sys.stderr)

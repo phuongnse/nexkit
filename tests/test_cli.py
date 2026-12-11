@@ -1462,6 +1462,30 @@ class PipelineCommandTests(unittest.TestCase):
             reply["body"].endswith("`/nexkit plan` plans the issue again with the change.")
         )
 
+    def reply_to(self, login, command):
+        event = {
+            "action": "created",
+            "issue": {"number": 5},
+            "comment": {"id": 3, "body": command, "user": {"login": login}},
+        }
+        self.run_route("issue_comment", event)
+        return [c for c in self.gh.comments(5) if c["user"]["login"] == BOT_LOGIN][-1]["body"]
+
+    def test_a_reply_on_a_closed_issue_does_not_name_a_plan_that_is_refused(self):
+        self.plan_then_edit()
+        self.gh.close_issue(5)
+        body = self.reply_to("alice", "/nexkit go")
+        self.assertIn("The issue is closed", body)
+        self.assertNotIn("after its plan", body)
+        self.assertNotIn("/nexkit plan", body)
+
+    def test_a_reply_to_a_reader_does_not_name_a_plan_that_is_refused(self):
+        self.plan_then_edit()
+        body = self.reply_to("bob", "/nexkit go")
+        self.assertIn("needs write access", body)
+        self.assertNotIn("after its plan", body)
+        self.assertNotIn("/nexkit plan", body)
+
     def test_route_allows_for_the_setup_timeout(self):
         event = {
             "action": "created",

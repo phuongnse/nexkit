@@ -174,6 +174,34 @@ class AutopilotReasonTests(unittest.TestCase):
         self.assertEqual(shown.count("<!-- nexkit:run"), 1)
         self.assertIn("**Why:** ‹!--", shown)
 
+    def test_a_change_line_cannot_open_a_marker_or_leak_a_secret(self):
+        token = "ghp_" + "a" * 30
+        text = f"`@bob` said <!-- nexkit:run eyJ --> and {token}\nthen @carol"
+        line = progress.sanitised(text)
+        shown = render_run({"command": "go", "status": "running", "changed": line})
+        self.assertEqual(shown.count("<!-- nexkit:run"), 1)
+        self.assertIn("**Change:** ", shown)
+        self.assertNotIn(token, shown)
+        self.assertIn("`@bob`", shown)
+        self.assertIn("`@carol`", shown)
+        # A marker in an edited line cannot open another one when the comment is drawn again.
+        again = render_run({"command": "go", "status": "running", "changed": text + "\nlong"})
+        self.assertEqual(again.count("<!-- nexkit:run"), 1)
+        self.assertIn("**Change:** `@bob` said ‹!--", again)
+        self.assertEqual(again.count("**Change:**"), 1)
+        # A run with no change shows no line, and a pull request's round shows none.
+        self.assertNotIn("Change:", render_run({"command": "go", "status": "running"}))
+
+    def test_a_change_line_stays_when_the_run_comment_is_shown_again(self):
+        self.started("the plan needs nobody")
+        decision = {"action": "implement", "issue": 5, "changed": "A change waits."}
+        progress.show_command(self.gh, decision, "running")
+        body, run = self.comment({})
+        self.assertEqual(run["changed"], "A change waits.")
+        self.assertIn("**Change:** A change waits.", body)
+        progress.show_command(self.gh, {"action": "implement", "issue": 5}, "success")
+        self.assertEqual(self.comment({})[1]["changed"], "A change waits.")
+
     def test_a_long_reason_is_whole_on_one_line(self):
         self.started("word " * 400)
         why = self.comment({})[1]["why"]

@@ -1530,6 +1530,85 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(pipe.played[3][2], "merged")
         self.assertEqual(pipe.gh.issues[5]["state"], "closed")
 
+    def test_three_edits_while_a_plan_round_runs_plan_again_once_after_it(self):
+        def at(seconds):
+            when = datetime.now(UTC) + timedelta(seconds=seconds)
+            return when.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        def working(pipe):
+            # The agent works on the first plan, whose run comment is ten seconds old, and a
+            # writer edits the issue three times before the plan comment is posted. The next
+            # run in the item's group takes the newest edit, which holds the earlier ones.
+            for comment in pipe.gh.comments(5):
+                comment["created_at"] = at(-10)
+            for seconds in (-3, -2, -1):
+                pipe.gh.edit_issue(5, f"Please add it, version {seconds}.", at=at(seconds))
+            pipe.take_run(5)
+
+        def script(pipe, inputs):
+            if inputs["command"] != "plan":
+                return done()
+            return {**plan(), "working": working} if not pipe.played else plan()
+
+        pipe = Pipeline(self, config(), script)
+        pipe.issue(5)
+        with mock.patch.object(autopilot, "start", wraps=autopilot.start) as started:
+            played = pipe.play()
+        # Three changes during one round start one more plan, and the go follows that plan.
+        self.assertEqual(played, [("plan", 5), ("plan", 5), ("go", 5)])
+        self.assertEqual(pipe.gh.issues[5]["state"], "closed")
+        # The first plan's run comment says that a change waits for the round to end.
+        [first, second, _] = [found["run"] for found in pipe.gh.run_comments(5)]
+        self.assertEqual(
+            first["changed"],
+            "`@alice` edited the issue while this round ran "
+            "([what changed](https://github.com/acme/app/issues/5)). The change waits for the "
+            "round to end, then autopilot plans the issue again with it.",
+        )
+        self.assertNotIn("changed", second)
+        # The re-plan says that the issue changed while the plan ran: no comment or edit shows
+        # after the plan comment.
+        steps = [call.args[1] for call in started.call_args_list]
+        plans = [step for step in steps if step["command"] == "plan"]
+        self.assertEqual(len(plans), 2)
+        self.assertEqual(
+            plans[1]["reason"], "the issue changed while its plan ran, so autopilot plans again"
+        )
+
+    def test_changes_during_a_hold_start_nothing_and_one_plan_when_it_ends(self):
+        asked = [{"question": "Which port?", "options": ["80", "8080"], "recommended": 0}]
+        prompts = []
+
+        def at(seconds):
+            when = datetime.now(UTC) + timedelta(seconds=seconds)
+            return when.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        def script(pipe, inputs):
+            if inputs["command"] != "plan":
+                return done()
+            prompts.append(inputs)
+            # The first plan waits for a person: no question has a recommended option.
+            return plan(questions=asked) if len(prompts) == 1 else plan()
+
+        settings = {"labels": {"on-hold": {"hold": True}}}
+        pipe = Pipeline(self, config(autopilot=settings), script)
+        pipe.issue(5)
+        self.assertEqual(pipe.play(), [("plan", 5)])
+        pipe.gh.issues[5]["labels"] = [{"name": "on-hold"}]
+        pipe.gh.label_event(5, "on-hold", at=at(1))
+        pipe.gh.edit_issue(5, "Please add it.\nUse port 8080.", at=at(2))
+        pipe.gh.edit_issue(5, "Please add it.\nUse port 8081.", at=at(3))
+        pipe.take_run(5)
+        # The changes wait for the hold, which starts nothing.
+        self.assertEqual(pipe.play(), [("plan", 5)])
+        self.assertIn("waitingChange", item_state.read(pipe.gh, 5)[1])
+        pipe.gh.issues[5]["labels"] = []
+        pipe.gh.label_event(5, "on-hold", "unlabeled", at=at(4))
+        # The run of the `unlabeled` event takes it, and the one waiting change starts one plan.
+        pipe.take_run(5)
+        self.assertEqual(pipe.play(), [("plan", 5), ("plan", 5), ("go", 5)])
+        self.assertEqual(pipe.gh.issues[5]["state"], "closed")
+
     def test_a_comment_while_the_go_runs_leaves_the_go_running_to_its_merge(self):
         during = []
 

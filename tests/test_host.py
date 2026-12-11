@@ -8705,3 +8705,118 @@ class ProgramTransportTest(HostCase):
         for one in starts:
             self.assertEqual((one["state"], one["person"]), ("waits", True))
             self.assertIn("The engine program failed", one["reason"])
+
+
+class ChangeNoticeTest(HostCase):
+    """What NexKit says about a change to an issue after its plan (`host.change_notice`)."""
+
+    def setUp(self):
+        super().setUp()
+        self.off = make_config()
+        self.issue(5)
+        self.gh.roles["alice"] = "write"
+
+    def notice(self, cfg=None, **kw):
+        return host.change_notice(self.gh, cfg or self.off, 5, self.gh.comments(5), **kw)
+
+    def edited(self, login="alice"):
+        text, at = "Please add it, with a cache.", "2026-06-01T00:00:00Z"
+        self.gh.edit_issue(5, text, login=login, at=at)
+
+    def test_without_autopilot_a_reply_names_the_edit_and_the_command_that_plans_again(self):
+        self.plan(5)
+        self.assertEqual(self.notice(reply=True), "")
+        self.edited()
+        self.assertEqual(
+            self.notice(reply=True),
+            "`@alice` edited the issue after its plan "
+            "([what changed](https://github.com/acme/app/issues/5)). "
+            "`/nexkit plan` plans the issue again with the change.",
+        )
+
+    def test_a_go_run_comment_says_that_the_round_implements_the_plan_as_it_was(self):
+        self.plan(5)
+        self.edited()
+        found = self.notice()
+        self.assertIn("`@alice` edited the issue after its plan", found)
+        self.assertIn("this round implements the plan as it was", found)
+        self.assertIn("`/nexkit fix <change>`", found)
+        self.assertIn("`/nexkit plan`", found)
+
+    def test_a_collaborator_s_comment_after_the_plan_is_named_with_its_link(self):
+        self.plan(5)
+        said = self.gh.human_comment(5, "Use a cache.", login="bob")
+        found = self.notice(reply=True)
+        self.assertIn("`@bob` commented on the issue after its plan", found)
+        self.assertIn(f"[what changed]({said['html_url']})", found)
+
+    def test_a_waiting_change_that_the_host_cannot_name_still_says_the_issue_changed(self):
+        self.plan(5)
+        seed(self.gh, self.off, 5)
+        restate(self.gh, 5, waitingChange={"since": "2026-06-01T00:00:00Z"})
+        self.assertTrue(self.notice(reply=True).startswith("The issue changed after its plan."))
+
+    def test_autopilot_or_no_change_after_the_plan_gives_nothing(self):
+        self.plan(5)
+        self.assertEqual(self.notice(), "")
+        self.edited()
+        self.assertEqual(self.notice(pilot()), "")
+        self.assertEqual(self.notice(pilot(), reply=True), "")
+        # Nor an edit by someone who cannot write, a bot, or an issue with no plan.
+        self.gh.issue_comments[5].clear()
+        self.assertEqual(self.notice(reply=True), "")
+        self.plan(5)
+        self.gh.revisions[5][-1] = ("bob", "Another text.", "2026-06-01T00:00:00Z")
+        self.assertEqual(self.notice(reply=True), "")
+
+    def test_a_reply_waits_while_a_run_is_pending_or_a_pull_request_is_open(self):
+        self.plan(5)
+        self.edited()
+        holds = ({"change": {"id": "6", "version": "a" * 40}}, {"pending": [{"kind": "runAgent"}]})
+        for field in holds:
+            with mock.patch.object(host, "stored", return_value=(None, field)):
+                self.assertEqual(self.notice(reply=True), "")
+                # The run comment of a go says it even then.
+                self.assertTrue(self.notice())
+
+    def test_a_round_says_that_a_change_waits_for_its_end(self):
+        run = self.run_comment(5, "plan")
+        self.edited()
+        for stage, auto, then in (
+            ("plan", False, "then `/nexkit plan` plans the issue again with it."),
+            ("plan", True, "then autopilot plans the issue again with it."),
+            ("implement", False, "`/nexkit fix <change>` carries it on there."),
+            ("implement", True, "`/nexkit fix <change>` carries it on."),
+        ):
+            found = self.notice(pilot() if auto else self.off, since=run, stage=stage)
+            self.assertTrue(
+                found.startswith("`@alice` edited the issue while this round ran ("), found
+            )
+            self.assertIn("The change waits for the round to end", found)
+            self.assertTrue(found.endswith(then), found)
+
+    def test_a_round_with_no_change_after_its_comment_says_nothing(self):
+        self.gh.edit_issue(5, "An earlier text.", at="2025-01-01T00:00:00Z")
+        run = self.run_comment(5, "plan")
+        self.assertEqual(self.notice(since=run, stage="plan"), "")
+        self.assertEqual(self.notice(since=run, stage="fix"), "")
+        self.gh.human_comment(5, "/nexkit plan")
+        self.assertEqual(self.notice(since=run, stage="plan"), "")
+
+    def test_a_github_error_gives_nothing(self):
+        self.plan(5)
+        self.edited()
+        with mock.patch.object(self.gh, "issue_edits", side_effect=GitHubError(500, "down")):
+            self.assertEqual(self.notice(reply=True), "")
+
+    def test_the_line_is_redacted_unmentioned_and_opens_no_marker(self):
+        self.plan(5)
+        self.gh.human_comment(5, "Use a cache.", login="bob")
+        token = "ghp_" + "a" * 30
+        hostile = f"@carol <!-- nexkit:run x --> {token} for `@{{login}}`"
+        with mock.patch.object(host, "WHO_COMMENTED", hostile):
+            found = self.notice(reply=True)
+        self.assertNotIn("<!--", found)
+        self.assertNotIn(token, found)
+        self.assertIn("`@carol`", found)
+        self.assertNotIn("\n", found)

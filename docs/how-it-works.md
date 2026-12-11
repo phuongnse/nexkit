@@ -82,6 +82,10 @@ Later edits of the run, such as its outcome, ⏭️ `continued` or a resume, rew
 
 Each run comment has a **Why:** line under its heading: the person and their command or review, linked; autopilot's reason and its cause; or an automatic round's kind. Logins sit in code spans, and the redacted line, shown whole on one line, opens no marker ([Agent output](security.md#agent-output)).
 
+An issue's run comment can also have a **Change:** line under **Why:**, when the issue changed after its plan ([Change a plan](stages.md#change-a-plan)). A plan or implement round's comment says that a writer's edit of the issue, or a collaborator's comment, came while the round ran, links it, and says that the change waits for the round to end and what follows.
+
+A `/nexkit go` on an issue that autopilot does not take, and that a writer changed after its plan, says that the round implements the plan as it was and how to carry the change on. The line is display only, redacted and shown whole on one line like **Why:**, and nothing reads it back.
+
 Every text that NexKit quotes in a comment, an issue or `nexkit status` is shown whole: a short line in a code span, else a fenced block, collapsed when long ([Agent output](security.md#agent-output)). Only an issue title, at GitHub's 256 characters, and a commit status description, at 140, are cut. Each such cut says so and where the whole text is. A CI bug issue's log excerpt is the end of the failed step's output, and it links the job's whole log.
 
 ✅ means the run did its work, even when checks fail or the review asks for changes; the round's columns show that. ❌ means it stopped on an error. A run started by a comment ends with 🚀 or 😕 on that comment. Runs started by a dispatch or a *Request changes* review have no comment to react to. ⏸️ means the stage's agent, and each of its fallback agents, stopped at a usage limit; the run waits for the limit to reset (see [Usage limits](usage-limits.md#usage-limits)), and its command comment keeps 👀. ⏭️ `continued` replaces ⏸️ once a later run carries the command on.

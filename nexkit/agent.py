@@ -471,6 +471,29 @@ def check_replans(output):
         item["replans"] = [n for n in dict.fromkeys(numbers) if n != closes]
 
 
+def check_parts(output, listed):
+    """Keep a part's `part` only where it names one of the `listed` parts of the item's split,
+    once, and is not a merged part marked changed: any other becomes 0, a new part. Keep a
+    part's `changed` only where it is true on a part that is kept: any other becomes false.
+    A part that gives neither is left as it is."""
+    states = {part["id"]: part.get("state") for part in listed if isinstance(part, dict)}
+    seen = set()
+    for item in output.get("split") or []:
+        if not isinstance(item, dict):
+            continue
+        if "part" in item:
+            part = item["part"]
+            valid = isinstance(part, int) and not isinstance(part, bool) and part in states
+            if valid and part in seen:
+                valid = False
+            if valid and states[part] == "merged" and item.get("changed") is True:
+                valid = False
+            item["part"] = part if valid else 0
+            seen.add(item["part"])
+        if "changed" in item and (item["changed"] is not True or not item.get("part")):
+            item["changed"] = False
+
+
 def needed_protected(result, cfg):
     """The protected paths that a result says its change needs: only those that are
     protected, each once. The agent's list alone decides nothing."""
@@ -689,7 +712,9 @@ def prompt_request(stage, context, added, cfg, folder):
     if "diff" in fetched:
         inputs["diff"] = {**fetched["diff"], **added.get("diff", {})}
     item = inputs.get("item") or {}
-    inputs = {key: value for key, value in camel(inputs).items() if key in INPUTS[stage]}
+    # `split` comes with the `parts` kind: runAgent's list of kinds gains no value for it.
+    kinds = {*INPUTS[stage], *(["split"] if "parts" in INPUTS[stage] else [])}
+    inputs = {key: value for key, value in camel(inputs).items() if key in kinds}
     return {
         "protocol": protocol.VERSION,
         "call": "prompt",
@@ -1393,6 +1418,8 @@ def run_stage(
                 result.update(status="error", error=unchanged(result), unchanged=True)
     if stage in ("plan", "implement") and result.get("output"):
         check_closing(result["output"])
+    if stage == "plan" and result.get("output"):
+        check_parts(result["output"], (context.get("inputs") or {}).get("split") or [])
     if stage in ("implement", "fix") and result.get("output"):
         check_replans(result["output"])
     if stage in ("plan", "implement", "fix") and result.get("output"):

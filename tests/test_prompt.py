@@ -181,6 +181,21 @@ def case_plan_part(world):
     return {"stage": "plan", "decision": {"issue": 8}, "cfg": cfg}
 
 
+def case_replan_split(world):
+    gh = world.gh
+    gh.add_issue(5, title="Fix add", body="add() subtracts and so does sub().")
+    gh.comment(5, "<!-- nexkit:plan -->\n## Plan\n\nToo large: split it.")
+    gh.human_comment(5, "Also cover floats.")
+    for number, title in ((11, "Fix add"), (12, "Fix sub"), (13, "Cover ints"), (14, "Cover maps")):
+        gh.add_issue(number, title=title, body=f"<!-- nexkit:part 5 -->\nPart {number}.")
+        gh.parents[number] = 5
+    gh.add_pull(21, 12)
+    gh.close_issue(13)
+    gh.add_pull(22, 13, state="closed")["merged_at"] = "2026-01-02T00:00:00Z"
+    gh.close_issue(14, "not_planned")
+    return {"stage": "plan"}
+
+
 def case_replan(world):
     gh = world.gh
     gh.add_issue(5, title="Fix add", body="add() subtracts.")
@@ -936,7 +951,9 @@ class PromptProgramTests(unittest.TestCase):
     def test_the_kinds_of_inputs_are_one_list(self):
         kinds = protocol.load("actions/runAgent.schema.json")["properties"]["inputs"]["items"]
         named = protocol.load("calls/prompt.schema.json")["$defs"]["inputs"]["properties"]
-        self.assertEqual(kinds["enum"], list(named))
+        # `split` is no kind of its own: the host sends it with `parts` (protocol 1.6).
+        self.assertEqual(kinds["enum"], [kind for kind in named if kind != "split"])
+        self.assertEqual(list(named)[-4:-2], ["parts", "split"])
         for stage, needs in INPUTS.items():
             self.assertLessEqual(set(needs), set(named), stage)
             self.assertLessEqual({prompt.camel(k) for k in prompt.NEEDS[stage]}, set(needs))

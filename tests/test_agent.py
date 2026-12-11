@@ -482,6 +482,59 @@ class PromptTests(unittest.TestCase):
         self.assertEqual(state.option_marks(recorded[0], "Close the issue"), state.CLOSING_MARK)
         self.assertEqual(state.questions(recorded), recorded)
 
+    def test_a_split_result_may_name_the_parts_it_keeps_and_changes(self):
+        found = {
+            **PLAN,
+            "too_large": True,
+            "split": [
+                {"title": "A", "body": "B", "depends_on": [], "part": 11, "changed": True},
+                {"title": "C", "body": "D", "depends_on": [1], "part": 0, "changed": False},
+            ],
+        }
+        self.assertEqual(problems(found, agent.SCHEMAS["plan"]), [])
+        found["split"][0]["part"] = "x"
+        self.assertNotEqual(problems(found, agent.SCHEMAS["plan"]), [])
+
+    def test_a_part_is_kept_only_where_it_names_a_listed_part_once(self):
+        listed = [{"id": 11, "state": "open"}, {"id": 13, "state": "merged"}]
+
+        def part(number, **more):
+            return {"title": "T", "body": "B", "depends_on": [], "part": number, **more}
+
+        output = {
+            "split": [
+                part(11, changed=True),
+                part(11),
+                part(99),
+                part(13, changed=True),
+                part(13),
+                part(True),
+                part("11"),
+            ]
+        }
+        agent.check_parts(output, listed)
+        self.assertEqual([p["part"] for p in output["split"]], [11, 0, 0, 0, 13, 0, 0])
+        # A merged part marked changed becomes a new part, which is no change.
+        self.assertEqual([p.get("changed") for p in output["split"]][:4], [True, None, None, False])
+
+    def test_changed_is_kept_only_as_true_on_a_kept_part(self):
+        listed = [{"id": 11, "state": "open"}]
+
+        def part(number, changed):
+            return {"title": "T", "body": "B", "depends_on": [], "part": number, "changed": changed}
+
+        output = {"split": [part(11, "yes"), part(0, True), part(12, True), part(11, False)]}
+        agent.check_parts(output, listed)
+        self.assertEqual([p["changed"] for p in output["split"]], [False] * 4)
+        kept = {"split": [part(11, True)]}
+        agent.check_parts(kept, listed)
+        self.assertEqual(kept["split"][0]["changed"], True)
+        # A result that names neither is left as it is, and so is one without a split.
+        plain = {"split": [{"title": "T", "body": "B", "depends_on": []}]}
+        agent.check_parts(plain, listed)
+        self.assertEqual(plain["split"], [{"title": "T", "body": "B", "depends_on": []}])
+        agent.check_parts({}, listed)
+
     def test_options_that_need_a_new_plan_are_kept_only_where_they_name_options(self):
         from nexkit import state
 
@@ -852,6 +905,20 @@ class PromptCallTests(StageCase):
         self.assertEqual((request["call"], request["stage"]), ("prompt", "implement"))
         self.assertEqual(request["texts"], str(self.out / "texts"))
         self.assertEqual(protocol.check(request, "calls/prompt.schema.json", "request"), [])
+
+    def test_a_plan_request_sends_the_parts_of_a_split_with_the_parts_kind(self):
+        split = [{"id": 11, "title": "T", "body": "B", "state": "openChange"}]
+        context = context_with({"split": split})
+        cfg = make_config()
+        request = agent.prompt_request("plan", context, {}, cfg, self.out / "texts")
+        self.assertEqual(request["inputs"]["split"], split)
+        self.assertEqual(protocol.check(request, "calls/prompt.schema.json", "request"), [])
+        # No other stage reads them.
+        request = agent.prompt_request("implement", context, {}, cfg, self.out / "texts")
+        self.assertNotIn("split", request["inputs"])
+        bad = context_with({"split": [{**split[0], "state": "done"}]})
+        request = agent.prompt_request("plan", bad, {}, cfg, self.out / "texts")
+        self.assertNotEqual(protocol.check(request, "calls/prompt.schema.json", "request"), [])
 
     def test_the_request_holds_githubs_words_built_from_the_numbers_of_the_item(self):
         cfg = make_config()
@@ -1291,6 +1358,25 @@ class RunStageTests(StageCase):
         )
         self.assertIn("NexKit's agents may not change these paths: `.github/`", call["prompt"])
         self.assertEqual(result["passed_since"][0]["id"], 61)
+
+    def test_a_plan_of_a_split_issue_gets_its_parts_checked_against_the_listed_ones(self):
+        listed = [
+            {"id": 11, "title": "A", "body": "a", "state": "open"},
+            {"id": 13, "title": "C", "body": "c", "state": "merged"},
+        ]
+
+        def part(number, **more):
+            return {"title": "T", "body": "B", "depends_on": [], "part": number, **more}
+
+        split = [part(11, changed=True), part(13, changed=True), part(99)]
+        self.claude.configure(result={**PLAN, "too_large": True, "split": split})
+        result = self.run_stage("plan", context=context_with({"split": listed}))
+        self.assertEqual(
+            [(p["part"], p["changed"]) for p in result["output"]["split"][:2]],
+            [(11, True), (0, False)],
+        )
+        self.assertEqual(result["output"]["split"][2]["part"], 0)
+        self.assertIn("### #13: C (merged)", self.claude.call()["prompt"])
 
     def test_a_github_plan_request_sends_the_since_text_and_githubs_findings(self):
         found = {

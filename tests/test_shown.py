@@ -173,6 +173,7 @@ ALLOWED = {
     ("nexkit/engine/prompt.py", "clip_diff", SLICE_MARKER): (1, PROMPT),
     ("nexkit/engine/prompt.py", "earlier_fixes", "clip"): (3, PROMPT),
     ("nexkit/engine/prompt.py", "earlier_parts", "clip"): (2, PROMPT),
+    ("nexkit/engine/prompt.py", "current_parts", "clip"): (1, PROMPT),
     ("nexkit/engine/prompt.py", "outside_plan", "clip"): (1, PROMPT),
     ("nexkit/engine/prompt.py", "previous_review", "clip"): (4, PROMPT),
     ("nexkit/engine/rounds.py", "Rounds.blocked", "clip"): (1, ENGINE),

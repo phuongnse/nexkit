@@ -32,7 +32,7 @@ from .github import TRUSTED_ASSOCIATIONS, GitHubError
 from .maintain import is_conflicting
 from .protocol.size import HISTORY, MOST, clip
 from .redact import Redactor
-from .route import parse_command
+from .route import branch_for, parse_command
 from .runlog import write_summary
 from .state import (
     COMMIT,
@@ -457,6 +457,43 @@ def earlier_parts(gh, issue):
     return {"parent": parent, "parts": parts} if parts else None
 
 
+def _part_state(gh, part):
+    """The state of one part of a split, as the `split` input names it: `open`, `openChange`
+    for an open part with an open pull request of its NexKit branch, `merged` for a closed
+    part whose NexKit branch has a merged pull request, and `closed` for any other closed
+    part."""
+    branch = branch_for(part["number"])
+    if part.get("state") != "closed":
+        return "openChange" if gh.open_pulls(branch) else "open"
+    merged = any(p.get("merged_at") or p.get("merged") for p in gh.head_pulls(branch))
+    return "merged" if merged else "closed"
+
+
+def current_parts(gh, issue):
+    """The own parts of a split issue, lowest number first and at most `MOST["split"]`: its
+    sub-issues that carry NexKit's part marker for this issue, each with its id, title, text
+    without the marker and state. None for an issue without such parts. A failed read leaves
+    the plan to go on without them."""
+    number = issue["number"]
+    try:
+        subs = sorted(
+            (sub for sub in gh.sub_issues(number) if _part_of(sub) == number),
+            key=lambda sub: sub["number"],
+        )[: MOST["split"]]
+        found = [
+            {
+                "id": sub["number"],
+                "title": sub.get("title") or "",
+                "body": PART.sub("", sub.get("body") or "").strip(),
+                "state": _part_state(gh, sub),
+            }
+            for sub in subs
+        ]
+    except GitHubError:
+        return None
+    return found or None
+
+
 # A reference such as `#12`, which GitHub links to an issue or pull request of this
 # repository, or `acme/app#12`; and a bare anchor such as `(#issuecomment-123)`, which
 # names a comment of this repository by its id. GitHub links nothing inside code, so no
@@ -790,6 +827,9 @@ def fetch(gh, decision, stage, fix_result=None, results=None, ci=None, cfg=None,
         earlier = earlier_parts(gh, issue)
         if earlier:
             inputs["parts"] = earlier
+        split = current_parts(gh, issue)
+        if split:
+            inputs["split"] = split
         previous = {}
         if rewritten:
             plan = rewritten["comment"]

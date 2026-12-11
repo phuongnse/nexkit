@@ -88,6 +88,7 @@ RESULTS = {
     "@transient": {**AGENT, "output": None, "transient": True, "error": "Overloaded."},
     "@uptodate": {**AGENT, "output": None, "upToDate": True},
     "@notrun": {**AGENT, "output": None, "notRun": True},
+    "@setup": {**AGENT, "output": None, "transient": True, "setup": True, "error": "setup failed."},
     "@untrusted": {
         **AGENT,
         "output": None,

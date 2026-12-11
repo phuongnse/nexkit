@@ -1,0 +1,88 @@
+{
+  "policies": {
+    "conflicts": "resolve"
+  },
+  "state": {
+    "example": "fixing",
+    "set": {
+      "observed": {
+        "changeId": "308",
+        "version": "5a54e2b",
+        "conflicts": false,
+        "merged": false,
+        "empty": false,
+        "behind": true
+      },
+      "pending": [
+        {
+          "id": "a7.1",
+          "kind": "runAgent",
+          "next": null,
+          "stage": "fix",
+          "changeVersion": "5a54e2b",
+          "access": "write",
+          "inputs": [
+            "item",
+            "discussion",
+            "notes",
+            "plan",
+            "checks",
+            "diff"
+          ],
+          "result": "results/fix.schema.json",
+          "agent": null,
+          "model": null,
+          "effort": null,
+          "budget": {
+            "tokens": null,
+            "seconds": null
+          },
+          "session": null,
+          "resume": false
+        }
+      ],
+      "policies": {
+        "planApproval": "person",
+        "reviewAfterFailingChecks": "always",
+        "accept": "person",
+        "fixRounds": 2,
+        "whenRoundsRunOut": "person",
+        "conflicts": "resolve",
+        "conflictRounds": 3,
+        "splits": false
+      },
+      "rounds": {
+        "started": 2,
+        "counted": 1,
+        "conflicts": 0,
+        "signatures": [
+          "fail test_close_race"
+        ],
+        "findings": [],
+        "criteria": [],
+        "checklist": [],
+        "updates": 0
+      }
+    }
+  },
+  "steps": [
+    {
+      "note": "Only a stop in setup asks for the update.",
+      "event": {
+        "kind": "actionFinished",
+        "action": "runAgent",
+        "result": "@transient"
+      },
+      "state": "fixing",
+      "changed": true,
+      "actions": [
+        "wait"
+      ],
+      "expect": {
+        "waits.0.until": "2026-11-23T15:16:11Z",
+        "again.transient": 1,
+        "rounds.updates": 0
+      }
+    }
+  ]
+}

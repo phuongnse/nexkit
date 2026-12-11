@@ -713,6 +713,63 @@ MUTANTS = {
             rounds.pop("fixRound", None)
 """,
     },
+    # A fix run's `setup` stop is answered with an update under the conflict policy `person`.
+    # The conformance suite and the walker see it.
+    "setup-update-under-person": {
+        "path": ACCEPTS,
+        "old": """            and self.p["conflicts"] != "person"
+            and self.s.get("again", {}).get("transient", 0) == 0""",
+        "new": """            and self.s.get("again", {}).get("transient", 0) == 0""",
+    },
+    # A fix run's `setup` stop is answered with an update after a run again was used. The
+    # conformance suite and the walker see it.
+    "setup-update-after-a-run-again": {
+        "path": ACCEPTS,
+        "old": """            and self.s.get("again", {}).get("transient", 0) == 0
+            and self.p["retryWaits"]
+""",
+        "new": """            and self.p["retryWaits"]
+""",
+    },
+    # The fix that runs again after its update counts no run again, so a second `setup` stop
+    # would be updated again. The conformance suite and the walker see it.
+    "setup-update-counts-no-run-again": {
+        "path": ACCEPTS,
+        "old": """            self.s.setdefault("again", {})["transient"] = 1
+            self.run_again("fix")""",
+        "new": """            self.run_again("fix")""",
+    },
+    # The fix that runs again after its update forgets that a person started it. The
+    # conformance suite and the walker see it.
+    "setup-update-forgets-the-person": {
+        "path": ACCEPTS,
+        "old": """            if self.s.get("again", {}).get("person"):
+                self.by = "person"
+            self.forget_again("person")
+""",
+        "new": """            self.forget_again("person")
+""",
+    },
+    # A refused update after a `setup` stop counts an update. The conformance suite and the
+    # walker see it.
+    "setup-update-refusal-counts": {
+        "path": ACCEPTS,
+        "old": """                # again.
+                self.transient("fix")
+                return""",
+        "new": """                # again.
+                self.s["rounds"]["updates"] = self.s["rounds"].get("updates", 0) + 1
+                self.transient("fix")
+                return""",
+    },
+    # Finishing an update in `fixing` forgets the person's mark of the stopped fix, as other
+    # finished work does. The conformance suite and the walker see it.
+    "setup-update-forgets-the-mark-when-it-ends": {
+        "path": EVENTS,
+        "old": """            if not (action["kind"] == "updateChange" and self.state == "fixing"):
+                self.forget_lost()""",
+        "new": """            self.forget_lost()""",
+    },
 }
 
 

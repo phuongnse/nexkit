@@ -1,0 +1,138 @@
+{
+  "policies": {
+    "conflicts": "resolve"
+  },
+  "state": {
+    "example": "fixing",
+    "set": {
+      "observed": {
+        "changeId": "308",
+        "version": "5a54e2b",
+        "conflicts": false,
+        "merged": false,
+        "empty": false,
+        "behind": true
+      },
+      "pending": [
+        {
+          "id": "a7.1",
+          "kind": "runAgent",
+          "next": null,
+          "stage": "fix",
+          "changeVersion": "5a54e2b",
+          "access": "write",
+          "inputs": [
+            "item",
+            "discussion",
+            "notes",
+            "plan",
+            "checks",
+            "diff"
+          ],
+          "result": "results/fix.schema.json",
+          "agent": null,
+          "model": null,
+          "effort": null,
+          "budget": {
+            "tokens": null,
+            "seconds": null
+          },
+          "session": null,
+          "resume": false,
+          "by": "person"
+        }
+      ],
+      "policies": {
+        "planApproval": "person",
+        "reviewAfterFailingChecks": "always",
+        "accept": "person",
+        "fixRounds": 2,
+        "whenRoundsRunOut": "person",
+        "conflicts": "resolve",
+        "conflictRounds": 3,
+        "splits": false
+      },
+      "rounds": {
+        "started": 2,
+        "counted": 1,
+        "conflicts": 0,
+        "signatures": [
+          "fail test_close_race"
+        ],
+        "findings": [],
+        "criteria": [],
+        "checklist": [],
+        "updates": 0
+      }
+    }
+  },
+  "steps": [
+    {
+      "note": "A person's fix stops in setup on a version observed behind: the engine updates the branch.",
+      "event": {
+        "kind": "actionFinished",
+        "action": "runAgent",
+        "result": "@setup"
+      },
+      "state": "fixing",
+      "changed": true,
+      "actions": [
+        "updateChange"
+      ],
+      "expect": {
+        "pending.-1.kind": "updateChange",
+        "pending.-1.changeVersion": "5a54e2b",
+        "again.person": true,
+        "rounds.updates": 0
+      }
+    },
+    {
+      "note": "The update made v2: the same fix runs again on it as the person's run, and the update and the run again are counted.",
+      "event": {
+        "kind": "actionFinished",
+        "action": "updateChange",
+        "result": {
+          "change": {
+            "id": "308",
+            "version": "v2"
+          },
+          "refused": null
+        }
+      },
+      "state": "fixing",
+      "changed": true,
+      "actions": [
+        "runAgent"
+      ],
+      "expect": {
+        "pending.-1.kind": "runAgent",
+        "pending.-1.stage": "fix",
+        "pending.-1.changeVersion": "v2",
+        "pending.-1.by": "person",
+        "rounds.updates": 1,
+        "again.transient": 1,
+        "change.version": "v2",
+        "observed.version": "v2"
+      }
+    },
+    {
+      "note": "A second stop in setup gets the second wait of retryWaits, and no second update.",
+      "event": {
+        "kind": "actionFinished",
+        "action": "runAgent",
+        "result": "@setup"
+      },
+      "state": "fixing",
+      "changed": true,
+      "actions": [
+        "wait"
+      ],
+      "expect": {
+        "waits.0.until": "2026-11-23T15:31:11Z",
+        "again.transient": 2,
+        "again.person": true,
+        "rounds.updates": 1
+      }
+    }
+  ]
+}

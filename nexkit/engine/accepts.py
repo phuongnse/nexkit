@@ -153,6 +153,26 @@ class Accepts:
             and any(a["kind"] == "runChecks" for a in self.s["pending"])
         )
 
+    def setup_update(self):
+        """Whether a fix run's `setup` stop is answered with an update of the branch from its
+        base (docs/engine-states.md#states): this version is observed behind its base with no
+        conflict, under any conflict policy but `person`, with no hold, while an update is left
+        and no run again after a transient stop was used yet while one is left."""
+        observed = self.s["observed"]
+        return bool(
+            observed
+            and observed.get("behind")
+            and not observed["conflicts"]
+            and not observed["merged"]
+            and not observed["empty"]
+            and observed["version"] == self.version
+            and not self.s["hold"]
+            and self.update_left()
+            and self.p["conflicts"] != "person"
+            and self.s.get("again", {}).get("transient", 0) == 0
+            and self.p["retryWaits"]
+        )
+
     def update_left(self):
         """Whether `conflictRounds` allows another update of the branch from its base, which
         counts apart from conflict rounds (docs/engine-states.md#states)."""
@@ -371,7 +391,22 @@ class Accepts:
         self.run("implement")
 
     def finished_updateChange(self, result, action):
+        """An update of the branch ended. In `fixing` it follows a fix run's `setup` stop
+        (`setup_update`): the stopped fix runs again on the new version, as the person's when it
+        was theirs, counting one update and its first run again. A refused update gives the first
+        wait of `retryWaits` and counts no update. Elsewhere a new version goes to its checks, and
+        a refusal to a person."""
+        fixing = self.state == "fixing"
+        if fixing:
+            if self.s.get("again", {}).get("person"):
+                self.by = "person"
+            self.forget_again("person")
         if result["change"] is None:
+            if fixing:
+                # No update ran, so this is the first transient stop, which marks a person's run
+                # again.
+                self.transient("fix")
+                return
             self.move("ready")
             self.need(
                 "acceptRefused", result["refused"] or "The change could not be brought up to date."
@@ -380,6 +415,12 @@ class Accepts:
         self.took_change(result)
         rounds = self.s["rounds"]
         rounds["updates"] = rounds.get("updates", 0) + 1
-        # The observation may name a later version: take it before the checks, as for a publish.
-        if not self.reconcile():
+        # The observation may name a later version: take it before the checks or the fix, as for
+        # a publish.
+        if self.reconcile():
+            return
+        if fixing:
+            self.s.setdefault("again", {})["transient"] = 1
+            self.run_again("fix")
+        else:
             self.check()

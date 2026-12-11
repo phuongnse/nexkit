@@ -2,7 +2,7 @@
 
 This page is for people who change what happens when a plan is too large or an agent runs out of time, or who add an event or an action. After reading it, they can find when an item is split and how a split ends.
 
-[The states of a work item](engine-states.md) say what moves an item between states. The events a host sends and the actions the engine asks for are in [events and actions](engine-events.md).
+[The states of a work item](engine-states.md) say what moves an item between states. Each event that leads to a split, and the action that files its parts, are listed in [events and actions](engine-events.md).
 
 ## Splits and time-outs
 

@@ -36,6 +36,55 @@ FOLDERS = ("nexkit/engine/", "nexkit/protocol/")
 SUITE = ["tests.test_conformance", "tests.test_sweep"]
 
 MUTANTS = {
+    # A fix round whose comments ask for no change keeps the change it carried, so the item waits
+    # for a person with nothing to carry (`no-change-asked`). The conformance suite and the walker
+    # see it.
+    "no-change-keeps-carried-change": {
+        "path": ACCEPTS,
+        "old": """        else:
+            del self.s["requirementsChanged"]
+        if self.review_passed():
+            self.ready()
+""",
+        "new": """        else:
+            pass
+        if self.review_passed():
+            self.ready()
+""",
+    },
+    # A fix round whose comments ask for no change drops the later change that came meanwhile too
+    # (`no-change-asked`). The conformance suite and the walker see it.
+    "no-change-drops-next-change": {
+        "path": ACCEPTS,
+        "old": """        if "next" in record:
+            self.s["requirementsChanged"] = {"since": record["next"]}
+        else:
+            del self.s["requirementsChanged"]
+        if self.review_passed():""",
+        "new": """        del self.s["requirementsChanged"]
+        if self.review_passed():""",
+    },
+    # A fix round whose comments ask for no change keeps its automatic count
+    # (`no-change-asked`). The walker sees it.
+    "no-change-keeps-the-count": {
+        "path": ACCEPTS,
+        "old": """        rounds.pop("fixRound", None)
+        # Before any `move`, which drops `automatic` and keeps the count.
+        self.give_back(action)
+        if "next" in record:""",
+        "new": """        rounds.pop("fixRound", None)
+        if "next" in record:""",
+    },
+    # The stored plan of a split item, taken again, is decided afresh and files its parts again
+    # (`no-change-asked`). The conformance suite and the walker see it.
+    "stored-plan-files-its-parts-again": {
+        "path": PLANS,
+        "old": """        if self.s["parts"] and output is None:
+            self.back_to_parts()
+            return
+""",
+        "new": "",
+    },
     # A go whose run has begun (`actionStarted`) stays, so a person's comment cannot cancel it.
     # The conformance suite and the walker see it.
     "comment-cancels-a-started-go": {

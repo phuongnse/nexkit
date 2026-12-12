@@ -1,6 +1,6 @@
 {
   "name": "nexkit",
-  "version": "7.2.0",
+  "version": "7.3.0",
   "description": "An engine that carries an AI agent's work from request to accepted change: it decides every step (plan, change, checks, review, fix rounds, accept) through a versioned protocol, so any application can host it with any agent runtime. A GitHub host and a Claude Code runner come with it.",
   "author": {
     "name": "Phuong Nguyen"

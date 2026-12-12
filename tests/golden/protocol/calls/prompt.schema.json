@@ -19,7 +19,7 @@
       "const": "prompt"
     },
     "state": {
-      "$comment": "The fix and review prompts read the earlier fix rounds from `rounds.fixes`, the last review from `rounds.lastReview` and the change's current version from `change.version`; a request without a state, or whose state holds none of them, shows no earlier rounds. The newest fix record is the round a review follows.",
+      "$comment": "The fix and review prompts read the earlier fix rounds from `rounds.fixes`, the last review from `rounds.lastReview` and the change's current version from `change.version`, and whether a person started the fix round from `rounds.fixRound.auto` (false: the prompt shows every open finding of the last review); a request without a state, or whose state holds none of them, shows no earlier rounds. The newest fix record is the round a review follows.",
       "anyOf": [
         {
           "$ref": "../state.schema.json"
@@ -151,6 +151,47 @@
             }
           ]
         },
+        "split": {
+          "$comment": "The item's own parts, in order, with the `parts` input kind: what a plan of an item that was split revises. Each has its id, title and text, and its state: `open`, `openChange` (an open change), `merged` or `closed`. Null or left out for an item that is not split.",
+          "anyOf": [
+            {
+              "type": "array",
+              "maxItems": 10,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "$ref": "#/$defs/number"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "body": {
+                    "type": "string"
+                  },
+                  "state": {
+                    "enum": [
+                      "open",
+                      "openChange",
+                      "merged",
+                      "closed"
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "title",
+                  "body",
+                  "state"
+                ]
+              }
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "x-since": "1.6"
+        },
         "diff": {
           "$ref": "#/$defs/diff"
         },
@@ -193,6 +234,14 @@
             "string",
             "null"
           ]
+        },
+        "criteria": {
+          "$comment": "The approved plan's acceptance criteria, in order, as the host holds them now. The fix prompt shows them when the round has a note.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "x-since": "1.6"
         }
       },
       "required": [

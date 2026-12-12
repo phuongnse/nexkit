@@ -201,6 +201,8 @@ Each part is a sub-issue that takes the issue's milestone and labels, so it runs
 
 A writer's change to an issue that autopilot split plans it once more, and the parent's next step carries out the new plan's revision of its parts. [Answers and splits](work-without-a-command.md#answers-and-splits) says how.
 
+No open part merges while a split issue above it is moving: planned again, revised, or changed by a writer after its plan. A round that is already running finishes, and only its merge waits (`split_waiting`). Sweeps try the merge again once nothing above is moving, and the parts that the revised split did not change merge as before. See [Automatic merge](merges-and-waits.md#automatic-merge).
+
 A plan whose change needs a protected path puts that change in its own part when the rest can merge first. Only that part waits for a hand-made change, and the other parts go on ([the plan's change is in protected paths](needs-a-person-plans.md#the-plans-change-is-in-protected-paths)).
 
 After a time-out, the plan says why the round did not finish. For a failure whose cause was not found, the first part finds the cause before the change. With profiles, triage chooses that part's profile.

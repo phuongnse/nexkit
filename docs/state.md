@@ -133,6 +133,7 @@ A person meets these outcomes in run comments and in `nexkit status --json`. [Wh
 | `superseded` | The base branch moved so that the round's checks cannot lead to a merge. NexKit stopped the round and started the next one. See [Stopping a round in its checks](work-without-a-command.md#stopping-a-round-in-its-checks). |
 | `stop_failed` | NexKit stopped the round in its checks, but the next round could not start. A person starts it. |
 | `merge_waiting` | The automatic merge waits for required checks. See [Failure handling](failure-handling.md#failure-handling). |
+| `split_waiting` | The round ended, but its merge waits: an issue above the part, which autopilot filed, is being planned again or revised, or has a writer's change that no plan holds yet. The round's checks and review stand. Nobody is mentioned, and `nexkit status` shows `waiting`. A sweep tries the merge once nothing above is moving, however long it waited. See [Automatic merge](merges-and-waits.md#automatic-merge). |
 | `recheck_failed` | The checks failed again after a fix round named a cause outside the code. See [Failing checks the base branch fixed](base-branch.md#failing-checks-the-base-branch-fixed). |
 | `already_on_base` | The base branch already holds the change, so NexKit closed the pull request and its issue as completed, without merging. See [A pull request brought up to date that changes nothing](base-branch.md#a-pull-request-brought-up-to-date-that-changes-nothing). |
 | `issue_closed` | The issue closed while its plan or `/nexkit go` ran, so NexKit published nothing. |

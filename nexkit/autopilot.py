@@ -303,6 +303,10 @@ CI_WAITING = "ci_waiting"
 # it did not start, "fix", "merge" or "conflicts", which a sweep starts once no label holds
 # the issue.
 HELD = "held"
+# The outcome of a round whose merge waits because an issue above its part is being planned
+# again or revised, or has a writer's change that no plan holds yet (see `split_above`). A sweep
+# tries the merge again once nothing above moves.
+SPLIT_WAITING = "split_waiting"
 # The `mergeable_state` of a pull request that GitHub would merge: a check that it does not
 # require may fail (`unstable`), or hooks may run (`has_hooks`).
 MERGEABLE_STATES = ("clean", "unstable", "has_hooks")
@@ -2246,6 +2250,8 @@ def _pull_outcome(
         )
     if latest.get("outcome") == "merge_waiting":
         return _merge_step(gh, cfg, issue, pull, comment, latest, start, now, write=write)
+    if latest.get("outcome") == SPLIT_WAITING:
+        return _split_wait_step(gh, cfg, issue, pull, comment, latest, start, write=write)
     if latest.get("outcome") == PULL_CLOSED:
         return _step(issue, "waits", person(*REOPENED))
     if latest.get("outcome") == "merge_refused":
@@ -2480,6 +2486,32 @@ def _merge_step(gh, cfg, issue, pull, comment, run, start, now, write=False):
         return _step(issue, "waits", person(do, why))
     base = (details.get("base") or {}).get("ref") or ""
     reason = f"pull request #{pull} waits for its required checks"
+    return _step(issue, "merge", reason, round_comment=comment["id"], base=base)
+
+
+def _split_wait_step(gh, cfg, issue, pull, comment, run, start, write=False):
+    """The step for a pull request whose merge waits for the re-plan of a split issue above its
+    part (`split_above`): another issue's run carries it on, so it waits for no person while an
+    issue above moves, and the merge is tried again once none does, however long it waited. A
+    new commit on its branch gets `/nexkit review`, as for a merge that waits for checks. The six
+    hours of required checks do not count. A read that fails waits for the next sweep. While it
+    waits it takes no place within `autopilot.max_parallel` (`split_wait`), since the re-plan that
+    it waits for may need that place."""
+    try:
+        details = gh.pull(pull)
+        head = details["head"]["sha"]
+        if head != run.get("head"):
+            why = "while its merge waited for the split above it"
+            return _moved_head(gh, cfg, issue, pull, head, why, start, write=write)
+        above = split_above(gh, cfg, issue)
+    except GitHubError as exc:
+        reason = f"NexKit could not read what is above #{issue['number']}: {quoted(exc)}"
+        return _step(issue, "waits", reason, person=False)
+    if above is not None:
+        reason = f"its merge waits until the re-plan of #{above} above it has ended"
+        return _step(issue, "waits", reason, person=False, split_wait=True)
+    base = (details.get("base") or {}).get("ref") or ""
+    reason = f"nothing above pull request #{pull} is being planned again, so autopilot merges it"
     return _step(issue, "merge", reason, round_comment=comment["id"], base=base)
 
 
@@ -2765,6 +2797,27 @@ def _writer_changed(gh, number):
         _counts(gh, (comment.get("user") or {}).get("login"))
         for comment in _commented_after(comments, plan)
     )
+
+
+def split_above(gh, cfg, issue):
+    """The number of the nearest issue above `issue` that is being planned again or revised
+    (`host.split_moving`) or that a writer changed after its latest plan (`_writer_changed`),
+    walking up only while each link is one of autopilot's parts; None when nothing moves, or
+    when autopilot is off, since only autopilot plans a split again and retries the merge.
+    Raises GitHubError."""
+    from .host import split_moving
+
+    if not takes(cfg):
+        return None
+    child = issue
+    for parent in lineage(gh, issue):
+        if not _part_of(child, parent["number"]):
+            return None
+        number = parent["number"]
+        if split_moving(gh, cfg, number) or _writer_changed(gh, number):
+            return number
+        child = parent
+    return None
 
 
 def unfiled(gh, number, subs):
@@ -3170,6 +3223,8 @@ def preview(gh, cfg):
             bool(step.get("pull"))
             and step["state"] != "held"
             and (step["state"] != "waits" or not step["person"])
+            # Its merge waits for a re-plan above it, which needs a place to start.
+            and not step.get("split_wait")
         )
         for step in steps
     )

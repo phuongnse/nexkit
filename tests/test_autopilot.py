@@ -7152,10 +7152,11 @@ class StepDispatchTests(AutopilotCase):
         self.assertNotEqual(self.effects(self.gh), before)
         return self.effects(self.gh), self.effects(sweep_gh)
 
-    def merge_waiting(self):
+    def merge_waiting(self, outcome="merge_waiting", since=None):
         """An approved round of pull request 10 that waits to merge: the engine stores its checks
         passing and its approving review, with `merge.auto` on, so the `accept` stays pending.
-        `merge.auto` is set before the plan, since a round keeps the policies it starts with."""
+        `merge.auto` is set before the plan, since a round keeps the policies it starts with.
+        The round's `outcome` is `merge_waiting`, and its wait began at `since`, by default now."""
         self.cfg = {**self.cfg, "merge": {**self.cfg["merge"], "auto": True}}
         self.issue(5)
         self.posted_plan(5)
@@ -7165,9 +7166,9 @@ class StepDispatchTests(AutopilotCase):
             "round": 1,
             "trigger": "implement (autopilot)",
             "status": "success",
-            "outcome": "merge_waiting",
+            "outcome": outcome,
             "head": self.HEAD,
-            "waiting_since": autopilot.iso(NOW),
+            "waiting_since": autopilot.iso(since or NOW),
         }
         self.gh.comment(10, render_run(run))
         self.store_published(5, 10, self.HEAD)
@@ -7175,6 +7176,48 @@ class StepDispatchTests(AutopilotCase):
         self.store_reviewed(5, 10, self.HEAD, "approve")
         pending = item_state.read(self.gh, 5)[1]["pending"]
         self.assertIn("accept", [action["kind"] for action in pending])
+
+    def split_waiting(self):
+        """The round of pull request 10 waits as `split_waiting`, seven hours after it began. Its
+        issue five is a part that autopilot filed of issue four, whose plan a writer changed."""
+        self.issue(4)
+        self.posted_plan(4)
+        self.merge_waiting(autopilot.SPLIT_WAITING, NOW - timedelta(hours=7))
+        self.gh.issues[5].update(body="<!-- nexkit:part 4 -->\nDo it.", user={"login": BOT_LOGIN})
+        self.gh.parents[5] = 4
+        self.gh.human_comment(4, "Please change the plan.")
+
+    def pull_step(self):
+        [step] = [s for s in autopilot.preview(self.gh, self.cfg)[1] if s["number"] == 5]
+        return step
+
+    def test_a_split_waiting_merge_waits_for_another_issue_while_one_above_moves(self):
+        self.split_waiting()
+        with mock.patch.object(host, "checks_waited", side_effect=AssertionError("six hours")):
+            step = self.pull_step()
+        self.assertEqual((step["state"], step["person"]), ("waits", False))
+        self.assertIn("re-plan of #4 above it", step["reason"])
+        # It holds no place within `max_parallel`, so the re-plan above it can start.
+        self.assertTrue(step["split_wait"])
+
+    def test_a_split_waiting_merge_is_tried_once_nothing_above_moves_however_late(self):
+        self.split_waiting()
+        # The writer's change is planned: a new plan after it, seven hours after the round began.
+        self.gh.comment(4, f"{PLAN_MARKER}\n## Plan\n\nAdd it, changed.")
+        with mock.patch.object(host, "checks_waited", side_effect=AssertionError("six hours")):
+            step = self.pull_step()
+        self.assertEqual(step["state"], "merge")
+        self.assertEqual(step["round_comment"], self.gh.run_comments(10)[0]["id"])
+        lines = autopilot.carry_out(self.gh, self.cfg, step, "nexkit.yml", "main")
+        self.assertEqual(self.gh.merged, [(10, self.HEAD, "squash")])
+        self.assertTrue(lines)
+
+    def test_a_split_waiting_merge_whose_branch_moved_gets_a_review(self):
+        self.split_waiting()
+        self.gh.comment(4, f"{PLAN_MARKER}\n## Plan\n\nAdd it, changed.")
+        self.gh.pulls[10]["head"]["sha"] = "d" * 40
+        step = self.pull_step()
+        self.assertEqual((step["state"], step.get("command")), ("start", "review"))
 
     def test_a_start_is_what_a_sweep_did(self):
         self.issue(5)

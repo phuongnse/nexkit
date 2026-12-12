@@ -21,6 +21,8 @@ With `reviseSplits` on, the host turns it off, before it asks the engine, for a 
 
 For a parent with an open part that autopilot filed, `autopilot._assess` goes past its wait on the parts in two cases. The engine already moves the split: its stored state lists parts and is not `split`, or its outbox holds a plan run or a revision (`split_moving`). Or a writer changed the parent after its latest plan (`_writer_changed`). Someone who cannot write now, a bot and the App count for nothing.
 
+The same two reads hold the merge of a part below the parent. `autopilot.split_above` applies them to each issue above a part, nearest first, while each link is a part that autopilot filed. The part's merge waits as `split_waiting` while any of them holds ([Automatic merge](merges-and-waits.md#automatic-merge)).
+
 Otherwise the parent waits on its parts, and for a person when a revision kept a part open (`split_kept`).
 
 ## Tell the engine

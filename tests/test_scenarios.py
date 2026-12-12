@@ -809,8 +809,13 @@ class Pipeline:
                 awaited = {int(n) for n in re.findall(r"#(\d+)", step["reason"])}
                 # A parent that waits for its sub-issues awaits each, one of which may wait
                 # for a person. Another issue that has sub-issues does not wait for them.
+                # A part that is itself split waits for its own, and so on down the levels.
                 if step["reason"] == "a parent issue: autopilot works on its sub-issues":
-                    awaited |= {part["number"] for part in self.gh.sub_issues(step["number"])}
+                    below = [step["number"]]
+                    while below:
+                        found = {part["number"] for part in self.gh.sub_issues(below.pop())}
+                        below += sorted(found - awaited)
+                        awaited |= found
                 # A label that holds an issue is a person's own choice.
                 self.test.assertTrue(
                     step["state"] == "held"
@@ -5218,6 +5223,90 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(pipe.gh.issues[8]["state_reason"], "not_planned")
         self.assertEqual(pipe.gh.issues[6]["state"], "open")
         self.assertEqual(item_state.read(pipe.gh, 5)[1]["state"], "split")
+        pipe.check(quiet=True)
+
+    def test_a_rewritten_part_that_is_itself_split_revises_its_split_and_names_the_chain(self):
+        asked = [{"question": "Which port?", "options": ["80", "8080"], "recommended": 0}]
+        plans = {}
+
+        def entries(pipe, number, changed):
+            """The revision of `number`: each of its parts, the first one changed."""
+            subs = [sub["number"] for sub in pipe.gh.sub_issues(number)]
+            return [
+                {
+                    "title": f"Part {part}",
+                    "body": f"Do {part}{' as the writer asks' if at == 0 and changed else ''}.",
+                    "depends_on": [],
+                    "part": part,
+                    **({"changed": True} if at == 0 and changed else {}),
+                }
+                for at, part in enumerate(subs)
+            ]
+
+        def two(name):
+            return [
+                {"title": f"{name} {n}", "body": f"Do {name} {n}.", "depends_on": []}
+                for n in (1, 2)
+            ]
+
+        def script(pipe, inputs):
+            if inputs["command"] != "plan":
+                return done()
+            number = int(inputs["number"])
+            again = next(plans.setdefault(number, itertools.count())) > 0
+            level = len(autopilot._ancestors(pipe.gh, number))
+            if level >= 2:
+                return plan(questions=asked)
+            if again:
+                return plan(too_large=True, split=entries(pipe, number, changed=True))
+            return plan(too_large=True, split=two(f"Level {level} part"))
+
+        pipe = Pipeline(self, config(merge={"auto": False}), script)
+        pipe.issue(5)
+        pipe.play()
+        top = [sub["number"] for sub in pipe.gh.sub_issues(5)]
+        self.assertEqual(len(top), 2)
+        first, second = top
+        leaves = {part: [sub["number"] for sub in pipe.gh.sub_issues(part)] for part in top}
+        self.assertTrue(all(len(found) == 2 for found in leaves.values()))
+        leaf, other_leaf = leaves[first]
+        before = len(pipe.played)
+        started = {
+            n: len(pipe.gh.comments_matching(n, "autopilot started"))
+            for n in (second, *leaves[second], other_leaf)
+        }
+        comment = self.writer_comments(pipe)
+        pipe.play()
+        played = [(command, number) for command, number, _ in pipe.played[before:]]
+        # One re-plan for each level of the changed branch, and nothing in the other branch.
+        self.assertEqual(played, [("plan", 5), ("plan", first), ("plan", leaf)])
+        for untouched in (second, *leaves[second], other_leaf):
+            self.assertFalse(pipe.gh.comments_matching(untouched, "nexkit:part-change"))
+            self.assertEqual(
+                len(pipe.gh.comments_matching(untouched, "autopilot started")), started[untouched]
+            )
+        # The first level carries no chain: `#5`'s change led straight to the part.
+        [middle] = pipe.gh.comments_matching(first, "nexkit:part-change")
+        self.assertEqual(state.part_change_record(middle)["parent"], 5)
+        self.assertNotIn("chain", state.part_change_record(middle))
+        # The leaf two levels down names the chain, with a link for each step.
+        [started] = pipe.gh.comments_matching(leaf, "autopilot started `/nexkit plan`")
+        for expected in (
+            f"[#5 changed]({comment['html_url']})",
+            f"so part [#{first} changed](",
+            f"so part [#{leaf} changed](",
+            "`@alice`",
+        ):
+            self.assertIn(expected, started["body"])
+        # Each step links the change that it names, and the last one links the leaf's own comment.
+        [change] = pipe.gh.comments_matching(leaf, "nexkit:part-change")
+        self.assertIn(f"[#{leaf} changed]({change['html_url']})", started["body"])
+        record = state.part_change_record(change)
+        self.assertEqual(record["parent"], first)
+        self.assertEqual([step["issue"] for step in record["chain"]], [5])
+        self.assertEqual(record["chain"][0]["link"], comment["html_url"])
+        self.assertEqual(record["cause"], middle["html_url"])
+        self.assertIn(f"[#{first} changed]({middle['html_url']})", started["body"])
         pipe.check(quiet=True)
 
     def test_a_writers_change_to_a_split_issue_plans_a_waiting_part_again_and_carries_on_a_pull(

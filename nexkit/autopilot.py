@@ -1156,15 +1156,17 @@ def comment_changes(gh, comments, after=None):
 def part_changes(gh, number, comments, after=None, since_id=None):
     """The changes that a revised split made to issue `number`, a part, which count: one for each
     comment of `comments` that is the App's own record (`state.part_change_record`) of a part that
-    a writer's change of its parent led to, oldest first, as dicts {name, at, login, what, parent,
-    cause, url, comment, fields, before, after}. `what` is "part", `login` the writer whose change
-    of the parent `parent` it was, `cause` the link to that change or "", `url` the link to the
-    comment, `comment` its id, `fields` what the App rewrote ("title", "text"), and `before` and
-    `after` the part's text around the App's rewrite, None for one that GitHub did not give. A
-    change is named `part-change-<comment id>`. It counts when `number` is a part that autopilot
-    filed of `parent` and the writer can write now and is no bot (`_counts`), as for any writer's
-    change. With `since_id`, only a comment with a higher id counts, as `_commented_after` reads
-    comments after one, and with `after`, a time, only a comment posted then or later."""
+    a writer's change of its parent led to, oldest first, as dicts {name, at, login, what, issue,
+    parent, cause, chain, url, comment, fields, before, after}. `what` is "part", `login` the
+    writer whose change of the parent `parent` it was, `cause` the link to that change or "",
+    `issue` the part `number`, `chain` the changes above `parent`, top first, as {issue, link}
+    pairs (empty at the first level, `state.part_change_marker`), `url` the link to the comment,
+    `comment` its id, `fields` what the App rewrote ("title", "text"), and `before` and `after`
+    the part's text around the App's rewrite, None for one that GitHub did not give. A change is
+    named `part-change-<comment id>`. It counts when `number` is a part that autopilot filed of
+    `parent` and the writer can write now and is no bot (`_counts`), as for any writer's change.
+    With `since_id`, only a comment with a higher id counts, as `_commented_after` reads comments
+    after one, and with `after`, a time, only a comment posted then or later."""
     limit = parse_iso(after) if after else None
     found = []
     issue = None
@@ -1189,8 +1191,10 @@ def part_changes(gh, number, comments, after=None, since_id=None):
                 "at": comment["created_at"],
                 "login": record["writer"],
                 "what": "part",
+                "issue": number,
                 "parent": record["parent"],
                 "cause": record["cause"],
+                "chain": [dict(step) for step in record.get("chain", [])],
                 "url": comment.get("html_url") or "",
                 "comment": comment["id"],
                 "fields": record["what"],
@@ -3043,7 +3047,7 @@ def _assess(gh, cfg, issue, open_pulls, now=None, where=None, write=False):
             "basis": current,
             **({"auto": record["auto"]} if record.get("auto") else {}),
             # A round that carries a change of requirements keeps who changed what.
-            **{key: record[key] for key in ("writer", "cause") if record.get(key)},
+            **{key: record[key] for key in ("writer", "cause", "chain") if record.get(key)},
         }
         what = f"the {command} that autopilot started did not run"
         if record.get("refused"):
@@ -3479,6 +3483,9 @@ def start(gh, step, workflow, ref, now=None):
     if step.get("writer"):
         # Whose change a round carries on, for the line under its revised criteria.
         record["writer"] = step["writer"]
+    if step.get("chain"):
+        # The changes above a part's re-plan, which its revision passes on to the parts it rewrites.
+        record["chain"] = step["chain"]
     run = f" in [a new run]({record['url']})" if record.get("url") else ""
     on = "" if target == step["number"] else f" on #{target}"
     text = textutil.ended(
@@ -3627,14 +3634,17 @@ def split(gh, step, now=None):
     return f"Split #{number} into {listing}."
 
 
-def _revised_part(gh, number, change, plan, why, writer="", cause=""):
+def _revised_part(gh, number, change, plan, why, writer="", cause="", chain=()):
     """Rewrite the part that `change` names, {number, key, title, body}, of the issue `number`, as
     the new plan has it, and say so on the part. A part that is closed, such as a merged one,
     or is not a part that autopilot filed of this issue, is never touched. `why` names the new
     plan and the change that led to it. The comment ends with a part change marker that names
     `number`, `writer`, whose change led to the revision, and the link `cause` to it, which the
     part's own state reads as that writer's change of the part (`part_changes`); without a writer
-    it carries no marker, and the part follows nothing. Returns whether the part changed."""
+    it carries no marker, and the part follows nothing. `chain`, the changes that led to the
+    re-plan of `number`, top first, as {issue, link} pairs and ending with that re-plan's own
+    step, makes the marker carry the steps above `number` and takes `cause` from the last one.
+    Returns whether the part changed."""
     part = gh.issue(change["number"])
     if part.get("state") != "open" or not _part_of(part, number):
         return False
@@ -3655,7 +3665,14 @@ def _revised_part(gh, number, change, plan, why, writer="", cause=""):
         f"changes it ({why})."
     )
     record = {"parent": number, "writer": writer or "", "cause": cause or "", "what": what}
-    marker = part_change_marker(record) or part_change_marker({**record, "cause": ""})
+    chained = None
+    if len(chain) >= 2 and chain[-1].get("issue") == number:
+        chained = {**record, "cause": chain[-1].get("link") or "", "chain": list(chain[:-1])}
+    marker = (
+        (chained and part_change_marker(chained))
+        or part_change_marker(record)
+        or part_change_marker({**record, "cause": ""})
+    )
     if marker:
         text += "\n\n" + marker
     else:
@@ -3736,7 +3753,14 @@ def revise(gh, cfg, step, now=None):
         change["number"]
         for change in step["change"]
         if _revised_part(
-            gh, number, change, plan, why, step.get("writer") or "", step.get("cause") or ""
+            gh,
+            number,
+            change,
+            plan,
+            why,
+            step.get("writer") or "",
+            step.get("cause") or "",
+            step.get("chain") or [],
         )
     ]
     kept, closed = [], []

@@ -446,6 +446,12 @@ def cmd_route(args):
     if decision["action"] == "plan":
         variants = [cfg, *(configuration.with_profile(cfg, name) for name in cfg["profiles"])]
         stages = ["plan", *([configuration.TRIAGE] if cfg["profiles"] else [])]
+    elif decision["action"] == "fix" and decision.get("requirements"):
+        # A round that carries a change of requirements may first run the change check, by
+        # triage's agent and within triage's time.
+        checker = configuration.with_check(cfg)
+        agent_minutes += configuration.stage_minutes(checker, configuration.TRIAGE)
+        variants, stages = [checker], ["fix", configuration.TRIAGE]
     else:
         variants, stages = [cfg], [decision["action"]]
     setup_minutes = cfg["limits"]["setup_timeout_minutes"]
@@ -644,6 +650,7 @@ def cmd_agent(args):
 
 
 def _agent(args, decision, stage, out):
+    from . import change_check
     from .agent import (
         action_for,
         conflicts_with_base,
@@ -667,6 +674,19 @@ def _agent(args, decision, stage, out):
         (out / "result.json").write_text(json.dumps(result, indent=2))
         print(json.dumps(result, indent=2))
         return 0
+    if stage == "fix" and context.get("change_check"):
+        # Before setup and any repository code: a question or a thanks costs no round.
+        checked = change_check.ask(context["change_check"], cfg, out)
+        result = change_check.outcome(checked)
+        if result:
+            (out / "result.json").write_text(json.dumps(result, indent=2))
+            (out / "run.json").write_text(json.dumps(finished(result, "fix"), indent=2))
+            print(json.dumps(result, indent=2))
+            return 0
+        print(
+            f"The change check ended as `{checked.get('status')}`, so the comments count as a "
+            "change and the round runs."
+        )
     commits = None
     # The base branch already holds the change, such as one another pull request landed
     # since the round was started, so its merge would leave nothing to fix or review.

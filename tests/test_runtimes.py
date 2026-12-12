@@ -155,6 +155,40 @@ class MultiAgentTests(unittest.TestCase):
             raw = {"agents": {**CLAUDE, **agents}, "profiles": profiles, "default_profile": "a0"}
             config.validate(raw)
 
+    def test_a_fix_round_holds_the_secrets_of_its_change_check_within_the_slots(self):
+        # Five secrets for the implement agent and its fallbacks, four for triage's: each job
+        # alone fits the slots, but a fix round that carries comments needs both.
+        big = {f"big{n}": {**TEAM, "api_key_secret": f"BIG_{n}"} for n in range(5)}
+        tri = {f"tri{n}": {**TEAM, "api_key_secret": f"TRI_{n}"} for n in range(4)}
+        big["big0"] = {**big["big0"], "fallback": [f"big{n}" for n in range(1, 5)]}
+        tri["tri0"] = {**tri["tri0"], "fallback": [f"tri{n}" for n in range(1, 4)]}
+        raw = {
+            "agents": {**CLAUDE, **big, **tri},
+            "stages": {
+                "implement": {"agent": "big0", "model": "m"},
+                "triage": {"agent": "tri0", "model": "m"},
+            },
+            "profiles": {"p": {"when": "x", "stages": {}}},
+            "default_profile": "p",
+        }
+        with self.assertRaisesRegex(config.ConfigError, "The fix stage can need 9 agent secrets"):
+            config.validate(raw)
+        # Without the fallbacks of the implement agent, the two fit.
+        raw["agents"]["big0"].pop("fallback")
+        config.validate(raw)
+
+    def test_without_profiles_the_change_check_runs_the_top_level_agent(self):
+        raw = {"agents": {**CLAUDE, "team": TEAM}, "agent": "team", "model": "m", "stages": {}}
+        cfg = config.validate(raw)
+        self.assertNotIn("triage", cfg["stages"])
+        checker = config.with_check(cfg)
+        self.assertEqual(config.stage(checker, "triage")["agent"], "team")
+        self.assertEqual(config.stage_minutes(checker, "triage"), 5)
+        self.assertEqual(config.secret_names([checker], ["fix", "triage"]), ["TEAM_KEY"])
+        # The check's agent counts as used, so its runtime is installed and its secret asked for.
+        self.assertIn("team", config.agents_used(cfg))
+        self.assertIs(config.with_check(checker), checker)
+
     def test_stages_may_run_on_another_runtime(self):
         with with_other_runtime():
             cfg = make_config(

@@ -907,9 +907,56 @@ def fetch(gh, decision, stage, fix_result=None, results=None, ci=None, cfg=None,
             },
         )
         inputs["discussion"]["change"] = entries(pr_comments)
+        if decision.get("requirements") and decision.get("pr"):
+            asked = change_check_input(gh, decision, issue, comments, pr_comments, inputs)
+            if asked:
+                host["change_check"] = asked
     if evidence_found:
         inputs["evidence"] = evidence_found
     return inputs, host
+
+
+def change_check_input(gh, decision, issue, comments, pr_comments, inputs):
+    """What the change check of a fix round that carries a change of requirements reads
+    (`change_check.prompt`), or None when the round may not run it: the issue's number and
+    title, the plan's current criteria and each comment that the round carries, with its login
+    and link. The round carries the changes from `requirementsChanged.since` up to its `next`,
+    when it has one, which is what the engine drops on `noChangeAsked`. The check runs only when
+    every one of them is a writer's plain comment: an edit of the issue, of the plan or of a
+    comment is a change by nature. The texts are redacted, hold no marker opening and mention no
+    one (`host._requirement_entries`). An item state or GitHub that cannot be read gives None,
+    which counts the comments as a change, so the round runs."""
+    from . import item_state
+    from .host import _requirement_entries
+
+    number = decision["issue"]
+    try:
+        _, doc = item_state.read(gh, number)
+        record = (doc or {}).get("requirementsChanged") or {}
+        if not record.get("since"):
+            return None
+        found = _requirement_entries(
+            gh, number, comments, pr_comments, record["since"], decision["pr"]
+        )
+    except (GitHubError, item_state.StateError, item_state.Edited):
+        return None
+    limit = parse_iso(record.get("next"))
+    if record.get("next") and limit is None:
+        return None
+    found = [entry for entry in found if limit is None or entry[0] < limit]
+    if not found or any(entry[4] != "commented" for entry in found):
+        return None
+    redact = Redactor()
+    comments_found = []
+    for _, _, login, link, _, text in found:
+        body = text.removeprefix(f"commented {link}:").strip()
+        comments_found.append({"login": login, "link": link, "text": body})
+    return {
+        "number": number,
+        "title": inert_markers(redact(issue["title"])),
+        "criteria": inert_markers([redact(item) for item in inputs["item"].get("criteria") or []]),
+        "comments": comments_found,
+    }
 
 
 def _empty(item):
@@ -1112,7 +1159,8 @@ def gather(
 def record(stage, inputs, host):
     """What the context step hands the agent step: what `fetch` fetched (`inputs`, and the
     `state` document) and the fields that the agent and publish steps read: `title`,
-    `person`, `replan` (a plan that revises an earlier one), `untrusted`, `merge_moved_base`,
+    `person`, `replan` (a plan that revises an earlier one), `untrusted`, `change_check` (the
+    comments that a fix round carries, when every one is a plain comment), `merge_moved_base`,
     `reported_conflict` (a conflict round: whether GitHub reports the pull request as conflicting),
     `linked.read`, `ci_evidence`, `diagnose`, `previous_head` (the version the last review
     read, for a person's pull request or a review of one) and `merged` (a review's merge of
@@ -1128,6 +1176,8 @@ def record(stage, inputs, host):
     }
     if host.get("untrusted"):
         found["untrusted"] = host["untrusted"]
+    if host.get("change_check"):
+        found["change_check"] = host["change_check"]
     if "merge_moved_base" in host:
         found["merge_moved_base"] = host["merge_moved_base"]
     if "reported_conflict" in host:

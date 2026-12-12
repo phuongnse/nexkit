@@ -90,7 +90,7 @@ Every text that NexKit quotes in a comment, an issue or `nexkit status` is shown
 
 ✅ means the run did its work, even when checks fail or the review asks for changes; the round's columns show that. ❌ means it stopped on an error. A run started by a comment ends with 🚀 or 😕 on that comment. Runs started by a dispatch or a *Request changes* review have no comment to react to. ⏸️ means the stage's agent, and each of its fallback agents, stopped at a usage limit; the run waits for the limit to reset (see [Usage limits](usage-limits.md#usage-limits)), and its command comment keeps 👀. ⏭️ `continued` replaces ⏸️ once a later run carries the command on.
 
-A comment that is no command, new or edited, also gets 👀 when NexKit takes it as a change to the plan ([Change a plan](stages.md#change-a-plan)).
+A comment that is no command, new or edited, also gets 👀 when NexKit takes it as a change to the plan ([Change a plan](stages.md#change-a-plan)). A fix round that carried only plain comments ends early when its change check finds that they ask for no change, such as a question. Its comment says **The comment asked for no change**, quotes the check's reason and says that no fix agent ran. The round counts against no limit, and the pull request goes on as it would without the comment. The 👀 stays.
 
 ### When a person is needed
 

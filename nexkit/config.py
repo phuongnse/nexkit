@@ -412,6 +412,8 @@ def _secret_slots(cfg):
     variants = [cfg, *(with_profile(cfg, name) for name in cfg["profiles"])]
     jobs = [("plan", variants, ["plan", *([TRIAGE] if cfg["profiles"] else [])])]
     jobs += [(name, [variant], [name]) for variant in variants for name in ("implement", "review")]
+    # A fix round that carries writers' comments may first run the change check.
+    jobs += [("fix", [with_check(variant)], ["implement", TRIAGE]) for variant in variants]
     for job, configs, stages in jobs:
         names = secret_names(configs, stages)
         if len(names) > SECRET_SLOTS:
@@ -915,6 +917,18 @@ def with_profile(cfg, name):
     return cfg
 
 
+def with_check(cfg):
+    """The configuration with a `stages.triage` entry, which the change check of a fix round
+    runs by (`change_check.ask`). With profiles it is triage's own entry. Without them the
+    entry has triage's default time-out and no agent, model or effort of its own, so the
+    check uses the top-level ones."""
+    if TRIAGE in cfg["stages"]:
+        return cfg
+    cfg = copy.deepcopy(cfg)
+    cfg["stages"][TRIAGE] = dict(TRIAGE_DEFAULTS)
+    return cfg
+
+
 def stage(cfg, name):
     """Effective agent, model and limits for a stage. Fix rounds use the implement settings."""
     settings = cfg["stages"]["implement" if name == "fix" else name]
@@ -945,7 +959,8 @@ def stage_minutes(cfg, name):
 
 
 def agents_used(cfg):
-    """The names of the agents that some stage may run, in any profile, with fallbacks."""
+    """The names of the agents that some stage may run, in any profile, with fallbacks. The
+    change check of a fix round counts as a stage run by triage's settings."""
     variants = [cfg, *(with_profile(cfg, name) for name in cfg["profiles"])]
     used = {
         member
@@ -953,6 +968,9 @@ def agents_used(cfg):
         for name in variant["stages"]
         for member in chain(variant, stage(variant, name)["agent"])
     }
+    # The change check of a fix round runs by triage's settings, also without profiles.
+    checker = with_check(cfg)
+    used.update(chain(checker, stage(checker, TRIAGE)["agent"]))
     return [name for name in cfg["agents"] if name in used]
 
 

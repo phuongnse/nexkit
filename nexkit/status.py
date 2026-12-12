@@ -20,6 +20,7 @@ from .snapshot import Snapshot
 from .state import (
     CONTINUED,
     FAILURE,
+    NOTHING_DONE,
     PAUSED,
     RUNNING,
     SUCCESS,
@@ -98,7 +99,7 @@ def _meaningful(rounds):
     """The latest round that says something about the pull request: a round that found
     nothing to merge does not."""
     for comment, run in reversed(rounds):
-        if run.get("outcome") != "up_to_date":
+        if run.get("outcome") not in NOTHING_DONE:
             return comment, run
     return rounds[-1]
 

@@ -4974,6 +4974,45 @@ def conflict_up_to_date(gh, cfg, decision, write=False):
     raise Unfit(f"The engine answers {sorted(kinds)} to a conflict round with nothing to do.")
 
 
+def no_change_asked(gh, cfg, decision, ran, write=False):
+    """What follows a fix round of the NexKit pull request of `decision` that carried writers'
+    plain comments and whose agent job found, before setup and any fix agent, that the comments
+    ask for no change (`change_check`), as the engine decides it from the stored state alone. The
+    result is the pending fix run's, with `noChangeAsked` (protocol 1.7), and what the check
+    spent, from the runner's result `ran` (`run.json`, or None). The round counts no automatic
+    fix round, and the engine drops the change of requirements that it carried. The word is:
+    `merge` when the engine answers with an `accept` action, `review` when it starts the checks
+    on this head, `round` when it starts a conflict round, `carry` when it starts a fix round
+    that carries a later change (`requirementsChanged.carrying` is set again), `ready` when a
+    person accepts the pull request (`accept`, `unverifiableCriterion` or
+    `personChecklistItem`), and `waits` for any other need of a person or for no action, such
+    as under a hold. The result's id holds the pull request, its head and the run
+    (`_run_event_id`), so a second end of the same job is dropped. `Refused` propagates, as it
+    does when the stored state holds no pending fix run. With `write`, which only a run of the
+    item's group passes, the answer is stored (`decide`)."""
+    number, pr = decision["issue"], decision["pr"]
+    version = str(decision.get("head") or pr)
+    result = {**spent(ran), "changeVersion": version, "output": None, "noChangeAsked": True}
+    fields = {"changeVersion": version, "result": result}
+    name = f"nochange-{pr}-{version}-{_run_event_id()}"
+    event = _event("actionFinished", number, None, name, **fields)
+    state, actions = decide(
+        gh, cfg, number, event, pull=pr, action=("runAgent", "fix"), write=write
+    )
+    kinds = {a["kind"]: a for a in actions}
+    person = (kinds.get("needPerson") or {}).get("reason")
+    if "accept" in kinds:
+        return "merge"
+    if "runChecks" in kinds:
+        return "review"
+    if (kinds.get("runAgent") or {}).get("stage") == "fix":
+        carrying = ((state or {}).get("requirementsChanged") or {}).get("carrying")
+        return "carry" if carrying else "round"
+    if person in ("accept", "unverifiableCriterion", "personChecklistItem"):
+        return "ready"
+    return "waits"
+
+
 def not_run(gh, cfg, number, pull, write=False):
     """What follows the agent run that the stored state of work item `number` holds as pending
     with no `started` mark, once a sweep found that no run will carry it out

@@ -52,7 +52,7 @@ commands print none.
 
 | Script | Purpose |
 |---|---|
-| `smoke.py` | The smoke test: every agent stage against a real agent runtime |
+| `smoke.py` | The smoke test: every agent stage and the change check against a real agent runtime |
 | `agent_version.py` | Shows or updates the pin of each agent runtime, for `update-agents.yml` |
 | `image_digest.py` | Shows or updates the pin of the image's base, for `update-image.yml` |
 | `release_notes.py` | Prints a version's release notes, or with `--missing` the commits on `main` that its changelog entry does not cite |

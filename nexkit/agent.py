@@ -766,14 +766,16 @@ def stage_spec(stage, cfg, home, dirs=(), session=None, schema=None):
     """What the runtime needs to run `stage`, with `home` for the CLI's own files and
     `dirs`, folders outside the checkout that the agent reads, such as CI runs' evidence.
     `session` names a session that NexKit may continue, and `schema` replaces the stage's
-    result schema, for a run outside the pipeline that keeps the stage's agent and access."""
+    result schema, for a run outside the pipeline that keeps the stage's agent and access.
+    The runtime gets the schema without the keys that only describe it (`protocol.ANNOTATIONS`),
+    because Claude Code's `--json-schema` refuses `$schema`."""
     settings = configuration.stage(cfg, stage)
     return Spec(
         session=session,
         stage=stage,
         model=settings["model"],
         effort=settings["effort"],
-        schema=schema or stage_schema(stage, cfg),
+        schema=protocol.plain(schema or stage_schema(stage, cfg)),
         home=Path(home),
         dirs=tuple(Path(d) for d in dirs),
     )

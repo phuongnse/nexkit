@@ -69,7 +69,7 @@ owner decides such items and approves them ([Delivery](delivery.md#issues-and-pu
 
 ## The smoke test
 
-The smoke test runs every agent stage against real Claude Code, at the version that
+The smoke test runs every agent stage and the change check against real Claude Code, at the version that
 `nexkit/__init__.py` pins, on a tiny repository, with no matrix of versions. It exercises the CLI's
 real flags, event stream and structured results, which the unit tests replace with a fake. It runs
 each stage through [the runner](engine-hosts.md#runners) and fails when the runner's result or

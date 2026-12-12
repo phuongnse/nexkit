@@ -98,6 +98,8 @@ With profiles, the check runs on the `stages.triage` agent, model and effort. Wi
 
 When the check lets a fix round run, its fix agent may still find that the comments ask for no change, such as a question. It answers in `summary`, changes no files and returns `no_change_asked: true` in its result. The round then ends as when the check finds no change: it counts no round and drops the carried change. The run comment quotes the agent's summary. Any other fix round that changes no files still fails.
 
+NexKit gives every runtime the result schema without `$schema`, `$id`, `$comment` and `x-since`, which Claude Code's `--json-schema` refuses.
+
 ### When triage fails
 
 At a usage limit with no [fallback agent](configuration.md#fallback-agents) left, the plan does not run, since it would stop at the same limit. The run pauses as at any [usage limit](merges-and-waits.md#usage-limits), and triage runs again with the command.

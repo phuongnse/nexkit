@@ -1781,6 +1781,51 @@ class PipelineCommandTests(unittest.TestCase):
         self.assertEqual(out["agent_timeout"], str(fix + check + setup))
         self.assertEqual(json.loads(out["agent_secrets"]), ["CLAUDE_CODE_OAUTH_TOKEN"])
 
+    def plan_dispatch(self, auto):
+        """(route output, plan minutes, check minutes, setup minutes) of a `plan` dispatch on
+        issue 5 whose `auto` is `auto`, under a configuration with no profiles whose plan
+        stage runs by an agent other than the top-level one."""
+        from tests.test_runtimes import CLAUDE, TEAM
+
+        path = self.root / "repo/.nexkit/config.json"
+        raw = {
+            "agents": {**CLAUDE, "team": TEAM},
+            "stages": {"plan": {"agent": "team", "model": "sonnet"}},
+        }
+        path.write_text(json.dumps({**json.loads(path.read_text()), **raw}))
+        inputs = {"command": "plan", "number": "5", "note": "", "auto": auto}
+        event = {"inputs": inputs, "sender": {"login": "nexkit-acme[bot]"}}
+        with mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "acme/app", "GITHUB_RUN_ID": "99"}):
+            out = self.run_route("workflow_dispatch", event)
+        cfg = nexkit.config.validate(json.loads(path.read_text()))
+        return (
+            out,
+            nexkit.config.stage_minutes(cfg, "plan"),
+            nexkit.config.TRIAGE_DEFAULTS["timeout_minutes"],
+            cfg["limits"]["setup_timeout_minutes"],
+        )
+
+    def test_route_gives_a_plan_that_comments_started_the_secrets_and_minutes_of_its_check(self):
+        out, plan, check, setup = self.plan_dispatch("autopilot,commented")
+        self.assertEqual(out["action"], "plan")
+        self.assertTrue(json.loads(out["decision"])["commented"])
+        # The plan agent is `team`, and the check runs by the top-level agent, Claude.
+        self.assertEqual(
+            json.loads(out["agent_secrets"]), sorted(["CLAUDE_CODE_OAUTH_TOKEN", "TEAM_KEY"])
+        )
+        self.assertEqual(out["agent_timeout"], str(plan + check + setup))
+
+    def test_route_gives_a_plan_without_the_commented_kind_nothing_for_a_check(self):
+        out, plan, _, setup = self.plan_dispatch("autopilot")
+        self.assertNotIn("commented", json.loads(out["decision"]))
+        self.assertEqual(json.loads(out["agent_secrets"]), ["TEAM_KEY"])
+        self.assertEqual(out["agent_timeout"], str(plan + setup))
+
+    def test_the_commented_kind_marks_only_a_plan_that_autopilot_started(self):
+        # A kind of someone else's dispatch, or of another command, never marks a plan.
+        out, *_ = self.plan_dispatch("commented")
+        self.assertNotIn("commented", json.loads(out["decision"]))
+
     def test_route_on_pull_request_marks_the_round_running(self):
         self.gh.add_pull(6, 5, head_sha="b" * 40)
         self.round_opened(6, "b" * 40)

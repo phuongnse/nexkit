@@ -1761,6 +1761,48 @@ def _no_change_asked(gh, cfg, decision, agent, ran, workflow_ref, default_branch
     }
 
 
+# What follows a plan run that found its comments ask for no change, by the word of
+# `host.plan_no_change_asked`: the plan stands, and the sweep carries on from it.
+PLAN_STANDS = {
+    "go": "Autopilot starts `/nexkit go` on the plan.",
+    "plan": "A later change plans it again.",
+    "split": "The issue waits on its parts.",
+    "close": "The issue closes as its plan says.",
+    "waits": "The plan waits for a person as before.",
+}
+
+
+def _plan_no_change_asked(gh, cfg, decision, agent, ran):
+    """End a plan run whose agent job found, before triage and any plan agent, that the
+    comments that started it ask for no change (`change_check`). The engine hears it as the
+    pending plan run's result and takes the stored plan again (`host.plan_no_change_asked`):
+    nothing is posted and nothing is started here, so the next sweep carries on from the plan
+    as it does after any plan. The message says that the comment asked for no change, quotes the
+    check's reason, which is redacted agent text, and says what follows. When the engine
+    refuses, a person is needed."""
+    from . import host
+
+    reason = None
+    try:
+        answer = host.plan_no_change_asked(gh, cfg, decision, ran, write=True)
+    except host.Refused as error:
+        number = decision["issue"]
+        why = autopilot.logged(error)
+        print(f"::warning::The state of #{number} does not hold the end of the plan run: {why}")
+        answer, reason = None, host.refused_reason(error)
+    lines = [
+        _said("**The comment asked for no change:**", agent.get("reason")),
+        "No plan agent ran, and the plan stands.",
+    ]
+    lines += [PLAN_STANDS[answer]] if answer else []
+    return {
+        "outcome": "no_change_asked",
+        "summary": "\n\n".join(lines),
+        "attention": reason,
+        "agents": agents_ran(agent),
+    }
+
+
 # What `pause` reads the time to run again from, when it is not given.
 FROM_RESULT = object()
 
@@ -3310,6 +3352,8 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
             return _up_to_date(gh, cfg, decision, agent, message, workflow_ref, default_branch)
         if agent and agent.get("status") == "no_change_asked":
             ran = _ran(artifacts / "nexkit-agent" / "run.json")
+            if action == "plan":
+                return _plan_no_change_asked(gh, cfg, decision, agent, ran)
             return _no_change_asked(gh, cfg, decision, agent, ran, workflow_ref, default_branch)
         if agent and agent.get("status") == "already_on_base":
             return _already_on_base(gh, cfg, decision, agent)

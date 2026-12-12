@@ -35,7 +35,7 @@ files in its `bin/` folder.
 | `config.py`, `globs.py`, `scaffold.py`, `app.py` | Config schema and path globs; `nexkit init` and `doctor`; the GitHub App |
 | `status.py`, `snapshot.py`, `pin.py`, `github.py`, `gitutil.py` | `nexkit status` and its batched reads; the pinned release; REST, GraphQL and git helpers |
 | `schema.py`, `redact.py`, `runlog.py`, `textutil.py` | Result validation, secret removal, run log; the text limits and shortening that the host and the engine share |
-| `change_check.py` | The change check of a fix round on writers' plain comments: its prompt, its result schema and its call, with no tools |
+| `change_check.py` | The change check of a fix round or a re-plan on writers' plain comments: its prompt, its result schema and its call, with no tools |
 | `runtimes/` | Everything specific to one CLI or provider |
 | `protocol/` | The engine's protocol as JSON Schemas, with examples; `size.py` bounds its state document; `keys.py` converts keys between the protocol's camelCase and snake_case; `stages.py` holds each stage's run state, access, inputs and diff limit |
 | `engine/` | The engine: its calls in `__init__.py`, which defines them and sends each request to its call; states and moves in `machine.py`, which builds `Step` from one module for each concern: `plumbing.py` (steps every rule uses), `events.py` (the events that start or steer work), `plans.py` (plans, answers and splits), `rounds.py` (rounds, checks and reviews), `accepts.py` (accepts and conflicts with the base branch) and `again.py` (lost actions and runs again), with the constants and plain functions they share in `common.py`; prompts in `prompt.py` and `prompts/`; `sweep.py` (starts); `cli.py` and `__main__.py` (`nexkit-engine`) and `serve.py` |

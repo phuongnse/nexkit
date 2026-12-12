@@ -124,7 +124,9 @@ When only collaborators' plain comments came after the plan and no edit, also fo
 
 ### Carry out a change of requirements
 
-The step run takes the events, stores that round and starts it as `/nexkit fix` with the `auto` input `autopilot,requirements`, and nothing counts it. The note holds the diffs of edits and the plain comments of writers since the first change it carries, each with its author, redacted, with markers inert, clipped as a fix round's note is (`host.requirements_note`). Autopilot's record names the newest author and links the change. A change that comes while it runs gets one round after it (`carry_on`).
+The step run takes the events, stores that round and starts it as `/nexkit fix` with the `auto` input `autopilot,requirements`, and nothing counts it. The note holds the diffs of edits and the plain comments of writers since the first change it carries, each with its author, redacted, with markers inert, clipped as a fix round's note is (`host.requirements_note`). Autopilot's record names the newest author and links the change.
+
+A change that comes after it began gets one round after it (`carry_on`), and one that came before is in its note. An automatic round carries no change: when one waits, its comment says that a change it did not carry starts a fix round next.
 
 `report.merge_pull` takes the events before `gh.merge` and does not merge while the stored state holds `requirementsChanged`: the round ends as `carry_on` when the engine stored a person's fix round, and as `merge_refused`, with `/nexkit fix <the change>` as its step, otherwise. It sends the engine nothing: its answer to the change cancelled the accept. A take that fails only warns, and the merge decides on the stored state.
 
@@ -185,6 +187,8 @@ The run in `resume` that waits for paused commands writes nothing either. For ea
 ### Start a dispatched action
 
 A run that NexKit dispatches to carry out a pending action (a plan, go, fix or review) first stores `actionStarted` for that action, named `dispatch-<run id>-started` (`host.command`), and then carries the action out only while the stored state still holds it. A run attempted again has the same run id, so the engine answers its start as unchanged and the run carries the action out again.
+
+A fix or implement round that a person's comment or review started has no dispatch, so its run stores `actionStarted` too, named `<event id>-started`, when it begins (`host._began_round`). A writer's change made while the round runs then waits for the round after it, instead of counting as part of its note.
 
 A collaborator's comment, or a writer's change of the issue's title or text, that the group took before the run's start replaces the automatic go with a plan. The dispatch is then a new request, which the engine refuses while the item plans, so no agent runs, and autopilot's next step starts `/nexkit plan`. The same holds for a person's `/nexkit go` that a change taken later in the same run replaced: it is refused. A comment or a change taken after the start leaves the go running.
 

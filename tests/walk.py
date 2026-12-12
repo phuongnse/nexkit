@@ -148,6 +148,8 @@ INVARIANTS = {
     "requirements": "no `accept` is asked for while a change of requirements stands, none is "
     "kept in `accepting` or in a final state, and a writer's edit or comment that starts a fix "
     "round on an item that waits to accept starts a person's round, counting no round",
+    "carrying": "only a round started for a person marks a change of requirements as carrying, and "
+    "once a carrying round published, no round carries a change that came before it began",
 }
 
 # What each agent run spends in a walk: the item's own budget counts it.
@@ -810,6 +812,55 @@ class Walker:
         if after and not after.get("carrying") and new["state"] == "fixing":
             flag("no-change-asked", "a fixing item has a change that no round carries", info)
 
+    def carrying(self, state, event, new, actions, memory, flag, info):
+        """Which rounds carry a change of requirements. The engine's own round shows no change, so
+        it never sets `carrying`. A round that carried a change and published leaves none that
+        came before the round began for another round: `memory["carrier"]` is the round that was
+        issued as carrying, with the time its run began and whether it published."""
+        before = (state or {}).get("requirementsChanged") or {}
+        record = new.get("requirementsChanged") or {}
+        rounds = ("implement", "fix")
+        runs = [a for a in actions if a["kind"] == "runAgent" and a["stage"] in rounds]
+        issued = [a for a in runs if record.get("carrying") and not before.get("carrying")]
+        if any(a.get("by") != "person" for a in issued):
+            flag("carrying", "the engine's own round marked a change as carrying", info)
+        unstarted = [
+            a
+            for a in (state or {}).get("pending", [])
+            if a["kind"] == "runAgent" and a["stage"] in rounds and not a.get("started")
+        ]
+        if unstarted and "next" in record and "next" not in before and before.get("carrying"):
+            flag("carrying", "a change before the round began waits for another round", info)
+        carrier = memory.get("carrier")
+        if carrier:
+            started = [a for a in (state or {}).get("pending", []) if a["id"] == carrier["id"]]
+            if (
+                event["kind"] == "actionStarted"
+                and event["action"] == carrier["id"]
+                and started
+                and not started[0].get("started")
+            ):
+                carrier["began"] = event["at"]
+            if (
+                event["kind"] == "actionFinished"
+                and event["action"] == carrier["publish"]
+                and (event["result"] or {}).get("change")
+            ):
+                carrier["published"] = True
+            for action in actions:
+                if action["kind"] == "publish" and action.get("by") == "person":
+                    carrier["publish"] = carrier["publish"] or action["id"]
+        if issued and carrier and carrier.get("published") and carrier.get("began"):
+            if record["since"] < carrier["began"]:
+                flag(
+                    "carrying",
+                    "a change that came before a carrying round began, and that "
+                    "it published, carries again",
+                    info,
+                )
+        if issued:
+            memory["carrier"] = {"id": issued[0]["id"], "began": None, "publish": None}
+
     def setup_stop(self, done, result, state, new, actions, eff, memory, info):
         """A fix run's `setup` stop (protocol 1.5): the engine asks for one update of the branch
         exactly when the conditions below hold, and then the item stays in `fixing`, counting
@@ -1129,6 +1180,8 @@ class Walker:
             if actions and any(a["kind"] == "runAgent" for a in actions):
                 if new["rounds"]["counted"] != state["rounds"]["counted"]:
                     flag("requirements", "a change of requirements counted a round", info)
+        # carrying
+        self.carrying(state, event, new, actions, memory, flag, info)
         # waiting
         if new["state"] in tc.FINAL and "waitingChange" in new:
             flag("waiting", "a change waits on a final item", info)

@@ -36,6 +36,21 @@ FOLDERS = ("nexkit/engine/", "nexkit/protocol/")
 SUITE = ["tests.test_conformance", "tests.test_sweep"]
 
 MUTANTS = {
+    # An automatic fix round marks a waiting change of requirements as carrying, though its note
+    # does not show the change, so a person's round never carries it (`carrying`). The walker
+    # sees it.
+    "automatic-round-carries-the-change": {
+        "path": PLUMBING,
+        "old": """ and not again and record and by is not None:""",
+        "new": """ and not again and record:""",
+    },
+    # A change that comes before the carrying round begins is kept for a second round, whose note
+    # shows it again (`carrying`). The conformance suite and the walker see it.
+    "change-before-the-round-begins-starts-a-second-round": {
+        "path": EVENTS,
+        "old": """ and "next" not in record and not self.round_unstarted():""",
+        "new": """ and "next" not in record:""",
+    },
     # A fix round whose comments ask for no change keeps the change it carried, so the item waits
     # for a person with nothing to carry (`no-change-asked`). The conformance suite and the walker
     # see it.

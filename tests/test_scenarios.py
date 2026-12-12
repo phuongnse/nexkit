@@ -2514,11 +2514,14 @@ class ScenarioTests(unittest.TestCase):
         pipe.play()
         pipe.gh.human_comment(6, "Allow 200 characters.", login="olivia", at=now())
         played = pipe.play()
-        self.assertEqual(played[2:], [("fix", 6)] * 3)
+        # The second round carries both late comments, which came after the first round began.
+        # A third round for them would show the same note again.
+        self.assertEqual(played[2:], [("fix", 6)] * 2)
         for comment in late:
             self.assertEqual(pipe.gh.reactions.count((comment["id"], "eyes")), 1)
         # Each round is a person's, started as the change it carries: no automatic round counts.
-        self.assertEqual([f["auto"] for f in fixes], ["autopilot,requirements"] * 3)
+        self.assertEqual([f["auto"] for f in fixes], ["autopilot,requirements"] * 2)
+        self.assertIn("And 300 for admins.", fixes[-1]["note"])
         self.assertIn("And 400 for owners.", fixes[-1]["note"])
         self.assertNotIn("requirementsChanged", item_state.read(pipe.gh, 5)[1])
         self.assertEqual(item_state.read(pipe.gh, 5)[1]["rounds"]["counted"], 0)
@@ -2536,6 +2539,69 @@ class ScenarioTests(unittest.TestCase):
         bodies = [c["body"] for c in pipe.gh.comments(6)]
         self.assertTrue(all("Starting automatic fix round" not in body for body in bodies))
         self.assertTrue(any("Automatic fix rounds used: 0." in body for body in bodies))
+
+    def change_during_go_and_question_during_fix(self):
+        """A writer's comment on issue 5 while the go round runs, whose review asks for changes,
+        and a writer's question on pull request 6 while the automatic fix round runs, with
+        `merge.auto` on. Returns (pipe, the played commands, the fix runs' inputs)."""
+        fixes = []
+
+        def now():
+            return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        def requirement(pipe, pull):
+            pipe.gh.human_comment(5, "And 300 for admins.", login="olivia", at=now())
+
+        def question(pipe, pull):
+            pipe.gh.human_comment(6, "Why 300?", login="olivia", at=now())
+
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                return plan(acceptance_criteria=["A name has at most 100 characters."])
+            if inputs["command"] == "go":
+                return {**done(verdict="request_changes"), "meanwhile": requirement}
+            fixes.append(inputs)
+            found = done()
+            if len(fixes) == 1:
+                found["meanwhile"] = question
+            return found
+
+        pipe = Pipeline(self, config(merge={"auto": True}), script)
+        pipe.issue(5)
+        return pipe, pipe.play(), fixes
+
+    def test_a_change_that_came_during_the_go_round_is_carried_by_one_round_after_the_automatic_one(
+        self,
+    ):
+        """An automatic fix round for a review's findings does not show a writer's change, so it
+        leaves the change waiting. One round that shows both comments carries it, and no round
+        follows it."""
+        pipe, played, fixes = self.change_during_go_and_question_during_fix()
+        self.assertEqual(played, [("plan", 5), ("go", 5), ("fix", 6), ("fix", 6)])
+        first, last = fixes
+        self.assertNotEqual(first["auto"], "autopilot,requirements")
+        self.assertEqual(last["auto"], "autopilot,requirements")
+        self.assertIn("And 300 for admins.", last["note"])
+        self.assertIn("Why 300?", last["note"])
+        self.assertNotIn("requirementsChanged", item_state.read(pipe.gh, 5)[1])
+        self.assertEqual([m[0] for m in pipe.gh.merged], [6])
+        # The question came while the automatic round ran, so its comment says so. No change
+        # came while the carrying round ran.
+        rounds = [c["body"] for c in pipe.gh.comments(6) if "### NexKit round" in c["body"]]
+        said = ["requirements changed while this round ran" in body for body in rounds]
+        self.assertEqual(said, [False, True, False])
+        self.assertIn("round 2: fix", rounds[1])
+
+    def test_a_round_no_change_came_after_does_not_say_the_requirements_changed_meanwhile(self):
+        with mock.patch("nexkit.report._changed_during_round", return_value=False):
+            pipe, played, _ = self.change_during_go_and_question_during_fix()
+        self.assertEqual(played, [("plan", 5), ("go", 5), ("fix", 6), ("fix", 6)])
+        rounds = [c["body"] for c in pipe.gh.comments(6) if "### NexKit round" in c["body"]]
+        self.assertNotIn("requirements changed while this round ran", "".join(rounds))
+        self.assertIn(
+            "A change of requirements that this round did not carry starts a fix round next.",
+            rounds[1],
+        )
 
     def test_a_base_branch_move_starts_no_round_on_a_persons_pull_request(self):
         pipe = Pipeline(self, config(), lambda pipe, inputs: done())

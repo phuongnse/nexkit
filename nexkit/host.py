@@ -1841,6 +1841,18 @@ def requirements_note(gh, number, comments, pull_comments, since, pull):
     return _history_text(note, "note"), (login, link, what)
 
 
+def requirements_changed_since(gh, number, comments, pull_comments, since, pull):
+    """Whether a writer changed the requirements of work item `number` after the time `since`,
+    such as the start of a round: an edit of the issue, of the plan or of their own comment, or a
+    plain comment on the issue or on the pull request `pull`, by the rules of
+    `requirements_note`. It decides nothing and only words a run comment. A time or a GitHub
+    answer that cannot be read gives False."""
+    try:
+        return bool(_requirement_entries(gh, number, comments, pull_comments, since, pull))
+    except (GitHubError, Refused):
+        return False
+
+
 def _requirement_entries(gh, number, comments, pull_comments, since, pull):
     """The writers' changes of requirements after `since`, oldest first, each (at, name, login,
     link, what, text): `what` is "edited the issue", "edited their comment" and so on, or

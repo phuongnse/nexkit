@@ -272,7 +272,8 @@ class Rounds:
             return
         before = self.version
         self.took_change(result)
-        if action["stage"] in ("implement", "fix"):
+        if action["stage"] in ("implement", "fix") and action.get("by"):
+            # Only a round started for a person shows the change, so only it carries it on.
             self.requirements_carried()
         # A fix round that left the change as it was found the cause outside it: its checks
         # and review run again on the same version, and what still fails is a person's.

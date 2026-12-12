@@ -114,6 +114,15 @@
     },
     {
       "event": {
+        "kind": "actionStarted",
+        "action": "runAgent"
+      },
+      "state": "fixing",
+      "changed": true,
+      "actions": []
+    },
+    {
+      "event": {
         "kind": "commented",
         "by": {
           "id": "olivia",
@@ -143,7 +152,7 @@
         "rounds.counted": 0,
         "rounds.started": 2
       },
-      "note": "A change that came while the round was pending still starts one fix round."
+      "note": "A change that came while the round ran still starts one fix round."
     }
   ]
 }

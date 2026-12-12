@@ -79,7 +79,7 @@ what it covers.
 
 Run it when changing `scripts/smoke.py`, `nexkit/engine/prompts/`, `nexkit/engine/prompt.py`,
 `nexkit/textutil.py`, `nexkit/protocol/stages.py`, `nexkit/agent.py`, `nexkit/schema.py`,
-`nexkit/runtimes/` or a runtime's pin in `nexkit/__init__.py`.
+`nexkit/change_check.py`, `nexkit/runtimes/` or a runtime's pin in `nexkit/__init__.py`.
 `live.yml` runs it on such a pull request from a branch of this repository, never from a fork,
 because a fork's pull request gets no secrets, and on the pull request of `update-agents.yml` for
 the runtime it updates.

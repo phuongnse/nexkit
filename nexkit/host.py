@@ -488,6 +488,7 @@ from .state import (
     closing_answer,
     closing_option,
     latest_plan,
+    part_number,
     plan_data,
     plan_profile,
     plan_record,
@@ -695,6 +696,21 @@ def parent_policies(cfg):
     return {**policies(cfg), "parentEnd": end}
 
 
+def _split_policies(gh, number, found, state, cache):
+    """`found`, the policies for the item `number`, with `reviseSplits` off when its stored
+    `state` lists parts that autopilot did not file: a split made by hand has no part that
+    NexKit may rewrite. A split whose parts are still being filed (a pending `createParts`) keeps
+    the policies. `cache` is a list that the answer of `autopilot.filed_split` fills the first
+    time it is needed, so that one call reads the sub-issues at most once."""
+    if not found.get("reviseSplits") or not (state or {}).get("parts"):
+        return found
+    if any(action.get("kind") == "createParts" for action in state.get("pending") or []):
+        return found
+    if not cache:
+        cache.append(autopilot.filed_split(gh, number))
+    return found if cache[0] else {**found, "reviseSplits": False}
+
+
 def step(state, event, found_policies):
     """The engine's answer to `event` on `state`, from the `nexkit-engine` program, which reads
     the request as JSON on standard input; `Refused` when the engine refuses it or the program
@@ -797,6 +813,23 @@ def command_refusal(gh, cfg, item, command, pull=None):
 # -- the document and the events -------------------------------------------------------
 
 
+def _part_output(part, number):
+    """The plan result's entry for the part `number` of the record's split. It carries `part`
+    and `changed` only when the record holds a valid `part` (`part_number`), checked again since
+    the record is read back from a comment; any other entry is a new part for the engine."""
+    entry = {
+        "title": part.get("title") or "",
+        "body": part.get("body") or "",
+        # A plan from before parts named their dependencies: each needs the one before.
+        "depends_on": part.get("depends_on", [number - 1] if number > 1 else []),
+    }
+    kept = part_number(part.get("part"))
+    if kept is not None:
+        entry["part"] = kept
+        entry["changed"] = part.get("changed") is True
+    return entry
+
+
 def plan_output(plan, data, run):
     """The plan's result, as the plan stage gives it, from the record `data` at the end of the
     plan comment `plan`, for what the engine decides from. `run` is the plan's run."""
@@ -813,15 +846,7 @@ def plan_output(plan, data, run):
         }
         for item in questions(data.get("questions"))
     ]
-    parts = [
-        {
-            "title": part.get("title") or "",
-            "body": part.get("body") or "",
-            # A plan from before parts named their dependencies: each needs the one before.
-            "depends_on": part.get("depends_on", [number - 1] if number > 1 else []),
-        }
-        for number, part in enumerate(data.get("split") or [], 1)
-    ]
+    parts = [_part_output(part, number) for number, part in enumerate(data.get("split") or [], 1)]
     # The record keeps no part of a plan that lists more than a split files, only how many.
     missing = planned_parts(plan, data) - len(parts)
     parts += [{"title": "", "body": "", "depends_on": []} for _ in range(missing)]
@@ -1382,6 +1407,7 @@ def _take(gh, cfg, number, tries, sleep):
             heads[on] = gh.pull(on)["head"]["sha"]
         return heads[on]
 
+    filed = []
     taken = []
     for one, event in untaken:
         if event["kind"] in ("requested", "changesRequested") and is_closed(one.on):
@@ -1408,9 +1434,15 @@ def _take(gh, cfg, number, tries, sleep):
             moved = _moved_head(number, state, event, head_of)
             found = {"state": state, "actions": [], "changed": False}
             if moved:
-                found = step(state, moved, found_policies)
+                found = step(
+                    state, moved, _split_policies(gh, number, found_policies, state, filed)
+                )
             actions, changed = list(found["actions"]), found["changed"]
-            found = step(found["state"], event, found_policies)
+            found = step(
+                found["state"],
+                event,
+                _split_policies(gh, number, found_policies, found["state"], filed),
+            )
             changed = changed or found["changed"]
             stored[:] = [changed, event]
             return found["state"], [*actions, *found["actions"]], changed
@@ -1626,7 +1658,7 @@ def decide_all(
     if cfg is None:
         raise Unread(NO_CONFIG)
     found_policies = policies(cfg) if found_policies is None else found_policies
-    last = []
+    last, filed = [], []
 
     def answer(state):
         if state is None:
@@ -1641,7 +1673,7 @@ def decide_all(
                 sent = {**sent, "action": pending_id(state, *named)}
             if wait is not None and event["kind"] == "tick":
                 sent = {**sent, "wait": wait_id(state, wait)}
-            found = step(state, sent, found_policies)
+            found = step(state, sent, _split_policies(gh, number, found_policies, state, filed))
             state, changed = found["state"], changed or found.get("changed", False)
             answers.append((sent, found["actions"]))
             if until is not None and until(found["actions"]):

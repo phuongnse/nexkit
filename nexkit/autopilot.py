@@ -758,6 +758,12 @@ def _part_of(issue, number):
     return bool(match) and int(match.group(1)) == number and is_bot(author(issue))
 
 
+def filed_split(gh, number):
+    """Whether any sub-issue of `number` in this repository is one of autopilot's parts, open or
+    closed. It tells a split that autopilot filed from one made by hand with `/nexkit split`."""
+    return any(in_repository(gh, sub) and _part_of(sub, number) for sub in gh.sub_issues(number))
+
+
 def in_repository(gh, issue):
     """Whether an issue from the sub-issues API belongs to this repository: a parent can be
     in another repository of the same owner, with a number that means another issue here."""

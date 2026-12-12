@@ -13,6 +13,10 @@ When the stored outbox holds a `createParts` that carries `drop`, the step is a 
 
 The parent gets a record comment that lists the parts changed, added, dropped and kept.
 
+## Only a split autopilot filed is revised
+
+With `reviseSplits` on, the host turns it off, before it asks the engine, for a parent whose stored state lists parts and none of whose sub-issues, open or closed, carries autopilot's part marker. A split made by hand with `/nexkit split` is such a parent: it has no part that NexKit may rewrite, so a writer's comment leaves it in `split`. A split that autopilot filed gets the policies as they are, and so does one whose parts are still being filed.
+
 ## Tell the engine
 
 Right after it carries a revision out, the host sends the engine the result of its `createParts`: the parts it filed, and in `kept` the dropped parts it left open. A kept part then asks a person at once (`splitIncomplete`). A first split is still reported only when one of its parts ends.

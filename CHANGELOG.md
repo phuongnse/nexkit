@@ -1,5 +1,104 @@
 # Changelog
 
+## 7.3.0
+
+NexKit follows a writer's changes to an issue, to its plan and to their own comments. Before
+`/nexkit go` it plans the issue again. On an open pull request, one fix round carries the change on.
+An issue that autopilot split has its parts revised. The plan's acceptance criteria show what the
+review verified, and a writer's tick confirms the rest, which can merge the pull request: see
+*Upgrade*. Every run comment says why the run started. NexKit shows the text it quotes whole, and
+every step it gives a person was followed in a test. The protocol is 1.7.
+
+- A tick in a checkbox of a NexKit comment no longer voids the comment, so its markers still count
+  and autopilot goes on. Any other edit still voids it (#1368, #1372, D19, proposed). A writer's
+  `/nexkit plan` or `/nexkit go` carries an item on past a NexKit comment that someone else
+  changed (#1369, #1377).
+- After each review, the App ticks the plan's acceptance criteria that the review verified, and
+  clears the others (#1455, #1465). A writer's tick of a criterion that the review could not verify
+  stays ticked on the current head (#1467, #1470). Once a writer has confirmed each of those
+  criteria, a `ready` pull request merges under `merge.auto`, as an approved one does. This applies
+  only when it has no checklist item for a person (#1457, #1468, #1473). See
+  [Merging after a writer's tick](docs/work-without-a-command.md#merging-after-a-writers-tick).
+- With autopilot, a writer's change after the plan plans the issue again, as a comment does. The
+  change can be an edit of the issue's title or text (#1456, #1475), of the plan comment beyond its
+  checkboxes (#1460, #1479), or of their own comment (#1458, #1477). The re-plan's prompt lists each
+  change under *Since the last plan*, with a line diff for an edited comment, and NexKit adds 👀 to
+  each comment it takes as a change. A `/nexkit go` whose run has not begun is replaced by the plan
+  (#1462, #1466). A change made while a plan or implement round runs starts one plan when the round
+  ends or its hold is released (#1463, #1472, #1464, #1474).
+- With autopilot and an open pull request, one fix round carries the change on. That change can be
+  a writer's edit of the issue, of the plan comment or of their own comment, or a plain comment on
+  the issue or the pull request. The round revises the plan's acceptance criteria, names the writer
+  and counts toward no `fix.max_auto_rounds` (#1508, #1521, #1509, #1522, #1524, #1529, #1527,
+  #1535). The pull request does not merge until a round has carried the change on (#1525, #1534).
+  After the merge or the close, the writer gets one reply that the change was not carried on
+  (#1514, #1523). Without autopilot, NexKit's comments name the change and the command that carries
+  it (#1461, #1478, #1526, #1533). See [Change a plan](docs/stages.md#change-a-plan).
+- Writers' plain comments that ask for no change, such as a question, first get a short change
+  check: one session with no tools, on triage's agent. When it finds no change, no plan or fix agent
+  runs and no round counts (#1550, #1553, #1551, #1554, #1552, #1555). See
+  [The change check](docs/agents-and-profiles.md#the-change-check).
+- With autopilot, a writer's change to an issue that autopilot split plans it again and revises
+  the split. It files the new parts. A part that the new plan rewrites is planned again, or gets a
+  fix round on its open pull request, down to the lowest level. Dropped parts with no work under way
+  close. A dropped part with an open pull request waits for a person. A split made by hand is never
+  revised (#1511, #1528, #1530, #1532, #1536, #1540, #1537, #1541, #1538, #1542, #1539, #1543,
+  #1515, #1544, #1545, #1547, #1546, #1548, #1556, #1559, #1557, #1561). No part merges while an
+  issue above it is being planned again: its round ends as `split_waiting`, and a sweep merges it
+  later (#1558, #1560). See [Parts of a split](docs/autopilot.md#parts-of-a-split).
+- The limits on parts are settings: `autopilot.max_parts` (10) and `autopilot.max_depth` (3)
+  (#1373, #1391). See [Limits on parts](docs/work-without-a-command.md#limits-on-parts).
+- Every run comment has a **Why:** line that says why the run started. It names the person and
+  their command, autopilot's reason or the kind of automatic round (#1364, #1371, #1431, #1438).
+- NexKit shows what it quotes whole. A plan, a review or a run report too long for one comment
+  goes on in more comments instead of being cut or lost (#1378, #1393, #1379, #1398, #1380, #1405).
+  Reasons, errors, findings, criteria, questions and options are shown whole and inert, in a
+  collapsed block when long (#1381, #1396, #1382, #1422, #1430, #1435). CI bug and Dependabot
+  issues show test names, messages and log lines whole and link the whole log (#1385, #1425).
+  Titles and statuses that GitHub limits say where the whole text is (#1383, #1423).
+  `nexkit status` wraps long titles (#1384, #1424).
+- Each reply, wait and mention that asks a person to act names a step that ends it. A test sets up
+  each cause on a fake GitHub and follows the step. The steps that proved wrong are reworded: engine
+  refusals, chosen by cause (#1387, #1397); autopilot's waits (#1399, #1406, #1400, #1407, #1401,
+  #1409, #1402, #1421); run outcomes and `nexkit status` reasons (#1403, #1408, #1404, #1445);
+  refused merges and merge waits (#1446, #1450, #1447, #1451, #1448, #1452); and command refusals on
+  a pull request (#1449, #1453). `/nexkit split` reads issue numbers only from its command's line
+  (#1374, #1426).
+- Rounds:
+  - A fix round whose `setup` fails on a head behind its base updates the branch and runs again once
+    (#1480, #1485, #1481, #1497).
+  - A `setup` failure that repeats the same error asks for a person instead of waiting to run again
+    (#1469, #1471), and its retry line says NexKit counts it as transient (#1482, #1484).
+  - A conflict round that finds nothing to merge counts against no budget (#1441, #1444).
+  - A later round marks an earlier round whose report was lost as lost (#1442, #1443).
+  - An open review finding stays until a later review resolves it, and a person's `/nexkit fix`
+    shows the fix agent every open finding (#1483, #1496).
+- The pipeline installs claude-code 2.1.332 (#1357).
+- The protocol is 1.7, with optional fields that an older host neither sends nor needs. They are:
+  - `startAgain` on `actionLost` (1.4, #1358, #1365);
+  - `setup` on the result of `runAgent` (1.5);
+  - for revised splits, the `reviseSplits` policy, `change` and `drop` in `createParts` and `kept`
+    in its result, `part` and `changed` in a plan, the `split` and `criteria` prompt inputs, and the
+    fix result's `acceptance_criteria` (1.6);
+  - `noChangeAsked` on the result of `runAgent` (1.7).
+
+  The engine's state document is at schema version 4. The engine and the GitHub host step stored
+  documents of versions 1 to 3 up to it. See [Versions](docs/engine.md#versions).
+- Pages that did not match the code now do. These are the README's protocol version, the
+  Dependabot advisory labels, the prompt call's inputs, D16 and the engine's own words, the check
+  artifacts' names, and the settings of each automatic task. Tests keep those lists equal to the code
+  (#1492, #1504, #1494, #1506, #1495, #1507, #1493, #1505, #1486, #1498, #1418, #1437, #1419, #1439,
+  #1488, #1500, #1489, #1501, #1414, #1432, #1415, #1433, #1416, #1434, #1417, #1436, #1487, #1499,
+  #1490, #1502, #1491, #1503).
+
+### Upgrade
+
+- With `merge.auto` on, take the `issue_comment` trigger (`types: [created, edited]`), the `item`
+  job's `if:` and the `nexkit` job's concurrency group from the workflow that `nexkit init` writes.
+  With them, a writer's tick of the criteria that the review could not verify can merge the pull
+  request. `nexkit doctor` reports a workflow without them. Without them, NexKit works as before,
+  and a tick merges nothing.
+
 ## 7.2.0
 
 NexKit copes with GitHub's API rate limit, which an App's installation shares between every

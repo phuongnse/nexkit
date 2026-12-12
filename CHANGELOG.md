@@ -33,11 +33,15 @@ every step it gives a person was followed in a test. The protocol is 1.7.
   #1535). The pull request does not merge until a round has carried the change on (#1525, #1534).
   After the merge or the close, the writer gets one reply that the change was not carried on
   (#1514, #1523). Without autopilot, NexKit's comments name the change and the command that carries
-  it (#1461, #1478, #1526, #1533). See [Change a plan](docs/stages.md#change-a-plan).
+  it (#1461, #1478, #1526, #1533). Each change is carried by one round, the round whose prompt shows
+  it (#1564, #1570). See [Change a plan](docs/change-a-plan.md#change-a-plan).
 - Writers' plain comments that ask for no change, such as a question, first get a short change
   check: one session with no tools, on triage's agent. When it finds no change, no plan or fix agent
-  runs and no round counts (#1550, #1553, #1551, #1554, #1552, #1555). See
-  [The change check](docs/agents-and-profiles.md#the-change-check).
+  runs and no round counts (#1550, #1553, #1551, #1554, #1552, #1555). No schema that NexKit hands
+  an agent runtime carries the keys that only describe it, so the check runs on Claude Code, and the
+  smoke test runs it (#1563, #1566, #1569, #1567, #1585). A fix round whose agent finds that the
+  comments it carries ask for no change ends as `no_change_asked` too (#1565, #1568). See [The
+  change check](docs/agents-and-profiles.md#the-change-check).
 - With autopilot, a writer's change to an issue that autopilot split plans it again and revises
   the split. It files the new parts. A part that the new plan rewrites is planned again, or gets a
   fix round on its open pull request, down to the lowest level. Dropped parts with no work under way
@@ -80,16 +84,16 @@ every step it gives a person was followed in a test. The protocol is 1.7.
   - for revised splits, the `reviseSplits` policy, `change` and `drop` in `createParts` and `kept`
     in its result, `part` and `changed` in a plan, the `split` and `criteria` prompt inputs, and the
     fix result's `acceptance_criteria` (1.6);
-  - `noChangeAsked` on the result of `runAgent` (1.7).
+  - `noChangeAsked` on the result of `runAgent` and `no_change_asked` in the fix result (1.7).
 
   The engine's state document is at schema version 4. The engine and the GitHub host step stored
   documents of versions 1 to 3 up to it. See [Versions](docs/engine.md#versions).
-- Pages that did not match the code now do. These are the README's protocol version, the
-  Dependabot advisory labels, the prompt call's inputs, D16 and the engine's own words, the check
-  artifacts' names, and the settings of each automatic task. Tests keep those lists equal to the code
-  (#1492, #1504, #1494, #1506, #1495, #1507, #1493, #1505, #1486, #1498, #1418, #1437, #1419, #1439,
-  #1488, #1500, #1489, #1501, #1414, #1432, #1415, #1433, #1416, #1434, #1417, #1436, #1487, #1499,
-  #1490, #1502, #1491, #1503).
+- Pages that did not match the code now do. These are the README's protocol version, the Dependabot
+  advisory labels, the prompt call's inputs, D16 and the engine's own words, the check artifacts'
+  names, the settings of each automatic task, and the order in which the engine shortens texts.
+  Tests keep those lists equal to the code (#1571, #1584, #1492, #1504, #1494, #1506, #1495, #1507,
+  #1493, #1505, #1486, #1498, #1418, #1437, #1419, #1439, #1488, #1500, #1489, #1501, #1414, #1432,
+  #1415, #1433, #1416, #1434, #1417, #1436, #1487, #1499, #1490, #1502, #1491, #1503).
 
 ### Upgrade
 

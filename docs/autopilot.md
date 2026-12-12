@@ -61,6 +61,7 @@ This table gives the outcome for each state of an open issue in scope, at each s
 | Blocked or failed `/nexkit go`, not for running out of time, and something changed since its round started. A change is a collaborator's comment, other than with a command, a writer's edit of the issue's title or text or of their own comment, or an issue that blocks it closed, such as one a person marked as its blocker after the round asked to wait for it. | Starts `/nexkit plan`, so the plan holds the change. Otherwise it waits for a person. A blocker that closed before the round started changes nothing. |
 | `/nexkit go` or fix round ran out of time | Starts `/nexkit plan` once, asking for parts that each fit one session. When that plan does not split the issue and needs nobody, starts `/nexkit go`, or `/nexkit fix` on its pull request. |
 | Parent whose sub-issues are all closed | With `close_parent_issues`, NexKit closes it, unless a person must decide: no sub-issue completed, a parent whose stored state was written before it had sub-issues, or its only completed one is past the first ten. Without the setting, a person closes it. Its own plan, when it finds no change, closes it. |
+| A writer changes an issue that autopilot split, after its plan | Plans it again once, then revises its parts (see [Parts of a split](#parts-of-a-split)). Changes that start nothing above start nothing here, nor does any change to a split made by hand. |
 | Parent whose plan, from before autopilot filed its parts, lists more parts than it has sub-issues | Nothing: a person opens the missing parts or closes the parent. NexKit does not close it when its sub-issues close. |
 | In a wave above 0, with an issue of a lower wave in its milestone open | Nothing yet: it starts once they are closed (see [Labels](#order-issues-and-steer-them-with-labels)). |
 | On hold | Nothing: no plan, no `/nexkit go`, no round and no merge (see [Labels](#order-issues-and-steer-them-with-labels)). |
@@ -85,7 +86,7 @@ The scope decides which open issues autopilot takes, and it never touches one ou
 The order decides which ready issue starts first. The settings below can change that order, or make an issue wait or hold.
 
 - **Order.** Issues with a label of `autopilot.priority` go first, in the list's order, and an issue with several takes the highest. By default those are NexKit's own issues: `bug` issues for CI failures, then [Dependabot advisories](dependabot-advisories.md), then flaky runs. Then, with `null`, come the issues of each open milestone in the milestone scope's order, then those without one. Each group is oldest first. With `max_parallel`, an earlier milestone's issues start first.
-- **Ready.** An issue is ready when no issue that blocks it (GitHub's *blocked by* relationships) is open. Sub-issue order does not count, and text such as "Depends on #12" is not read. A parent issue is never planned itself: its sub-issues are. Mark *blocked by* only for a real prerequisite, since an unneeded mark slows the work. Touching the same files is no reason, since NexKit resolves conflicts. The [`request` skill](../skills/request/SKILL.md) has the rules.
+- **Ready.** An issue is ready when no issue that blocks it (GitHub's *blocked by* relationships) is open. Sub-issue order does not count, and text such as "Depends on #12" is not read. A parent issue is not planned itself: its sub-issues are, unless a writer changes it (see [Parts of a split](#parts-of-a-split)). Mark *blocked by* only for a real prerequisite, since an unneeded mark slows the work. Touching the same files is no reason, since NexKit resolves conflicts. The [`request` skill](../skills/request/SKILL.md) has the rules.
 - **Labels.** Each label is declared once in `autopilot.labels`:
 
   ```json
@@ -126,7 +127,7 @@ Autopilot skips a person's approval of the plan, so the issue text drives an imp
 
 Before a sweep starts a command, it reads how many API calls the App has left, which costs no call. With fewer than `ROUND_CALLS` in `nexkit/autopilot.py`, it starts nothing, so no round spends agent time and then cannot publish. Each issue it would have started waits for no person and counts toward no budget, and its reason gives the reset time in UTC.
 
-With `usage_limit.resume` on and the reset at most `usage_limit.wait_minutes` away, the sweep starts the `resume` run that [waits for paused commands](usage-limits.md#resuming-after-the-reset), and gives it the reset time. That run waits for the reset, without spending any of the App's calls, and then starts a sweep, which starts the command. Only one such run waits for a reset: a run that starts after its reset does nothing.
+With `usage_limit.resume` on and the reset at most `usage_limit.wait_minutes` away, the sweep starts the `resume` run that [waits for paused commands](usage-limits.md#resuming-after-the-reset). It waits for the reset without spending the App's calls, then starts a sweep, which starts the command. Only one such run waits for a reset.
 
 With `usage_limit.resume` off, or a reset further away than `usage_limit.wait_minutes`, the first sweep after the reset starts the command, which is usually the hourly `schedule`. A person's command, a resumed run and the rounds that a run starts itself are not checked. `nexkit status` reads the calls left of the token it runs with, so it shows this wait only when that token is short, such as the App's.
 
@@ -168,7 +169,7 @@ on:
 "autopilot": {"enabled": true, "watch_workflows": ["ci.yml"]}
 ```
 
-The cost is time: a failure is found at the next run, not after the merge that caused it. Until then no `bug` issue is open. `nexkit doctor` warns when a listed file is missing, or has no `schedule`, `push` or `workflow_dispatch` trigger. A workflow is in one of the two lists, not both.
+The cost is time: a failure is found at the next run, not after the merge that caused it. `nexkit doctor` warns when a listed file is missing, or has no `schedule`, `push` or `workflow_dispatch` trigger. A workflow is in one of the two lists, not both.
 
 When the latest run of a watched workflow fails, its failed jobs run once more, never more often. When a later attempt fails too, autopilot opens a `bug` issue in scope, labelled `nexkit:ci`. That issue mentions `notify`, and by default goes before every other issue, since `autopilot.priority` lists `nexkit:ci` first.
 
@@ -176,9 +177,9 @@ A pull request that fails the same way waits for it as `waiting`, without using 
 
 A check fails the same way when the first line of its `run` is the command of a failed step, such as `scripts/test.sh` in both. When both name failing tests, every test failing in the check must have failed there too. The check names its tests from the JUnit XML files in `results`, and annotations name the rest. So a test reporter that writes JUnit files and annotates failures gets the fix round at once, with `checks: read` as `nexkit init` writes it. See [Failing checks the default branch has](base-branch.md#failing-checks-the-default-branch-has).
 
-**Flaky runs.** Each failure in a [flaky run](ci-on-the-default-branch.md#flaky-runs) gets one `bug` issue, labelled `nexkit:flaky`, which mentions `notify` and is planned after the `nexkit:ci` and Dependabot issues. A run whose failures would open more than five issues records them on one issue for the run instead. The hourly run also records the flaky tests that passing runs' evidence artifacts hold: see [the flaky tests of a passing run](ci-on-the-default-branch.md#flaky-runs).
+**Flaky runs.** Each failure in a [flaky run](ci-on-the-default-branch.md#flaky-runs) gets one `bug` issue, labelled `nexkit:flaky`, which mentions `notify` and is planned after the `nexkit:ci` and Dependabot issues. A run whose failures would open more than five issues records them on one issue for the run instead.
 
-**Flaky tests of passing checks.** With autopilot on, a round of a pull request also records each test that failed and then passed when its passing check ran it again (see [Flaky tests of passing checks](checks.md#flaky-tests-of-passing-checks)). The record goes on the test's `nexkit:flaky` issue, titled with the base branch, and links the pull request and the round's attempt. A flaky test fails no check and starts no fix round, and a test in a file the pull request changes is left out.
+**Flaky tests of passing checks.** With autopilot on, a round of a pull request also records each test that failed and then passed when its passing check ran it again (see [Flaky tests of passing checks](checks.md#flaky-tests-of-passing-checks)). The record goes on the test's `nexkit:flaky` issue, titled with the base branch, and links the pull request and the round's attempt. A flaky test fails no check and starts no fix round. A test in a file the pull request changes is left out.
 
 ### When a finished run is noticed
 
@@ -226,9 +227,9 @@ The marker, not the title, ties a failure to its issue, so an older title keeps 
 
 Each part is a sub-issue that takes the issue's milestone and labels, so it runs in the same wave. Parts that autopilot creates are trusted, since they start with a NexKit marker and are sub-issues of a trusted issue. A part whose own plan is too large is split again. [Limits on parts](work-without-a-command.md#limits-on-parts) sets the limits: a part inherits the time-outs of the issues above it, a part titled like its parent gets no part, and parts go at most `autopilot.max_depth` levels deep, three by default.
 
-A plan whose change needs a protected path puts that change in its own part when the rest can merge first. Only that part waits for a hand-made change, and the other parts go on ([the plan's change is in protected paths](needs-a-person-plans.md#the-plans-change-is-in-protected-paths)).
+A writer's change to an issue that autopilot split plans it once more, and the parent's next step carries out the new plan's revision of its parts. [Answers and splits](work-without-a-command.md#answers-and-splits) says how.
 
-After a time-out, the plan says why the round did not finish. For a failure whose cause was not found, the first part finds the cause before the change. With profiles, triage chooses that part's profile.
+A plan whose change needs a protected path puts that change in its own part when the rest can merge first. Only that part waits for a hand-made change, and the other parts go on ([the plan's change is in protected paths](needs-a-person-plans.md#the-plans-change-is-in-protected-paths)).
 
 ### Move an issue on by hand
 

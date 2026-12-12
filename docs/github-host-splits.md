@@ -17,8 +17,14 @@ The parent gets a record comment that lists the parts changed, added, dropped an
 
 With `reviseSplits` on, the host turns it off, before it asks the engine, for a parent whose stored state lists parts and none of whose sub-issues, open or closed, carries autopilot's part marker. A split made by hand with `/nexkit split` is such a parent: it has no part that NexKit may rewrite, so a writer's comment leaves it in `split`. A split that autopilot filed gets the policies as they are, and so does one whose parts are still being filed.
 
+## A writer's change starts the new plan
+
+For a parent with an open part that autopilot filed, `autopilot._assess` goes past its wait on the parts in two cases. The engine already moves the split: its stored state lists parts and is not `split`, or its outbox holds a plan run or a revision (`split_moving`). Or a writer changed the parent after its latest plan (`_writer_changed`). Someone who cannot write now, a bot and the App count for nothing.
+
+Otherwise the parent waits on its parts, and for a person when a revision kept a part open (`split_kept`).
+
 ## Tell the engine
 
-Right after it carries a revision out, the host sends the engine the result of its `createParts`: the parts it filed, and in `kept` the dropped parts it left open. A kept part then asks a person at once (`splitIncomplete`). A first split is still reported only when one of its parts ends.
+Right after it carries a revision out, the host sends the engine the result of its `createParts`: the parts it filed, and in `kept` the dropped parts it left open. A kept part then asks a person at once (`splitIncomplete`). A first split is reported when one of its parts ends. It is also reported when a writer's change to the parent is sent while it is pending, and then it comes first, so that the engine plans the parent again instead of holding the change.
 
 A revision that stopped partway runs again, and the sub-issues it filed before are found by their part marker, not filed twice. The end of a part reports the revision too, when its own report never ran. The App's edits of a part are no change of a person, so they start no re-plan.

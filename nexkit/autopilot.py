@@ -135,7 +135,9 @@ AGAIN = (
     timedelta(minutes=120),
 )
 # What the record keeps from one start to the next.
-STICKY = ("split_asked", "titles_asked", "parts_asked", "fewer_asked")
+# The time of the latest split or revision is kept too: `unfiled` tells a plan posted after it, a
+# new plan of the split, from a split cut short.
+STICKY = ("split_asked", "titles_asked", "parts_asked", "fewer_asked", "split_at")
 # The note on the plan that autopilot asks for after an agent ran out of time.
 SPLIT_NOTE = (
     "The last implement or fix round did not finish within its time limit. Split this issue: "
@@ -2705,21 +2707,70 @@ UNFILED_DO = (
 )
 
 
+# What a person does for a part that a revised split drops while its work is under way.
+KEPT_PART_DO = "close part #{part}, or let its pull request merge to keep it"
+PARENT_WAIT = "a parent issue: autopilot works on its sub-issues"
+
+
+def _parent_wait(gh, cfg, issue, parts):
+    """The step of a parent issue that waits on its sub-issues `parts`: for a person, when the
+    stored state of the parent is in `split` with a part that a revision dropped but kept open
+    (`host.split_kept`), and that part is still open; otherwise for its parts, which needs no
+    person. Once the part closes or merges, the parent goes back to its usual wait."""
+    from .host import split_kept
+
+    kept = split_kept(gh, cfg, issue["number"])
+    part = next(
+        (
+            sub["number"]
+            for sub in parts
+            if kept and str(sub["number"]) == kept and sub.get("state") == "open"
+        ),
+        None,
+    )
+    if part is None:
+        return _step(issue, "waits", PARENT_WAIT, person=False)
+    why = f"the new plan of this split issue drops part #{part}, whose work is under way"
+    return _step(issue, "waits", person(KEPT_PART_DO.format(part=part), why))
+
+
+def _writer_changed(gh, number):
+    """Whether a writer changed the issue `number` after its latest plan: a comment, other than a
+    command, of someone who can write now and is no bot, an edit of the issue's title or text or
+    of a comment of its author's that counts (`changed_after`), or an edit of the plan comment
+    beyond its checkboxes (`plan_edit`, read first, as `_assess` does)."""
+    comments = gh.comments(number)
+    edited = plan_edit(gh, comments)
+    plan = edited["comment"] if edited else latest_plan(comments)
+    if plan is None:
+        return False
+    if edited or changed_after(gh, number, comments, plan):
+        return True
+    return any(
+        _counts(gh, (comment.get("user") or {}).get("login"))
+        for comment in _commented_after(comments, plan)
+    )
+
+
 def unfiled(gh, number, subs):
     """Why the sub-issues `subs` of the parent issue `number` are not all its work, or "":
     autopilot filed parts of it, and its latest plan lists more parts than it has
     sub-issues in this repository, such as a split cut short. A plan posted after autopilot's
-    latest split record on the parent is a new plan of the split, whose parts the engine
-    files (`revise`), so it never reads as a split cut short. A parent that a person split
-    by hand, with none of autopilot's parts, has the parts that person chose."""
+    latest split or revision (`split_at` of its record, or `at` of a record that a person's
+    `/nexkit split` made) is a new plan of the split, whose parts the engine files (`revise`),
+    so it never reads as a split cut short, whatever record autopilot saved since. A parent that
+    a person split by hand, with none of autopilot's parts, has the parts that person chose."""
     subs = [sub for sub in subs if in_repository(gh, sub)]
     if not any(_part_of(sub, number) for sub in subs):
         return ""
     comments = gh.comments(number)
     plan = latest_plan(comments)
     record = find_record(comments)[1]
-    if plan and record.get("command") == "split":
-        posted, filed = parse_iso(plan.get("created_at")), parse_iso(record.get("at"))
+    if plan:
+        posted = parse_iso(plan.get("created_at"))
+        filed = parse_iso(record.get("split_at"))
+        if record.get("command") == "split":
+            filed = filed or parse_iso(record.get("at"))
         if posted and filed and posted > filed:
             return ""
     planned = planned_parts(plan, plan_data(plan)) if plan else 0
@@ -2820,8 +2871,14 @@ def _assess(gh, cfg, issue, open_pulls, now=None, where=None, write=False):
         if not ends_without_change(gh, cfg, number):
             return _parent_step(gh, cfg, issue, parts, write=write)
     elif parts:
-        reason = "a parent issue: autopilot works on its sub-issues"
-        return _step(issue, "waits", reason, person=False)
+        from .host import split_moving
+
+        # A parent waits on its parts, unless the engine is planning its split again or revising
+        # it, or a writer changed it after its latest plan: then the usual flow below goes on.
+        filed = [part for part in parts if in_repository(gh, part) and _part_of(part, number)]
+        open_parts = [part for part in filed if part.get("state") == "open"]
+        if not open_parts or not (split_moving(gh, cfg, number) or _writer_changed(gh, number)):
+            return _parent_wait(gh, cfg, issue, parts)
     comments = gh.comments(number)
     pull = open_pulls.get(number)
     pull_comments = gh.comments(pull) if pull else []
@@ -2835,7 +2892,7 @@ def _assess(gh, cfg, issue, open_pulls, now=None, where=None, write=False):
     current = basis(comments, pull_comments)
     _, record = find_record(comments)
     now = now or datetime.now(UTC)
-    if record.get("basis") == current:
+    if record.get("basis") == current and record.get("command") != "split":
         command = f"`/nexkit {record['command']}`"
         if not _lost(gh, cfg, record, now):
             return _step(issue, "active", f"waits for the {command} that autopilot started")
@@ -3423,7 +3480,8 @@ def split(gh, step, now=None):
         close_pull(gh, step["pull"], f"Superseded by {listing}, the parts of #{number}.")
     text = f"NexKit autopilot split this issue as its plan suggests: {listing}."
     parts = [issue["number"] for issue in created]
-    _save_record(gh, step, {"command": "split", "target": number, "parts": parts}, text, now)
+    record = {"command": "split", "target": number, "parts": parts}
+    _save_record(gh, step, {**record, "split_at": iso(now or datetime.now(UTC))}, text, now)
     return f"Split #{number} into {listing}."
 
 
@@ -3538,7 +3596,7 @@ def revise(gh, cfg, step, now=None):
         if numbers:
             text += f"\n- {group.capitalize()}: {', '.join(f'#{n}' for n in numbers)}"
     record = {"command": "split", "target": number, "parts": groups.pop("added"), **groups}
-    _save_record(gh, step, record, text, now)
+    _save_record(gh, step, {**record, "split_at": iso(now or datetime.now(UTC))}, text, now)
     lines = [f"Revised the split of #{number}."]
     try:
         parts_revised(gh, cfg, number, step["action"], made, kept, write=True)

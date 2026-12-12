@@ -428,6 +428,33 @@ class ParentTests(AutopilotCase):
         why = autopilot.unfiled(self.gh, 5, self.gh.sub_issues(5))
         self.assertEqual(why, "its plan lists 3 parts, but it has 2 sub-issues")
 
+    def test_the_time_of_the_split_stays_in_the_record_when_a_plan_record_follows(self):
+        self.autopilot_parts()
+        legacy_plan(self.gh, 5, parts=3)
+        step = {"number": 5, "basis": [0, 0]}
+        split = {"command": "split", "target": 5, "parts": [6, 7]}
+        for split_at, cut_short in (
+            ("2025-12-31T00:00:00Z", False),
+            ("2026-02-01T00:00:00Z", True),
+        ):
+            self.gh.issue_comments[5] = [
+                c for c in self.gh.issue_comments[5] if not autopilot.find_record([c])[1]
+            ]
+            autopilot._save_record(
+                self.gh,
+                step,
+                {**split, "split_at": split_at},
+                "Split.",
+                datetime(2026, 2, 1, tzinfo=UTC),
+            )
+            # A later record, such as the start of the plan that revises the split, keeps it.
+            plan = {"command": "plan", "target": 5}
+            autopilot._save_record(self.gh, step, plan, "Plans.", datetime(2026, 3, 1, tzinfo=UTC))
+            [record] = [autopilot.find_record([c])[1] for c in self.gh.comments(5)][-1:]
+            self.assertEqual((record["command"], record["split_at"]), ("plan", split_at))
+            why = autopilot.unfiled(self.gh, 5, self.gh.sub_issues(5))
+            self.assertEqual(bool(why), cut_short, why)
+
     def test_a_parent_whose_plan_split_is_all_filed_is_closed(self):
         cfg = make_config(autopilot={"enabled": True}, close_parent_issues=True)
         self.autopilot_parts()
@@ -449,6 +476,90 @@ class ParentTests(AutopilotCase):
             lines = self.sweep(cfg)
         self.assertFalse(self.gh.comments_matching(5, "@olivia"))
         self.assertFalse([line for line in lines if "waits for a person" in line])
+
+
+class SplitChangeTests(AutopilotCase):
+    """A parent that autopilot split, with both parts open and its plan stored: only a writer's
+    change after its latest plan starts a new plan (`autopilot._writer_changed`); otherwise it
+    waits on its parts."""
+
+    def setUp(self):
+        super().setUp()
+        self.issue(5, body="Add it.")
+        for number in (6, 7):
+            self.issue(number, user=BOT_LOGIN, body="<!-- nexkit:part 5 -->\nDo it.")
+            self.gh.parents[number] = 5
+        ParentTests.split_by(self, ParentTests.split_plan(self, 2), filed=(6, 7))
+        self.later = (datetime.now(UTC) + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def step(self, write=False):
+        return autopilot.assess(self.gh, self.cfg, self.gh.issue(5), {}, write=write)
+
+    def assertWaitsOnParts(self):
+        step = self.step()
+        self.assertEqual(
+            (step["state"], step["reason"], step["person"]), ("waits", autopilot.PARENT_WAIT, False)
+        )
+        self.assertEqual(item_state.read(self.gh, 5)[1]["state"], "split")
+
+    def assertPlansAgain(self, reason):
+        step = self.step()
+        self.assertEqual((step["state"], step.get("command")), ("start", "plan"), step)
+        self.assertEqual(step["reason"], reason)
+
+    def test_a_split_parent_that_nothing_changed_waits_on_its_parts(self):
+        self.assertWaitsOnParts()
+
+    def test_a_writers_comment_or_edit_plans_it_again(self):
+        self.gh.human_comment(5, "Also rename it.", "alice", at=self.later)
+        self.assertPlansAgain("`@alice` commented after the plan")
+        self.gh.issue_comments[5].pop()
+        self.assertWaitsOnParts()
+        self.gh.edit_issue(5, "Add it, and rename it.", "alice", at=self.later)
+        self.assertPlansAgain("`@alice` edited the issue after the plan")
+
+    def test_a_change_by_someone_who_cannot_write_starts_no_plan(self):
+        # A comment of a stranger, and of a collaborator whose role is read only.
+        self.gh.human_comment(5, "Also rename it.", "mallory", "NONE", at=self.later)
+        self.gh.human_comment(5, "Also rename it.", "bob", "COLLABORATOR", at=self.later)
+        self.assertWaitsOnParts()
+        # A comment of a bot, and an edit of the issue by a reader.
+        self.gh.human_comment(5, "Also rename it.", "some[bot]", "COLLABORATOR", at=self.later)
+        self.gh.edit_issue(5, "Add it, and rename it.", "bob", at=self.later)
+        self.assertWaitsOnParts()
+
+    def test_an_edit_by_the_app_starts_no_plan(self):
+        self.gh.edit_issue(5, "Add it, and rename it.", BOT_LOGIN, at=self.later)
+        self.assertWaitsOnParts()
+
+    def test_an_edit_that_changes_only_formatting_starts_no_plan(self):
+        self.gh.edit_issue(5, "Add  it.\n\n", "alice", at=self.later)
+        self.assertWaitsOnParts()
+        self.gh.edit_issue(5, "**Add** it.", "alice", at=self.later)
+        self.assertWaitsOnParts()
+
+    def test_a_writers_comment_before_the_plan_starts_no_plan(self):
+        plan = self.gh.comments_matching(5, "## Plan")[0]
+        self.gh.issue_comments[5].remove(plan)
+        self.gh.human_comment(5, "Also rename it.", "alice", at=self.later)
+        self.gh.issue_comments[5].append(plan)
+        self.assertWaitsOnParts()
+
+    def test_a_writers_comment_on_a_parent_split_by_hand_starts_no_plan(self):
+        # The parts are the ones a writer named with `/nexkit split`, and none is autopilot's.
+        for number in (6, 7):
+            self.gh.issues[number].update(user={"login": "olivia"}, body="Do it.")
+        self.gh.human_comment(5, "/nexkit split #6 #7", "olivia", "OWNER")
+        record = {"command": "split", "target": 5, "parts": [6, 7]}
+        autopilot._save_record(self.gh, {"number": 5, "basis": [0, 0]}, record, "Split.")
+        self.gh.human_comment(5, "Also rename it.", "alice", at=self.later)
+        before = item_state.read(self.gh, 5)[1]
+        step = self.step(write=True)
+        self.assertEqual(
+            (step["state"], step["reason"], step["person"]), ("waits", autopilot.PARENT_WAIT, False)
+        )
+        self.assertEqual(item_state.read(self.gh, 5)[1], before)
+        self.assertEqual(before["state"], "split")
 
 
 class SweepTests(AutopilotCase):

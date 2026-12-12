@@ -326,6 +326,37 @@ class Accepts:
         self.move("failed")
         self.need("failed", f"The {stage} run never started, and no run will carry it out.")
 
+    def no_change_asked(self, action):
+        """End a round whose host found, before its agent ran, that the comments that started it
+        ask for no change (protocol 1.7). A plan run takes the stored plan again
+        (`stored_plan_again`). A fix round that carries a change of requirements is undone as
+        `not_run` undoes it, and the change it carried is dropped: a later change (`next`) is
+        kept and starts its own round. The item goes to `ready` when the last review passed this
+        version, and otherwise to its checks, as `up_to_date` does. It counts no round. Any other
+        run is an engine error. Unlike `notRun`, it is valid for a run that has started."""
+        stage, rounds = action["stage"], self.s["rounds"]
+        if stage == "plan":
+            self.stored_plan_again()
+            return
+        record = self.s.get("requirementsChanged") or {}
+        if stage != "fix" or not record.get("carrying"):
+            raise EngineError(
+                f"{action['id']} runs {stage}, and noChangeAsked ends only a plan run or a fix "
+                "round that carries a change of requirements."
+            )
+        rounds["started"] = max(rounds["started"] - 1, 0)
+        rounds.pop("fixRound", None)
+        # Before any `move`, which drops `automatic` and keeps the count.
+        self.give_back(action)
+        if "next" in record:
+            self.s["requirementsChanged"] = {"since": record["next"]}
+        else:
+            del self.s["requirementsChanged"]
+        if self.review_passed():
+            self.ready()
+        else:
+            self.check()
+
     def on_conflict_found(self):
         # A conflict round is the engine's own work.
         self.by = None

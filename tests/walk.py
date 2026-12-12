@@ -87,6 +87,9 @@ INVARIANTS = {
     "the same work starts at its tick",
     "not-run": "a run that the host reports as never started fails its item with `failed`, or for "
     "a fix whose last review passed goes where `ready` leads, and stays pending no longer",
+    "no-change-asked": "a round whose host found that its comments ask for no change ends as if "
+    "it never ran: a fix round counts no round and drops the change it carried, keeping a later "
+    "one, and a plan run posts no new plan",
     "hold": "no conflict round starts and no change is made again while a hold is on",
     "answers": "the engine answers a round's questions at most once in a row, and only under "
     "`autoWhenClean` with `answers: recommended`",
@@ -479,6 +482,12 @@ class Walker:
                 # A fix run on a version observed behind stops in `setup` now and then.
                 if random.Random(f"stop{state['revision']}{action['id']}").random() < 0.6:
                     return {**tc.result_of("@transient"), "setup": True}
+            # A round whose comments ask for no change (protocol 1.7), drawn from a stream of its
+            # own, so that the walks that never end this way draw what they drew before.
+            asked = random.Random(f"nochange{state['revision']}{action['id']}")
+            carrying = (state.get("requirementsChanged") or {}).get("carrying")
+            if (stage == "plan" or (stage == "fix" and carrying)) and asked.random() < 0.1:
+                return tc.result_of("@nochange")
             if stage == "plan":
                 if rng.random() < 0.1:
                     return tc.result_of("@error")
@@ -494,6 +503,8 @@ class Walker:
                 pool += ["@timeout", "@error", "@untrusted"]
             if stage == "fix":
                 pool += ["@uptodate"]
+                if carrying:
+                    pool += ["@nochange"]
             if not action.get("started"):
                 pool += ["@notrun"]
             return tc.result_of(rng.choice(pool or ["@error"]))
@@ -771,6 +782,33 @@ class Walker:
         return copy.deepcopy(rng.choice(pool)) if pool else None
 
     # -- the invariants ---------------------------------------------------------------------
+
+    def no_change_check(self, done, state, new, actions, info):
+        """A round whose comments ask for no change ends as if it never ran. A fix round counts
+        no round: an automatic one gives its count back, the change it carried is dropped and a
+        later one (`next`) is kept. A plan run shows no new plan."""
+        flag = self.flag
+        old = state["rounds"]
+        if any(a["id"] == done["id"] for a in new["pending"]):
+            flag("no-change-asked", "the run stays pending", info)
+        if done["stage"] == "plan":
+            if any(a["kind"] == "show" for a in actions):
+                flag("no-change-asked", "a plan run shows a new plan", info)
+            if new["plan"] != state["plan"]:
+                flag("no-change-asked", "a plan run changes the stored plan", info)
+            return
+        want = old["counted"] - bool(old.get("automatic"))
+        if new["rounds"]["counted"] != want:
+            flag("no-change-asked", "a fix round counted or kept its count", info)
+        before = state.get("requirementsChanged") or {}
+        after = new.get("requirementsChanged")
+        if "next" in before:
+            if (after or {}).get("since") != before["next"]:
+                flag("no-change-asked", "a change that came meanwhile was not kept", info)
+        elif after:
+            flag("no-change-asked", "the change that the round carried stands", info)
+        if after and not after.get("carrying") and new["state"] == "fixing":
+            flag("no-change-asked", "a fixing item has a change that no round carries", info)
 
     def setup_stop(self, done, result, state, new, actions, eff, memory, info):
         """A fix run's `setup` stop (protocol 1.5): the engine asks for one update of the branch
@@ -1436,6 +1474,9 @@ class Walker:
                 flag("not-run", "a run that never started fails with another reason", info)
             if any(a["id"] == done["id"] for a in new["pending"]):
                 flag("not-run", "a run that never started stays pending", info)
+        # a round whose comments ask for no change
+        if done and done["kind"] == "runAgent" and result.get("noChangeAsked"):
+            self.no_change_check(done, state, new, actions, info)
         again = (state.get("again") or {}).get("transient", 0)
         after = (new.get("again") or {}).get("transient", 0)
         stopped = bool(done and done["kind"] == "runAgent" and result.get("transient"))

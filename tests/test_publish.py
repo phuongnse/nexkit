@@ -449,7 +449,7 @@ class PublishTests(unittest.TestCase):
         other = self.repos.push_commit("dev", "other", {"x.py": "1\n"}, "Elsewhere")
         for start in (other, "a" * 40, "main", None):
             with self.subTest(start=start):
-                with self.assertRaisesRegex(PublishError, "no longer on `main`"):
+                with self.assertRaisesRegex(PublishError, "no longer on `main`") as caught:
                     publish(
                         self.gh,
                         decision("implement"),
@@ -459,6 +459,7 @@ class PublishTests(unittest.TestCase):
                         self.repos.clone(f"publisher-{start}"),
                         self.out,
                     )
+                self.assertNotIn("/nexkit go", str(caught.exception))
         self.assertEqual(git(self.repos.origin, "branch", "--list", "nexkit/*"), "")
         self.assertFalse(self.gh.pulls)
 

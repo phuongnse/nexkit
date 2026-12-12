@@ -540,8 +540,8 @@ def _implement_start(repo, decision, result):
     base = decision["base"]
     if not _on_base(repo, commit, base):
         raise PublishError(
-            f"The agent started from {str(commit)[:12]}, which is no longer on `{base}`. "
-            "Comment `/nexkit go` to run again on the current base branch."
+            f"The agent started from {str(commit)[:12]}, which is no longer on `{base}`, "
+            "so NexKit opens no pull request on it."
         )
     return commit
 

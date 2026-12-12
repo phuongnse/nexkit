@@ -9053,6 +9053,106 @@ class ConflictUpToDateTest(HostCase):
         self.assertEqual(self.read()["revision"], revision)
 
 
+class NoChangeAskedTest(HostCase):
+    """The end of a fix round that carried writers' plain comments and whose agent job found
+    that they ask for no change (`host.no_change_asked`): the engine's answer, as a name, from the
+    stored state alone."""
+
+    HEAD = "c" * 40
+    REVIEW = {"round": 1, "version": HEAD, "verdict": "approve", "findings": []}
+
+    def stored(self, cfg, review=None, carrying=True, record=None, **fields):
+        """Issue 5 with its fix round on pull request 6 running at `HEAD`, which carries the
+        change of requirements `record`, under the configuration `cfg`."""
+        self.cfg = cfg
+        self.gh.add_issue(5)
+        self.gh.add_pull(6, 5, head_sha=self.HEAD)
+        last = review or self.REVIEW
+        change = {"since": "2026-01-02T00:00:00Z", **({"carrying": True} if carrying else {})}
+        round_stored(
+            self.gh,
+            cfg,
+            5,
+            6,
+            self.HEAD,
+            state="fixing",
+            pending=[engine_run("fix", self.HEAD)],
+            rounds={"lastReview": last, "criteria": ["met"], "started": 1, "counted": 1},
+            requirementsChanged=record or change,
+            **fields,
+        )
+
+    def end(self, ran=None, write=False):
+        decision = {"issue": 5, "pr": 6, "head": self.HEAD}
+        with mock.patch.dict(os.environ, {"GITHUB_RUN_ID": "7"}):
+            return host.no_change_asked(self.gh, self.cfg, decision, ran, write=write)
+
+    def read(self):
+        return item_state.read(self.gh, 5)[1]
+
+    def test_a_review_of_the_head_leaves_the_item_ready_while_a_person_merges(self):
+        self.stored(make_config(merge={"auto": False}))
+        self.assertEqual(self.end(), "ready")
+
+    def test_a_review_of_the_head_merges_with_automatic_merging_on(self):
+        self.stored(make_config(merge={"auto": True}))
+        self.assertEqual(self.end(), "merge")
+
+    def test_a_review_of_an_earlier_version_reviews_the_head_again(self):
+        self.stored(make_config(merge={"auto": True}), review={**self.REVIEW, "version": "b" * 40})
+        self.assertEqual(self.end(), "review")
+
+    def test_a_held_item_waits(self):
+        self.stored(make_config(merge={"auto": True}), hold=True)
+        self.assertEqual(self.end(), "waits")
+
+    def test_the_end_is_stored_drops_the_change_and_counts_no_round(self):
+        self.stored(make_config(merge={"auto": False}))
+        before = self.read()
+        self.assertEqual(self.end(), "ready")
+        self.assertEqual(self.read(), before)  # a preview stores nothing
+        tokens = {"input": 9, "cached": 0, "output": 1}
+        spent = {**host.AGENT, "tokens": tokens, "seconds": 4, "output": None}
+        self.assertEqual(self.end(spent, write=True), "ready")
+        after = self.read()
+        self.assertEqual(after["revision"], before["revision"] + 1)
+        self.assertNotIn("requirementsChanged", after)
+        self.assertEqual(after["rounds"]["counted"], 1)
+        self.assertEqual(after["rounds"]["started"], 0)
+        self.assertEqual(after["used"]["tokens"]["input"], 9)
+        self.assertIn(f"nochange-6-{self.HEAD}-run-7", after["recentEvents"])
+
+    def test_a_later_change_stays_and_starts_its_own_round(self):
+        self.stored(
+            make_config(merge={"auto": False}),
+            record={
+                "since": "2026-01-02T00:00:00Z",
+                "carrying": True,
+                "next": "2026-01-03T00:00:00Z",
+            },
+        )
+        answer = self.end(write=True)
+        self.assertIn(answer, ("carry", "waits", "ready"))
+        record = self.read().get("requirementsChanged")
+        self.assertEqual((record or {}).get("since"), "2026-01-03T00:00:00Z")
+        self.assertNotIn("next", record or {})
+
+    def test_a_fix_round_that_carries_no_change_is_refused(self):
+        self.stored(make_config(merge={"auto": True}), carrying=False)
+        before = self.read()
+        with self.assertRaises(host.Refused):
+            self.end(write=True)
+        self.assertEqual(self.read(), before)
+
+    def test_a_second_end_of_the_same_run_is_not_stored_again(self):
+        self.stored(make_config(merge={"auto": False}))
+        self.assertEqual(self.end(write=True), "ready")
+        revision = self.read()["revision"]
+        with self.assertRaises(host.Refused):
+            self.end(write=True)
+        self.assertEqual(self.read()["revision"], revision)
+
+
 class NotRunTest(HostCase):
     """The end of an agent run that the stored state holds as pending and that never started
     (`host.not_run`): None without one, and otherwise the engine's answer, as a name, with the

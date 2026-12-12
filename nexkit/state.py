@@ -76,14 +76,21 @@ RUNNING, SUCCESS, FAILURE, PAUSED = "running", "success", "failure", "paused"
 # or continued on the pull request.
 CONTINUED = "continued"
 RUN_ICONS = {RUNNING: "⏳", SUCCESS: "✅", FAILURE: "❌", PAUSED: "⏸️", CONTINUED: "⏭️"}
+# Outcomes of rounds that found nothing to do before any agent ran for the pull request: the
+# base branch merges cleanly (`up_to_date`), or the comments that started it ask for no change
+# (`no_change_asked`). They say nothing about the pull request, so what looks for the round
+# that does skips them.
+NOTHING_DONE = frozenset({"up_to_date", "no_change_asked"})
 # Outcomes of rounds that published nothing for a reason outside the agent's work, or that
 # NexKit stopped in their checks because the base branch moved, or that found nothing to merge
-# before any agent ran (`up_to_date`). They count against neither `fix.max_auto_rounds` nor
+# before any agent ran (`up_to_date`), or whose comments asked for no change
+# (`no_change_asked`). They count against neither `fix.max_auto_rounds` nor
 # `conflicts.max_rounds`. `needs_merge`, of rounds whose token may not change workflow files,
 # is only in the comments of releases before the GitHub App.
 UNCOUNTED = {
     "needs_merge",
     "up_to_date",
+    "no_change_asked",
     "already_on_base",
     "on_base_failed",
     "superseded",

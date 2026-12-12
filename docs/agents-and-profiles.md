@@ -12,7 +12,7 @@ The access of each stage is the same for every runtime:
 
 | Stage | Access | Claude Code |
 |---|---|---|
-| triage | none: an empty working directory | no tools |
+| triage, change check | none: an empty working directory | no tools |
 | plan, review | read the checkout, never change it | `Read`, `Grep`, `Glob` |
 | implement, fix | anything on the disposable runner, which holds only a read-only GitHub token | every tool, permissions bypassed, background tasks off |
 
@@ -70,7 +70,7 @@ When the session gives no fitting result, runs out of that time, or the runtime 
 
 ### How secrets reach an agent
 
-The repository's workflow passes the pipeline `secrets: inherit`. `route` works out which agents each job may run and names their secrets. For the `agent` job, those are the secrets of its stage's agent and its fallback agents. For a plan, they include triage and the plan of every profile, since triage chooses one in the job. For the `review` job, they are the secrets of the review's agent and its fallback agents.
+The repository's workflow passes the pipeline `secrets: inherit`. `route` works out which agents each job may run and names their secrets. For the `agent` job, those are the secrets of its stage's agent and its fallback agents. For a plan, they include triage and the plan of every profile, since triage chooses one in the job. For a fix round that carries writers' comments onto a pull request, they also include the secrets of the [change check](#the-change-check)'s agent. For the `review` job, they are the secrets of the review's agent and its fallback agents.
 
 The job reads each named secret into one of 8 slots, and NexKit gives it back its name. Names that start with `GITHUB_` or `NEXKIT_` are never read. Within the job, each CLI process gets an environment without any agent secret, plus the ones its provider names. Setup and check commands get none. Keys are never put on a command line or in a file.
 
@@ -89,6 +89,12 @@ Every `/nexkit plan` starts with a triage call in the `agent` job. It is one age
 3. Otherwise triage picks the profile whose `when` text fits the issue.
 
 The plan then runs with the profile's settings. Triage has its own run summary, with its own tokens.
+
+### The change check
+
+A fix round that carries only writers' plain comments onto an open pull request starts with a change check in the `agent` job, before setup and any repository code ([Change a plan](stages.md#change-a-plan)). It is one agent session like triage: no tools, an empty working directory, and the comments fenced as untrusted text. It returns whether the comments ask for a change and a short reason.
+
+With profiles, the check runs on the `stages.triage` agent, model and effort. Without profiles, it runs on the top-level `agent`, `model` and `effort`, so that agent's runtime is installed and its secret is asked for even when no stage uses it. Either way it has triage's time-out, 5 minutes by default. Only a fix round of this kind gets the check agent's secrets and minutes, and no job may need more than 8 secrets with them. Any failure of the check lets the fix round run.
 
 ### When triage fails
 
@@ -114,4 +120,4 @@ While the issue waits to start or for plan approval, after a round failed, or wh
 
 ### Job timeouts
 
-A stage may run for its `timeout_minutes` once for each agent of its [fallback list](configuration.md#fallback-agents), at most 340 minutes. The `agent` job adds `limits.setup_timeout_minutes`, and `review` adds time for its own steps. For a plan, `route` does not know the profile yet, so the `agent` job allows for the triage call and the longest plan of all profiles.
+A stage may run for its `timeout_minutes` once for each agent of its [fallback list](configuration.md#fallback-agents), at most 340 minutes. The `agent` job adds `limits.setup_timeout_minutes`, and `review` adds time for its own steps. For a plan, `route` does not know the profile yet, so the `agent` job allows for the triage call and the longest plan of all profiles. A fix round that carries writers' comments adds the change check's minutes.

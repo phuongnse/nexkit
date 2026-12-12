@@ -248,7 +248,7 @@ Each stage can set its own agent, model, effort and timeout. Fix rounds use the 
 }
 ```
 
-`triage` is a fourth stage, allowed only with `profiles`. Each stage accepts:
+`triage` is a fourth stage, allowed only with `profiles`. It also sets the agent, model, effort and time-out of the [change check](agents-and-profiles.md#the-change-check) that a fix round runs on writers' plain comments. Without profiles, the check uses the top-level `agent`, `model` and `effort` with triage's 5 minutes. Each stage accepts:
 
 | Key | Meaning |
 |---|---|
@@ -274,7 +274,7 @@ Profiles let a repository use cheaper models on easy issues and stronger ones on
 
 - A profile name is a short lowercase identifier. Its `when` text tells triage which issues belong in it. Optional `stages` takes the keys of the top-level `stages`, for `plan`, `implement` and `review`.
 - Settings are layered: the top-level `agent`, `model` and `effort`, then `stages.<stage>`, then `profiles.<profile>.stages.<stage>`. What a profile leaves out comes from `stages`.
-- `stages.triage` takes the top-level `agent`, `model` and `effort` unless it sets its own. A profile cannot set it, because triage runs before there is a profile.
+- `stages.triage` takes the top-level `agent`, `model` and `effort` unless it sets its own. A profile cannot set it, because triage runs before there is a profile. The change check shares these settings.
 - `default_profile` is used when no plan chose a profile and none is kept: `/nexkit go` without a plan, a plan that chose none, and a first plan whose triage failed. A later plan whose triage fails keeps the previous plan's profile (see [Triage](agents-and-profiles.md#profiles)). The cheapest profile is a safe choice, since a failure costs least.
 - Write `when` in terms an issue shows: the system parts it touches and how clear the request is. Triage reads only the issue and its discussion.
 

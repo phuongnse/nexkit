@@ -96,6 +96,7 @@ COMPLETED = {
     "carry_on",
     "needs_human",
     "up_to_date",
+    "no_change_asked",
     "conflict_fix",
     "merge_waiting",
     "branch_updated",
@@ -1572,7 +1573,7 @@ def _stop_round(gh, cfg, decision, agent, outcome, message, reason=None, **field
     # A round that waits to run again, or runs again at once, has not stopped: the engine decided
     # its transient stop (`host.stage_transient`), and its state holds the run that comes next.
     waiting = outcome in (autopilot.RETRY_WAITING, "retry")
-    found_base = (agent or {}).get("status") == "up_to_date"
+    found_base = (agent or {}).get("status") in ("up_to_date", "no_change_asked")
     if state and state.get("auto_fixes") and not waiting and not found_base:
         from .host import Refused, stopped_counts
 
@@ -1603,6 +1604,31 @@ def _stop_round(gh, cfg, decision, agent, outcome, message, reason=None, **field
     progress.save_round(gh, decision["pr"], comment_id, row, message)
 
 
+def _start_review(gh, decision, fields, message, found, workflow_ref, default_branch):
+    """(message, reason) after a round that found nothing to do (`found`, as a clause) while
+    the last checks and review did not pass its head: `/nexkit review` starts on the same head,
+    as after a head that moved (`_head_moved`), and the start is recorded in `fields["next"]`.
+    When GitHub refuses the dispatch, a person is needed, and `reason` says so; it is None
+    otherwise."""
+    head = str(decision["head"])
+    inputs = {"command": "review", "number": str(decision["pr"]), "note": "", "auto": "true"}
+    try:
+        gh.dispatch(workflow_file(workflow_ref), default_branch, inputs)
+    except GitHubError as error:
+        message += f"\n\nNexKit could not start a review: {error}"
+        why = (
+            f"{found} and its checks and review did not pass this commit, and NexKit could "
+            f"not start a review: {autopilot.quoted(error)}"
+        )
+        return message, autopilot.person(PUSH_REVIEW, why)
+    fields["next"] = inputs
+    message += (
+        f"\n\nNexKit started `/nexkit review` on `{head[:7]}`, since its last checks "
+        "and review did not pass on it."
+    )
+    return message, None
+
+
 def _up_to_date(gh, cfg, decision, agent, message, workflow_ref, default_branch):
     """End a conflict round whose agent job found that the base branch merges cleanly into the
     pull request already. The engine hears it as the pending fix run's result and decides what
@@ -1629,27 +1655,106 @@ def _up_to_date(gh, cfg, decision, agent, message, workflow_ref, default_branch)
         found = {"pull": True, **target.get("found", {})}
         reason = needs_person(outcome, cfg, found=found)
     elif answer == "review":
-        pr, head = decision["pr"], str(decision["head"])
-        inputs = {"command": "review", "number": str(pr), "note": "", "auto": "true"}
-        try:
-            gh.dispatch(workflow_file(workflow_ref), default_branch, inputs)
-        except GitHubError as error:
-            message += f"\n\nNexKit could not start a review: {error}"
-            why = (
-                "the round found nothing to merge and its checks and review did not pass this "
-                f"commit, and NexKit could not start a review: {autopilot.quoted(error)}"
-            )
-            reason = autopilot.person(PUSH_REVIEW, why)
-        else:
-            fields["next"] = inputs
-            message += (
-                f"\n\nNexKit started `/nexkit review` on `{head[:7]}`, since its last checks "
-                "and review did not pass on it."
-            )
+        message, reason = _start_review(
+            gh,
+            decision,
+            fields,
+            message,
+            "the round found nothing to merge",
+            workflow_ref,
+            default_branch,
+        )
     _stop_round(gh, cfg, decision, agent, outcome, message, reason, **fields)
     return {
         "outcome": outcome,
         "pr": decision["pr"],
+        "head": decision["head"],
+        "summary": message,
+        "attention": reason,
+    }
+
+
+def _no_change_asked(gh, cfg, decision, agent, ran, workflow_ref, default_branch):
+    """End a fix round whose agent job found, before setup and any fix agent, that the comments
+    it carries ask for no change (`change_check`). The engine hears it as the pending fix run's
+    result and decides what follows (`host.no_change_asked`), and the round carries it out: the
+    merge for `merge`, `/nexkit review` on the same head for `review`, the conflict round for
+    `round`, and nothing for the others, which only say what waits: `carry`, where the sweep
+    starts the round that carries a later change, `ready` and `waits`. The message says that the
+    comment asked for no change and quotes the check's reason, which is redacted agent text.
+    When the engine refuses, a person is needed. The round counts no automatic fix round: the
+    engine gives it back (`_stop_round`)."""
+    from . import host
+
+    pr = decision["pr"]
+    message = "\n\n".join(
+        [
+            _said("**The comment asked for no change:**", agent.get("reason")),
+            "No fix agent ran, and the round counts against no limit.",
+        ]
+    )
+    outcome, reason, fields = "no_change_asked", None, {}
+    try:
+        answer = host.no_change_asked(gh, cfg, decision, ran, write=True)
+    except host.Refused as error:
+        number = decision["issue"]
+        why = autopilot.logged(error)
+        print(f"::warning::The state of #{number} does not hold the end of the round: {why}")
+        answer, reason = None, host.refused_reason(error)
+    if answer == "merge":
+        target = {k: decision[k] for k in ("pr", "head", "issue", "base")}
+        outcome, merged = merge_pull(
+            gh, cfg, target, fields, message, workflow_file(workflow_ref), default_branch
+        )
+        # A merge that went through starts its text over: the reason stays above it.
+        message = merged if message in merged else f"{message}\n\n{merged}"
+        found = {"pull": True, **target.get("found", {})}
+        reason = needs_person(outcome, cfg, found=found)
+    elif answer == "review":
+        message, reason = _start_review(
+            gh,
+            decision,
+            fields,
+            message,
+            "the comment asked for no change",
+            workflow_ref,
+            default_branch,
+        )
+    elif answer == "round":
+        base = decision["base"]
+        try:
+            _, row = progress.find_round(gh.comments(pr), decision)
+            started = start_conflict_round(
+                gh,
+                pr,
+                base,
+                workflow_file(workflow_ref),
+                default_branch,
+                cfg["conflicts"]["max_rounds"],
+                row=row,
+                left=True,
+            )
+            # The start is recorded on the round's row, which `_stop_round` saves.
+            fields.update({k: row[k] for k in ("conflicts_started", "next") if k in row})
+        except GitHubError as error:
+            started = f"NexKit could not start a round to merge `{base}`: {error}"
+        if started.startswith("Started"):
+            outcome = "conflict_fix"
+        if started:
+            message += f"\n\n{started}"
+    elif answer == "carry":
+        message += (
+            "\n\nA later change of requirements is still not carried on, so a fix round "
+            "carries it, which the next autopilot sweep starts."
+        )
+    elif answer == "ready":
+        message += "\n\nThe pull request waits for a person to accept it."
+    elif answer == "waits":
+        message += "\n\nThe pull request waits for what its latest reply says."
+    _stop_round(gh, cfg, decision, agent, outcome, message, reason, **fields)
+    return {
+        "outcome": outcome,
+        "pr": pr,
         "head": decision["head"],
         "summary": message,
         "attention": reason,
@@ -3203,6 +3308,9 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
                 f"`{decision['base']}` merges cleanly into this pull request now; nothing to do."
             )
             return _up_to_date(gh, cfg, decision, agent, message, workflow_ref, default_branch)
+        if agent and agent.get("status") == "no_change_asked":
+            ran = _ran(artifacts / "nexkit-agent" / "run.json")
+            return _no_change_asked(gh, cfg, decision, agent, ran, workflow_ref, default_branch)
         if agent and agent.get("status") == "already_on_base":
             return _already_on_base(gh, cfg, decision, agent)
         failure = _stage_failure(decision, agent, publish)

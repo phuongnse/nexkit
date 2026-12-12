@@ -59,6 +59,7 @@ from .state import (
     CONTINUED,
     FAILURE,
     NEEDS_A_PERSON,
+    NOTHING_DONE,
     PAUSED,
     PLAN_MARKER,
     RUNNING,
@@ -1352,7 +1353,7 @@ REPLANNED_NOTE = (
 )
 # Outcomes of runs that changed nothing about an issue: they only ran a command once more,
 # found nothing to merge, or ended without a report.
-UNCHANGED = {"retry", RETRY_WAITING, "lost", "up_to_date"}
+UNCHANGED = {"retry", RETRY_WAITING, "lost", *NOTHING_DONE}
 # What every comment that mentions the people in `notify` says before its reason.
 NEEDED = "a person is needed: "
 # A mention of `notify` starts with the people it mentions, then `NEEDED`: only there, so
@@ -1585,7 +1586,7 @@ def _meaningful(rounds):
     """(comment, round) for the latest round that says something about the pull request:
     a round that found nothing to merge does not."""
     for comment, run in reversed(rounds):
-        if run.get("outcome") != "up_to_date":
+        if run.get("outcome") not in NOTHING_DONE:
             return comment, run
     return rounds[-1] if rounds else (None, None)
 

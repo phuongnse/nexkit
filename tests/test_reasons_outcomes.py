@@ -815,7 +815,7 @@ SITES = {
     ("report", "READY", "person", "<expr>", 0): ["ready, merge.auto off"],
     ("report", "TOO_LARGE", "person", "TOO_LARGE_DO", 0): ["plan too large"],
     ("report", "_planned", "person", "<expr>", 0): ["plan with questions"],
-    ("report", "_up_to_date", "person", "PUSH_REVIEW", 0): ["up to date, review not started"],
+    ("report", "_start_review", "person", "PUSH_REVIEW", 0): ["up to date, review not started"],
     ("report", "needs_person", "person", "<expr>", 0): list(READY_ITEMS),
     ("report", "needs_person", "person", "<expr>", 1): list(READY_CRITERIA),
     ("report", "needs_person", "person", "do", 0): list(CASES),

@@ -26,7 +26,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
-from nexkit import agent, autopilot, cli, host, item_state, progress, state
+from nexkit import agent, autopilot, change_check, cli, host, item_state, progress, state
 from nexkit.checks import check_matrix
 from nexkit.github import GitHubError
 from nexkit.maintain import maintain, paused_runs, start_conflict_round, within_reach
@@ -2328,6 +2328,83 @@ class ScenarioTests(unittest.TestCase):
         [go_round] = pipe.gh.comments_matching(6, "the requirements changed since the review")
         self.assertIn("A fix round carries the change on", go_round["body"])
         self.assertNotIn("requirementsChanged", item_state.read(pipe.gh, 5)[1])
+
+    def question_during_go(self, asks_change):
+        """A writer's question on pull request 6 while the go round of issue 5 reviews it, with
+        `merge.auto` on. The check of the fix round that carries it is faked at its result: the
+        agent job builds its result with `change_check.outcome`, as `cli._agent` does. Returns
+        (pipe, the fix runs' inputs, the played commands, the comment, the stored `rounds.counted`
+        before the question)."""
+        revised = "A name has at most 200 characters."
+        fixes, asked = [], []
+
+        def question(pipe, pull):
+            at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+            asked.append(pipe.gh.human_comment(6, "Why 100?", login="olivia", at=at))
+
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                return plan(acceptance_criteria=["A name has at most 100 characters."])
+            if inputs["command"] == "go":
+                return {**done(), "meanwhile": question}
+            fixes.append(inputs)
+            checked = {
+                "status": "done",
+                "output": {"asks_change": asks_change, "reason": "It asks about the limit."},
+                "attempts": [],
+            }
+            found = change_check.outcome(checked)
+            if found:
+                return {"agent": found}
+            found = done()
+            found["agent"]["output"] = {
+                "status": "done",
+                "summary": "Allowed 200.",
+                "checks_run": [],
+                "changes": [],
+                "testing": "",
+                "acceptance_criteria": [revised],
+            }
+            return found
+
+        pipe = Pipeline(self, config(merge={"auto": True}), script)
+        pipe.issue(5)
+        played = pipe.play()
+        return pipe, fixes, played, asked[0]
+
+    def test_a_writers_question_on_the_pull_request_runs_no_fix_agent_and_lets_it_merge(self):
+        pipe, fixes, played, asked = self.question_during_go(asks_change=False)
+        self.assertEqual(played, [("plan", 5), ("go", 5), ("fix", 6)])
+        [fix] = fixes
+        self.assertEqual(fix["auto"], "autopilot,requirements")
+        # No fix agent output was published: the criteria stand, and no automatic round counts.
+        plan_comment = latest_plan(pipe.gh.comments(5))
+        self.assertIn("- [ ] A name has at most 100 characters.", plan_comment["body"])
+        self.assertNotIn("200", plan_comment["body"])
+        stored = item_state.read(pipe.gh, 5)[1]
+        self.assertEqual(stored["rounds"]["counted"], 0)
+        self.assertNotIn("requirementsChanged", stored)
+        self.assertEqual([m[0] for m in pipe.gh.merged], [6])
+        self.assertEqual(pipe.played[-1][2], "merged")
+        rounds = [c for c in pipe.gh.comments(6) if "### NexKit round" in c["body"]]
+        self.assertIn("The comment asked for no change:", rounds[-1]["body"])
+        self.assertIn("It asks about the limit.", rounds[-1]["body"])
+        self.assertIn("No fix agent ran", rounds[-1]["body"])
+        self.assertIn((asked["id"], "eyes"), pipe.gh.reactions)
+
+    def test_a_writers_comment_that_asks_for_a_change_still_runs_its_fix_round(self):
+        pipe, fixes, played, _ = self.question_during_go(asks_change=True)
+        self.assertEqual(played, [("plan", 5), ("go", 5), ("fix", 6)])
+        self.assertEqual(len(fixes), 1)
+        plan_comment = latest_plan(pipe.gh.comments(5))
+        self.assertIn("- [ ] A name has at most 200 characters.", plan_comment["body"])
+        self.assertNotIn("at most 100 characters", plan_comment["body"])
+        stored = item_state.read(pipe.gh, 5)[1]
+        self.assertEqual(stored["rounds"]["counted"], 0)
+        self.assertNotIn("requirementsChanged", stored)
+        self.assertEqual([m[0] for m in pipe.gh.merged], [6])
+        rounds = [c for c in pipe.gh.comments(6) if "### NexKit round" in c["body"]]
+        self.assertNotIn("asked for no change", "".join(c["body"] for c in rounds))
 
     def test_a_comment_of_a_reader_and_an_edit_of_the_app_start_no_fix_round(self):
         def now():

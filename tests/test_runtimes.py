@@ -177,6 +177,24 @@ class MultiAgentTests(unittest.TestCase):
         raw["agents"]["big0"].pop("fallback")
         config.validate(raw)
 
+    def test_a_plan_holds_the_secrets_of_its_change_check_within_the_slots(self):
+        # Five secrets for the plan agent and its fallbacks, and four for the top-level agent,
+        # which the check runs without profiles: a plan that comments started needs both.
+        big = {f"big{n}": {**TEAM, "api_key_secret": f"BIG_{n}"} for n in range(5)}
+        top = {f"top{n}": {**TEAM, "api_key_secret": f"TOP_{n}"} for n in range(4)}
+        big["big0"] = {**big["big0"], "fallback": [f"big{n}" for n in range(1, 5)]}
+        top["top0"] = {**top["top0"], "fallback": [f"top{n}" for n in range(1, 4)]}
+        raw = {
+            "agents": {**CLAUDE, **big, **top},
+            "agent": "top0",
+            "model": "m",
+            "stages": {"plan": {"agent": "big0", "model": "m"}},
+        }
+        with self.assertRaisesRegex(config.ConfigError, "The plan stage can need 9 agent secrets"):
+            config.validate(raw)
+        raw["agents"]["big0"].pop("fallback")
+        config.validate(raw)
+
     def test_without_profiles_the_change_check_runs_the_top_level_agent(self):
         raw = {"agents": {**CLAUDE, "team": TEAM}, "agent": "team", "model": "m", "stages": {}}
         cfg = config.validate(raw)

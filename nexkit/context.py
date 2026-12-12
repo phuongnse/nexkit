@@ -860,6 +860,10 @@ def fetch(gh, decision, stage, fix_result=None, results=None, ci=None, cfg=None,
             notes += [plan_edit_note(rewritten)] if rewritten else []
             since = sorted([*on_item[before:], *notes], key=_at)
             inputs["discussion"]["item"] = [*on_item[:before], *since]
+            if decision.get("commented") and not decision.get("pr") and not rewritten:
+                asked = plan_check_input(gh, decision, issue, comments, plan)
+                if asked:
+                    host["change_check"] = asked
         if decision.get("previous_profile"):
             previous["profile"] = decision["previous_profile"]
         if previous:
@@ -956,6 +960,57 @@ def change_check_input(gh, decision, issue, comments, pr_comments, inputs):
         "title": inert_markers(redact(issue["title"])),
         "criteria": inert_markers([redact(item) for item in inputs["item"].get("criteria") or []]),
         "comments": comments_found,
+    }
+
+
+def plan_check_input(gh, decision, issue, comments, plan):
+    """What the change check of a plan that autopilot starts again only because of comments
+    reads (`change_check.prompt`), or None when the plan may not run it: `stage` is `plan`, and
+    the issue's number and title, the criteria of the latest plan `plan` and each comment since
+    the run comment of the plan run that posted it, with its login and link. That run comment is
+    the newest one of a plan before `plan`, and `plan` itself when none is found. It starts
+    there, not at the plan, since a comment made while that plan ran, which that plan never
+    held, can start this re-plan too.
+
+    It runs only when every one of them is a collaborator's plain comment: an edit of the issue
+    or of a comment in that span is a change by nature, and so is one of the plan. The texts are
+    redacted, hold no marker opening and mention no one. A comment of someone who cannot write
+    now, or that GitHub cannot read, gives None, which lets the plan run."""
+    from .autopilot import _commented_after, _counts, changed_after, unmentioned
+    from .state import run_comments
+
+    number = decision["issue"]
+    since = next(
+        (
+            comment
+            for comment, run in reversed(list(run_comments(comments)))
+            if comment["id"] < plan["id"] and run.get("command") == "plan"
+        ),
+        plan,
+    )
+    try:
+        if plan_edit(gh, comments) or changed_after(gh, number, comments, since):
+            return None
+        said = _commented_after(comments, since)
+        if not said or not all(_counts(gh, (c.get("user") or {}).get("login")) for c in said):
+            return None
+    except GitHubError:
+        return None
+    redact = Redactor()
+    found = [
+        {
+            "login": (comment.get("user") or {}).get("login") or "",
+            "link": comment.get("html_url") or "",
+            "text": unmentioned(inert_markers(redact(comment.get("body") or ""))),
+        }
+        for comment in said
+    ]
+    return {
+        "stage": "plan",
+        "number": number,
+        "title": inert_markers(redact(issue["title"])),
+        "criteria": inert_markers([redact(box[3]) for box in criteria_boxes([plan["body"]])]),
+        "comments": found,
     }
 
 
@@ -1160,7 +1215,8 @@ def record(stage, inputs, host):
     """What the context step hands the agent step: what `fetch` fetched (`inputs`, and the
     `state` document) and the fields that the agent and publish steps read: `title`,
     `person`, `replan` (a plan that revises an earlier one), `untrusted`, `change_check` (the
-    comments that a fix round carries, when every one is a plain comment), `merge_moved_base`,
+    comments that a fix round or a re-plan carries, when every one is a plain comment),
+    `merge_moved_base`,
     `reported_conflict` (a conflict round: whether GitHub reports the pull request as conflicting),
     `linked.read`, `ci_evidence`, `diagnose`, `previous_head` (the version the last review
     read, for a person's pull request or a review of one) and `merged` (a review's merge of

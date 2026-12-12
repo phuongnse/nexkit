@@ -478,6 +478,7 @@ from .checks import failing_signatures
 from .github import TRUSTED_ASSOCIATIONS, GitHubError
 from .protocol.size import BLOCKERS, DIAGNOSES, LONGEST, MOST
 from .report import TOO_LARGE
+from .route import COMMENTED
 from .schema import filled
 from .state import (
     MAX_PARTS,
@@ -2043,6 +2044,9 @@ def after_plan(gh, cfg, issue, plan, run, record, start, comments, pull=None, wr
     view.cause = record.get("cause") or ""
     if edit:
         view.edit, view.link = edit, _change_link(gh, number, edit)
+    # Only plain comments after the plan, and no edit in the whole span (the newest edit alone
+    # shows in `edit`): the plan's agent job may first run the change check.
+    view.only_said = bool(said) and not edits
     if state["state"] == "split" and not _carries_out(gh, number, state):
         subs = [sub for sub in gh.sub_issues(number) if autopilot.in_repository(gh, sub)]
         return autopilot._parent_wait(gh, cfg, issue, subs)
@@ -2321,6 +2325,8 @@ class _PlanView:
         # The items that the stored state lists as parts, and the link to the writer's change
         # that led to the plan, for a revised split (`split`).
         self.listed, self.cause = [], ""
+        # Whether collaborators' plain comments after the plan are the only change since it.
+        self.only_said = False
 
     def carry(self, pending, before, after):
         """The step for what the stored outbox `pending` holds, the first action of each kind
@@ -2463,6 +2469,8 @@ class _PlanView:
                 if login:
                     reason = f"`@{login}` commented after the plan"
                 cause = {"cause": said["html_url"]} if said.get("html_url") else {}
+                if self.only_said:
+                    start = {**start, "auto": f"{autopilot.AUTO},{COMMENTED}"}
             return self.step("start", reason, command="plan", **start, **cause)
         [name] = asked
         start = {**start, "note": self.note(name), "remember": {REMEMBER[name]: True}}
@@ -5013,6 +5021,51 @@ def no_change_asked(gh, cfg, decision, ran, write=False):
     return "waits"
 
 
+def plan_no_change_asked(gh, cfg, decision, ran, write=False):
+    """What follows a plan run of work item `decision["issue"]` that autopilot started only for
+    collaborators' plain comments after the latest plan, and whose agent job found, before triage
+    and any plan agent, that the comments ask for no change (`change_check`), as the engine
+    decides it from the stored state alone. The result is the pending plan run's, with
+    `noChangeAsked` (protocol 1.7), and what the check spent, from the runner's result `ran` (or
+    None). The engine takes the stored plan again, with no new plan comment. The word is: `go`
+    when it starts the implement round (autopilot's next sweep starts `/nexkit go`), `plan` when
+    it plans again, `split` when the item is a split that waits on its parts, `close` when it
+    closes the item, and `waits` for any other need of a person or for no action. The event's id
+    holds the run (`_run_event_id`), so a second end of the same job is dropped. `Refused`
+    propagates, as it does when the stored state holds no pending plan run, and `Unfit` when the
+    engine took the result for nothing. With `write`, which only a run of the item's group
+    passes, the answer is stored (`decide`)."""
+    if cfg is None:
+        raise Unread(NO_CONFIG)
+    number = decision["issue"]
+    version = _plan_version(gh, cfg, number)
+    result = {**spent(ran), "changeVersion": version, "output": None, "noChangeAsked": True}
+    event = _event(
+        "actionFinished",
+        number,
+        None,
+        f"nochange-{number}-{_run_event_id()}",
+        changeVersion=version,
+        result=result,
+    )
+    state, actions, changed = decide(
+        gh, cfg, number, event, action=("runAgent", "plan"), write=write, with_changed=True
+    )
+    if not changed:
+        raise Unfit("The item has no plan run that this result answers.")
+    kinds = {action["kind"]: action for action in actions}
+    stage = (kinds.get("runAgent") or {}).get("stage")
+    if stage == "implement":
+        return "go"
+    if stage == "plan":
+        return "plan"
+    if "close" in kinds:
+        return "close"
+    if (state or {}).get("state") == "split":
+        return "split"
+    return "waits"
+
+
 def not_run(gh, cfg, number, pull, write=False):
     """What follows the agent run that the stored state of work item `number` holds as pending
     with no `started` mark, once a sweep found that no run will carry it out
@@ -5356,7 +5409,9 @@ def _published_pull(gh, doc, pending):
 def _replaced_reason(gh, number):
     """(reason, fields) of the plan that replaced a lost `/nexkit go`: who changed the issue
     after its latest plan, when its title or text was the newest change, else the general
-    reason that collaborators commented (`lost_again`). `fields` hold the link to the issue."""
+    reason that collaborators commented (`lost_again`). `fields` hold the link to the issue, or
+    the `auto` kinds that mark the plan as one that only comments started (`_PlanView.only_said`)
+    when no edit of any kind came after the plan."""
     reason = "collaborators commented after the plan"
     comments = gh.comments(number)
     plan = latest_plan(comments)
@@ -5369,9 +5424,12 @@ def _replaced_reason(gh, number):
         edits = autopilot.changed_after(gh, number, comments, plan)
         if rewritten:
             edits = sorted([*edits, rewritten], key=lambda change: usage.parse_iso(change["at"]))
-        edit = _newer_edit(autopilot._commented_after(comments, plan), edits)
+        said = autopilot._commented_after(comments, plan)
+        edit = _newer_edit(said, edits)
         if edit:
             return edit_reason(edit), {"cause": _change_link(gh, number, edit)}
+        if said and not edits:
+            return reason, {"auto": f"{autopilot.AUTO},{COMMENTED}"}
     return reason, {}
 
 

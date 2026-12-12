@@ -2295,6 +2295,43 @@ class DecideTest(HostCase):
             self.after_plan(write=True)
         self.assertEqual(len(seen), 2)
 
+    def test_a_plan_that_only_comments_started_is_marked_commented(self):
+        comment = self.gh.human_comment(5, "Is it fast?")
+        plan_running(self.gh, self.cfg, 5, recentEvents=[host.event_id("comment", comment)])
+        step = self.after_plan(write=True)
+        self.assertEqual((step["state"], step["command"]), ("start", "plan"))
+        self.assertEqual(step["auto"], "autopilot,commented")
+
+    def test_an_edit_before_a_later_comment_leaves_the_plan_unmarked(self):
+        # The newest change is a comment, but the edit before it hides behind it: the check
+        # would drop the edit, which counts as a change by nature.
+        self.gh.edit_issue(5, "Please add it, quickly.", login="alice", at="2026-01-02T00:00:00Z")
+        comment = self.gh.human_comment(5, "Is it fast?", at="2026-01-03T00:00:00Z")
+        plan_running(self.gh, self.cfg, 5, recentEvents=[host.event_id("comment", comment)])
+        step = self.after_plan(write=True)
+        self.assertEqual((step["state"], step["command"]), ("start", "plan"))
+        self.assertNotIn("auto", step)
+
+    def test_an_edit_after_a_comment_leaves_the_plan_unmarked(self):
+        self.gh.human_comment(5, "Is it fast?")
+        self.gh.edit_issue(5, "Please add it, quickly.", login="alice", at="2026-01-03T00:00:00Z")
+        step = self.after_plan(write=True)
+        self.assertEqual((step["state"], step["command"]), ("start", "plan"))
+        self.assertNotIn("auto", step)
+
+    def test_the_plan_that_replaces_a_go_is_marked_commented_only_for_plain_comments(self):
+        self.gh.human_comment(5, "Is it fast?")
+        self.assertEqual(
+            host._replaced_reason(self.gh, 5),
+            ("collaborators commented after the plan", {"auto": "autopilot,commented"}),
+        )
+        # An edit before the comment is a change by nature, which the check never judges.
+        self.gh.edit_issue(5, "Please add it, quickly.", login="alice", at="2026-01-02T00:00:00Z")
+        self.gh.human_comment(5, "And fast?", at="2026-01-03T00:00:00Z")
+        reason, fields = host._replaced_reason(self.gh, 5)
+        self.assertEqual(reason, "collaborators commented after the plan")
+        self.assertEqual(fields, {})
+
     def test_an_edit_after_the_plan_is_sent_once(self):
         self.gh.edit_issue(5, "Please add it, quickly.", login="alice", at="2026-01-02T00:00:00Z")
         seen, spy = self.spied()
@@ -6279,7 +6316,9 @@ class AutomaticGoTest(HostCase):
             (step["command"], step["target"], step["note"], step["remember"], step["basis"]),
             ("plan", 5, "", {}, "b1"),
         )
-        self.assertNotIn("auto", step)
+        # The lost go's own `auto` kind (`true`) is not the plan's: only plain comments after the
+        # plan mark it, so that its agent job may first run the change check.
+        self.assertEqual(step["auto"], "autopilot,commented")
         self.assertEqual(self.read(), before)
 
     def test_a_lost_review_or_fix_with_a_pending_plan_is_not_a_replaced_go(self):

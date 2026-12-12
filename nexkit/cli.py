@@ -446,6 +446,14 @@ def cmd_route(args):
     if decision["action"] == "plan":
         variants = [cfg, *(configuration.with_profile(cfg, name) for name in cfg["profiles"])]
         stages = ["plan", *([configuration.TRIAGE] if cfg["profiles"] else [])]
+        if decision.get("commented"):
+            # A plan that comments started alone may first run the change check, by triage's
+            # agent and within triage's time.
+            variants = [configuration.with_check(variant) for variant in variants]
+            stages = ["plan", configuration.TRIAGE]
+            agent_minutes += configuration.stage_minutes(
+                configuration.with_check(cfg), configuration.TRIAGE
+            )
     elif decision["action"] == "fix" and decision.get("requirements"):
         # A round that carries a change of requirements may first run the change check, by
         # triage's agent and within triage's time.
@@ -674,13 +682,13 @@ def _agent(args, decision, stage, out):
         (out / "result.json").write_text(json.dumps(result, indent=2))
         print(json.dumps(result, indent=2))
         return 0
-    if stage == "fix" and context.get("change_check"):
-        # Before setup and any repository code: a question or a thanks costs no round.
+    if stage in ("fix", "plan") and context.get("change_check"):
+        # Before setup, triage and any repository code: a question or a thanks costs no round.
         checked = change_check.ask(context["change_check"], cfg, out)
-        result = change_check.outcome(checked)
+        result = change_check.outcome(checked, stage)
         if result:
             (out / "result.json").write_text(json.dumps(result, indent=2))
-            (out / "run.json").write_text(json.dumps(finished(result, "fix"), indent=2))
+            (out / "run.json").write_text(json.dumps(finished(result, stage), indent=2))
             print(json.dumps(result, indent=2))
             return 0
         print(

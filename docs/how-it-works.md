@@ -92,6 +92,8 @@ Every text that NexKit quotes in a comment, an issue or `nexkit status` is shown
 
 A comment that is no command, new or edited, also gets 👀 when NexKit takes it as a change to the plan ([Change a plan](stages.md#change-a-plan)). A fix round that carried only plain comments ends early when its change check finds that they ask for no change, such as a question. Its comment says **The comment asked for no change**, quotes the check's reason and says that no fix agent ran. The round counts against no limit, and the pull request goes on as it would without the comment. The 👀 stays.
 
+A re-plan that only such comments started before `/nexkit go` ends the same way, with no triage, no plan agent and no new plan comment. Its comment says that the plan stands and what follows, such as `/nexkit go` again.
+
 ### When a person is needed
 
 `report` decides from the run's outcome and the agents' structured output. It records the reason in the run comment's hidden marker, and with `notify` set it mentions the people in a new comment ([Mentions](merges-and-waits.md#mentions)). The reason says what to do and why NexKit does not do it itself ([What a mention says](needs-a-person.md#what-a-mention-says)).

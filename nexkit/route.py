@@ -175,8 +175,9 @@ def _unread(number, exc):
 # started, `retry` for the first run again after a transient error and `retry:N` for the
 # N-th (see `retry.wait_minutes`), `carry` for the review after NexKit brought an approved
 # pull request up to date with its base branch, which carries the approval over when the
-# change is the same, and `requirements` for the fix round that carries a writer's change of
-# requirements onto the pull request. Several are joined with commas.
+# change is the same, `requirements` for the fix round that carries a writer's change of
+# requirements onto the pull request, and `commented` for the plan that autopilot starts again
+# only because collaborators commented after the latest plan. Several are joined with commas.
 RESUME = "resume"
 RETRY = "retry"
 RETRY_KIND = re.compile(r"retry(?::(\d{1,2}))?")
@@ -187,6 +188,10 @@ AUTOPILOT = "autopilot"
 # onto a pull request: it is a person's round, and it revises the plan's criteria
 # (`publish.revise_criteria`).
 REQUIREMENTS = "requirements"
+# The `auto` kind of the plan that autopilot starts again only because collaborators' plain
+# comments came after the latest plan, with no edit: its agent job may first run the change
+# check. Only a dispatch that autopilot started carries it, never a person's command.
+COMMENTED = "commented"
 # The `command` of the dispatch that carries out one issue's step, sent by a sweep or an approval.
 STEP = "step"
 # The note of a `step` that carries out a writer's approval, and how route reads it: the
@@ -245,6 +250,7 @@ def auto_input(decision, resume=False, retry=0):
     kinds = ["conflicts" if decision.get("conflicts") else "true"] if decision.get("auto") else []
     kinds += [AUTOPILOT] if decision.get(AUTOPILOT) else []
     kinds += [REQUIREMENTS] if decision.get(REQUIREMENTS) else []
+    kinds += [COMMENTED] if decision.get(COMMENTED) else []
     kinds += [RESUME] if resume else []
     number = int(retry or decision.get(RETRY) or 0)
     kinds += [retry_kind(number)] if number else []
@@ -621,13 +627,15 @@ def _route(gh, event_name, event, inputs, cfg, taken, problem=None):
             decision.update(
                 {
                     kind: True
-                    for kind in ("conflicts", "resumed", AUTOPILOT, REQUIREMENTS)
+                    for kind in ("conflicts", "resumed", AUTOPILOT, REQUIREMENTS, COMMENTED)
                     if kind in kinds
                 }
             )
             if retry_number(kinds):
                 # Which run again after a transient error this is, for the next wait.
                 decision[RETRY] = retry_number(kinds)
+        if decision["action"] != "plan" or AUTOPILOT not in kinds:
+            decision.pop(COMMENTED, None)
         if decision["action"] == "review" and CARRY in kinds:
             approved = approved_head(gh.comments(decision["pr"]))
             if approved and approved != decision["head"]:

@@ -118,7 +118,9 @@ The sweep and the step run (`after_plan`) carry out the stored outbox after a pl
 engine only the plan's result, while the stored state still waits for that plan run and has seen
 neither its result nor a comment after the plan, and the newest change after the plan that the
 state has not taken: a collaborator's comment, or a writer's change of the issue, its plan comment or a comment.
-The re-plan's run comment names who edited and links it. An item whose stored state holds nothing to carry out waits for a person.
+The re-plan's run comment names who edited and links it.
+
+When only collaborators' plain comments came after the plan and no edit, also for the plan that replaces a `/nexkit go` that had not begun, the step starts it with the `auto` input `autopilot,commented`. An item whose stored state holds nothing to carry out waits for a person.
 
 ### Carry out a change of requirements
 
@@ -147,6 +149,10 @@ A conflict round whose agent job found that git already merges the base branch c
 The round then carries out the answer. It does nothing when the item is ready. It merges when the engine accepts the change, which `merge.auto` leads to. It starts `/nexkit review` on the same head when the last checks and review were of another commit or did not pass. When the engine refuses the result, as when no fix run is pending, the round's comment asks for a person.
 
 A fix round that carried only writers' plain comments, and whose change check found that they ask for no change, sends the pending fix run's result with `noChangeAsked` (protocol 1.7), named by the pull request, its head and the run, and stores the engine's answer (`host.no_change_asked`).
+
+A plan that only comments started carries the `auto` kind `commented`, which `route` reads only on a dispatch that autopilot started. When its change check finds that they ask for no change, its agent job runs no triage and no plan agent. The report job sends the pending plan run's result with `noChangeAsked`, named by the item and the run, and stores the engine's answer (`host.plan_no_change_asked`).
+
+The engine takes the stored plan again. The report posts no plan and starts nothing: its comment says what follows, and the next autopilot sweep starts `/nexkit go` on a clean plan, or the plan waits for a person as before.
 
 The engine drops the change of requirements that the round carried, keeps a later one, and counts no round. The host carries out the answer: the merge for `merge`, `/nexkit review` on the same head for `review`, the conflict round for `round`, and for `carry`, `ready` and `waits` only a line that says what waits, since the next autopilot sweep starts the round that carries a later change. The round's marker holds the outcome `no_change_asked`, which `state.UNCOUNTED` and `state.NOTHING_DONE` list.
 

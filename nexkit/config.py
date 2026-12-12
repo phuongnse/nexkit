@@ -410,7 +410,9 @@ def _runtime_settings(cfg, profiles=True):
 def _secret_slots(cfg):
     """No job may need more agent secrets than the pipeline has slots for."""
     variants = [cfg, *(with_profile(cfg, name) for name in cfg["profiles"])]
-    jobs = [("plan", variants, ["plan", *([TRIAGE] if cfg["profiles"] else [])])]
+    # A plan that comments started alone may first run the change check, so it counts like a
+    # fix round's.
+    jobs = [("plan", [with_check(variant) for variant in variants], ["plan", TRIAGE])]
     jobs += [(name, [variant], [name]) for variant in variants for name in ("implement", "review")]
     # A fix round that carries writers' comments may first run the change check.
     jobs += [("fix", [with_check(variant)], ["implement", TRIAGE]) for variant in variants]
@@ -918,10 +920,10 @@ def with_profile(cfg, name):
 
 
 def with_check(cfg):
-    """The configuration with a `stages.triage` entry, which the change check of a fix round
-    runs by (`change_check.ask`). With profiles it is triage's own entry. Without them the
-    entry has triage's default time-out and no agent, model or effort of its own, so the
-    check uses the top-level ones."""
+    """The configuration with a `stages.triage` entry, which the change check of a fix round or
+    of a plan that comments started runs by (`change_check.ask`). With profiles it is triage's
+    own entry. Without them the entry has triage's default time-out and no agent, model or
+    effort of its own, so the check uses the top-level ones."""
     if TRIAGE in cfg["stages"]:
         return cfg
     cfg = copy.deepcopy(cfg)
@@ -960,7 +962,7 @@ def stage_minutes(cfg, name):
 
 def agents_used(cfg):
     """The names of the agents that some stage may run, in any profile, with fallbacks. The
-    change check of a fix round counts as a stage run by triage's settings."""
+    change check of a fix round or of a plan counts as a stage run by triage's settings."""
     variants = [cfg, *(with_profile(cfg, name) for name in cfg["profiles"])]
     used = {
         member
@@ -968,7 +970,7 @@ def agents_used(cfg):
         for name in variant["stages"]
         for member in chain(variant, stage(variant, name)["agent"])
     }
-    # The change check of a fix round runs by triage's settings, also without profiles.
+    # The change check of a fix round or a plan runs by triage's settings, also without profiles.
     checker = with_check(cfg)
     used.update(chain(checker, stage(checker, TRIAGE)["agent"]))
     return [name for name in cfg["agents"] if name in used]

@@ -1584,6 +1584,66 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(pipe.played[3][2], "merged")
         self.assertEqual(pipe.gh.issues[5]["state"], "closed")
 
+    def question_before_go(self, asks_change):
+        """A writer's question after the plan, before the first go's run begins, as in
+        `test_a_comment_before_the_go_begins_plans_again_and_the_first_go_runs_no_agent`. The
+        change check of the plan that the question starts is faked at its result: the agent
+        job builds its result with `change_check.outcome`, as `cli._agent` does. Returns
+        (pipe, the plan runs' inputs, the played commands)."""
+        plans, gos = [], []
+
+        def now():
+            return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                plans.append(inputs)
+                if len(plans) == 1:
+                    return plan()
+                checked = {
+                    "status": "done",
+                    "output": {"asks_change": asks_change, "reason": "It asks about the port."},
+                    "attempts": [],
+                }
+                found = change_check.outcome(checked, "plan")
+                return {"agent": found} if found else plan()
+            gos.append(inputs)
+            if len(gos) == 1:
+                # A collaborator comments after the plan, before the first go's run begins.
+                pipe.gh.human_comment(5, "Why port 8080?", at=now())
+            return done()
+
+        pipe = Pipeline(self, config(), script)
+        pipe.issue(5)
+        return pipe, plans, pipe.play()
+
+    def test_a_question_before_the_go_begins_runs_no_plan_agent_and_the_old_plan_goes_on(self):
+        pipe, plans, played = self.question_before_go(asks_change=False)
+        self.assertEqual(played, [("plan", 5), ("go", 5), ("plan", 5), ("go", 5)])
+        # The question replaced the first go with a plan whose comments only commented.
+        self.assertIn("starts nothing", pipe.played[1][2])
+        self.assertEqual(plans[1]["auto"], "autopilot,commented")
+        self.assertEqual(plans[0]["auto"], "autopilot")
+        # The check found no change: no plan comment came, and the go ran on the old plan.
+        self.assertEqual(pipe.played[2][2], "no_change_asked")
+        self.assertEqual(len(pipe.gh.comments_matching(5, "nexkit:plan")), 1)
+        rows = [r for r in pipe.gh.run_comments(5) if r["run"]["command"] == "plan"]
+        self.assertIn("The comment asked for no change:", rows[-1]["body"])
+        self.assertIn("It asks about the port.", rows[-1]["body"])
+        self.assertIn("starts `/nexkit go` on the plan", rows[-1]["body"])
+        self.assertEqual(pipe.played[3][2], "merged")
+        self.assertEqual(len(pipe.gh.pulls), 1)
+        self.assertEqual(pipe.gh.issues[5]["state"], "closed")
+
+    def test_a_comment_before_the_go_that_asks_for_a_change_still_plans_again(self):
+        pipe, plans, played = self.question_before_go(asks_change=True)
+        self.assertEqual(played, [("plan", 5), ("go", 5), ("plan", 5), ("go", 5)])
+        self.assertEqual(plans[1]["auto"], "autopilot,commented")
+        self.assertEqual(pipe.played[2][2], "planned")
+        self.assertEqual(len(pipe.gh.comments_matching(5, "nexkit:plan")), 2)
+        self.assertEqual(pipe.played[3][2], "merged")
+        self.assertEqual(pipe.gh.issues[5]["state"], "closed")
+
     def test_a_writer_s_edit_of_the_issue_plans_again_with_its_diff_before_any_go(self):
         prompts = []
         asked = [{"question": "Which port?", "options": ["80", "8080"], "recommended": 0}]

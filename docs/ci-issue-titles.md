@@ -8,9 +8,9 @@ An issue for a CI failure says what fails, where, and whether it fails at times 
 
 - Double quotes mark a test, job or step name. There are no backticks, and a name is never shortened.
 - A test is named by the last segment of its annotation's title, after the last ` › ` or ` > `, and by its file name.
-- A title is cut only past GitHub's 256 characters, at a word boundary. A cut title ends with "(cut: the issue's first line holds it whole)", and the issue's body then opens with the whole title, in quotes, before the mentions.
+- A title is cut only past GitHub's 256 characters, at a word boundary. A cut title ends with "(cut: the issue's first line holds it whole)", and the issue's body then opens with "The whole title:" and the title in a code span, or in a fenced block when it is too long for one, before the mentions.
 - A red branch's title names the failures of its latest attempt: one, or up to three of one kind when they are tests, jobs or steps, else how many.
-- An annotation names a failure by its title, or else by its file and line. The runner's own "Process completed with exit code" names nothing. A job without an annotation that names a failure is named by its first failed step and the message of the job's first error annotation. A step that fails the same way in several jobs or workflows is one failure with one issue.
+- An annotation names a failure by its title, or else by its file and line. The runner's own "Process completed with exit code" names nothing. A job without an annotation that names a failure is named by its first failed step and its job, or by the job alone when that step has the job's name or when no step failed. The message of the job's first error annotation never goes in the title. Together with the step, it tells failures apart: a step that fails the same way in several jobs or workflows is one failure with one issue.
 
 | Failure | Title |
 |---|---|

@@ -259,7 +259,7 @@ Something was merged into the base branch while the agent worked. NexKit opens t
 
 ### "which is no longer on `main`"
 
-The base branch was rewritten (for example, force-pushed) while the agent worked. The commit the change is built on is gone from it. Comment `/nexkit go` to implement the plan again on the current base branch.
+The base branch was rewritten (for example, force-pushed) while the agent worked. The commit the change is built on is gone from it. NexKit opened no pull request. The issue takes a new plan, as [Publishing failed after `/nexkit go`](needs-a-person-runs.md#publishing-failed-after-nexkit-go) says.
 
 ### "Conflicts with `main` that need your decision"
 

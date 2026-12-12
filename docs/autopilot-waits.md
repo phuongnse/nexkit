@@ -40,7 +40,7 @@ Autopilot does not work on the blocker, so the issue waits. Bring the blocker in
 
 ## Parent issues
 
-NexKit closes a parent issue only by the rules of [Parent issues](merges-and-waits.md#parent-issues). These two entries cover a parent that stays open.
+NexKit closes a parent issue only by the rules of [Parent issues](merges-and-waits.md#parent-issues). These entries cover a parent that stays open.
 
 ### A parent's parts all closed and it stays open
 
@@ -51,6 +51,12 @@ With `close_parent_issues` off, the default, NexKit never closes a parent. The r
 Autopilot split the parent, but its latest plan lists more parts than the parent has sub-issues. A split can stop partway, such as when GitHub refused to create a part. A split that an older release filed was cut to the most parts a plan may suggest. A person may also have unlinked a part.
 
 `nexkit status` gives both counts as soon as autopilot filed the parts, even while parts are open. Once the last sub-issue closes, and `close_parent_issues` is on, NexKit leaves the parent open and comments both counts, so it never closes with work left out. Compare the plan's *Suggested split* with the sub-issues. Open each missing part as a sub-issue of the parent with the [`request` skill](../skills/request/SKILL.md), or close the parent once its work is done.
+
+### A new plan of a split issue drops a part that is under way
+
+A writer changed an issue that autopilot split, and its new plan leaves out a part that has an open pull request or an implement run under way. NexKit keeps that part open, with its pull request, so it throws no work away. The reason in `nexkit status` names the part, and autopilot lists the parent under *Needs a person* and mentions `notify`.
+
+Close the part to drop it, or let its pull request merge to keep it. After either, the parent waits on its other parts as before. [Parts of a split](autopilot.md#parts-of-a-split) says how a change to a split issue is carried out.
 
 ## CI issues
 

@@ -29,7 +29,13 @@ spec.loader.exec_module(freeze)
 # result, and the GitHub host's words and settings. The events and actions are on engine-events.md.
 PAGES = [
     HERE.parent / "docs" / name
-    for name in ("engine-states.md", "engine-events.md", "engine-hosts.md", "github-host.md")
+    for name in (
+        "engine-states.md",
+        "engine-events.md",
+        "engine-hosts.md",
+        "github-host.md",
+        "github-host-words.md",
+    )
 ]
 EXAMPLES = protocol.ROOT / "examples"
 # What each stage's agent receives as its result schema, as `json.dumps` writes it,

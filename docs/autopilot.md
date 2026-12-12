@@ -127,7 +127,7 @@ Autopilot skips a person's approval of the plan, so the issue text drives an imp
 
 Before a sweep starts a command, it reads how many API calls the App has left, which costs no call. With fewer than `ROUND_CALLS` in `nexkit/autopilot.py`, it starts nothing, so no round spends agent time and then cannot publish. Each issue it would have started waits for no person and counts toward no budget, and its reason gives the reset time in UTC.
 
-With `usage_limit.resume` on and the reset at most `usage_limit.wait_minutes` away, the sweep starts the `resume` run that [waits for paused commands](usage-limits.md#resuming-after-the-reset). It waits for the reset without spending the App's calls, then starts a sweep, which starts the command. Only one such run waits for a reset.
+With `usage_limit.resume` on and the reset at most `usage_limit.wait_minutes` away, the sweep starts the `resume` run that [waits for paused commands](usage-limits.md#resuming-after-the-reset), and gives it the reset time. That run waits for the reset, without spending any of the App's calls, and then starts a sweep, which starts the command. Only one such run waits for a reset: a run that starts after its reset does nothing.
 
 With `usage_limit.resume` off, or a reset further away than `usage_limit.wait_minutes`, the first sweep after the reset starts the command, which is usually the hourly `schedule`. A person's command, a resumed run and the rounds that a run starts itself are not checked. `nexkit status` reads the calls left of the token it runs with, so it shows this wait only when that token is short, such as the App's.
 
@@ -169,7 +169,7 @@ on:
 "autopilot": {"enabled": true, "watch_workflows": ["ci.yml"]}
 ```
 
-The cost is time: a failure is found at the next run, not after the merge that caused it. `nexkit doctor` warns when a listed file is missing, or has no `schedule`, `push` or `workflow_dispatch` trigger. A workflow is in one of the two lists, not both.
+The cost is time: a failure is found at the next run, not after the merge that caused it. Until then no `bug` issue is open. `nexkit doctor` warns when a listed file is missing, or has no `schedule`, `push` or `workflow_dispatch` trigger. A workflow is in one of the two lists, not both.
 
 When the latest run of a watched workflow fails, its failed jobs run once more, never more often. When a later attempt fails too, autopilot opens a `bug` issue in scope, labelled `nexkit:ci`. That issue mentions `notify`, and by default goes before every other issue, since `autopilot.priority` lists `nexkit:ci` first.
 
@@ -177,9 +177,9 @@ A pull request that fails the same way waits for it as `waiting`, without using 
 
 A check fails the same way when the first line of its `run` is the command of a failed step, such as `scripts/test.sh` in both. When both name failing tests, every test failing in the check must have failed there too. The check names its tests from the JUnit XML files in `results`, and annotations name the rest. So a test reporter that writes JUnit files and annotates failures gets the fix round at once, with `checks: read` as `nexkit init` writes it. See [Failing checks the default branch has](base-branch.md#failing-checks-the-default-branch-has).
 
-**Flaky runs.** Each failure in a [flaky run](ci-on-the-default-branch.md#flaky-runs) gets one `bug` issue, labelled `nexkit:flaky`, which mentions `notify` and is planned after the `nexkit:ci` and Dependabot issues. A run whose failures would open more than five issues records them on one issue for the run instead.
+**Flaky runs.** Each failure in a [flaky run](ci-on-the-default-branch.md#flaky-runs) gets one `bug` issue, labelled `nexkit:flaky`, which mentions `notify` and is planned after the `nexkit:ci` and Dependabot issues. A run whose failures would open more than five issues records them on one issue for the run instead. The hourly run also records the flaky tests that passing runs' evidence artifacts hold: see [the flaky tests of a passing run](ci-on-the-default-branch.md#flaky-runs).
 
-**Flaky tests of passing checks.** With autopilot on, a round of a pull request also records each test that failed and then passed when its passing check ran it again (see [Flaky tests of passing checks](checks.md#flaky-tests-of-passing-checks)). The record goes on the test's `nexkit:flaky` issue, titled with the base branch, and links the pull request and the round's attempt. A flaky test fails no check and starts no fix round. A test in a file the pull request changes is left out.
+**Flaky tests of passing checks.** With autopilot on, a round of a pull request also records each test that failed and then passed when its passing check ran it again (see [Flaky tests of passing checks](checks.md#flaky-tests-of-passing-checks)). The record goes on the test's `nexkit:flaky` issue, titled with the base branch, and links the pull request and the round's attempt. A flaky test fails no check and starts no fix round, and a test in a file the pull request changes is left out.
 
 ### When a finished run is noticed
 
@@ -195,34 +195,6 @@ on:
 
 The `nexkit` job's `if` must let `"workflow_run"` through, as `nexkit init` writes it. A run that passed at once starts no sweep, unless a `bug` issue about its workflow is open. GitHub sends this event also for the runs that NexKit starts, since it starts them as its App. Without the trigger, the end of the next NexKit run notices a finished run, and failing that, the hourly schedule does.
 
-### Titles of CI issues
-
-An issue for a CI failure says what fails, where, and whether it fails at times or on the branch, in plain words. The body keeps the full names, files and lines. These rules write the title:
-
-- Double quotes mark a test, job or step name. There are no backticks, and a name is never shortened.
-- A test is named by the last segment of its annotation's title, after the last ` › ` or ` > `, and by its file name.
-- A title is cut only past GitHub's 256 characters, at a word boundary. A cut title ends with "(cut: the issue's first line holds it whole)", and the issue's body then opens with the whole title, in quotes, before the mentions.
-- A red branch's title names the failures of its latest attempt: one, or up to three of one kind when they are tests, jobs or steps, else how many.
-- An annotation names a failure by its title, or else by its file and line. The runner's own "Process completed with exit code" names nothing. A job without an annotation that names a failure is named by its first failed step and the message of the job's first error annotation. A step that fails the same way in several jobs or workflows is one failure with one issue.
-
-| Failure | Title |
-|---|---|
-| A test | Test "a customer pays for an order and the shop shows the receipt" in order-checkout.spec.ts fails at times on main |
-| A Vitest test | Test "pages through more than twenty orders" in OrderHistory.test.tsx fails at times on main |
-| An annotation with only a file and line | Line 12 of src/orders.ts fails at times on main |
-| An annotation with only a file | src/orders.ts fails at times on main |
-| A job, or a step named like its job | Job "Integration tests" in ci.yml fails at times on main |
-| A step | Step "Unit tests" of job "Lint and unit tests" in ci.yml fails at times on main |
-| A step that failed the same way in several jobs | Step "Run actions/setup-dotnet@v5" in 3 jobs of ci.yml fails at times on main |
-| Runs with no failed job, two within a day | ci.yml does not start at times on main |
-| A run with more than five new failures | Run 123 of ci.yml failed in 7 ways at once on main |
-| A red branch | Steps "Lint" and "Unit tests" in ci.yml fail on main |
-| A red branch, failures of several kinds or more than three | ci.yml fails in 4 ways on main |
-| A red branch, two annotations with only a file and line | ci.yml fails in 2 ways on main |
-| A red branch with no failed job, also when run again | ci.yml does not start on main |
-
-The marker, not the title, ties a failure to its issue, so an older title keeps its records.
-
 ### Parts of a split
 
 Each part is a sub-issue that takes the issue's milestone and labels, so it runs in the same wave. Parts that autopilot creates are trusted, since they start with a NexKit marker and are sub-issues of a trusted issue. A part whose own plan is too large is split again. [Limits on parts](work-without-a-command.md#limits-on-parts) sets the limits: a part inherits the time-outs of the issues above it, a part titled like its parent gets no part, and parts go at most `autopilot.max_depth` levels deep, three by default.
@@ -230,6 +202,8 @@ Each part is a sub-issue that takes the issue's milestone and labels, so it runs
 A writer's change to an issue that autopilot split plans it once more, and the parent's next step carries out the new plan's revision of its parts. [Answers and splits](work-without-a-command.md#answers-and-splits) says how.
 
 A plan whose change needs a protected path puts that change in its own part when the rest can merge first. Only that part waits for a hand-made change, and the other parts go on ([the plan's change is in protected paths](needs-a-person-plans.md#the-plans-change-is-in-protected-paths)).
+
+After a time-out, the plan says why the round did not finish. For a failure whose cause was not found, the first part finds the cause before the change. With profiles, triage chooses that part's profile.
 
 ### Move an issue on by hand
 

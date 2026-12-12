@@ -31,6 +31,7 @@ For people who set NexKit up on a repository and work with it there.
 | [Work NexKit starts by itself](work-without-a-command.md) | The events that start a run without a command, and autopilot | You want to know why NexKit started a run, or what autopilot does next |
 | [When an agent hits a usage limit](usage-limits.md) | The fallback agents, how a paused run resumes after the reset and what its comment shows | An agent stopped at a usage limit, or a run shows ⏸️ |
 | [CI runs that NexKit records](ci-on-the-default-branch.md) | The CI runs on the default branch that autopilot records, the `bug` and flaky-run issues it opens for them, and what their reports hold | A CI run on the default branch failed, or autopilot opened a `bug` or `nexkit:flaky` issue for it |
+| [Titles of CI issues](ci-issue-titles.md) | How NexKit words the title of an issue for a CI failure, and the title each kind of failure gets | You read or change the title of a `bug` or `nexkit:flaky` issue |
 | [Agents and profiles](agents-and-profiles.md) | The agents that run each stage and the profiles that choose them | You choose agents, or want to know which agent a stage uses |
 | [When a run fails](failure-handling.md) | What NexKit does for each failure and which failures it retries | You want to know whether NexKit retries a failure, and when |
 | [Configuration reference](configuration.md) | Every setting of `.nexkit/config.json`, its default and what it does; the GitHub App; upgrading | You change a setting, or upgrade NexKit |
@@ -65,7 +66,8 @@ For people, and agents, who change NexKit itself.
 | [Splits of a work item](engine-splits.md) | When a plan is split into parts, what refuses a split, how a split ends and what happens when an agent runs out of time | You change how an item is split or what a time-out leads to |
 | [Events and actions](engine-events.md) | The events a host sends the engine and the actions the engine asks for, with their results | You add an event or action, or build how a host sends events and carries out actions |
 | [Runners, policies and hosts](engine-hosts.md) | The runners and their contract, the policies a host decides, and what a host gives the engine, with an application as example | You change a runner, a policy or what a host does |
-| [The GitHub host](github-host.md) | How GitHub carries out the engine's work: its words, policies and settings, and how an item's runs take and store events | You change `nexkit/host.py` or a job of the GitHub host |
+| [The GitHub host](github-host.md) | How GitHub carries out the engine's work: its policies and settings, and how an item's runs take and store events | You change `nexkit/host.py` or a job of the GitHub host |
+| [The engine's words on GitHub](github-host-words.md) | Which GitHub object each word of the engine stands for, such as a work item, a change, the state, events and actions | You read what an engine word means on GitHub, or change how the host maps it |
 | [A revised split on GitHub](github-host-splits.md) | How the GitHub host rewrites, files, closes and keeps the parts of a split that the engine revises, and tells the engine | You change how the host carries out a revised split |
 | [GitHub's runner and what it observes](github-host-runner.md) | How GitHub runs a stage's agent, and the facts that only GitHub shows the engine | You change the agent job or what the host sends from GitHub |
 | [Roadmap](roadmap.md) | NexKit's features, one milestone each, done and under way | You need a feature's milestone or the work under way |

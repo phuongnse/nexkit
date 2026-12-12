@@ -3072,7 +3072,7 @@ def _carries_on(actions):
     """Whether the engine's `actions` after a stopped round start a run or close the issue.
     Any wait for a person, the recommended answer that only closes the issue included, needs
     that person now, so `report` mentions them and the sweep does not (see
-    `docs/github-host.md#the-engines-words-on-github`)."""
+    `docs/github-host-words.md#the-engines-words-on-github`)."""
     return any(action["kind"] in ("runAgent", "close") for action in actions)
 
 

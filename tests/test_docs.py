@@ -225,6 +225,7 @@ DECISION_LINK = re.compile(r"\[D(\d+)\]\(decisions/([^)]+)\)")
 SKILL_NAME = re.compile(r"^name:\s*(\S+)\s*$", re.M)
 AUTOPILOT_PAGE = DOCS / "autopilot.md"
 CI_TITLES_HEADER = "| Failure | Title |"
+CI_TITLES_PAGE = DOCS / "ci-issue-titles.md"
 WRITING_DOCS = DOCS / "writing-docs.md"
 # An earlier release named by its number, or a rule bounded by a release still to come. The
 # brackets keep this source from matching its own pattern.
@@ -2990,8 +2991,8 @@ VALUES = (
     ),
     ("autopilot.md", f"within {NUMBERS[machine.CHECKS_END // 3600]} hours"),
     ("autopilot.md", f"more than {NUMBERS[autopilot.CI_NEW_ISSUES]} issues"),
-    ("autopilot.md", f"GitHub's {autopilot.CI_TITLE} characters"),
-    ("autopilot.md", f"up to {NUMBERS[autopilot.CI_TITLE_FAILURES]} of one kind"),
+    ("ci-issue-titles.md", f"GitHub's {autopilot.CI_TITLE} characters"),
+    ("ci-issue-titles.md", f"up to {NUMBERS[autopilot.CI_TITLE_FAILURES]} of one kind"),
     (
         "dependabot-advisories.md",
         f"A sweep opens at most {NUMBERS[autopilot.DEPENDABOT_NEW_ISSUES]}",
@@ -4115,19 +4116,21 @@ def title_forms(function):
 
 class CiTitlesTests(unittest.TestCase):
     def test_the_title_table_lists_each_title_the_code_writes_and_no_other(self):
-        rows = indented_table(AUTOPILOT_PAGE, CI_TITLES_HEADER)
-        self.assertTrue(rows, "docs/autopilot.md has no table of CI issue titles")
+        rows = indented_table(CI_TITLES_PAGE, CI_TITLES_HEADER)
+        self.assertTrue(rows, "docs/ci-issue-titles.md has no table of CI issue titles")
         listed = {"ci_title": [], "red_title": []}  # the Title cells, by the function that wrote
         kinds = set()  # the kinds of the failures that ci_title writes a title for
         for failure, title in rows:
             with self.subTest(row=failure):
                 if failure not in CI_TITLE_ROWS:
-                    self.fail(f"docs/autopilot.md has a row {failure!r} the test cannot build")
+                    self.fail(
+                        f"docs/ci-issue-titles.md has a row {failure!r} the test cannot build"
+                    )
                 for function, row_kinds, built in CI_TITLE_ROWS[failure]():
                     self.assertEqual(
                         title,
                         built,
-                        f"docs/autopilot.md row {failure!r} says {title!r}, "
+                        f"docs/ci-issue-titles.md row {failure!r} says {title!r}, "
                         f"but {function} writes {built!r}",
                     )
                     listed[function].append(title)
@@ -4135,12 +4138,14 @@ class CiTitlesTests(unittest.TestCase):
                         kinds |= row_kinds
         for failure in sorted(set(CI_TITLE_ROWS) - {row[0] for row in rows}):
             with self.subTest(builder=failure):
-                self.fail(f"docs/autopilot.md has no row for {failure!r}, which the test builds")
+                self.fail(
+                    f"docs/ci-issue-titles.md has no row for {failure!r}, which the test builds"
+                )
         for kind in sorted(ci_kinds()):
             with self.subTest(kind=kind):
                 if kind not in kinds:
                     self.fail(
-                        f"docs/autopilot.md has no row for a {kind!r} failure, which "
+                        f"docs/ci-issue-titles.md has no row for a {kind!r} failure, which "
                         "autopilot.py gives a kind and ci_title writes a title for"
                     )
         for name in ("ci_title", "red_title"):
@@ -4148,7 +4153,7 @@ class CiTitlesTests(unittest.TestCase):
                 with self.subTest(form=form):
                     if not any(re.fullmatch(form, title) for title in listed[name]):
                         self.fail(
-                            f"docs/autopilot.md has no row for a title of the form {form!r}, "
+                            f"docs/ci-issue-titles.md has no row for a title of the form {form!r}, "
                             f"which autopilot.{name} writes"
                         )
 

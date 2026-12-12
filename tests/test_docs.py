@@ -147,6 +147,7 @@ HOW_IT_WORKS = (
     "state.md",
     "logs-and-artifacts.md",
     "stages.md",
+    "change-a-plan.md",
     "merged-and-closed-work.md",
     "base-branch.md",
     "work-without-a-command.md",

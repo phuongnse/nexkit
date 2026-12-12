@@ -96,6 +96,8 @@ A fix round that carries only writers' plain comments onto an open pull request 
 
 With profiles, the check runs on the `stages.triage` agent, model and effort. Without profiles, it runs on the top-level `agent`, `model` and `effort`, so that agent's runtime is installed and its secret is asked for even when no stage uses it. Either way it has triage's time-out, 5 minutes by default. Only a round of these kinds gets the check agent's secrets and minutes, and no job may need more than 8 secrets with them. Any failure of the check lets the fix round or the plan run.
 
+NexKit gives every runtime the result schema without `$schema`, `$id`, `$comment` and `x-since`, which Claude Code's `--json-schema` refuses.
+
 ### When triage fails
 
 At a usage limit with no [fallback agent](configuration.md#fallback-agents) left, the plan does not run, since it would stop at the same limit. The run pauses as at any [usage limit](merges-and-waits.md#usage-limits), and triage runs again with the command.

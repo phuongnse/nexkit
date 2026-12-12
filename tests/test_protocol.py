@@ -458,7 +458,7 @@ class ProtocolTest(unittest.TestCase):
             "properties": {"new": {"x-since": "1.3", "$comment": "Added.", "type": "string"}},
         }
         self.assertEqual(
-            protocol._plain(raw),
+            protocol.plain(raw),
             {"type": "object", "properties": {"new": {"type": "string"}}},
         )
 

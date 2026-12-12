@@ -40,11 +40,12 @@ STATE_VERSION = 4
 ANNOTATIONS = ("$comment", "$schema", "$id", "x-since")
 
 
-def _plain(value):
+def plain(value):
+    """A copy of `value` without the keys in `ANNOTATIONS`, at every depth."""
     if isinstance(value, dict):
-        return {key: _plain(sub) for key, sub in value.items() if key not in ANNOTATIONS}
+        return {key: plain(sub) for key, sub in value.items() if key not in ANNOTATIONS}
     if isinstance(value, list):
-        return [_plain(item) for item in value]
+        return [plain(item) for item in value]
     return value
 
 
@@ -56,7 +57,7 @@ def _read(name):
 def load(name):
     """The schema in `v1/<name>`, such as "results/plan.schema.json", without the keys that
     describe the file (`ANNOTATIONS`)."""
-    return _plain(_read(name))
+    return plain(_read(name))
 
 
 def _refs(ref, base):

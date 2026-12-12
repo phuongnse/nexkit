@@ -23,6 +23,7 @@ from .autopilot import (
     issue_changes,
     part_of_parent,
     plan_edit,
+    pull_plan_edit,
     vouch,
 )
 from .checks import RESULTS_DIR, failing_signatures, results_limit
@@ -798,6 +799,15 @@ def fetch(gh, decision, stage, fix_result=None, results=None, ci=None, cfg=None,
         "discussion": {"item": on_item, "change": []},
     }
     host = {}
+    # A fix round that carries a writer's edit of the plan comment, made after the pull request
+    # opened, sees the plan as the App wrote it: its note holds the edit as a diff.
+    carried = (
+        pull_plan_edit(gh, comments, decision["pr"])
+        if stage == "fix" and decision.get("requirements") and decision.get("pr")
+        else None
+    )
+    if carried:
+        plan = {**carried["comment"], "body": carried["before"]}
     if stage != "plan":
         inputs["plan"] = plan_text(plan) if plan else None
     if stage == "fix" and plan:

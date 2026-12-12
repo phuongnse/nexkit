@@ -9,7 +9,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
-from nexkit import agent, cli, gitutil, host, item_state
+from nexkit import agent, autopilot, cli, gitutil, host, item_state
 from nexkit.github import GitHubError
 from nexkit.gitutil import GitError, merge_tree
 from nexkit.publish import (
@@ -21,6 +21,7 @@ from nexkit.publish import (
     pull_body,
     render_plan,
     render_profile,
+    repost_plan,
     revise_criteria,
     store_round,
 )
@@ -1620,6 +1621,112 @@ class StoreRoundTests(unittest.TestCase):
             cli.main(["publish", "--repo", self.tmp.name, "--artifacts", self.tmp.name])
         stored.assert_not_called()
         self.assertEqual(self.read(), before)
+
+
+class RepostPlanTests(unittest.TestCase):
+    """A fix round that carries a writer's edit of the plan comment onto the pull request posts
+    a new plan comment from the App's own text (`publish.repost_plan`)."""
+
+    RUN = "https://github.com/acme/app/actions/runs/77"
+    CAUSE = "https://github.com/acme/app/issues/5#issuecomment-31"
+
+    def setUp(self):
+        self.gh = FakeGitHub()
+        self.gh.add_issue(5)
+        self.gh.dispatch_runs["nexkit.yml"] = self.RUN
+        env = {"GITHUB_RUN_ID": "77", "GITHUB_REPOSITORY": "acme/app"}
+        patch = mock.patch.dict(os.environ, env)
+        patch.start()
+        self.addCleanup(patch.stop)
+        post_plan(self.gh, 5, {**PLAN, "acceptance_criteria": ["A is true."]})
+        self.plan = self.gh.comments(5)[0]
+        self.gh.add_pull(6, 5)
+        self.gh.pulls[6]["created_at"] = "2026-01-01T12:00:00Z"
+
+    def edit(self, at, login="olivia"):
+        """`login` edits the plan comment at `at`, as GitHub's history keeps it."""
+        before = self.plan["body"]
+        self.plan["body"] = before.replace("A is true.", "A is true and fast.")
+        revisions = [(BOT_LOGIN, before, "2026-01-01T00:00:00Z"), (login, self.plan["body"], at)]
+        self.plan["editors"] = record_editors([(who, text) for who, text, _ in revisions])
+        self.plan["revisions"] = revisions
+        return before
+
+    def dispatch(self):
+        """Autopilot's record of the round, saved now, which is when it was dispatched."""
+        fields = {"command": "fix", "target": 6, "note": "n", "basis": [0, 0], "remember": {}}
+        step = autopilot._step(self.gh.issues[5], "start", "why", writer="olivia", **fields)
+        autopilot.start(self.gh, step, "nexkit.yml", "main")
+
+    def post(self, listed=None, **kw):
+        found = decision("fix", pr=6, note="n", autopilot=True, requirements=True, **kw)
+        output = {"status": "done", "summary": "Fixed."}
+        if listed is not None:
+            output["acceptance_criteria"] = listed
+        return repost_plan(self.gh, found, {"status": "done", "output": output})
+
+    def test_it_posts_the_apps_own_text_with_the_revised_criteria_and_never_the_edit(self):
+        before = self.edit("2026-01-02T00:00:00Z")
+        self.dispatch()
+        self.assertTrue(self.post(["A is true and fast."]))
+        new = self.gh.comments(5)[-1]
+        self.assertNotEqual(new["id"], self.plan["id"])
+        self.assertTrue(bot_record(new))
+        self.assertEqual(latest_plan(self.gh.comments(5))["id"], new["id"])
+        self.assertEqual(self.boxes(new), [(False, "A is true and fast.")])
+        self.assertIn("`@olivia`'s [change](", new["body"])
+        self.assertIn("): 1 changed.*", new["body"])
+        # Everything else is the text that the App wrote, with its markers.
+        # Its hidden record is the App's: the plan's questions and its size.
+        self.assertEqual(plan_data(new), {"questions": [], "too_large": False})
+        self.assertEqual(self.plan["body"], before.replace("A is true.", "A is true and fast."))
+
+    def boxes(self, comment):
+        return [box[2:] for box in criteria_boxes([comment["body"]])]
+
+    def test_a_round_with_no_list_or_the_same_list_posts_the_apps_text_unchanged(self):
+        before = self.edit("2026-01-02T00:00:00Z")
+        self.dispatch()
+        for listed in (None, [], ["A is true."]):
+            with self.subTest(listed=listed):
+                self.assertTrue(self.post(listed))
+                self.assertEqual(self.gh.comments(5)[-1]["body"], before)
+                self.gh.issue_comments[5].pop()
+
+    def test_an_edit_made_after_the_round_was_dispatched_posts_nothing_and_rewrites_nothing(self):
+        # An older whole plan comes first, and the plan that the writer edits is a newer one.
+        older = self.plan
+        post_plan(self.gh, 5, {**PLAN, "acceptance_criteria": ["A is true."]})
+        self.plan = self.gh.comments(5)[-1]
+        self.edit("2099-01-01T00:00:00Z")
+        self.dispatch()
+        self.assertEqual(latest_plan(self.gh.comments(5))["id"], older["id"])
+        edited = self.plan["body"]
+        before = [c["body"] for c in self.gh.comments(5)]
+        self.assertFalse(self.post(["A is true and faster."]))
+        # The older whole plan is not the one that the round revises either.
+        found = decision("fix", pr=6, note="n", autopilot=True, requirements=True)
+        output = {"status": "done", "acceptance_criteria": ["Other."]}
+        self.assertFalse(revise_criteria(self.gh, found, {"status": "done", "output": output}))
+        self.assertEqual([c["body"] for c in self.gh.comments(5)], before)
+        self.assertEqual(self.plan["body"], edited)
+        self.assertEqual(older["body"], before[0])
+
+    def test_an_edit_made_before_the_pull_request_opened_posts_nothing(self):
+        self.gh.pulls[6]["created_at"] = "2026-01-03T00:00:00Z"
+        self.edit("2026-01-02T00:00:00Z")
+        self.dispatch()
+        self.assertFalse(self.post(["Other."]))
+        self.assertEqual(len(self.gh.comments(5)), 2)
+
+    def test_another_round_posts_nothing(self):
+        self.edit("2026-01-02T00:00:00Z")
+        self.dispatch()
+        for kw in ({"requirements": False}, {"person": True}, {"action": "review"}):
+            with self.subTest(**kw):
+                found = {**decision("fix", pr=6, requirements=True), **kw}
+                self.assertFalse(repost_plan(self.gh, found, {"output": {}}))
+        self.assertEqual(len(self.gh.comments(5)), 2)
 
 
 if __name__ == "__main__":

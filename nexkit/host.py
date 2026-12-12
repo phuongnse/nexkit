@@ -1344,9 +1344,14 @@ def _untaken(gh, cfg, number, comment, doc, comments):
             *autopilot.issue_changes(gh, number),
             *autopilot.comment_changes(gh, comments, after),
         ]
-        # A writer's change of the plan comment, while the item has no pull request: with one,
-        # it waits for a person as it does without a change to follow.
-        rewritten = None if pull else autopilot.plan_edit(gh, comments)
+        # A writer's change of the plan comment: while the item has a pull request, only one made
+        # after it opened, since an older one waits for a person as it does without a change to
+        # follow.
+        rewritten = (
+            autopilot.pull_plan_edit(gh, comments, pull)
+            if pull
+            else autopilot.plan_edit(gh, comments)
+        )
         changes += [rewritten] if rewritten else []
     sources = [
         one for one in _sources(gh, number, pull, comments, changes) if _newer(one, cursor, comment)
@@ -1796,21 +1801,23 @@ def requirements_round(gh, cfg, number, comments, write=False):
     return None
 
 
-def requirements_note(gh, number, comments, pull_comments, since):
+def requirements_note(gh, number, comments, pull_comments, since, pull):
     """(note, newest) of the change of requirements that began at `since`, the time that the
     state's `requirementsChanged` holds: the note of the fix round that carries it on, and
     `newest`, (login, link, what) of the latest change, such as ("alice", link, "edited the issue")
     or ("alice", link, "commented"), or None when none is found.
 
     The note holds, oldest first, what writers changed after `since`: the diffs of their edits of
-    the issue and of their own comments (`context.edit_notes`) and the texts of their plain
-    comments on the issue and the pull request, each with its author, and the link to a comment.
+    the issue and of their own comments (`context.edit_notes`), the diff of their edit of the plan
+    comment that they made after the pull request `pull` opened (`autopilot.pull_plan_edit`) and
+    the texts of their plain comments on the issue and the pull request, each with its author,
+    and the link to a comment.
     Each text is redacted, has its marker openings made inert and mentions no one, and the note
     is clipped to `HISTORY["note"]` characters. A comment counts when its author may write and is
     no bot (`autopilot._counts`) and it is no command."""
     from .context import _history_text
 
-    entries = _requirement_entries(gh, number, comments, pull_comments, since)
+    entries = _requirement_entries(gh, number, comments, pull_comments, since, pull)
     if not entries:
         return "", None
     note = "\n\n".join(f"`@{login}` {text}" for _, _, login, _, _, text in entries)
@@ -1819,12 +1826,12 @@ def requirements_note(gh, number, comments, pull_comments, since):
     return _history_text(note, "note"), (login, link, what)
 
 
-def _requirement_entries(gh, number, comments, pull_comments, since):
+def _requirement_entries(gh, number, comments, pull_comments, since, pull):
     """The writers' changes of requirements after `since`, oldest first, each (at, name, login,
     link, what, text): `what` is "edited the issue", "edited their comment" and so on, or
     "commented", and `text` is redacted, has its marker openings made inert and mentions no one.
     The rules of what counts are those of `requirements_note`."""
-    from .context import edit_changes, edit_note
+    from .context import edit_changes, edit_note, plan_edit_note
     from .redact import Redactor
     from .route import parse_command
     from .state import inert_markers
@@ -1838,6 +1845,12 @@ def _requirement_entries(gh, number, comments, pull_comments, since):
         what = f"edited {_edited_what(change)}"
         at = autopilot.parse_iso(change["at"])
         entries.append((at, change["name"], change["login"], link, what, entry["text"]))
+    rewritten = autopilot.pull_plan_edit(gh, comments, pull)
+    when = autopilot.parse_iso(rewritten["at"]) if rewritten else None
+    if rewritten and (limit is None or when >= limit):
+        link = _change_link(gh, number, rewritten)
+        text = plan_edit_note(rewritten)["text"]
+        entries.append((when, rewritten["name"], rewritten["login"], link, "edited the plan", text))
     for raw in [*comments, *pull_comments]:
         login = (raw.get("user") or {}).get("login") or ""
         posted = autopilot.parse_iso(raw.get("created_at"))
@@ -2201,7 +2214,7 @@ def _requirement_who(gh, entry):
 
 
 def change_notice(
-    gh, cfg, number, comments, *, since=None, stage=None, reply=False, pull_comments=None
+    gh, cfg, number, comments, *, since=None, stage=None, reply=False, pull_comments=None, pull=None
 ):
     """One line that says a change to work item `number` waits for a round, came after its plan,
     or changed its requirements while its pull request is open, or "" when there is none to say.
@@ -2214,12 +2227,12 @@ def change_notice(
     With `since`, the run comment of a `stage` round of the issue (`plan` or `implement`), the
     line says that the newest change after it waits for the round to end, and what follows. A
     `fix` or `review` round of the issue's pull request gives its comment as `since` and
-    `pull_comments`, the pull request's comments: the change is then a writer's change of
-    requirements after it (`requirements_note` counts them), and the line says what carries it
-    on. With no `since`, it is for an issue that autopilot does not take, where nothing starts
-    by itself, and only for a reply (`reply`) or the run comment of a `/nexkit go`. A reply says
-    only what works for its reader: while the stored state holds a change of requirements
-    (`requirementsChanged`, an open pull request) and no run of an agent, it says that
+    `pull_comments`, the pull request's comments, and `pull` its number: the change is then a
+    writer's change of requirements after it (`requirements_note` counts them), and the line says
+    what carries it on. With no `since`, it is for an issue that autopilot does not take, where
+    nothing starts by itself, and only for a reply (`reply`) or the run comment of a `/nexkit go`.
+    A reply says only what works for its reader: while the stored state holds a change of
+    requirements (`requirementsChanged`, an open pull request) and no run of an agent, it says that
     `/nexkit fix <change>` on the pull request carries it on, and once a fix round has carried
     it on nothing; otherwise it says that the issue changed after its plan and that
     `/nexkit plan` plans it again, while that command works: the stored state holds no change
@@ -2232,7 +2245,7 @@ def change_notice(
                 if pull_comments is None or not since.get("created_at"):
                     return ""
                 entries = _requirement_entries(
-                    gh, number, comments, pull_comments, since["created_at"]
+                    gh, number, comments, pull_comments, since["created_at"], pull
                 )
                 if not entries:
                     return ""
@@ -2285,7 +2298,9 @@ def _requirements_reply(gh, number, comments, doc):
     except (KeyError, TypeError, ValueError):
         return ""
     since = (doc["requirementsChanged"] or {}).get("since")
-    entries = _requirement_entries(gh, number, comments, gh.comments(pull), since) if since else []
+    entries = (
+        _requirement_entries(gh, number, comments, gh.comments(pull), since, pull) if since else []
+    )
     who, link = _requirement_who(gh, entries[-1] if entries else None)
     notice = CHANGE_REQUIREMENTS_REPLY.format(who=who, link=link, pull=pull)
     return progress.sanitised(notice)

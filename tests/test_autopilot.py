@@ -5816,6 +5816,48 @@ class PlanEditTests(AutopilotCase):
         self.assertEqual(found(), set())
         self.assertEqual(found(6), set())
 
+    def pulled(self, opened, editors=None):
+        """Issue 5, its plan comment edited on 2026-01-02, and pull request 6 that opened at
+        `opened`, as `editors` (login, time) make the plan's revisions."""
+        self.issue(5)
+        self.gh.add_issue(6, title="Fix", user=BOT_LOGIN)
+        self.gh.add_pull(6, 5)
+        self.gh.pulls[6]["created_at"] = opened
+        who, at = editors or ("olivia", "2026-01-02T00:00:00Z")
+        revisions = [(BOT_LOGIN, self.WRITTEN, "2026-01-01T00:00:00Z"), (who, self.EDITED, at)]
+        comment = self.edited(revisions)
+        comment["editors"] = state.record_editors([(login, text) for login, text, _ in revisions])
+        return comment
+
+    def test_a_writer_s_edit_made_after_the_pull_request_opened_stops_nothing(self):
+        comment = self.pulled("2026-01-01T12:00:00Z")
+        edit = autopilot.pull_plan_edit(self.gh, self.gh.comments(5), 6)
+        self.assertEqual(edit["comment"]["id"], comment["id"])
+        step = autopilot._assess(self.gh, self.cfg, self.gh.issue(5), {5: 6})
+        self.assertNotIn(autopilot.CHANGED_ENTRY, step["reason"])
+
+    def test_an_edit_by_a_reader_or_a_bot_still_waits_while_the_pull_request_is_open(self):
+        for who in ("bob", "dependabot[bot]"):
+            with self.subTest(who):
+                self.gh = FakeGitHub()
+                self.pulled("2026-01-01T12:00:00Z", (who, "2026-01-02T00:00:00Z"))
+                self.assertIsNone(autopilot.pull_plan_edit(self.gh, self.gh.comments(5), 6))
+                step = autopilot._assess(self.gh, self.cfg, self.gh.issue(5), {5: 6})
+                self.assertEqual(step["state"], "waits")
+                self.assertIn(autopilot.CHANGED_PULL_DO.format(pull=6), step["reason"])
+
+    def test_a_writer_s_edit_made_before_the_pull_request_opened_still_waits(self):
+        self.pulled("2026-01-03T00:00:00Z")
+        self.assertIsNone(autopilot.pull_plan_edit(self.gh, self.gh.comments(5), 6))
+        step = autopilot._assess(self.gh, self.cfg, self.gh.issue(5), {5: 6})
+        self.assertEqual(step["state"], "waits")
+        self.assertIn(autopilot.CHANGED_PULL_DO.format(pull=6), step["reason"])
+
+    def test_an_edit_waits_when_github_gives_no_time_for_the_pull_request(self):
+        self.pulled("2026-01-01T12:00:00Z")
+        del self.gh.pulls[6]["created_at"]
+        self.assertIsNone(autopilot.pull_plan_edit(self.gh, self.gh.comments(5), 6))
+
 
 class RateLimitRecordTests(unittest.TestCase):
     """`_rate_limit` reads the record of a GitHub rate limit that stopped a run's `report`,

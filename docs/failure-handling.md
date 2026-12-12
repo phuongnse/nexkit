@@ -8,7 +8,7 @@ This section lists each failure that stops or delays a run, what NexKit does abo
 
 | What happened | NexKit does |
 |---|---|
-| Comment author lacks write access, unknown command, closed issue, any command on a fork's pull request, or a command other than `/nexkit review` on a person's pull request (see [A person's pull request](stages.md#a-persons-pull-request)) | Replies with the reason; no agent runs. `/nexkit trust` from someone without write access changes nothing, and `/nexkit split` from them, or one that names a number that is not a sub-issue, other text on the command's line, a repeated number or more than ten parts, stores nothing and says why. |
+| Comment author lacks write access, unknown command, closed issue, any command on a fork's pull request, or a command other than `/nexkit review` on a person's pull request (see [A person's pull request](a-persons-pull-request.md#a-persons-pull-request)) | Replies with the reason; no agent runs. `/nexkit trust` from someone without write access changes nothing, and `/nexkit split` from them, or one that names a number that is not a sub-issue, other text on the command's line, a repeated number or more than ten parts, stores nothing and says why. |
 | `/nexkit go` while a NexKit PR for the issue is open | Replies: use `/nexkit fix` there or close it. |
 | The issue closes while its plan or `/nexkit go` runs | Publishes nothing: no branch, pull request or plan (`issue_closed`). No later automatic round starts for it. |
 | The issue closes before its approved pull request is merged | Does not merge it, and leaves it open for a person (`merge_issue_closed`). |

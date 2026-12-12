@@ -1012,6 +1012,46 @@ class AfterPlanTest(HostCase):
             self.assertEqual(item_state.read(self.gh, number), stored[number])
 
 
+class RequirementsNoteTest(HostCase):
+    """The note of the fix round that carries a writer's change of requirements onto an open pull
+    request (`host.requirements_note`) holds a writer's edit of the plan comment too."""
+
+    WRITTEN = f"{PLAN_MARKER}\n## Plan\n\n### Acceptance criteria\n\n- [ ] It works."
+    EDITED = WRITTEN.replace("It works.", "It works fast.")
+    SINCE = "2026-01-01T12:00:00Z"
+
+    def edited(self, opened, at="2026-01-02T00:00:00Z"):
+        """Issue 5, its plan comment that `olivia` edited at `at`, and pull request 6 that opened
+        at `opened`."""
+        self.issue(5)
+        self.gh.add_issue(6, title="Fix", user=BOT_LOGIN)
+        self.gh.add_pull(6, 5)
+        self.gh.pulls[6]["created_at"] = opened
+        revisions = [(BOT_LOGIN, self.WRITTEN, "2026-01-01T00:00:00Z"), ("olivia", self.EDITED, at)]
+        comment = self.gh.comment(5, self.EDITED)
+        comment["editors"] = record_editors([(who, text) for who, text, _ in revisions])
+        comment["revisions"] = revisions
+        return comment
+
+    def note(self, since=SINCE):
+        comments = self.gh.comments(5)
+        return host.requirements_note(self.gh, 5, comments, self.gh.comments(6), since, 6)
+
+    def test_the_note_holds_the_diff_and_the_newest_change_names_the_plan_comment(self):
+        comment = self.edited(self.SINCE)
+        note, newest = self.note()
+        self.assertEqual(newest, ("olivia", comment["html_url"], "edited the plan"))
+        self.assertIn("`@olivia` Edited NexKit's plan comment", note)
+        self.assertIn("-- [ ] It works.\n+- [ ] It works fast.", note)
+
+    def test_an_edit_before_the_pull_request_or_before_the_change_is_no_part_of_it(self):
+        self.edited("2026-01-03T00:00:00Z")
+        self.assertEqual(self.note(), ("", None))
+        self.gh = FakeGitHub()
+        self.edited(self.SINCE)
+        self.assertEqual(self.note("2026-01-03T00:00:00Z"), ("", None))
+
+
 class CommentEditTest(HostCase):
     """An author's edit of their own comment on an issue counts as a new comment
     (`autopilot.comment_changes`): `take` and the sweep's step after a plan send it as a

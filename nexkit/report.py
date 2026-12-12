@@ -3012,6 +3012,7 @@ def _say_change_waits(gh, decision, cfg):
             since=comment,
             stage=action,
             pull_comments=pull_comments,
+            pull=pull,
         )
     except (GitHubError, KeyError) as exc:
         print(f"::warning::Could not look for a change during the round: {autopilot.logged(exc)}")

@@ -7,7 +7,7 @@ This page is for people who use NexKit on a repository. After it, you know what 
 | Plan | Read the checkout and never change it | A plan comment on the issue | [Plan](#plan) |
 | Implement and fix | Change files on a disposable runner | A branch and a pull request, or commits on the pull request | [Implement and fix](#implement-and-fix) |
 | Review | Read the checkout and never change it | The pull request review and the `nexkit/review` status | [Review](#review) |
-| A person's pull request | Read the checkout and never change it | The review and both statuses, never a push or a merge | [A person's pull request](#a-persons-pull-request) |
+| A person's pull request | Read the checkout and never change it | The review and both statuses, never a push or a merge | [A person's pull request](a-persons-pull-request.md#a-persons-pull-request) |
 
 What each stage can see and change is set out in [Agents](agents-and-profiles.md#what-each-stage-can-see-and-change). What a run's jobs are, and what you see during one, is in [How it works](how-it-works.md). What NexKit does after a merge, and when a person closes an issue or a pull request, is in [Merged and closed work](merged-and-closed-work.md).
 
@@ -104,6 +104,8 @@ Every change to a plan goes into the plan or the round that implements it. The p
 - NexKit adds 👀 to each comment it takes as a change, also one that waits for a running round. Deleting a comment does not undo its change: comment the new rule instead.
 - Once `/nexkit go` has started, post the change on the pull request as `/nexkit fix <change>`. The fix round decides which acceptance criteria the change adds, changes or drops, and NexKit rewrites the plan's *Acceptance criteria* to match, as [Implement and fix](#implement-and-fix) says.
 - With autopilot, while the pull request is open, a writer's edit of the issue or of their own comment, or a plain comment on the issue or the pull request, starts one such fix round by itself, with what changed as its note. Its run comment names who changed what, and the line under the revised criteria names the writer. It counts no automatic round. Changes that come while a round runs get one round after it. A comment that asks for no change, such as a question, still starts a round.
+- With autopilot, a writer's edit of the plan comment beyond its checkboxes, made after the pull request opened, starts such a fix round too. The round's note is a line diff from the text NexKit wrote, taken from GitHub's edit history, so the round decides which criteria the edit adds, changes or drops. The run comment says that the writer edited the plan and links it.
+- After that round publishes, NexKit posts a new plan comment from the text it wrote, with the round's revised criteria and a line naming the writer. The edited comment is set aside, and the review checks the new one. An edit made after the round was dispatched gets no new comment: one more round carries it on. [Some edits still wait for a person](needs-a-person.md#a-comment-of-nexkit-was-changed-by-someone-else).
 - The pull request merges only after that fix round ([Automatic merge](merges-and-waits.md#automatic-merge)).
 - After the pull request merged or the issue closed, nothing carries a change on. Open a new issue for it. With autopilot, a writer's comment or edit then gets one reply that says so: see [A change after the merge or the close](merged-and-closed-work.md#a-change-after-the-merge-or-the-close).
 - State only the changes. A re-plan keeps what no newer comment changes, so accepted choices need no comment. Write one short line per change, with the exact values, names and rules, and link what the issue or the docs already say. For example: `Change: limit 2,000 characters; trim before saving; no new endpoint.`
@@ -199,18 +201,3 @@ The reviewer first returns a `resolution` for each earlier finding (`resolved`, 
 After a fix round that merged the base branch, the diff since the reviewed commit leaves out the changes the merge brought from the base branch. It starts from git's own merge of the reviewed commit with the merged base commit.
 
 When this run's fix round merged the base branch and the merge had conflicts, the prompt also has a *Merge* section. It holds the conflicted files and what each side changed in them before the merge. The reviewer checks that both sides survived in each file. A dropped side is a blocking finding, unless a person's note asked for it. A merge without conflicts adds no *Merge* section.
-
-## A person's pull request
-
-NexKit reviews a person's pull request, but it never pushes to it or merges it. A change to `protected_paths`, such as a NexKit upgrade, is a person's pull request, and those are the changes that matter most to review. So `/nexkit review`, from someone with write access, also works on a pull request that NexKit did not open, from a branch of this repository.
-
-The run is the review round of a NexKit pull request, shown as `review (person)`. Its `verify` job runs `setup` and the checks on the head, as the configuration on the default branch says, without secrets. Then the `review` job reviews it. Both statuses are set on that head.
-
-- It pushes nothing, starts no fix or conflict round, and never merges, also with `merge.auto` on. A round whose review gave a verdict ends as `person_reviewed`, whatever the checks and the review found, and nobody is mentioned. The review says that a person makes any change. A review that gave none ends as on any pull request: it runs again after a transient error, after the waits of `retry.wait_minutes`, and otherwise `notify` hears of it.
-- The reviewer gets no plan. It judges the change against the pull request's title and description. It reviews `.github/`, `.nexkit/` and every other protected path like any other code, since a person wrote them. With no plan there are no acceptance criteria. NexKit drops any the reviewer still gives, so none blocks the review or waits for a person.
-- When the change touches `.nexkit/config.json`, `route` also reads that file at the head through the API, and loads it as `nexkit doctor` does, with NexKit's own code. Nothing of the head runs, and the checks still come from the default branch's configuration.
-
-  NexKit reads its configuration only from the default branch, so a file it refuses would stop every command once it merged, the one on the pull request that corrects it included. Such a file fails `nexkit/checks`, whose description and the round's comment name the error, whatever the checks and the review found, so the pull request cannot merge where the rules require that status. A file that loads changes nothing in the round. When GitHub does not answer, the status fails too, and says so.
-- The state comment keeps the review, so the next `/nexkit review` sees its findings.
-- `/nexkit fix` is refused there. A pull request that changes no file has nothing to review. A pull request from a fork runs nothing, since its checks would run code that nobody with write access pushed. Each reply says why.
-- Autopilot and `nexkit status` leave such a pull request out. Each review takes a new comment, so a new commit needs `/nexkit review` again. No sweep looks after a run lost on the way. Its comment says running, and both statuses stay `pending`, also where the rules require them, until a writer comments the command again.

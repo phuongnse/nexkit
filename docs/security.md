@@ -121,9 +121,15 @@ hold:
   One edit of a changed comment is a request, not a record: a writer's edit of the plan comment
   beyond its checkboxes, when GitHub's whole edit history shows it (see [A comment of NexKit was
   changed by someone else](needs-a-person.md#a-comment-of-nexkit-was-changed-by-someone-else)).
-  The comment still counts for nothing, and no marker is read from it or from any of its
+
+  The edited plan comment still counts for nothing, and no marker is read from it or from any of its
   revisions: the text the App wrote, which the edit history gives, and the edited text reach the
-  re-plan's prompt only as lines of a diff, redacted and with marker openings made inert.
+  re-plan's prompt, or the note of the fix round that carries the edit onto the open pull
+  request, only as lines of a diff, redacted and with marker openings made inert.
+
+  After that fix round, the App posts its own revision again as a new comment, which is a record
+  of NexKit's. It reads that revision, markers included, only from a whole history in which every
+  earlier revision is the App's, and the edited text is never posted.
 
   NexKit reads the edit history of the comments of bots that were edited, which needs only
   the read access every job's token has. It reads the texts of the revisions only of a comment

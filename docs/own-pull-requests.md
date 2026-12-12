@@ -8,7 +8,7 @@ NexKit's agents may not change `protected_paths`, so a change to `.github/` or `
 such as a NexKit upgrade, is a person's pull request. Comment `/nexkit review` on it, from an
 account with write access. NexKit runs its checks and its review on the head and sets
 `nexkit/checks` and `nexkit/review`, and reviews the protected paths like any other code.
-See [A person's pull request](stages.md#a-persons-pull-request).
+See [A person's pull request](a-persons-pull-request.md#a-persons-pull-request).
 
 A repository whose default-branch rules require those statuses needs no admin bypass: comment the command, read the review, and merge. A new commit needs the command again. The run never pushes, starts a fix round or merges, also with `merge.auto` on.
 

@@ -402,6 +402,7 @@ class ProgramTest(unittest.TestCase):
         self.assertFalse(machine.DEFAULTS["splits"])
         self.assertIs(machine.DEFAULTS["reviseSplits"], False)
         self.assertNotIn("reviseSplits", machine.KEPT)
+        self.assertNotIn("parentEnd", machine.KEPT)
 
     def test_the_answers_and_split_policies_are_refused_outside_their_values(self):
         cases = [

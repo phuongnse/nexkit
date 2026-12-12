@@ -152,7 +152,7 @@ A conflict round whose agent job found that git already merges the base branch c
 
 The round then carries out the answer. It does nothing when the item is ready. It merges when the engine accepts the change, which `merge.auto` leads to. It starts `/nexkit review` on the same head when the last checks and review were of another commit or did not pass. When the engine refuses the result, as when no fix run is pending, the round's comment asks for a person.
 
-A fix round that carried only writers' plain comments, and whose change check found that they ask for no change, sends the pending fix run's result with `noChangeAsked` (protocol 1.7), named by the pull request, its head and the run, and stores the engine's answer (`host.no_change_asked`).
+A fix round that carried only writers' plain comments, and whose change check or whose fix agent, which changed no files, found that they ask for no change, sends the pending fix run's result with `noChangeAsked` (protocol 1.7), named by the pull request, its head and the run, and stores the engine's answer (`host.no_change_asked`).
 
 A plan that only comments started carries the `auto` kind `commented`, which `route` reads only on a dispatch that autopilot started. When its change check finds that they ask for no change, its agent job runs no triage and no plan agent. The report job sends the pending plan run's result with `noChangeAsked`, named by the item and the run, and stores the engine's answer (`host.plan_no_change_asked`).
 

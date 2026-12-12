@@ -195,6 +195,8 @@ A 403 that never reached the API, such as Cloudflare's challenge page for the ru
 
 The implement or fix agent found nothing to change. The comment says what it found.
 
+A fix round that carries only writers' plain comments does not end here when its agent says that the comments ask for no change, such as a question. It ends as "no change asked": it counts no round, and the pull request goes on as before the comments. Its comment quotes the agent's answer.
+
 When an automatic fix round after failing checks names a cause outside the code, such as a package registry or a service that failed while a check ran (`cause_outside`), NexKit runs the checks and the review once more on the same commit. It does so within the same automatic round, and merges or reports as usual when they pass. When they fail again, the round ends as `recheck_failed` and waits for a person.
 
 The mention gives the agent's finding. Check the service, then comment `/nexkit review`. Or comment `/nexkit fix <instructions>` if the failure does come from the code. See [failing checks the base branch fixed](base-branch.md#failing-checks-the-base-branch-fixed).

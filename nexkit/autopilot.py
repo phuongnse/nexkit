@@ -78,6 +78,8 @@ from .state import (
     inert_markers,
     is_bot,
     latest_plan,
+    part_change_marker,
+    part_change_record,
     plan_data,
     planned_parts,
     protected_of,
@@ -1147,13 +1149,78 @@ def comment_changes(gh, comments, after=None):
     return sorted(found.values(), key=lambda change: (parse_iso(change["at"]), change["name"]))
 
 
+def part_changes(gh, number, comments, after=None, since_id=None):
+    """The changes that a revised split made to issue `number`, a part, which count: one for each
+    comment of `comments` that is the App's own record (`state.part_change_record`) of a part that
+    a writer's change of its parent led to, oldest first, as dicts {name, at, login, what, parent,
+    cause, url, comment, fields, before, after}. `what` is "part", `login` the writer whose change
+    of the parent `parent` it was, `cause` the link to that change or "", `url` the link to the
+    comment, `comment` its id, `fields` what the App rewrote ("title", "text"), and `before` and
+    `after` the part's text around the App's rewrite, None for one that GitHub did not give. A
+    change is named `part-change-<comment id>`. It counts when `number` is a part that autopilot
+    filed of `parent` and the writer can write now and is no bot (`_counts`), as for any writer's
+    change. With `since_id`, only a comment with a higher id counts, as `_commented_after` reads
+    comments after one, and with `after`, a time, only a comment posted then or later."""
+    limit = parse_iso(after) if after else None
+    found = []
+    issue = None
+    for comment in comments:
+        record = part_change_record(comment)
+        when = parse_iso(comment.get("created_at"))
+        if record is None or when is None or (limit and when < limit):
+            continue
+        if since_id is not None and comment["id"] <= since_id:
+            continue
+        if not _counts(gh, record["writer"]):
+            continue
+        issue = issue or gh.issue(number)
+        if not _part_of(issue, record["parent"]):
+            continue
+        before = text = None
+        if "text" in record["what"]:
+            before, text = _rewrite_texts(gh.issue_revisions(number), when)
+        found.append(
+            {
+                "name": f"part-change-{comment['id']}",
+                "at": comment["created_at"],
+                "login": record["writer"],
+                "what": "part",
+                "parent": record["parent"],
+                "cause": record["cause"],
+                "url": comment.get("html_url") or "",
+                "comment": comment["id"],
+                "fields": record["what"],
+                "before": before,
+                "after": text,
+            }
+        )
+    return sorted(found, key=lambda change: (parse_iso(change["at"]), change["name"]))
+
+
+def _rewrite_texts(revisions, when):
+    """(before, after) of the App's newest revision of an issue's text at or before the time
+    `when`, from `revisions`, (login, text, time) oldest first, or (None, None) when there is
+    none or one has no text."""
+    for at in range(len(revisions) - 1, 0, -1):
+        login, text, edited = revisions[at]
+        stamp = parse_iso(edited)
+        if is_bot(login) and stamp is not None and stamp <= when:
+            before = revisions[at - 1][1]
+            return (before, text) if before is not None and text is not None else (None, None)
+    return None, None
+
+
 def changed_after(gh, number, comments, since):
-    """The changes that count (`issue_changes`, `comment_changes`) after the comment `since`:
-    those of issue `number`'s title or text, which it reads only when GitHub lists an edit by a
-    person after the comment (`edited_after`), and edits of the comments `comments`, oldest
-    first."""
+    """The changes that count (`issue_changes`, `comment_changes`, `part_changes`) after the
+    comment `since`: those of issue `number`'s title or text, which it reads only when GitHub
+    lists an edit by a person after the comment (`edited_after`), edits of the comments
+    `comments`, and a revised split's rewrite of the part `number`, oldest first."""
     after = since.get("created_at")
-    found = [*edited_after(gh, number, since), *comment_changes(gh, comments, after)]
+    found = [
+        *edited_after(gh, number, since),
+        *comment_changes(gh, comments, after),
+        *part_changes(gh, number, comments, None if "id" in since else after, since.get("id")),
+    ]
     return sorted(found, key=lambda change: (parse_iso(change["at"]), change["name"]))
 
 
@@ -3505,11 +3572,14 @@ def split(gh, step, now=None):
     return f"Split #{number} into {listing}."
 
 
-def _revised_part(gh, number, change, plan, why):
+def _revised_part(gh, number, change, plan, why, writer="", cause=""):
     """Rewrite the part that `change` names, {number, key, title, body}, of the issue `number`, as
     the new plan has it, and say so on the part. A part that is closed, such as a merged one,
     or is not a part that autopilot filed of this issue, is never touched. `why` names the new
-    plan and the change that led to it. Returns whether the part changed."""
+    plan and the change that led to it. The comment ends with a part change marker that names
+    `number`, `writer`, whose change led to the revision, and the link `cause` to it, which the
+    part's own state reads as that writer's change of the part (`part_changes`); without a writer
+    it carries no marker, and the part follows nothing. Returns whether the part changed."""
     part = gh.issue(change["number"])
     if part.get("state") != "open" or not _part_of(part, number):
         return False
@@ -3525,11 +3595,20 @@ def _revised_part(gh, number, change, plan, why):
     if not what:
         return False
     gh.rewrite_issue(part["number"], title, body)
-    gh.comment(
-        part["number"],
+    text = (
         f"NexKit autopilot rewrote the {' and '.join(what)} of this part: the new plan "
-        f"changes it ({why}).",
+        f"changes it ({why})."
     )
+    record = {"parent": number, "writer": writer or "", "cause": cause or "", "what": what}
+    marker = part_change_marker(record) or part_change_marker({**record, "cause": ""})
+    if marker:
+        text += "\n\n" + marker
+    else:
+        print(
+            f"::warning::The change of #{number} that led to the revision names no writer, so "
+            f"part #{part['number']} follows no change of it."
+        )
+    gh.comment(part["number"], text)
     return True
 
 
@@ -3601,7 +3680,9 @@ def revise(gh, cfg, step, now=None):
     changed = [
         change["number"]
         for change in step["change"]
-        if _revised_part(gh, number, change, plan, why)
+        if _revised_part(
+            gh, number, change, plan, why, step.get("writer") or "", step.get("cause") or ""
+        )
     ]
     kept, closed = [], []
     for dropped in step["drop"]:

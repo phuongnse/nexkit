@@ -21,6 +21,7 @@ from .autopilot import (
     edited_after_vouch,
     in_repository,
     issue_changes,
+    part_changes,
     part_of_parent,
     plan_edit,
     pull_plan_edit,
@@ -162,12 +163,21 @@ def _line_diff(before, after):
 
 def edit_changes(gh, number, plan, comments=()):
     """The changes that writers made to issue `number`'s title or text after the plan comment
-    `plan` (`autopilot.issue_changes`), and the edits that authors made to their own comments
-    `comments` (`autopilot.comment_changes`), oldest first. Only `plan["created_at"]` of `plan`
-    is read."""
+    `plan` (`autopilot.issue_changes`), the edits that authors made to their own comments
+    `comments` (`autopilot.comment_changes`) and the rewrites that a revised split made to the
+    issue, a part (`autopilot.part_changes`), oldest first. Only `plan["created_at"]` and
+    `plan["id"]`, when it has one, are read: a comment that the plan's own comment is not before
+    gives no part change."""
     changes = [
         *issue_changes(gh, number, plan["created_at"]),
         *comment_changes(gh, comments, plan["created_at"]),
+        *part_changes(
+            gh,
+            number,
+            comments,
+            None if "id" in plan else plan["created_at"],
+            plan.get("id"),
+        ),
     ]
     return sorted(changes, key=lambda found: (parse_iso(found["at"]), found["name"]))
 
@@ -199,6 +209,8 @@ def edit_note(change, redact):
             diff = safe(_line_diff(before, after))
             ticks = fence(diff)
             text = f"Edited their comment {link}:\n\n{ticks}diff\n{diff}\n{ticks}"
+    elif change["what"] == "part":
+        text = _part_note(change, safe)
     elif change["what"] == "title":
         old = safe(before) if isinstance(before, str) else "an earlier title"
         new = safe(after) if isinstance(after, str) else "another title"
@@ -219,6 +231,26 @@ def edit_note(change, redact):
         "kind": "note",
         "text": text,
     }
+
+
+def _part_note(change, safe):
+    """The text of the discussion entry for the change `change` that a revised split made to this
+    part: #P changed, and NexKit rewrote the part's text, as a diff when GitHub gave both texts.
+    `safe` makes a text redacted and inert."""
+    parent, link = change["parent"], change["url"]
+    fields = " and ".join(change["fields"])
+    head = f"#{parent} changed, so NexKit rewrote the {fields} of this part ({link})"
+    before, after = change["before"], change["after"]
+    if "text" not in change["fields"]:
+        return f"{head}."
+    if before is None or after is None:
+        return (
+            f"{head}. GitHub did not give the text of this edit, so the part's text in this "
+            "prompt is the current one."
+        )
+    diff = safe(_line_diff(before, after))
+    ticks = fence(diff)
+    return f"{head}:\n\n{ticks}diff\n{diff}\n{ticks}"
 
 
 def plan_edit_note(edit):

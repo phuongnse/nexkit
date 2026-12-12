@@ -51,7 +51,8 @@ SINCE_PATTERN = re.compile(
 # The kinds of source that name an event, in the order that sources of one second take. An `edit`
 # is a writer's change of an issue's text, a `plan-edit` a writer's change of its plan comment,
 # and a `comment-edit` an author's change of their own comment, each named by the second it
-# was made. A new kind goes last, so that no stored cursor changes its place.
+# was made. A `part-change` is a revised split's rewrite of a part, named by the id of the App's
+# comment that says so. A new kind goes last, so that no stored cursor changes its place.
 SOURCES = (
     "comment",
     "review",
@@ -61,6 +62,7 @@ SOURCES = (
     "edit",
     "plan-edit",
     "comment-edit",
+    "part-change",
 )
 # How many times `apply` answers an event after a write came first, and how many seconds it
 # waits before each try again, each wait from half to one and a half times as long, so that

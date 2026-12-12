@@ -70,6 +70,15 @@ RUN_PLACEHOLDER = {"id": 10**20 - 1, "html_url": "https://github.com/" + "x" * 2
 # Answers that autopilot gave for the owner. Only where the marker ends NexKit's comment.
 ANSWERS_PREFIX = "<!-- nexkit:answers "
 ANSWERS = re.compile(r"\n*<!-- nexkit:answers ([A-Za-z0-9+/=]+) -->\s*\Z")
+# The App's comment on a part that a revised split rewrote: the writer's change of the parent that
+# led to it counts as that writer's change of the part. Only where the marker ends NexKit's comment.
+PART_CHANGE_PREFIX = "<!-- nexkit:part-change "
+PART_CHANGE = re.compile(r"\n*<!-- nexkit:part-change ([A-Za-z0-9+/=]+) -->\s*\Z")
+# What a part change record names a writer by, and the fields of a part that it lists.
+PART_CHANGE_LOGIN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,38}")
+PART_CHANGE_FIELDS = ("title", "text")
+# The longest link that a part change record keeps.
+PART_CHANGE_LINK = 300
 
 RUNNING, SUCCESS, FAILURE, PAUSED = "running", "success", "failure", "paused"
 # A paused run whose command another run carries on: resumed, replaced by a later command,
@@ -849,6 +858,48 @@ def answers_record(comment):
     except ValueError:
         return None
     return data if isinstance(data, dict) else {}
+
+
+def _part_change_fits(data):
+    """Whether `data` is a part change record: a positive parent number, a writer's login, a link
+    that has no whitespace or "", and a non-empty list of the fields that changed, each once."""
+    if not isinstance(data, dict) or set(data) != {"parent", "writer", "cause", "what"}:
+        return False
+    parent, writer, cause, what = (data[key] for key in ("parent", "writer", "cause", "what"))
+    if not isinstance(parent, int) or isinstance(parent, bool) or parent <= 0:
+        return False
+    if not isinstance(writer, str) or not PART_CHANGE_LOGIN.fullmatch(writer):
+        return False
+    if not isinstance(cause, str) or len(cause) > PART_CHANGE_LINK or re.search(r"\s", cause):
+        return False
+    if cause and not cause.startswith(("https://", "http://")):
+        return False
+    if not isinstance(what, list) or not what or len(set(what)) != len(what):
+        return False
+    return all(name in PART_CHANGE_FIELDS for name in what)
+
+
+def part_change_marker(record):
+    """The hidden line that ends the App's comment on a part that a revised split rewrote, or None
+    when `record` is not a part change record. `record` is {parent, writer, cause, what}: the
+    parent's number, the login of the writer whose change led to the revision, the link to that
+    change or "", and the fields that changed (`PART_CHANGE_FIELDS`). It holds no other text, so
+    no text from outside or from an agent opens a marker through it."""
+    return _encode(PART_CHANGE_PREFIX, record) if _part_change_fits(record) else None
+
+
+def part_change_record(comment):
+    """The record of a part change comment (`part_change_marker`) as {parent, writer, cause,
+    what}, or None for any other comment, one that someone else changed, one that the App did not
+    write, and one whose record holds anything but a number, a login, a link and field names."""
+    match = PART_CHANGE.search(comment.get("body") or "") if bot_record(comment) else None
+    if not match:
+        return None
+    try:
+        data = json.loads(base64.b64decode(match.group(1)))
+    except ValueError:
+        return None
+    return data if _part_change_fits(data) else None
 
 
 def profile_record(record):

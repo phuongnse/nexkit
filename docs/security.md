@@ -148,9 +148,11 @@ hold:
   before the state marker.
 
   The App's comment on a part that a revised split rewrote ends with a part change marker. It
-  counts only in that comment, unchanged beyond its checkboxes, and holds only the parent's number,
-  a login, a link and the names of the fields that changed, so no text from outside or from an
-  agent is in it. The part takes it as that writer's change only while the writer can write.
+  counts only in that comment, unchanged beyond its checkboxes, and holds the parent's number, a
+  login, a link and the names of the fields that changed. Below the first level it also holds a
+  chain of the changes above the parent, as up to 10 pairs of issue number and link. The marker
+  holds no text from outside or from an agent. The part takes it as that writer's change only while
+  the writer can write.
 
   A plan too long for one comment continues in more comments, each starting with a marker
   that names the plan's first comment and its number. That marker counts only at the start of a
@@ -179,8 +181,8 @@ hold:
 
 A pull request's CI can write as the Actions bot, also on code an agent wrote, so what that bot
 wrote proves nothing. NexKit never counts a marker in the Actions bot's comment, or in an issue it
-opened, as NexKit's, which includes the plans and rounds of earlier releases, as [Comments of
-earlier releases](configuration.md#the-github-app) says. An issue opened by a workflow of the
+opened, as NexKit's, which includes the plans and rounds of earlier releases, as [Moving to the
+GitHub App](configuration.md#moving-to-the-github-app) says. An issue opened by a workflow of the
 repository is trusted only through [the rule for such
 workflows](#people-without-write-access), never because the bot opened it.
 
@@ -217,9 +219,10 @@ marked, untrusted text, and what they do never starts work.
   - **A writer vouched for it** with [`/nexkit trust`](autopilot.md#vouching-for-an-issue), a
     comment that autopilot reads itself, so nothing an agent wrote into a comment of NexKit's can
     stand in for it.
-    - **An edit by anyone else after a writer vouched ends the trust.** The issue's author may
-      still edit such an issue, so each round NexKit starts, and each merge, looks for an edit by
-      anyone else right after it read the text, before any agent or setup.
+    - **An edit by someone without write access, after a writer vouched, ends the trust.** The
+      issue's author may still edit such an issue, so each round NexKit starts, and each merge,
+      looks for such an edit right after it reads the text, before any agent or setup. Edits by
+      writers and by NexKit's App do not count.
 
 ## Secrets
 

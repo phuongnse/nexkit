@@ -43,6 +43,7 @@ from nexkit.state import (
     latest_plan,
     plan_data,
     plan_data_record,
+    plan_record,
     profile_record,
     questions,
     read_state,
@@ -65,6 +66,8 @@ from tests.support import (
     store_pending,
 )
 from tests.test_autopilot import AutopilotCase, legacy_plan, pilot, plan_output
+from tests.test_conformance import FIXTURES, event_of
+from tests.test_engine_intake import example, finished
 from tests.test_item_state import CREATED
 from tests.test_item_state import step as engine_step
 from tests.test_report import (
@@ -7302,6 +7305,95 @@ class NoChangeFoundTest(RoundCase):
                     call()
 
 
+class PlanRecordPartsTest(TestCase):
+    """What a new plan's `part` and `changed` become in the plan comment's record and in the
+    plan result that the host rebuilds from it, so that a revised split reaches the engine."""
+
+    POLICIES = {"planApproval": "autoWhenClean", "splits": True, "reviseSplits": True}
+    WRITER = {"id": "w", "role": "writer"}
+
+    def test_the_record_keeps_part_and_changed_only_of_a_valid_part(self):
+        entries = [
+            {"title": "A", "part": 3, "changed": True},
+            {"title": "B", "part": 4},
+            {"title": "C", "part": 5, "changed": 1},
+            {"title": "D", "part": 0, "changed": True},
+            {"title": "E", "part": -1, "changed": True},
+            {"title": "F", "part": True, "changed": True},
+            {"title": "G", "part": "3", "changed": True},
+            {"title": "H", "changed": True},
+        ]
+        split = plan_record({"too_large": True, "split": entries})["split"]
+        self.assertEqual(
+            [(e.get("part"), e.get("changed")) for e in split],
+            [(3, True), (4, None), (5, None)] + [(None, None)] * 5,
+        )
+
+    def test_the_result_carries_part_and_changed_of_a_kept_part_only(self):
+        record = {
+            "too_large": True,
+            "split": [
+                {"title": "A", "part": 3, "changed": True},
+                {"title": "B", "part": 4},
+                {"title": "C", "part": 0, "changed": True},
+                {"title": "D", "part": True, "changed": True},
+                {"title": "E"},
+            ],
+        }
+        parts = host.plan_output({}, record, {})["split"]
+        self.assertEqual(
+            [(e.get("part"), e.get("changed")) for e in parts],
+            [(3, True), (4, False)] + [(None, None)] * 3,
+        )
+        old = host.plan_output({}, {"too_large": True, "split": [{"title": "A"}]}, {})["split"]
+        self.assertNotIn("part", old[0])
+
+    def test_a_revised_plan_reaches_the_engine_with_what_it_adds_changes_and_drops(self):
+        parts = [{"item": "43", "state": "accepted"}, {"item": "44", "state": None}]
+        state = example("split", parts=[*parts, {"item": "45", "state": None}])
+        entries = [
+            {"title": "The schemas", "part": 43},
+            {"title": "The step, rewritten", "part": 44, "changed": True},
+            {"title": "The docs", "depends_on": [2]},
+        ]
+        plan = {**copy.deepcopy(FIXTURES["planSplit"]), "split": entries}
+
+        def send(state, event, n):
+            event = {**event_of(event, state, 1), "id": f"e{n}", "item": state["item"]}
+            request = {
+                "protocol": 1,
+                "call": "step",
+                "state": state,
+                "event": event,
+                "policies": self.POLICIES,
+            }
+            answer = engine.answer(request)
+            self.assertNotIn("error", answer)
+            return answer["state"], answer["actions"]
+
+        planning, _ = send(state, {"kind": "commented", "by": self.WRITER}, 1)
+        self.assertEqual(planning["state"], "planning")
+        for lossy in (False, True):
+            output = copy.deepcopy(plan)
+            record = plan_record(output)
+            if lossy:
+                # What the record kept before: no `part`, so every entry is a new part.
+                for entry in record["split"]:
+                    entry.pop("part", None)
+                    entry.pop("changed", None)
+            result = host.plan_output({}, record, {})
+            new, actions = send(planning, finished(planning, result), 2)
+            [create] = [a for a in actions if a["kind"] == "createParts"]
+            if lossy:
+                self.assertEqual(len(create["parts"]), 3)
+                self.assertEqual(create["change"], [])
+                continue
+            self.assertEqual([part["key"] for part in create["parts"]], [3])
+            self.assertEqual([c["item"] for c in create["change"]], ["44"])
+            self.assertEqual(create["drop"], [{"item": "45"}])
+            self.assertEqual(new["state"], "split")
+
+
 class PartEndedTest(RoundCase):
     """A part that NexKit merged ends its parent only as the engine decides it on the parent's
     stored state, under `parentEnd`: `close_parent_issues` on gives `whenPartAccepted`, off gives
@@ -7599,6 +7691,77 @@ class PartEndedTest(RoundCase):
             record = {"command": "split", "target": 1, "parts": [23]}
             autopilot._save_record(self.gh, step, record, "NexKit revised the split.", record_at)
         self.close(22)
+
+    REVISING = {"planApproval": "autoWhenClean", "splits": True, "reviseSplits": True}
+
+    def hand_split(self, marker):
+        """Parent 1 in `split` with parts 20 and 21 open, as sub-issues that carry autopilot's
+        part marker when `marker` is true and that a writer made by hand otherwise."""
+        seed(self.gh, self.cfg, 1)
+        body = "<!-- nexkit:part 1 -->\nDo it." if marker else "Do it."
+        for number in (20, 21):
+            self.gh.add_issue(number, body=body, user=BOT_LOGIN if marker else "alice")
+            self.gh.parents[number] = 1
+        wait = {"id": "w1.1", "for": "parts", "until": None, "on": None}
+        parts = [{"item": "20", "state": None}, {"item": "21", "state": None}]
+        restate(self.gh, 1, state="split", parts=parts, waits=[wait], pending=[])
+
+    def revising(self, found=None):
+        """The policies with `reviseSplits` on, as a host that turned it on gives them."""
+        return {**host.policies(self.cfg), **self.REVISING, **(found or {})}
+
+    def test_only_a_split_that_autopilot_filed_is_revised_by_a_writers_comment(self):
+        event = {
+            "protocol": 1,
+            "kind": "commented",
+            "id": "comment-9",
+            "item": "1",
+            "at": "2026-01-02T00:00:00Z",
+            "by": {"id": "alice", "role": "writer"},
+            "text": {"name": "comment", "ref": "9"},
+        }
+        for marker, state in ((False, "split"), (True, "planning")):
+            for how in ("decide_all", "take"):
+                with self.subTest(marker=marker, how=how):
+                    self.hand_split(marker)
+                    if how == "decide_all":
+                        found, _ = host.decide_all(
+                            self.gh,
+                            self.cfg,
+                            1,
+                            [event],
+                            found_policies=self.revising(),
+                            write=True,
+                        )
+                    else:
+                        self.gh.human_comment(1, "Change it.", at="2026-01-02T00:00:00Z")
+                        revising = self.revising()
+                        with mock.patch.object(host, "policies", return_value=revising):
+                            host.take(self.gh, self.cfg, 1)
+                        found = item_state.read(self.gh, 1)[1]
+                    self.assertEqual(found["state"], state)
+                    kinds = [a["kind"] for a in found["pending"]]
+                    self.assertEqual("runAgent" in kinds, marker)
+                    self.setUp()
+
+    def test_the_split_policies_read_the_sub_issues_at_most_once_and_only_when_needed(self):
+        self.hand_split(False)
+        state = item_state.read(self.gh, 1)[1]
+        cache = []
+        with mock.patch.object(autopilot, "filed_split", return_value=False) as filed:
+            found = host._split_policies(self.gh, 1, self.revising(), state, cache)
+            again = host._split_policies(self.gh, 1, self.revising(), state, cache)
+        self.assertIs(found["reviseSplits"], False)
+        self.assertIs(again["reviseSplits"], False)
+        filed.assert_called_once()
+        off = {**self.revising(), "reviseSplits": False}
+        creating = {**state, "pending": [{"kind": "createParts"}]}
+        bare = {**state, "parts": []}
+        with mock.patch.object(autopilot, "filed_split") as filed:
+            for given, on in ((state, off), (creating, self.revising()), (bare, self.revising())):
+                self.assertIs(host._split_policies(self.gh, 1, on, given, []), on)
+            self.assertIs(host._split_policies(self.gh, 1, off, None, []), off)
+        filed.assert_not_called()
 
     def test_a_revision_that_is_pending_but_not_carried_out_answers_stays_and_stores_nothing(self):
         # The parent's `revise` step has not run: no record of autopilot's is newer than the plan.

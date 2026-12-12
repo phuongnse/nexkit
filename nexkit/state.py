@@ -519,7 +519,9 @@ def protected_of(record):
 
 
 def plan_record(output, passed=(), comments=1):
-    """What the record of a plan comment holds of the plan `output` (`plan_data_record`)."""
+    """What the record of a plan comment holds of the plan `output` (`plan_data_record`). Each
+    entry of a split keeps `part` and `changed` of the plan's entry when it names an existing
+    part (`part_number`), so that a new plan's revision of a split reaches the engine."""
     data = {
         "questions": stored_questions(output.get("questions")),
         "too_large": bool(output.get("too_large")),
@@ -543,10 +545,28 @@ def plan_record(output, passed=(), comments=1):
                 "title": clip(item.get("title"), 256),
                 "body": (item.get("body") or "").strip(),
                 "depends_on": depends_on(item, number),
+                **_kept_part(item),
             }
             for number, item in enumerate(split if len(split) <= MAX_PARTS else [], 1)
         ]
     return data
+
+
+def part_number(value):
+    """`value` when it names an existing part of a split: an int above 0 and not a bool.
+    Otherwise None."""
+    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+        return value
+    return None
+
+
+def _kept_part(item):
+    """What the record adds to the entry of a plan's split `item` when it names an existing part
+    (`part`): that part's number, and `"changed": true` when the plan rewrites it."""
+    kept = part_number(item.get("part"))
+    if kept is None:
+        return {}
+    return {"part": kept, **({"changed": True} if item.get("changed") is True else {})}
 
 
 # The plan comment's *Suggested split*, up to the implementation notes or the record: a

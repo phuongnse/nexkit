@@ -13,7 +13,7 @@ This section maps the engine's words onto GitHub.
 | Where the state lives | One comment of NexKit's App on the work item, ending with the marker `nexkit:item-state` |
 | Events from | GitHub's events, commands and the hourly schedule |
 | Runs actions in | Workflow runs, a round as one run |
-| A run begins | The route job of NexKit's own dispatch that carries a pending action sends `actionStarted` before any agent runs, and carries the action out only while the stored state still holds it |
+| A run begins | The route job of NexKit's own dispatch that carries a pending action sends `actionStarted` before any agent runs, and carries the action out only while the stored state still holds it. The route job of a person's comment or review that starts an implement or fix round sends it too |
 | Checks | The repository's `checks` |
 | Accept | A squash merge |
 | People who decide | `notify` |

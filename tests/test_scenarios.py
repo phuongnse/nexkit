@@ -2592,6 +2592,64 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(said, [False, True, False])
         self.assertIn("round 2: fix", rounds[1])
 
+    def test_a_comment_during_a_persons_fix_round_is_carried_by_one_round_after_it(self):
+        """A person's `/nexkit fix` round carries a change that waited under a hold. Its run
+        begins, which the host reports as it does for a dispatch, so a writer's comment made
+        while it runs is not in its note: one round after it carries that comment."""
+        fixes = []
+
+        def now():
+            return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        def question(pipe, pull):
+            # The run of the item's group takes it while the round runs.
+            pipe.gh.human_comment(6, "Why 300?", login="olivia", at=now())
+            pipe.take_run(5)
+
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                return plan(acceptance_criteria=["A name has at most 100 characters."])
+            if inputs["command"] == "go":
+                return done()
+            fixes.append(inputs)
+            found = done()
+            if len(fixes) == 1:
+                found["meanwhile"] = question
+            return found
+
+        settings = {"labels": {"on-hold": {"hold": True}}}
+        pipe = Pipeline(self, config(merge={"auto": False}, autopilot=settings), script)
+        pipe.issue(5)
+        pipe.play()
+        pipe.gh.issues[5]["labels"] = [{"name": "on-hold"}]
+        early = (datetime.now(UTC) - timedelta(seconds=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        pipe.gh.label_event(5, "on-hold", at=early)
+        pipe.gh.human_comment(6, "And 300 for admins.", login="olivia", at=now())
+        pipe.take_run(5)
+        self.assertEqual(pipe.play(), [("plan", 5), ("go", 5)])
+        self.assertIn("requirementsChanged", item_state.read(pipe.gh, 5)[1])
+        asked = pipe.gh.human_comment(6, "/nexkit fix Allow 300.", at=now())
+        event = {"action": "created", "issue": {"number": 6, "pull_request": {}}, "comment": asked}
+        pipe.head(6)
+        decision = self.routed(pipe.gh, pipe.cfg, event)[0]
+        self.assertEqual((decision["action"], decision.get("reason")), ("fix", None))
+        [fix] = [a for a in item_state.read(pipe.gh, 5)[1]["pending"] if a.get("stage") == "fix"]
+        self.assertTrue(fix["started"])
+        pipe.carry_out(decision)
+        # The person's round did not carry the question, which came after it began.
+        record = item_state.read(pipe.gh, 5)[1].get("requirementsChanged")
+        self.assertIsNotNone(record)
+        pipe.gh.issues[5]["labels"] = []
+        pipe.gh.label_event(5, "on-hold", "unlabeled", at=now())
+        pipe.take_run(5)
+        played = pipe.play()
+        # The person's round, then exactly one round that carries the question.
+        self.assertEqual(played, [("plan", 5), ("go", 5), ("fix", 6), ("fix", 6)])
+        self.assertEqual(len(fixes), 2)
+        self.assertEqual(fixes[-1]["auto"], "autopilot,requirements")
+        self.assertIn("Why 300?", fixes[-1]["note"])
+        self.assertNotIn("requirementsChanged", item_state.read(pipe.gh, 5)[1])
+
     def test_a_round_no_change_came_after_does_not_say_the_requirements_changed_meanwhile(self):
         with mock.patch("nexkit.report._changed_during_round", return_value=False):
             pipe, played, _ = self.change_during_go_and_question_during_fix()

@@ -188,6 +188,8 @@ The run in `resume` that waits for paused commands writes nothing either. For ea
 
 A run that NexKit dispatches to carry out a pending action (a plan, go, fix or review) first stores `actionStarted` for that action, named `dispatch-<run id>-started` (`host.command`), and then carries the action out only while the stored state still holds it. A run attempted again has the same run id, so the engine answers its start as unchanged and the run carries the action out again.
 
+A fix or implement round that a person's comment or review started has no dispatch, so its run stores `actionStarted` too, named `<event id>-started`, when it begins (`host._began_round`). A writer's change made while the round runs then waits for the round after it, instead of counting as part of its note.
+
 A collaborator's comment, or a writer's change of the issue's title or text, that the group took before the run's start replaces the automatic go with a plan. The dispatch is then a new request, which the engine refuses while the item plans, so no agent runs, and autopilot's next step starts `/nexkit plan`. The same holds for a person's `/nexkit go` that a change taken later in the same run replaced: it is refused. A comment or a change taken after the start leaves the go running.
 
 ### Answer a command from the stored state

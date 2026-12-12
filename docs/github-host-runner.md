@@ -20,6 +20,6 @@ null: the publish job makes the commit, and nothing asks the same session again.
 Only GitHub shows these facts, so the host gives them to the engine as they are, and the engine decides from them.
 
 - Which reset a usage limit gives, and what counts as a lost run. The count of losses is the stored one.
-- Whether a pull request conflicts, is behind or is acceptable, which [the table of the GitHub host's page](github-host.md#the-engines-words-on-github) reads from GitHub's state.
+- Whether a pull request conflicts, is behind or is acceptable, which [the table of the GitHub host's page](github-host-words.md#the-engines-words-on-github) reads from GitHub's state.
 - A hold label, a fork, a writer's vouch, an edit after a vouch, a person's own pull request and an unknown command.
 - Parts that were never filed as sub-issues, and an implement round that still runs.

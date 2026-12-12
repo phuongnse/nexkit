@@ -355,8 +355,9 @@ class Pipeline:
         lines = maintain(
             self.gh, decision, self.cfg, workflow="nexkit.yml", ref="main", alerts=self.alerts
         )
-        # A split that GitHub refused in part still starts the sweep.
-        if any(line.startswith(("Split #", "Could not split #")) for line in lines):
+        # A split that GitHub refused in part still starts the sweep, and so does a revised one.
+        starts = ("Split #", "Could not split #", "Revised the split of #")
+        if any(line.startswith(starts) for line in lines):
             self.split_sweeps.update(
                 place
                 for place in range(before, len(self.gh.dispatches))
@@ -739,8 +740,10 @@ class Pipeline:
                 match = autopilot.RECORD_PATTERN.search(comment["body"])
                 if match and comment["user"]["login"] == BOT_LOGIN:
                     record = json.loads(base64.b64decode(match.group(1)))
-                    at = datetime.fromisoformat(record["at"].replace("Z", "+00:00")) - step
-                    record["at"] = autopilot.iso(at)
+                    for key in ("at", "split_at"):
+                        if record.get(key):
+                            at = datetime.fromisoformat(record[key].replace("Z", "+00:00")) - step
+                            record[key] = autopilot.iso(at)
                     comment["body"] = autopilot.RECORD_PATTERN.sub(
                         autopilot.record_marker(record), comment["body"]
                     )
@@ -4953,6 +4956,148 @@ class ScenarioTests(unittest.TestCase):
         pipe.play()
         self.assertEqual(pipe.gh.issues[5]["state"], "open")
         self.assertTrue(pipe.gh.comments_matching(5, "Every sub-issue of this parent issue"))
+
+    def revised_split(self, revision, merge=True, parts=3, ask=lambda number: True):
+        """A pipeline in which autopilot split `#5` into `parts` parts, whose second plan of `#5` is
+        `revision(pipe)`, a list of split entries. The plan of each part whose number `ask` (a
+        function) accepts waits for a person, with a question that has no recommended option; the
+        others need nobody. Played until it rests; no writer has changed `#5` yet."""
+        first = [
+            {"title": f"Part {n}", "body": f"Do {n}.", "depends_on": []}
+            for n in range(1, parts + 1)
+        ]
+        asked = [{"question": "Which port?", "options": ["80", "8080"], "recommended": 0}]
+        plans = itertools.count()
+
+        def script(pipe, inputs):
+            if inputs["command"] != "plan":
+                return done()
+            if inputs["number"] == "5":
+                if next(plans) == 0:
+                    return plan(too_large=True, split=first)
+                return plan(too_large=True, split=revision(pipe))
+            return plan(questions=asked) if ask(int(inputs["number"])) else plan()
+
+        pipe = Pipeline(self, config(merge={"auto": merge}), script)
+        pipe.issue(5)
+        pipe.play()
+        return pipe
+
+    def writer_comments(self, pipe, text="Please also rename the second part."):
+        """A writer's comment on `#5`, now, which the next play takes as a change."""
+        at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return pipe.gh.human_comment(5, text, at=at)
+
+    def test_a_writers_comment_on_a_split_issue_plans_it_again_and_revises_its_parts(self):
+        def revision(pipe):
+            first, second, third = (sub["number"] for sub in pipe.gh.sub_issues(5))
+            return [
+                {"title": "Part 1", "body": "Do 1.", "depends_on": [], "part": first},
+                {
+                    "title": "Renamed part",
+                    "body": "Do 2 as the writer asks.",
+                    "depends_on": [],
+                    "part": second,
+                    "changed": True,
+                },
+                {"title": "Added part", "body": "Do 4.", "depends_on": [], "part": 0},
+            ]
+
+        pipe = self.revised_split(revision)
+        before = [sub["number"] for sub in pipe.gh.sub_issues(5)]
+        self.assertEqual(before, [6, 7, 8])
+        self.assertEqual(
+            [(c, n) for c, n, _ in pipe.played], [("plan", 5)] + [("plan", n) for n in before]
+        )
+        comment = self.writer_comments(pipe)
+        played = pipe.play()
+        # `#5` was planned once more, and the writer's comment got 👀.
+        self.assertEqual([found for found in played if found[1] == 5], [("plan", 5), ("plan", 5)])
+        # The added part, `#9`, plans like the others, and the parts that stay start nothing.
+        self.assertEqual(played[4:], [("plan", 5), ("plan", 9)])
+        self.assertIn((comment["id"], "eyes"), pipe.gh.reactions)
+        # One part's text changed, a part was added, and the unstarted part closed as not planned.
+        self.assertEqual(pipe.gh.issues[7]["title"], "Renamed part")
+        self.assertIn("Do 2 as the writer asks.", pipe.gh.issues[7]["body"])
+        self.assertTrue(pipe.gh.issues[7]["body"].startswith("<!-- nexkit:part 5 -->"))
+        added = [sub["number"] for sub in pipe.gh.sub_issues(5) if sub["number"] not in before]
+        self.assertEqual(len(added), 1)
+        self.assertEqual(pipe.gh.issues[added[0]]["title"], "Added part")
+        self.assertEqual(pipe.gh.issues[8]["state"], "closed")
+        self.assertEqual(pipe.gh.issues[8]["state_reason"], "not_planned")
+        self.assertEqual(pipe.gh.issues[6]["state"], "open")
+        self.assertEqual(item_state.read(pipe.gh, 5)[1]["state"], "split")
+        pipe.check(quiet=True)
+
+    def test_a_part_with_an_open_pull_request_that_the_new_plan_drops_stays_and_waits_for_a_person(
+        self,
+    ):
+        def revision(pipe):
+            _, second, third = (sub["number"] for sub in pipe.gh.sub_issues(5))
+            return [
+                {"title": "Part 2", "body": "Do 2.", "depends_on": [], "part": second},
+                {"title": "Part 3", "body": "Do 3.", "depends_on": [], "part": third},
+            ]
+
+        # Without `merge.auto`, part 6's pull request waits for a person, and parts 7 and 8 ask.
+        pipe = self.revised_split(revision, merge=False, ask=lambda number: number != 6)
+        pull = next(iter(pipe.gh.pulls))
+        self.assertEqual(pipe.gh.pulls[pull]["state"], "open")
+        self.writer_comments(pipe)
+        pipe.play()
+        # The part and its pull request stay open, and `#5` waits for a person, naming the part.
+        self.assertEqual(pipe.gh.issues[6]["state"], "open")
+        self.assertEqual(pipe.gh.pulls[pull]["state"], "open")
+        self.assertEqual(pipe.gh.issues[7]["state"], "open")
+        step = autopilot.assess(
+            pipe.gh, pipe.cfg, pipe.gh.issue(5), autopilot.nexkit_pulls(pipe.gh)
+        )
+        self.assertEqual((step["state"], step["person"]), ("waits", True), step)
+        self.assertTrue(step["reason"].startswith(autopilot.KEPT_PART_DO.format(part=6)), step)
+        self.assertIn("#6", step["reason"])
+        self.assertTrue(step["mentioned"])
+        self.assertEqual(item_state.read(pipe.gh, 5)[1]["state"], "split")
+        pipe.check(quiet=True)
+        # Once the part closes, `#5` goes back to waiting on its parts, with no person.
+        pipe.gh.close_issue(6, "not_planned")
+        step = autopilot.assess(
+            pipe.gh, pipe.cfg, pipe.gh.issue(5), autopilot.nexkit_pulls(pipe.gh)
+        )
+        self.assertEqual(step["reason"], autopilot.PARENT_WAIT)
+        self.assertFalse(step["person"])
+
+    def test_a_merged_part_stays_merged_and_untouched_when_the_new_plan_adds_a_part(self):
+        def revision(pipe):
+            first, second, third = (sub["number"] for sub in pipe.gh.sub_issues(5))
+            return [
+                {"title": "Part 1", "body": "Do 1.", "depends_on": [], "part": first},
+                {"title": "Part 2", "body": "Do 2.", "depends_on": [], "part": second},
+                {"title": "Part 3", "body": "Do 3.", "depends_on": [], "part": third},
+                {"title": "Added part", "body": "Do 4.", "depends_on": [], "part": 0},
+            ]
+
+        # Part 6 runs to its merge, and parts 7 and 8 wait for a person.
+        pipe = self.revised_split(revision, ask=lambda number: number != 6)
+        self.assertEqual(pipe.gh.issues[6]["state"], "closed")
+        self.assertEqual(pipe.gh.issues[6]["state_reason"], "completed")
+        merged = [pull for pull in pipe.gh.pulls.values() if pull["merged"]]
+        self.assertEqual(len(merged), 1)
+        comments = len(pipe.gh.comments(6))
+        body = pipe.gh.issues[6]["body"]
+        self.writer_comments(pipe)
+        pipe.play()
+        # The merged part stays merged and closed, with no new comment and its text as it was.
+        self.assertEqual(pipe.gh.issues[6]["state"], "closed")
+        self.assertEqual(pipe.gh.issues[6]["state_reason"], "completed")
+        self.assertEqual(len(pipe.gh.comments(6)), comments)
+        self.assertEqual(pipe.gh.issues[6]["body"], body)
+        self.assertTrue(all(pull["merged"] for pull in merged))
+        # The new part is filed, and the parts that stay are still open.
+        added = [sub for sub in pipe.gh.sub_issues(5) if sub["number"] > 8]
+        self.assertEqual([sub["title"] for sub in added], ["Added part"])
+        self.assertEqual([pipe.gh.issues[n]["state"] for n in (7, 8)], ["open", "open"])
+        self.assertEqual(item_state.read(pipe.gh, 5)[1]["state"], "split")
+        pipe.check(quiet=True)
 
     def test_a_parent_that_was_not_closed_after_its_last_part_is_closed_by_a_sweep(self):
         parts = [

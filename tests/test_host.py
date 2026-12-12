@@ -3337,7 +3337,7 @@ class PoliciesTest(HostCase):
                 "splits": True,
                 "splitParts": 10,
                 "splitDepth": 3,
-                "reviseSplits": False,
+                "reviseSplits": True,
                 "retryWaits": [15, 30, 60],
                 "lostWaits": [0, 30, 60, 120],
                 "budgets": {
@@ -3358,6 +3358,10 @@ class PoliciesTest(HostCase):
         found = host.policies(self.cfg | {"autopilot": {**self.cfg["autopilot"], "enabled": False}})
         found = (found["planApproval"], found["answers"], found["afterFailure"], found["splits"])
         self.assertEqual(found, ("person", "never", "person", False))
+        # An item that autopilot takes is revised when a writer changes it, and one that it does
+        # not take never is.
+        self.assertIs(host.policies(pilot())["reviseSplits"], True)
+        self.assertIs(host.policies(pilot(), taken=False)["reviseSplits"], False)
         self.assertIs(host.policies(make_config())["reviseSplits"], False)
         cfg = make_config(
             merge={"auto": True},

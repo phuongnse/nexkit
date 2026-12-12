@@ -61,6 +61,7 @@ This table gives the outcome for each state of an open issue in scope, at each s
 | Blocked or failed `/nexkit go`, not for running out of time, and something changed since its round started. A change is a collaborator's comment, other than with a command, a writer's edit of the issue's title or text or of their own comment, or an issue that blocks it closed, such as one a person marked as its blocker after the round asked to wait for it. | Starts `/nexkit plan`, so the plan holds the change. Otherwise it waits for a person. A blocker that closed before the round started changes nothing. |
 | `/nexkit go` or fix round ran out of time | Starts `/nexkit plan` once, asking for parts that each fit one session. When that plan does not split the issue and needs nobody, starts `/nexkit go`, or `/nexkit fix` on its pull request. |
 | Parent whose sub-issues are all closed | With `close_parent_issues`, NexKit closes it, unless a person must decide: no sub-issue completed, a parent whose stored state was written before it had sub-issues, or its only completed one is past the first ten. Without the setting, a person closes it. Its own plan, when it finds no change, closes it. |
+| A writer changes an issue that autopilot split, after its plan | Plans it again once, then revises its parts (see [Parts of a split](#parts-of-a-split)). Changes that start nothing above start nothing here, nor does any change to a split made by hand. |
 | Parent whose plan, from before autopilot filed its parts, lists more parts than it has sub-issues | Nothing: a person opens the missing parts or closes the parent. NexKit does not close it when its sub-issues close. |
 | In a wave above 0, with an issue of a lower wave in its milestone open | Nothing yet: it starts once they are closed (see [Labels](#order-issues-and-steer-them-with-labels)). |
 | On hold | Nothing: no plan, no `/nexkit go`, no round and no merge (see [Labels](#order-issues-and-steer-them-with-labels)). |
@@ -85,7 +86,7 @@ The scope decides which open issues autopilot takes, and it never touches one ou
 The order decides which ready issue starts first. The settings below can change that order, or make an issue wait or hold.
 
 - **Order.** Issues with a label of `autopilot.priority` go first, in the list's order, and an issue with several takes the highest. By default those are NexKit's own issues: `bug` issues for CI failures, then [Dependabot advisories](dependabot-advisories.md), then flaky runs. Then, with `null`, come the issues of each open milestone in the milestone scope's order, then those without one. Each group is oldest first. With `max_parallel`, an earlier milestone's issues start first.
-- **Ready.** An issue is ready when no issue that blocks it (GitHub's *blocked by* relationships) is open. Sub-issue order does not count, and text such as "Depends on #12" is not read. A parent issue is never planned itself: its sub-issues are. Mark *blocked by* only for a real prerequisite, since an unneeded mark slows the work. Touching the same files is no reason, since NexKit resolves conflicts. The [`request` skill](../skills/request/SKILL.md) has the rules.
+- **Ready.** An issue is ready when no issue that blocks it (GitHub's *blocked by* relationships) is open. Sub-issue order does not count, and text such as "Depends on #12" is not read. A parent issue is not planned itself: its sub-issues are, unless a writer changes it (see [Parts of a split](#parts-of-a-split)). Mark *blocked by* only for a real prerequisite, since an unneeded mark slows the work. Touching the same files is no reason, since NexKit resolves conflicts. The [`request` skill](../skills/request/SKILL.md) has the rules.
 - **Labels.** Each label is declared once in `autopilot.labels`:
 
   ```json
@@ -194,37 +195,11 @@ on:
 
 The `nexkit` job's `if` must let `"workflow_run"` through, as `nexkit init` writes it. A run that passed at once starts no sweep, unless a `bug` issue about its workflow is open. GitHub sends this event also for the runs that NexKit starts, since it starts them as its App. Without the trigger, the end of the next NexKit run notices a finished run, and failing that, the hourly schedule does.
 
-### Titles of CI issues
-
-An issue for a CI failure says what fails, where, and whether it fails at times or on the branch, in plain words. The body keeps the full names, files and lines. These rules write the title:
-
-- Double quotes mark a test, job or step name. There are no backticks, and a name is never shortened.
-- A test is named by the last segment of its annotation's title, after the last ` › ` or ` > `, and by its file name.
-- A title is cut only past GitHub's 256 characters, at a word boundary. A cut title ends with "(cut: the issue's first line holds it whole)", and the issue's body then opens with the whole title, in quotes, before the mentions.
-- A red branch's title names the failures of its latest attempt: one, or up to three of one kind when they are tests, jobs or steps, else how many.
-- An annotation names a failure by its title, or else by its file and line. The runner's own "Process completed with exit code" names nothing. A job without an annotation that names a failure is named by its first failed step and the message of the job's first error annotation. A step that fails the same way in several jobs or workflows is one failure with one issue.
-
-| Failure | Title |
-|---|---|
-| A test | Test "a customer pays for an order and the shop shows the receipt" in order-checkout.spec.ts fails at times on main |
-| A Vitest test | Test "pages through more than twenty orders" in OrderHistory.test.tsx fails at times on main |
-| An annotation with only a file and line | Line 12 of src/orders.ts fails at times on main |
-| An annotation with only a file | src/orders.ts fails at times on main |
-| A job, or a step named like its job | Job "Integration tests" in ci.yml fails at times on main |
-| A step | Step "Unit tests" of job "Lint and unit tests" in ci.yml fails at times on main |
-| A step that failed the same way in several jobs | Step "Run actions/setup-dotnet@v5" in 3 jobs of ci.yml fails at times on main |
-| Runs with no failed job, two within a day | ci.yml does not start at times on main |
-| A run with more than five new failures | Run 123 of ci.yml failed in 7 ways at once on main |
-| A red branch | Steps "Lint" and "Unit tests" in ci.yml fail on main |
-| A red branch, failures of several kinds or more than three | ci.yml fails in 4 ways on main |
-| A red branch, two annotations with only a file and line | ci.yml fails in 2 ways on main |
-| A red branch with no failed job, also when run again | ci.yml does not start on main |
-
-The marker, not the title, ties a failure to its issue, so an older title keeps its records.
-
 ### Parts of a split
 
 Each part is a sub-issue that takes the issue's milestone and labels, so it runs in the same wave. Parts that autopilot creates are trusted, since they start with a NexKit marker and are sub-issues of a trusted issue. A part whose own plan is too large is split again. [Limits on parts](work-without-a-command.md#limits-on-parts) sets the limits: a part inherits the time-outs of the issues above it, a part titled like its parent gets no part, and parts go at most `autopilot.max_depth` levels deep, three by default.
+
+A writer's change to an issue that autopilot split plans it once more, and the parent's next step carries out the new plan's revision of its parts. [Answers and splits](work-without-a-command.md#answers-and-splits) says how.
 
 A plan whose change needs a protected path puts that change in its own part when the rest can merge first. Only that part waits for a hand-made change, and the other parts go on ([the plan's change is in protected paths](needs-a-person-plans.md#the-plans-change-is-in-protected-paths)).
 

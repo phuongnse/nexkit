@@ -79,6 +79,9 @@ CASES = {
     ("autopilot", "_parent_step", "<expr>", 1): [
         ("parent_without_close", ("open new parts",)),
     ],
+    ("autopilot", "_parent_wait", "<expr>", 1): [
+        ("kept_part", ("close the part", "merge its pull request")),
+    ],
     ("autopilot", "_assess", "TRUST_DO", 1): [
         ("opened_by_a_reader", ("vouch for it",)),
     ],
@@ -373,6 +376,32 @@ class WaitCases(test_autopilot.AnswerAndSplitCase):
         step = autopilot._assess(self.gh, self.cfg, self.gh.issue(5), {}, where=self.where())
         do = "close it, or open new parts for what is left"
         return step["reason"], do, self.follow(step["reason"], act=open_new)
+
+    def kept_part(self, option):
+        self.fresh()
+        self.issue(5)
+        for number in (6, 7):
+            self.issue(number, user=BOT_LOGIN, body="<!-- nexkit:part 5 -->\nDo it.")
+            self.gh.parents[number] = 5
+        self.run_comment(5, "plan", outcome="planned")
+        plan = test_autopilot.legacy_plan(self.gh, 5, parts=2)
+        test_autopilot.ParentTests.split_by(self, plan, filed=(6, 7))
+        # The new plan of the split dropped part 6, whose pull request is open, and it stays.
+        self.gh.add_pull(9, 6)
+        kept = {"reason": "splitIncomplete", "text": "A person decides.", "ref": "6"}
+        test_host.restate(self.gh, 5, attention=kept)
+        step = autopilot._assess(self.gh, self.cfg, self.gh.issue(5), {}, where=self.where())
+
+        def merge_it(gh):
+            gh.pulls[9]["merged"] = True
+            gh.close_issue(6, "completed")
+
+        acts = {
+            "close the part": lambda gh: gh.close_issue(6, "not_planned"),
+            "merge its pull request": merge_it,
+        }
+        do = "close part #6, or let its pull request merge to keep it"
+        return step["reason"], do, self.follow(step["reason"], act=acts[option])
 
     def opened_by_a_reader(self, option):
         self.fresh()

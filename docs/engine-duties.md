@@ -69,7 +69,7 @@ The protocol is built for delivery at least once, in any order a host's queues g
 
     A result with a change and `observed` null leaves the item with no observation, so nothing
     reconciles until the next one; a change that the host finds closed unmerged is sent so, and the
-    host tells a person, as [the host's own page](github-host.md#the-engines-words-on-github) says
+    host tells a person, as [the host's own page](github-host-words.md#the-engines-words-on-github) says
     for a change closed unmerged; the engine's work on the change goes on until that person decides.
 
     The engine refuses a result whose observation names another change; the host then reports the

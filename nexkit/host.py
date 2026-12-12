@@ -672,9 +672,9 @@ def policies(cfg, profile=None, taken=None):
         "splits": taken,
         "splitParts": cfg["autopilot"]["max_parts"],
         "splitDepth": cfg["autopilot"]["max_depth"],
-        # The host carries out a revision (`autopilot.revise`), but nothing on GitHub plans a
-        # split issue again yet: it turns this on once a writer's change starts that plan.
-        "reviseSplits": False,
+        # A writer's change to a split issue plans it again, and the host carries out the
+        # revision (`autopilot.revise`). `_split_policies` turns it off for a split made by hand.
+        "reviseSplits": taken,
         "retryWaits": list(cfg["retry"]["wait_minutes"]),
         "lostWaits": [int(wait.total_seconds() // 60) for wait in autopilot.AGAIN] if taken else [],
         # Triage has a time only when there are profiles to choose from.
@@ -962,10 +962,12 @@ def _picked(text, data):
     return None
 
 
-def _said(gh, number, comment, picked, asked):
+def _said(gh, number, comment, picked, asked, writer=False):
     """The event of a collaborator's `comment` on the plan that waits, whose text the ref
     `asked` names: an answer when it picks the option that only closes the issue, which `picked`
-    names, otherwise a comment."""
+    names, otherwise a comment. With `writer`, the caller has checked that the comment's author
+    can write now and is no bot (`autopilot._counts`), and the comment is a writer's: a split
+    item follows only a writer's change."""
     by = (comment.get("user") or {}).get("login") or ""
     at = comment.get("created_at")
     if picked:
@@ -978,7 +980,7 @@ def _said(gh, number, comment, picked, asked):
     # A collaborator, as `autopilot._commented_after` reads them: whether they may write
     # matters only to an answer that closes.
     text = {"name": "comment", "ref": str(comment["id"])}
-    by = _person(by, "reader")
+    by = _person(by, "writer" if writer else "reader")
     return _event("commented", number, at, event_id("comment", comment), by=by, text=text)
 
 
@@ -1873,6 +1875,43 @@ def ends_without_change(gh, cfg, number):
     )
 
 
+def split_moving(gh, cfg, number):
+    """Whether the engine's stored state of work item `number` holds a split that is being
+    planned again or revised, which autopilot's step carries on whatever a writer changed since:
+    its state lists parts and is not `split` (it was moved to `planning`, or beyond), or its
+    outbox holds a plan run or a `createParts` that carries `drop`. False with no state to read,
+    since nothing is decided then. It decides nothing and stores nothing."""
+    try:
+        _, doc = stored(gh, cfg, number)
+    except Refused:
+        return False
+    if doc is None:
+        return False
+    if doc["parts"] and doc["state"] != "split":
+        return True
+    return any(
+        (action["kind"] == "runAgent" and action.get("stage") == "plan")
+        or (action["kind"] == "createParts" and "drop" in action)
+        for action in doc["pending"]
+    )
+
+
+def split_kept(gh, cfg, number):
+    """The part, as an issue number in text, that a revision of the split of work item `number`
+    left open for a person: the `ref` of the stored attention `splitIncomplete`, while the item
+    is in `split`. None otherwise, and with no state to read. It never raises."""
+    try:
+        _, doc = stored(gh, cfg, number)
+    except (Refused, GitHubError):
+        return None
+    if doc is None or doc["state"] != "split":
+        return None
+    attention = doc.get("attention") or {}
+    if attention.get("reason") != "splitIncomplete":
+        return None
+    return attention.get("ref")
+
+
 def close_done(gh, cfg, number):
     """Store the result of the `close` that work item `number`'s stored outbox holds, once
     GitHub shows the item closed, and answer whether the engine took it. A close that the engine
@@ -1912,11 +1951,23 @@ def after_plan(gh, cfg, issue, plan, run, record, start, comments, pull=None, wr
     nothing to carry out, the item waits for a person. `record` is autopilot's record, which gives
     the marks of the plan's own re-plan before the answer, and `start` what a command that the
     step starts begins from. With `write`, which only the run of the item's group passes, the
-    engine's answer is stored (`decide`). Raises `Refused`, with no configuration."""
+    engine's answer is stored (`decide`).
+
+    For a parent whose stored state is `split`, only a writer's change counts: a comment of
+    someone who cannot write now, or of a bot, is left out, and a comment is sent as a writer's,
+    since the engine plans a split item again only for a writer (`reviseSplits`). When the state
+    still holds the first split's `createParts`, and a change is sent or already held
+    (`waitingChange`), the first event of the row is that action's result, built from the
+    sub-issues that autopilot filed (`_parts_result`), so that the engine plans instead of only
+    holding the change. A parent in `split` whose outbox then holds nothing to carry out waits as
+    it does for its parts (`autopilot._parent_wait`). Raises `Refused`, with no
+    configuration."""
     if cfg is None:
         raise Unread(NO_CONFIG)
     number, data = issue["number"], plan_data(plan)
     said = [] if pull else autopilot._commented_after(comments, plan)
+    if said and (stored(gh, cfg, number)[1] or {}).get("state") == "split":
+        said = [c for c in said if autopilot._counts(gh, (c.get("user") or {}).get("login"))]
     edits = [] if pull else autopilot.changed_after(gh, number, comments, plan)
     rewritten = None if pull else autopilot.plan_edit(gh, comments)
     if rewritten and rewritten["comment"]["id"] == plan["id"]:
@@ -1955,11 +2006,15 @@ def after_plan(gh, cfg, issue, plan, run, record, start, comments, pull=None, wr
                 events.append(_edit_event(number, edit))
         elif said and event_id("comment", said[-1]) not in seen:
             asked = (state.get("attention") or {}).get("ref") or str(plan["id"])
-            events.append(_said(gh, number, said[-1], picked, asked))
-        return events
+            writer = state["state"] == "split"
+            events.append(_said(gh, number, said[-1], picked, asked, writer=writer))
+        return [*_first_split_result(gh, number, state, events), *events]
 
     def named(events):
-        return [("runAgent", "plan") if e["kind"] == "actionFinished" else None for e in events]
+        return [
+            ("runAgent", "plan") if e["kind"] == "actionFinished" and "action" not in e else None
+            for e in events
+        ]
 
     state, answers, changed = decide_all(
         gh, cfg, number, row, pull=pull, action=named, write=write, with_changed=True
@@ -1975,7 +2030,47 @@ def after_plan(gh, cfg, issue, plan, run, record, start, comments, pull=None, wr
     view.cause = record.get("cause") or ""
     if edit:
         view.edit, view.link = edit, _change_link(gh, number, edit)
+    if state["state"] == "split" and not _carries_out(gh, number, state):
+        subs = [sub for sub in gh.sub_issues(number) if autopilot.in_repository(gh, sub)]
+        return autopilot._parent_wait(gh, cfg, issue, subs)
     return view.carry(state["pending"], before, after)
+
+
+def _first_split_result(gh, number, state, events):
+    """The events that report the result of the first split's `createParts` that the stored
+    `state` of the parent `number` still holds, to send before `events`, the row's: a list with
+    that action's result, or an empty one. It reports it only for a parent in `split` whose
+    action has no `drop`, when `events` carry a writer's change or the state holds one that
+    waits (`waitingChange`), and when autopilot filed parts of the parent. Without the result the
+    engine only holds the change, since it takes the parts as still being filed."""
+    if state["state"] != "split" or not (events or "waitingChange" in state):
+        return []
+    filing = [a for a in state["pending"] if a["kind"] == "createParts" and "drop" not in a]
+    if not filing:
+        return []
+    subs = [sub for sub in gh.sub_issues(number) if autopilot.in_repository(gh, sub)]
+    if not any(autopilot._part_of(sub, number) for sub in subs):
+        return []
+    ended = {held["item"]: held["state"] for held in state["parts"]}
+    return [_parts_result(number, subs, filing[0], ended)[0]]
+
+
+def _carries_out(gh, number, state):
+    """Whether the outbox of the stored `state` of the parent `number`, which is in `split`, holds
+    something for autopilot's step to carry out after a plan: a close, a plan run, a wait for a
+    person (but not for the part that a revision kept, which is the parent's own wait on its
+    parts), a revision (`createParts` with `drop`), or the first split's `createParts` while
+    autopilot filed no part of it. With the parts filed, carrying it out again would file them
+    twice, and the parent waits for them."""
+    for action in state["pending"]:
+        kind = action["kind"]
+        if kind in ("close", "runAgent") or (kind == "createParts" and "drop" in action):
+            return True
+        if kind == "needPerson" and action["reason"] != "splitIncomplete":
+            return True
+        if kind == "createParts" and not autopilot.filed_split(gh, number):
+            return True
+    return False
 
 
 def _change_link(gh, number, change):
@@ -2977,7 +3072,7 @@ def _carries_on(actions):
     """Whether the engine's `actions` after a stopped round start a run or close the issue.
     Any wait for a person, the recommended answer that only closes the issue included, needs
     that person now, so `report` mentions them and the sweep does not (see
-    `docs/github-host.md#the-engines-words-on-github`)."""
+    `docs/github-host-words.md#the-engines-words-on-github`)."""
     return any(action["kind"] in ("runAgent", "close") for action in actions)
 
 
@@ -4626,6 +4721,39 @@ def parts_revised(gh, cfg, parent, action_id, made, kept, write=True):
     decide_all(gh, cfg, parent, row, found_policies=parent_policies(cfg), write=write)
 
 
+def _parts_result(parent, subs, action, ended):
+    """(event, ended) for the `createParts` `action` of the parent `parent`, whose sub-issues are
+    `subs`: the event that reports its result, and `ended`, {item: state or None}, which the
+    parent's parts hold, with the parts that the action filed. The result matches the action's
+    part keys, in order, to the sub-issues that autopilot filed for `parent`
+    (`autopilot._part_of`). For a revision (`drop`), the keys go only to the sub-issues that
+    `ended` does not list, and `kept` holds the dropped parts that are still open. The event is
+    named `parts-<parent>` for a first split and `parts-<parent>-<action>` for a revision, so
+    the engine drops a second report of the same result as a duplicate."""
+    keys = [made["key"] for made in action["parts"]]
+    revision = "drop" in action
+    known = set(ended) if revision else set()
+    filed = sorted(
+        sub["number"]
+        for sub in subs
+        if autopilot._part_of(sub, parent) and str(sub["number"]) not in known
+    )
+    pairs = zip(keys, filed, strict=False)
+    named = [{"key": key, "item": str(item)} for key, item in pairs]
+    result = {"parts": named}
+    name = f"parts-{parent}"
+    if revision:
+        open_ = {str(sub["number"]) for sub in subs if sub.get("state") == "open"}
+        dropped = [found["item"] for found in action["drop"] if found["item"] in open_]
+        result["kept"] = [{"item": item} for item in dropped]
+        name = f"parts-{parent}-{action['id']}"
+        ended = {**ended, **{made["item"]: None for made in named}}
+    else:
+        ended = {made["item"]: ended.get(made["item"]) for made in named[: MOST["split"]]}
+    fields = {"action": action["id"], "changeVersion": None, "result": result}
+    return _event("actionFinished", parent, None, name, **fields), ended
+
+
 def part_ended(gh, cfg, parent, subs, part, state, write=False):
     """Whether the parent issue `parent` ends once its sub-issue `part`, which closed as
     `state`, ended, as the engine decides it on the parent's stored state alone
@@ -4723,28 +4851,8 @@ def part_ended(gh, cfg, parent, subs, part, state, write=False):
             ended = {held["item"]: held["state"] for held in stored_state["parts"]}
         filing = [a for a in stored_state.get("pending") or [] if a["kind"] == "createParts"]
         if filing:
-            keys = [made["key"] for made in filing[0]["parts"]]
-            revision = "drop" in filing[0]
-            known = set(ended) if revision else set()
-            filed = sorted(
-                sub["number"]
-                for sub in subs
-                if autopilot._part_of(sub, parent) and str(sub["number"]) not in known
-            )
-            pairs = zip(keys, filed, strict=False)
-            named = [{"key": key, "item": str(item)} for key, item in pairs]
-            result = {"parts": named}
-            name = f"parts-{parent}"
-            if revision:
-                open_ = {str(sub["number"]) for sub in subs if sub.get("state") == "open"}
-                dropped = [found["item"] for found in filing[0]["drop"] if found["item"] in open_]
-                result["kept"] = [{"item": item} for item in dropped]
-                name = f"parts-{parent}-{filing[0]['id']}"
-                ended = {**ended, **{made["item"]: None for made in named}}
-            else:
-                ended = {made["item"]: ended.get(made["item"]) for made in named[: MOST["split"]]}
-            fields = {"action": filing[0]["id"], "changeVersion": None, "result": result}
-            events.append(_event("actionFinished", parent, None, name, **fields))
+            event, ended = _parts_result(parent, subs, filing[0], ended)
+            events.append(event)
         for sub in subs:
             number, how = str(sub["number"]), autopilot.part_end(sub)
             if number != own and how and number in ended and ended[number] is None:

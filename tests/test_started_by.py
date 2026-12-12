@@ -140,6 +140,71 @@ class AutopilotReasonTests(unittest.TestCase):
         edit["cause"] = "https://example.com/elsewhere"
         self.assertEqual(host._change_link(self.gh, 5, edit), edit["url"])
 
+    def chained_edit(self, **fields):
+        """The App's comment on part 8 of 6, a part of 5, which a writer changed."""
+        base = "https://github.com/acme/app/issues"
+        return {
+            "name": "part-change-41",
+            "at": "2026-01-02T00:00:00Z",
+            "login": "alice",
+            "what": "part",
+            "issue": 8,
+            "parent": 6,
+            "cause": f"{base}/6#issuecomment-40",
+            "chain": [{"issue": 5, "link": f"{base}/5#issuecomment-31"}],
+            "url": f"{base}/8#issuecomment-41",
+            "comment": 41,
+            "fields": ["text"],
+            "before": None,
+            "after": None,
+            **fields,
+        }
+
+    def test_a_part_two_levels_down_names_the_chain_with_a_link_for_each_step(self):
+        base = "https://github.com/acme/app/issues"
+        edit = self.chained_edit()
+        reason = host.edit_reason(edit, self.gh)
+        self.assertEqual(
+            reason,
+            f"[#5 changed]({base}/5#issuecomment-31), so part "
+            f"[#6 changed]({base}/6#issuecomment-40), so part "
+            f"[#8 changed]({base}/8#issuecomment-41): `@alice` changed #5, and NexKit "
+            "rewrote the text of this part",
+        )
+        self.started(reason, cause=f"{base}/6#issuecomment-40", writer="alice")
+        decision = {"action": "plan", "issue": 5, "autopilot": True, "actor": BOT_LOGIN}
+        line = progress.started_by(self.gh, decision)
+        self.assertTrue(line.startswith(f"autopilot started it: [#5 changed]({base}/5#"), line)
+        for step in ("#5 changed", "so part [#6 changed]", "so part [#8 changed]"):
+            self.assertIn(step, line)
+        # The first level reads as it did, and so does a part with no way to check a link.
+        first = self.chained_edit(chain=[])
+        self.assertIn("#6 changed, so this part changed", host.edit_reason(first, self.gh))
+        self.assertEqual(host._part_steps(self.gh, first), [])
+        plain = host.edit_reason(edit)
+        self.assertEqual(plain.split(":")[0], "#5 changed, so part #6 changed, so part #8 changed")
+
+    def test_a_chain_link_from_elsewhere_or_with_brackets_shows_no_link_and_opens_no_marker(self):
+        base = "https://github.com/acme/app/issues"
+        hostile = f"{base}/5#<!-- nexkit:plan -->"
+        brackets = f"{base}/6#x)[y](https://example.com"
+        edit = self.chained_edit(
+            cause=brackets,
+            chain=[{"issue": 5, "link": hostile}],
+            url="https://example.com/elsewhere",
+        )
+        reason = host.edit_reason(edit, self.gh)
+        self.assertEqual(reason.split(":")[0], "#5 changed, so part #6 changed, so part #8 changed")
+        self.assertNotIn("nexkit:", reason)
+        self.assertNotIn("](", reason)
+        # Even a link that is on this page is left out when a marker's chain would refuse it.
+        self.assertEqual([step["link"] for step in host._part_steps(self.gh, edit)], ["", "", ""])
+        # The line a run comment shows holds no marker, whatever the record holds.
+        self.started(reason.replace("#5 changed", "#5 changed <!-- nexkit:plan -->"))
+        line = progress.started_by(self.gh, {"action": "plan", "issue": 5, "autopilot": True})
+        self.assertNotIn("<!-- nexkit:", line)
+        self.assertEqual(progress.sanitised(f"x {hostile}").count("<!-- nexkit:"), 0)
+
     def test_a_requirements_round_with_no_record_names_a_writer_and_another_autopilot_round_none(
         self,
     ):

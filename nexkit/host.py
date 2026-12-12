@@ -482,6 +482,8 @@ from .route import COMMENTED
 from .schema import filled
 from .state import (
     MAX_PARTS,
+    PART_CHANGE_CHAIN,
+    PART_CHANGE_UNSAFE,
     PLAN_MARKER,
     asked_last,
     by_bot,
@@ -2052,12 +2054,14 @@ def after_plan(gh, cfg, issue, plan, run, record, start, comments, pull=None, wr
     after = [name for name in state["asked"] if name in REMEMBER]
     limits = (cfg["autopilot"]["max_parts"], cfg["autopilot"]["max_depth"])
     view = _PlanView(issue, plan, data, run, start, pull, picked, said, limits)
+    view.gh = gh
     view.listed = [held["item"] for held in state["parts"]]
     view.cause = record.get("cause") or ""
     if record.get("command") == "plan":
         # Whose change started this plan, which autopilot saved with its record; a plan that a
         # person started, or whose record lost it, finds the writer when it revises a split.
         view.writer = record.get("writer") or ""
+        view.chain = record.get("chain") or []
     view.find_writer = lambda: _revision_writer(gh, number, comments, plan)
     if edit:
         view.edit, view.link = edit, _change_link(gh, number, edit)
@@ -2153,18 +2157,67 @@ def _edited_what(change):
 
 def _edited_phrase(change):
     """What `change`, an edit that counts, did, as a run comment's reason says it: "edited the
-    issue", or, for a revised split's rewrite of a part, "changed #P, so this part changed"."""
+    issue", or, for a revised split's rewrite of a part, "changed #P, so this part changed". Below
+    the first level, it names the chain: "changed #A, so part #B changed, so this part changed"."""
     if change["what"] == "part":
+        chain = [step["issue"] for step in change.get("chain") or []]
+        if chain:
+            above = "".join(f", so part #{n} changed" for n in [*chain[1:], change["parent"]])
+            return f"changed #{chain[0]}{above}, so this part changed"
         return f"changed #{change['parent']}, so this part changed"
     return f"edited {_edited_what(change)}"
 
 
-def edit_reason(edit):
+def _safe_link(link):
+    """`link`, or "" when it holds `<>()[]`, which a marker's chain refuses."""
+    return "" if PART_CHANGE_UNSAFE.search(link) else link
+
+
+def _part_steps(gh, edit):
+    """The steps of the chain of changes that led to the revised split's rewrite `edit` of a part,
+    top first, as {issue, link} pairs ending with the part itself, or [] at the first level, where
+    `edit` has no chain. A link that is not on this repository's page, or holds `<>()[]`, is "",
+    so it cannot end its Markdown link or open a marker."""
+    chain = edit.get("chain")
+    if not chain:
+        return []
+    steps = [
+        *chain,
+        {"issue": edit["parent"], "link": edit["cause"]},
+        {"issue": edit.get("issue"), "link": edit["url"]},
+    ]
+    return [
+        {
+            "issue": step["issue"],
+            "link": _safe_link(link),
+        }
+        for step in steps
+        for link in [progress._own_link(gh, step["link"]) if gh else ""]
+    ]
+
+
+def edit_reason(edit, gh=None):
     """Why a plan starts again for the change `edit` (`autopilot.changed_after`,
     `autopilot.plan_edit`): who edited what. For a revised split's rewrite of a part, who changed
-    the parent and what NexKit rewrote of the part."""
+    the parent and what NexKit rewrote of the part. Below the first level it names the chain,
+    "#A changed, so part #B changed, so part #C changed", each step with its link on this
+    repository's page, which needs `gh`."""
     if edit["what"] == "part":
         parent, fields = edit["parent"], " and ".join(edit["fields"])
+        steps = _part_steps(gh, edit)
+        if steps:
+            names = [
+                f"[#{step['issue']} changed]({step['link']})"
+                if step["link"]
+                else f"#{step['issue']} changed"
+                for step in steps
+            ]
+            head = ", so part ".join(names)
+            first = steps[0]["issue"]
+            return (
+                f"{head}: `@{edit['login']}` changed #{first}, and NexKit rewrote the {fields} "
+                "of this part"
+            )
         return (
             f"#{parent} changed, so this part changed: `@{edit['login']}` changed #{parent}, "
             f"and NexKit rewrote the {fields} of this part"
@@ -2389,6 +2442,9 @@ class _PlanView:
         self.listed, self.cause = [], ""
         # Whose change led to the plan, which a revision names on each part that it rewrites.
         self.writer, self.find_writer = "", lambda: ""
+        # The changes down to this plan, as {issue, link} pairs, for a part's re-plan, and the
+        # GitHub client whose repository's page its links must be on.
+        self.chain, self.gh = [], None
         # Whether collaborators' plain comments after the plan are the only change since it.
         self.only_said = False
 
@@ -2502,6 +2558,7 @@ class _PlanView:
             "plan_url": self.plan.get("html_url") or "",
             "cause": self.cause,
             "writer": self.writer or self.find_writer(),
+            "chain": self.chain,
         }
         return self.step("revise", "the new plan revises the split", **fields, **self.start)
 
@@ -2526,8 +2583,20 @@ class _PlanView:
             # Neither a comment nor an edit after the plan: a change that came while the plan ran.
             reason, cause = "the issue changed while its plan ran, so autopilot plans again", {}
             if self.edit:
-                reason = edit_reason(self.edit)
+                reason = edit_reason(self.edit, self.gh)
                 cause = {"cause": self.link, "writer": self.edit["login"]}
+                if self.edit["what"] == "part" and self.edit.get("issue"):
+                    # The chain of changes down to this part, for the parts that its revision
+                    # rewrites.
+                    steps = [
+                        *self.edit.get("chain", []),
+                        {"issue": self.edit["parent"], "link": self.edit["cause"]},
+                        {"issue": self.issue["number"], "link": self.edit["url"]},
+                    ]
+                    # A link that a marker's chain would refuse is left out, not the chain.
+                    steps = [{**step, "link": _safe_link(step["link"])} for step in steps]
+                    if len(steps) <= PART_CHANGE_CHAIN + 1:
+                        cause["chain"] = steps
             elif self.said:
                 said = self.said[-1]
                 login = (said.get("user") or {}).get("login")
@@ -5495,7 +5564,7 @@ def _replaced_reason(gh, number):
         said = autopilot._commented_after(comments, plan)
         edit = _newer_edit(said, edits)
         if edit:
-            return edit_reason(edit), {"cause": _change_link(gh, number, edit)}
+            return edit_reason(edit, gh), {"cause": _change_link(gh, number, edit)}
         if said and not edits:
             return reason, {"auto": f"{autopilot.AUTO},{COMMENTED}"}
     return reason, {}

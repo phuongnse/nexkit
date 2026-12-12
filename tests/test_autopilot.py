@@ -5884,14 +5884,19 @@ class PartChangeTests(AutopilotCase):
         comment = self.marked(what=("title", "text"))
         [change] = autopilot.part_changes(self.gh, 6, self.gh.comments(6))
         self.assertEqual(
-            {key: change[key] for key in ("name", "at", "login", "what", "parent", "cause")},
+            {
+                key: change[key]
+                for key in ("name", "at", "login", "what", "issue", "parent", "cause", "chain")
+            },
             {
                 "name": f"part-change-{comment['id']}",
                 "at": self.WHEN,
                 "login": "olivia",
                 "what": "part",
+                "issue": 6,
                 "parent": 5,
                 "cause": self.CAUSE,
+                "chain": [],
             },
         )
         self.assertEqual((change["fields"], change["comment"]), (["title", "text"], comment["id"]))
@@ -5977,6 +5982,70 @@ class PartChangeTests(AutopilotCase):
         self.assertEqual(state.part_change_record(comment)["cause"], "")
         extra = base64.b64encode(json.dumps({**record, "text": "hi"}).encode()).decode()
         comment["body"] = f"x\n\n{state.PART_CHANGE_PREFIX}{extra} -->"
+        self.assertIsNone(state.part_change_record(comment))
+
+    CHAIN = [{"issue": 3, "link": "https://github.com/acme/app/issues/3#issuecomment-70"}]
+
+    def chained(self, **fields):
+        record = {"parent": 5, "writer": "olivia", "cause": self.CAUSE, "what": ["text"]}
+        return {**record, "chain": self.CHAIN, **fields}
+
+    def test_a_marker_with_a_chain_round_trips_and_each_change_follows_it(self):
+        self.part()
+        record = self.chained(chain=[*self.CHAIN, {"issue": 4, "link": ""}])
+        comment = self.gh.comment(6, f"Rewrote it.\n\n{state.part_change_marker(record)}")
+        comment.update(created_at=self.WHEN)
+        self.assertEqual(state.part_change_record(comment), record)
+        [change] = autopilot.part_changes(self.gh, 6, self.gh.comments(6))
+        self.assertEqual((change["issue"], change["parent"]), (6, 5))
+        self.assertEqual(change["chain"], record["chain"])
+        # A marker without a chain stays what it was, and reads with no chain key.
+        plain = {key: value for key, value in record.items() if key != "chain"}
+        self.assertTrue(state.part_change_marker(plain))
+
+    def test_a_chain_that_is_too_long_repeats_an_issue_or_holds_more_than_a_pair_fits_no_marker(
+        self,
+    ):
+        steps = [{"issue": n, "link": ""} for n in range(10, 21)]
+        self.assertTrue(state.part_change_marker(self.chained(chain=steps[:10])))
+        bad = [
+            self.chained(chain=steps),
+            self.chained(chain=[]),
+            self.chained(chain="5"),
+            self.chained(chain=[*self.CHAIN, *self.CHAIN]),
+            self.chained(chain=[{"issue": 5, "link": ""}]),
+            self.chained(chain=[{"issue": 3, "link": "", "text": "hi"}]),
+            self.chained(chain=[{"issue": 3}]),
+            self.chained(chain=[{"issue": "3", "link": ""}]),
+            self.chained(chain=[{"issue": True, "link": ""}]),
+            self.chained(chain=[{"issue": 0, "link": ""}]),
+            self.chained(chain=["https://github.com/acme/app/issues/3"]),
+            self.chained(extra="an agent's words"),
+        ]
+        for found in bad:
+            with self.subTest(found=found):
+                self.assertIsNone(state.part_change_marker(found))
+
+    def test_a_chain_link_with_text_that_opens_a_marker_or_a_link_fits_no_marker(self):
+        link = "https://github.com/acme/app/issues/3"
+        for unsafe in (
+            f"{link}#a b",
+            f"{link}#<!-- nexkit:plan -->",
+            f"{link}#<!--nexkit:plan-->",
+            f"{link})[x](https://example.com",
+            f"{link}#(x)",
+            f"{link}#[x]",
+            "javascript:alert(1)",
+            "https://github.com/" + "a" * state.PART_CHANGE_LINK,
+        ):
+            with self.subTest(link=unsafe):
+                found = self.chained(chain=[{"issue": 3, "link": unsafe}])
+                self.assertIsNone(state.part_change_marker(found))
+        # A hand-made marker that holds such a link is read as no record.
+        self.part()
+        found = self.chained(chain=[{"issue": 3, "link": f"{link}#<!-- nexkit:plan -->"}])
+        raw = base64.b64encode(json.dumps(found).encode()).decode()
+        comment = self.gh.comment(6, f"x\n\n{state.PART_CHANGE_PREFIX}{raw} -->")
         self.assertIsNone(state.part_change_record(comment))
 
 

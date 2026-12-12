@@ -79,6 +79,10 @@ PART_CHANGE_LOGIN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,38}")
 PART_CHANGE_FIELDS = ("title", "text")
 # The longest link that a part change record keeps.
 PART_CHANGE_LINK = 300
+# The most steps that a part change record's chain holds: `autopilot.max_depth` allows at most 10.
+PART_CHANGE_CHAIN = 10
+# What a link in a chain may not hold, so it cannot end its Markdown link or open a marker.
+PART_CHANGE_UNSAFE = re.compile(r"[<>()\[\]]")
 
 RUNNING, SUCCESS, FAILURE, PAUSED = "running", "success", "failure", "paused"
 # A paused run whose command another run carries on: resumed, replaced by a later command,
@@ -860,19 +864,51 @@ def answers_record(comment):
     return data if isinstance(data, dict) else {}
 
 
+def _link_fits(link):
+    """Whether `link` is "" or a link that has no whitespace, at most `PART_CHANGE_LINK` long."""
+    if not isinstance(link, str) or len(link) > PART_CHANGE_LINK or re.search(r"\s", link):
+        return False
+    return not link or link.startswith(("https://", "http://"))
+
+
+def _positive(number):
+    return isinstance(number, int) and not isinstance(number, bool) and number > 0
+
+
+def _chain_fits(chain, parent):
+    """Whether `chain` is the steps above a part change's parent: a non-empty list of at most
+    `PART_CHANGE_CHAIN` {issue, link} pairs, each of an issue that is no other step and not the
+    parent, with a link that fits and holds none of `<>()[]`."""
+    if not isinstance(chain, list) or not chain or len(chain) > PART_CHANGE_CHAIN:
+        return False
+    issues = []
+    for step in chain:
+        if not isinstance(step, dict) or set(step) != {"issue", "link"}:
+            return False
+        if not _positive(step["issue"]) or not _link_fits(step["link"]):
+            return False
+        if PART_CHANGE_UNSAFE.search(step["link"]):
+            return False
+        issues.append(step["issue"])
+    return len(set(issues)) == len(issues) and parent not in issues
+
+
 def _part_change_fits(data):
     """Whether `data` is a part change record: a positive parent number, a writer's login, a link
-    that has no whitespace or "", and a non-empty list of the fields that changed, each once."""
-    if not isinstance(data, dict) or set(data) != {"parent", "writer", "cause", "what"}:
+    that has no whitespace or "", a non-empty list of the fields that changed, each once, and
+    optionally a chain of the changes above the parent (`_chain_fits`)."""
+    if not isinstance(data, dict) or not {"parent", "writer", "cause", "what"} <= set(data):
+        return False
+    if set(data) - {"parent", "writer", "cause", "what", "chain"}:
         return False
     parent, writer, cause, what = (data[key] for key in ("parent", "writer", "cause", "what"))
-    if not isinstance(parent, int) or isinstance(parent, bool) or parent <= 0:
+    if not _positive(parent):
         return False
     if not isinstance(writer, str) or not PART_CHANGE_LOGIN.fullmatch(writer):
         return False
-    if not isinstance(cause, str) or len(cause) > PART_CHANGE_LINK or re.search(r"\s", cause):
+    if not _link_fits(cause):
         return False
-    if cause and not cause.startswith(("https://", "http://")):
+    if "chain" in data and not _chain_fits(data["chain"], parent):
         return False
     if not isinstance(what, list) or not what or len(set(what)) != len(what):
         return False
@@ -883,15 +919,18 @@ def part_change_marker(record):
     """The hidden line that ends the App's comment on a part that a revised split rewrote, or None
     when `record` is not a part change record. `record` is {parent, writer, cause, what}: the
     parent's number, the login of the writer whose change led to the revision, the link to that
-    change or "", and the fields that changed (`PART_CHANGE_FIELDS`). It holds no other text, so
-    no text from outside or from an agent opens a marker through it."""
+    change or "", and the fields that changed (`PART_CHANGE_FIELDS`). Below the first level it
+    also holds `chain`, the changes above the parent, top first, as {issue, link} pairs, at most
+    `PART_CHANGE_CHAIN`. It holds no other text, so no text from outside or from an agent opens
+    a marker through it."""
     return _encode(PART_CHANGE_PREFIX, record) if _part_change_fits(record) else None
 
 
 def part_change_record(comment):
     """The record of a part change comment (`part_change_marker`) as {parent, writer, cause,
-    what}, or None for any other comment, one that someone else changed, one that the App did not
-    write, and one whose record holds anything but a number, a login, a link and field names."""
+    what[, chain]}, or None for any other comment, one that someone else changed, one that the App
+    did not write, and one whose record holds anything but numbers, a login, links and field
+    names."""
     match = PART_CHANGE.search(comment.get("body") or "") if bot_record(comment) else None
     if not match:
         return None

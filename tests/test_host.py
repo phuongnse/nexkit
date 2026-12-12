@@ -1089,6 +1089,25 @@ class RequirementsNoteTest(HostCase):
         self.edited(self.SINCE)
         self.assertEqual(self.note("2026-01-03T00:00:00Z"), ("", None))
 
+    def test_a_part_changes_phrase_names_the_chain_of_changes_above_it(self):
+        link = "https://github.com/acme/app/issues/5#issuecomment-31"
+        change = {"what": "part", "issue": 8, "parent": 6, "cause": link, "chain": []}
+        # A first-level change, or a record of before chains, reads as it did.
+        self.assertEqual(host._edited_phrase(change), "changed #6, so this part changed")
+        without = {key: value for key, value in change.items() if key != "chain"}
+        self.assertEqual(host._edited_phrase(without), "changed #6, so this part changed")
+        one = {"issue": 5, "link": link}
+        change["chain"] = [one]
+        self.assertEqual(
+            host._edited_phrase(change), "changed #5, so part #6 changed, so this part changed"
+        )
+        change.update(parent=7, chain=[one, {"issue": 6, "link": ""}])
+        self.assertEqual(
+            host._edited_phrase(change),
+            "changed #5, so part #6 changed, so part #7 changed, so this part changed",
+        )
+        self.assertEqual(host._edited_phrase({"what": "text"}), "edited the issue")
+
 
 class CommentEditTest(HostCase):
     """An author's edit of their own comment on an issue counts as a new comment

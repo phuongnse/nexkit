@@ -203,6 +203,8 @@ A writer's change to an issue that autopilot split plans it once more, and the p
 
 A part that the revision rewrites follows the change as if the writer had edited it. Before `/nexkit go`, it is planned again, also when its plan waited for a person. With an open pull request, a fix round revises its criteria and carries the change on, and the pull request does not merge before then. A part that the revision leaves as it is starts nothing. [A revised split on GitHub](github-host-splits.md#a-changed-part-follows-the-change) says how the host sends it.
 
+A rewritten part that is itself split is planned again and revises its own split, so the change passes down level by level. Only the changed branch runs. Below the first level the run comment names each change above the part, with a link for each.
+
 A plan whose change needs a protected path puts that change in its own part when the rest can merge first. Only that part waits for a hand-made change, and the other parts go on ([the plan's change is in protected paths](needs-a-person-plans.md#the-plans-change-is-in-protected-paths)).
 
 After a time-out, the plan says why the round did not finish. For a failure whose cause was not found, the first part finds the cause before the change. With profiles, triage chooses that part's profile.

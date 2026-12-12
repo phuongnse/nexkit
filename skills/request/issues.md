@@ -23,7 +23,7 @@ plan and implement it in one session.
 
   When the work may prove unneeded, say when to stop with no change, such as "If a commit already
   fixed it, close the issue with that evidence". NexKit then closes the issue with its finding
-  ([No change needed](../../docs/stages.md#when-no-change-is-needed)). A criterion never asks for
+  ([No change needed](../../docs/when-no-change-is-needed.md)). A criterion never asks for
   fewer words, or a word count to reach by shortening text: a page that must meet a size limit
   splits, as [Structure](../../docs/writing-docs.md#structure) says. Criteria state code behaviour
   only, never approvals or pull request text.

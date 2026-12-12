@@ -9,7 +9,7 @@ This page is for people who use NexKit on a repository. After it, you know what 
 | Review | Read the checkout and never change it | The pull request review and the `nexkit/review` status | [Review](#review) |
 | A person's pull request | Read the checkout and never change it | The review and both statuses, never a push or a merge | [A person's pull request](a-persons-pull-request.md#a-persons-pull-request) |
 
-What each stage can see and change is set out in [Agents](agents-and-profiles.md#what-each-stage-can-see-and-change). What a run's jobs are, and what you see during one, is in [How it works](how-it-works.md). What NexKit does after a merge, and when a person closes an issue or a pull request, is in [Merged and closed work](merged-and-closed-work.md).
+What each stage can see and change is set out in [Agents](agents-and-profiles.md#what-each-stage-can-see-and-change). What a run's jobs are, and what you see during one, is in [How it works](how-it-works.md). What NexKit does after a merge, and when a person closes an issue or a pull request, is in [Merged and closed work](merged-and-closed-work.md). What a stage writes when the issue needs no change is in [When no change is needed](when-no-change-is-needed.md).
 
 ## What every agent writes
 
@@ -76,18 +76,6 @@ A writer who clears a tick withdraws the confirmation. With `merge.auto` on, the
 For a failure that happens only at times, the plan prefers a test that reproduces the cause on every run, such as one that forces the delay or the race. Repeated passes do not show that the cause is gone. A behaviour that no test or check can show is named under the risks, so a person knows to confirm it.
 
 A re-plan revises the latest plan. The agent gets that plan and the discussion since it. It keeps what nothing asks to change and applies what the discussion and the note ask for. Where the issue now differs from the plan, the issue wins. A note that asks for a plan from scratch, such as `/nexkit plan from scratch`, makes the agent plan again without the latest plan's choices. *Since the last plan* says which happened, and lists each decision, acceptance criterion or scope item that was added, changed or removed.
-
-## When no change is needed
-
-A plan or an implement round may find that the issue needs no change, and it says so in `no_change`. For example, a commit on the base branch already fixed the failure. Or a CI failure came from outside the repository, such as a download host that refused requests, and a newer run of the workflow passed on the default branch. The evidence names that cause and the run that passed since. A `no_change` with no text, once quotes and whitespace are removed, such as `""`, is no finding. The plan or round then goes on as with an empty string.
-
-A plan that finds no change is needed writes the finding in `no_change`. With autopilot, the issue closes with it.
-
-An implement agent that finds no change is needed writes the finding and its evidence in `no_change`, and changes nothing. The run's comment adds a link to each run that passed since. If the issue, the plan or the discussion says to stop without a change in that case, the agent returns `done`. NexKit then opens no pull request, closes the issue as completed, and the run's comment shows the finding (outcome `no_change`).
-
-Otherwise the agent returns `blocked` with a question whose recommended option is to close the issue. The question names that option in `closes`, and [autopilot](work-without-a-command.md#autopilot) answers it by closing the issue.
-
-A round blocked for any other reason leaves `no_change` empty. A round that changed files and returned `done` is a change, whatever `no_change` holds. NexKit publishes it as usual, adds the text to the pull request's *Notes for the reviewer*, shows it in the round's comment as a note from the implement agent, and keeps the issue open. Only a round that changed no file closes the issue with its finding.
 
 ## Change a plan
 

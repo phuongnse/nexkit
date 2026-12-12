@@ -140,7 +140,7 @@ An issue about a failing or flaky CI run, such as a `bug` issue that autopilot o
 
   The hourly scheduled run also reads the `.xml` files of those artifacts, in memory, to find flaky tests in passing runs. It keeps nothing. [CI runs that NexKit records](ci-on-the-default-branch.md#flaky-runs) says which runs and how much.
 - **The prompt** names the folder, and for each run, each file and artifact it holds and the newer run that passed since. It asks the agent to read them before anything else, so a plan starts from the cause the logs show rather than a guess. When a download fails, the round still runs. The prompt, the log of *Collect issue context* and the run summary say what is missing and why.
-- **An outside failure that has passed.** When the evidence names an outside cause and a newer run passed, a plan or implement round may find that no change is needed (`no_change`). [When no change is needed](stages.md#when-no-change-is-needed) shows that finding, and [Autopilot](autopilot.md#autopilot) says how the issue then closes.
+- **An outside failure that has passed.** When the evidence names an outside cause and a newer run passed, a plan or implement round may find that no change is needed (`no_change`). [When no change is needed](when-no-change-is-needed.md) shows that finding, and [Autopilot](autopilot.md#autopilot) says how the issue then closes.
 
 `nexkit init --evidence-artifact NAME`, repeated for each name or pattern, sets `artifacts`.
 

@@ -22,7 +22,7 @@ It found no cause in the evidence (see [Diagnosis rounds](failure-handling.md#di
 
 ### A round failed because of its plan
 
-When the run log or the result files show that the plan asked for the wrong thing, change the plan as [Changing a plan](stages.md#change-a-plan) says. For a `/nexkit go` that stopped, comment the change on the issue: with autopilot, the next sweep plans again with it; without, comment `/nexkit plan <what to change>`. On a pull request, post `/nexkit fix <what to change>`.
+When the run log or the result files show that the plan asked for the wrong thing, change the plan as [Changing a plan](change-a-plan.md#change-a-plan) says. For a `/nexkit go` that stopped, comment the change on the issue: with autopilot, the next sweep plans again with it; without, comment `/nexkit plan <what to change>`. On a pull request, post `/nexkit fix <what to change>`.
 
 ### The plan's change is in protected paths
 

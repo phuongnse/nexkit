@@ -140,9 +140,10 @@ How a host fetches a stage's inputs, and what `prompt` reads and answers, are in
   compare signatures.
 
   When a document would still pass the limit, the engine shortens texts that a person reads in full
-  where the host keeps them, each to the most that fits, in this order: the findings, the questions
-  and their options, the protected paths, the attention's text, and the names of repeated checks
-  past the 10 that a diagnosis round looks into, which only the host keeps for people.
+  where the host keeps them, each to the most that fits, in this order: the suggestions and then the
+  blocking findings, the questions and their options, the protected paths, the attention's text, and
+  the names of repeated checks past the 10 that a diagnosis round looks into, which only the host
+  keeps for people.
 
   Only then does it shorten the history: the last review's suggestions and then its blocking
   findings, the fix records' notes, summaries and causes and the note of the round under way, the

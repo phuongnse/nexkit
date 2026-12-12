@@ -120,7 +120,7 @@ The reason under *Needs a person* names who changed which comment of NexKit's, o
 
 Ticking or clearing a task-list checkbox, such as a plan's acceptance criterion, is no change: the comment stays NexKit's and the item goes on. NexKit's own ticks after a review, which show the criteria it verified, change nothing either and start no run. Any other edit is one, and so is a revision whose text GitHub no longer shows.
 
-With autopilot, a writer's edit of the latest plan comment beyond its checkboxes does not stop the item. When `/nexkit go` has not started and no NexKit pull request is open, it is a change to plan again with, as a writer's comment after the plan is. When the edit was made after the NexKit pull request opened, one fix round carries it onto the pull request ([Change a plan](stages.md#change-a-plan)).
+With autopilot, a writer's edit of the latest plan comment beyond its checkboxes does not stop the item. When `/nexkit go` has not started and no NexKit pull request is open, it is a change to plan again with, as a writer's comment after the plan is. When the edit was made after the NexKit pull request opened, one fix round carries it onto the pull request ([Change a plan](change-a-plan.md#change-a-plan)).
 
 The re-plan's prompt shows a line diff from the text the App wrote to the edited text under *Since the last plan*, and the run comment names the editor and links the plan comment. The comment's markers still count for nothing, before and after the new plan comment replaces it. The App's text comes only from GitHub's edit history.
 

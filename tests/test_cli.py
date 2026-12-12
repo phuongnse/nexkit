@@ -3269,6 +3269,25 @@ class WorkItemGroupTests(unittest.TestCase):
         }
         self.assertEqual(self.group_of("workflow_dispatch", {"inputs": inputs}), "nexkit-5")
 
+    def test_nexkits_own_workflow_passes_comments_in_the_templates_groups(self):
+        """This repository's caller passes the same comments and edits, in the same groups, as
+        the workflow `nexkit init` installs, so a writer's edit of a plan comment reaches it."""
+        own = (ROOT / ".github/workflows/nexkit.yml").read_text()
+        template = (ROOT / "nexkit/templates/workflow.yml").read_text()
+
+        def pieces(text):
+            jobs = jobs_of(text)
+            trigger = re.search(r"^  issue_comment:\n    types: .*$", text, re.M).group(0)
+            condition = re.search(r"^    if: >-\n(?:.*\n)*?(?=    runs-on:)", jobs["item"], re.M)
+            group = re.search(r"^      group: .*$", jobs["nexkit"], re.M).group(0)
+            return trigger, condition.group(0), group
+
+        for name, mine, theirs in zip(
+            ("trigger", "item condition", "group"), pieces(own), pieces(template), strict=True
+        ):
+            with self.subTest(name):
+                self.assertEqual(mine, theirs)
+
     def test_a_resume_step_joins_the_group_of_its_item(self):
         inputs = {"command": "step", "number": "11", "note": "resume 99", "auto": "false"}
         self.assertEqual(self.group_of("workflow_dispatch", {"inputs": inputs}), "nexkit-5")

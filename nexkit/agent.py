@@ -82,6 +82,7 @@ OPTIONAL = {
         "cause": "",
         "cause_outside": False,
         "acceptance_criteria": [],
+        "no_change_asked": False,
         "open_conflicts": [],
     },
 }
@@ -525,6 +526,19 @@ def unchanged(result):
     found = _cause(result) or str((result.get("output") or {}).get("summary") or "").strip()
     error = "The agent finished without changing any files."
     return f"{error} What it found: {found}" if found else error
+
+
+def asked_no_change(result):
+    """Rewrite a fix result whose agent found that the carried comments ask for no change into
+    the agent job's `no_change_asked` result: status `change_check.STATUS`, `reason` the agent's
+    summary, stripped, and `fix_agent` true, which says that a fix agent ran. It keeps the output,
+    the tokens, the seconds and the attempts, and sets no `error`."""
+    from . import change_check  # change_check imports this module
+
+    summary = str((result.get("output") or {}).get("summary") or "").strip()
+    found = {k: v for k, v in result.items() if k not in ("error", "unchanged")}
+    found.update(status=change_check.STATUS, reason=summary, fix_agent=True)
+    return found
 
 
 def no_cause(result, repeated):
@@ -1416,6 +1430,15 @@ def run_stage(
                 # such as a registry that failed: the checks and the review run once more
                 # on the same commit.
                 result["recheck"] = True
+            elif (
+                stage == "fix"
+                and context.get("change_check")
+                and (result.get("output") or {}).get("no_change_asked") is True
+                and not (result.get("output") or {}).get("acceptance_criteria")
+            ):
+                # The fix agent found that the writers' plain comments it carries ask for no
+                # change, such as a question: the round ends as the change check's does.
+                result = asked_no_change(result)
             else:
                 result.update(status="error", error=unchanged(result), unchanged=True)
     if stage in ("plan", "implement") and result.get("output"):

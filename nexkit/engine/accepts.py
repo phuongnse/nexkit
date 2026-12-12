@@ -327,13 +327,14 @@ class Accepts:
         self.need("failed", f"The {stage} run never started, and no run will carry it out.")
 
     def no_change_asked(self, action):
-        """End a round whose host found, before its agent ran, that the comments that started it
-        ask for no change (protocol 1.7). A plan run takes the stored plan again
-        (`stored_plan_again`). A fix round that carries a change of requirements is undone as
-        `not_run` undoes it, and the change it carried is dropped: a later change (`next`) is
-        kept and starts its own round. The item goes to `ready` when the last review passed this
-        version, and otherwise to its checks, as `up_to_date` does. It counts no round. Any other
-        run is an engine error. Unlike `notRun`, it is valid for a run that has started."""
+        """End a round whose host found, before its agent ran or from the fix agent's own
+        result, that the comments that started it ask for no change (protocol 1.7). A plan run
+        takes the stored plan again (`stored_plan_again`). A fix round that carries a change of
+        requirements is undone as `not_run` undoes it, and the change it carried is dropped: a
+        later change (`next`) is kept and starts its own round. The item goes to `ready` when
+        the last review passed this version, and otherwise to its checks, as `up_to_date` does.
+        It counts no round. Any other run is an engine error. Unlike `notRun`, it is valid for a
+        run that has started."""
         stage, rounds = action["stage"], self.s["rounds"]
         if stage == "plan":
             self.stored_plan_again()

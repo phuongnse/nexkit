@@ -5121,8 +5121,9 @@ def conflict_up_to_date(gh, cfg, decision, write=False):
 
 def no_change_asked(gh, cfg, decision, ran, write=False):
     """What follows a fix round of the NexKit pull request of `decision` that carried writers'
-    plain comments and whose agent job found, before setup and any fix agent, that the comments
-    ask for no change (`change_check`), as the engine decides it from the stored state alone. The
+    plain comments and whose agent job found that the comments ask for no change, before setup
+    and any fix agent (`change_check`) or from the fix agent's own result that changed no files,
+    as the engine decides it from the stored state alone. The
     result is the pending fix run's, with `noChangeAsked` (protocol 1.7), and what the check
     spent, from the runner's result `ran` (`run.json`, or None). The round counts no automatic
     fix round, and the engine drops the change of requirements that it carried. The word is:

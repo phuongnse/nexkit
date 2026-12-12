@@ -1838,6 +1838,32 @@ class ConflictTests(StageCase):
         self.assertTrue(result["unchanged"])
         self.assertNotIn("## Merge of", self.claude.call()["prompt"])
 
+    def test_a_carry_round_whose_agent_finds_no_change_asked_ends_as_the_check_does(self):
+        self.repos.push_commit("dev", "nexkit/issue-5", {"calc.py": CALC + SUB}, "Add sub")
+        summary = "Changed no code. It is a question."
+        asked = {**FIX_DONE, "summary": summary, "no_change_asked": True}
+        check = {"number": 5, "title": "Add", "criteria": [], "comments": []}
+        for result_context, files, status in (
+            (context_with(change_check=check), False, "no_change_asked"),
+            (context_with(change_check=check), True, "done"),
+            (context_with(), False, "error"),
+        ):
+            self.checkout_branch()
+            write = {"calc.py": CALC + SUB + "\n# x\n"} if files else {}
+            self.claude.configure(result=asked, write=write)
+            result = self.run_stage("fix", make_config(), result_context, base="main")
+            self.assertEqual(result["status"], status)
+            if status == "no_change_asked":
+                self.assertEqual(result["reason"], "Changed no code. It is a question.")
+                self.assertTrue(result["fix_agent"])
+                self.assertIsNone(result.get("error"))
+            if status == "error":
+                self.assertEqual(
+                    result["error"],
+                    f"The agent finished without changing any files. What it found: {summary}",
+                )
+                self.assertTrue(result["unchanged"])
+
     def test_a_round_after_failed_checks_with_a_cause_outside_the_code_checks_again(self):
         self.repos.push_commit("dev", "nexkit/issue-5", {"calc.py": CALC + SUB}, "Add sub")
         self.checkout_branch()

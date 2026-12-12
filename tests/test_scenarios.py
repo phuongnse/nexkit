@@ -2394,12 +2394,13 @@ class ScenarioTests(unittest.TestCase):
         self.assertIn("A fix round carries the change on", go_round["body"])
         self.assertNotIn("requirementsChanged", item_state.read(pipe.gh, 5)[1])
 
-    def question_during_go(self, asks_change):
+    def question_during_go(self, asks_change, fix_agent_asks_no_change=False):
         """A writer's question on pull request 6 while the go round of issue 5 reviews it, with
         `merge.auto` on. The check of the fix round that carries it is faked at its result: the
         agent job builds its result with `change_check.outcome`, as `cli._agent` does. Returns
         (pipe, the fix runs' inputs, the played commands, the comment, the stored `rounds.counted`
-        before the question)."""
+        before the question). With `fix_agent_asks_no_change`, the fix agent runs, changes no files
+        and answers the question, as the agent job's `agent.asked_no_change` ends such a round."""
         revised = "A name has at most 200 characters."
         fixes, asked = [], []
 
@@ -2422,6 +2423,21 @@ class ScenarioTests(unittest.TestCase):
             if found:
                 return {"agent": found}
             found = done()
+            if fix_agent_asks_no_change:
+                found["agent"] = agent.asked_no_change(
+                    {
+                        "stage": "fix",
+                        "status": "done",
+                        "tokens": TOKENS,
+                        "output": {
+                            "status": "done",
+                            "summary": "Changed no code. The note is a question.",
+                            "checks_run": [],
+                            "no_change_asked": True,
+                        },
+                    }
+                )
+                return found
             found["agent"]["output"] = {
                 "status": "done",
                 "summary": "Allowed 200.",
@@ -2456,6 +2472,25 @@ class ScenarioTests(unittest.TestCase):
         self.assertIn("It asks about the limit.", rounds[-1]["body"])
         self.assertIn("No fix agent ran", rounds[-1]["body"])
         self.assertIn((asked["id"], "eyes"), pipe.gh.reactions)
+
+    def test_a_fix_agent_that_finds_no_change_asked_lets_the_pull_request_merge(self):
+        pipe, fixes, played, _ = self.question_during_go(
+            asks_change=True, fix_agent_asks_no_change=True
+        )
+        self.assertEqual(played, [("plan", 5), ("go", 5), ("fix", 6)])
+        self.assertEqual(len(fixes), 1)
+        stored = item_state.read(pipe.gh, 5)[1]
+        self.assertEqual(stored["rounds"]["counted"], 0)
+        self.assertNotIn("requirementsChanged", stored)
+        self.assertIsNone(stored["attention"])
+        self.assertNotEqual(stored["state"], "failed")
+        self.assertEqual([m[0] for m in pipe.gh.merged], [6])
+        rounds = [c for c in pipe.gh.comments(6) if "### NexKit round" in c["body"]]
+        body = rounds[-1]["body"]
+        self.assertIn("The fix agent found that the comment asks for no change:", body)
+        self.assertIn("Changed no code. The note is a question.", body)
+        self.assertIn("changed no files", body)
+        self.assertNotIn("finished without changing any files", body)
 
     def test_a_writers_comment_that_asks_for_a_change_still_runs_its_fix_round(self):
         pipe, fixes, played, _ = self.question_during_go(asks_change=True)

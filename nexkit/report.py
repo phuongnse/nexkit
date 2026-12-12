@@ -1676,24 +1676,36 @@ def _up_to_date(gh, cfg, decision, agent, message, workflow_ref, default_branch)
 
 
 def _no_change_asked(gh, cfg, decision, agent, ran, workflow_ref, default_branch):
-    """End a fix round whose agent job found, before setup and any fix agent, that the comments
-    it carries ask for no change (`change_check`). The engine hears it as the pending fix run's
-    result and decides what follows (`host.no_change_asked`), and the round carries it out: the
-    merge for `merge`, `/nexkit review` on the same head for `review`, the conflict round for
-    `round`, and nothing for the others, which only say what waits: `carry`, where the sweep
-    starts the round that carries a later change, `ready` and `waits`. The message says that the
-    comment asked for no change and quotes the check's reason, which is redacted agent text.
-    When the engine refuses, a person is needed. The round counts no automatic fix round: the
-    engine gives it back (`_stop_round`)."""
+    """End a fix round whose agent job found that the comments it carries ask for no change: the
+    change check before setup and any fix agent (`change_check`), or the fix agent, which changed
+    no files and said so (`agent.asked_no_change`, `fix_agent`). The engine hears it as the
+    pending fix run's result and decides what follows (`host.no_change_asked`), and the round
+    carries it out: the merge for `merge`, `/nexkit review` on the same head for `review`, the
+    conflict round for `round`, and nothing for the others, which only say what waits: `carry`,
+    where the sweep starts the round that carries a later change, `ready` and `waits`. The
+    message says that the comment asked for no change and quotes the check's reason or the fix
+    agent's summary, which is redacted agent text. When the engine refuses, a person is needed.
+    The round counts no automatic fix round: the engine gives it back (`_stop_round`)."""
     from . import host
 
     pr = decision["pr"]
-    message = "\n\n".join(
-        [
-            _said("**The comment asked for no change:**", agent.get("reason")),
-            "No fix agent ran, and the round counts against no limit.",
-        ]
-    )
+    if agent.get("fix_agent"):
+        message = "\n\n".join(
+            [
+                _said(
+                    "**The fix agent found that the comment asks for no change:**",
+                    agent.get("reason"),
+                ),
+                "It changed no files, and the round counts against no limit.",
+            ]
+        )
+    else:
+        message = "\n\n".join(
+            [
+                _said("**The comment asked for no change:**", agent.get("reason")),
+                "No fix agent ran, and the round counts against no limit.",
+            ]
+        )
     outcome, reason, fields = "no_change_asked", None, {}
     try:
         answer = host.no_change_asked(gh, cfg, decision, ran, write=True)

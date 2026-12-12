@@ -112,6 +112,7 @@ COMPLETED = {
     autopilot.UNTRUSTED_MERGE,
     autopilot.CI_WAITING,
     autopilot.HELD,
+    autopilot.SPLIT_WAITING,
 }
 # What a person does after a run with this outcome, and why NexKit does not, without what
 # the run found (see `needs_person`). The other outcomes need nobody: NexKit continues by
@@ -1096,7 +1097,7 @@ def needs_person(
     found = found or {}
     if outcome == "planned":
         return _planned(plan or {}, gh, cfg, number)
-    if outcome == "merge_waiting":
+    if outcome in ("merge_waiting", autopilot.SPLIT_WAITING):
         # Only a round whose issue autopilot's sweeps look at waits like this.
         return None
     if outcome == "ready":
@@ -2064,6 +2065,11 @@ def merge_pull(gh, cfg, target, row, message, workflow, default_branch):
     stopped = _requirements_guard(gh, cfg, target, message)
     if stopped:
         return stopped
+    # The part's own change started its fix round above. This only holds the merge back while an
+    # issue above is planned again or revised.
+    split = _split_guard(gh, cfg, target, issue, message)
+    if split:
+        return split
     for attempt in range(MERGE_TRIES):
         tip = _tip(gh, target["base"])
         try:
@@ -2162,6 +2168,34 @@ def _requirements_guard(gh, cfg, target, message):
         "on this pull request to carry it on."
     )
     return "merge_refused", (message + text).strip()
+
+
+def _split_guard(gh, cfg, target, issue, message):
+    """None when the merge of `target`'s pull request may go on, else (outcome, message) of a merge
+    that waits for a split above its part: an issue above, reached through autopilot's parts only,
+    is being planned again or revised, or has a writer's change that no plan holds yet
+    (`autopilot.split_above`). The round that reached the merge ran to its end; only the merge
+    waits, as `split_waiting`, and autopilot's sweep tries it again once nothing above moves. The
+    engine hears nothing: its pending `accept` stays, and the merge answers it. An issue above
+    that cannot be read stops the merge as `merge_refused`, since a merge made blind could land
+    a part that the re-plan is about to change."""
+    try:
+        above = autopilot.split_above(gh, cfg, issue)
+    except GitHubError as exc:
+        number = target["issue"]
+        message += f" NexKit did not merge it: it could not read the issues above #{number}: {exc}"
+        found = (
+            "comment `/nexkit review` on the pull request to try the merge again",
+            f"NexKit could not read the issues above #{number}: {autopilot.quoted(exc)}",
+        )
+        return _guarded(gh, cfg, target, "merge_refused", message.strip(), found)
+    if above is None:
+        return None
+    message += (
+        f" NexKit did not merge it: #{above} above it is being planned again, so the merge "
+        "waits until that re-plan has ended. Autopilot's sweep merges it then."
+    )
+    return autopilot.SPLIT_WAITING, message.strip()
 
 
 def _ended(pull):
@@ -2935,6 +2969,8 @@ def merge_waiting(gh, cfg, step, workflow, default_branch, now=None):
         outcome, text = merge_pull(gh, cfg, target, run, intro, workflow, default_branch)
         if outcome == "merge_waiting" and waited:
             return f"#{pr} still waits for its required checks."
+        if outcome == autopilot.SPLIT_WAITING and run.get("outcome") == outcome:
+            return f"#{pr} still waits for the re-plan above it."
         if outcome == autopilot.PULL_CLOSED:
             # Its round stays as it was, as after any merge by a person, and NexKit's own
             # merge that got there first keeps its text.

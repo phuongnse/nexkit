@@ -122,7 +122,7 @@ def pull_state(run, conflicting):
     if outcome in ("merge_issue_closed", autopilot.UNTRUSTED_MERGE, autopilot.PULL_CLOSED):
         # Checks and review passed, and a person decides the merge.
         return "ready"
-    if outcome == autopilot.CI_WAITING:
+    if outcome in (autopilot.CI_WAITING, autopilot.SPLIT_WAITING):
         return "waiting"
     if outcome == autopilot.HELD:
         return "held"
@@ -162,7 +162,10 @@ def pull_item(pull, comments, cfg):
         item["resume_at"] = (run.get("resume") or {}).get("at")
     if state == "retrying":
         item["retry_at"] = run["resume"].get("at")
-    if state == "waiting":
+    if state == "waiting" and meaningful.get("outcome") == autopilot.SPLIT_WAITING:
+        why = "its merge waits for the re-plan of a split issue above it"
+        item.update(waits_for=None, reason=why)
+    elif state == "waiting":
         wait = meaningful.get("ci_wait") or {}
         item.update(waits_for=wait.get("bug"), reason=ci_wait_reason(wait))
     attention = (meaningful if run.get("status") == SUCCESS else run).get("attention")

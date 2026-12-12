@@ -128,6 +128,10 @@ The step run takes the events, stores that round and starts it as `/nexkit fix` 
 
 `report.merge_pull` takes the events before `gh.merge` and does not merge while the stored state holds `requirementsChanged`: the round ends as `carry_on` when the engine stored a person's fix round, and as `merge_refused`, with `/nexkit fix <the change>` as its step, otherwise. It sends the engine nothing: its answer to the change cancelled the accept. A take that fails only warns, and the merge decides on the stored state.
 
+Next, `report._split_guard` asks `autopilot.split_above` for the nearest issue above the part that is being planned again or revised (`split_moving`) or that a writer changed after its plan (`_writer_changed`). It walks up only while each link is a part that autopilot filed, and only with autopilot on. When it names one, the round ends as `split_waiting`, with that issue's number in its comment. The merge is not made and the engine is told nothing: the pending `accept` stays, and the merge answers it later.
+
+An issue above that cannot be read ends the round as `merge_refused`, with `/nexkit review` as its step. The sweep's step for a `split_waiting` round (`autopilot._split_wait_step`) waits for another issue while one above moves, and takes no place within `max_parallel`. Otherwise it gives a merge step, whatever the age of the round.
+
 ### Store a round's publish, checks and review
 
 The publish job of an implement or fix round stores its agent's result and then the publish result of a commit that does not conflict, as one write right after it pushes the commit, each only while the stored state has that action pending, so that the state waits for the round's checks on the published head. The round's `report` finds it stored and sends nothing again, or stores it when the publish job could not. A conflicting commit's publish result is sent by the decision about the conflict (`host.round_published`).

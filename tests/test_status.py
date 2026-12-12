@@ -195,6 +195,15 @@ class StatusTests(unittest.TestCase):
             data = collect(self.gh, cfg, workers=1)
             self.assertEqual((data["pull_requests"], data["needs_person"]), ([], []))
 
+    def test_a_merge_that_waits_for_a_split_above_is_waiting_and_needs_nobody(self):
+        self.gh.add_pull(8, 9)
+        self.round(8, 1, outcome="split_waiting")
+        data = collect(self.gh, make_config(autopilot={"enabled": True}), workers=1)
+        [pull] = data["pull_requests"]
+        self.assertEqual((pull["state"], pull["waits_for"]), ("waiting", None))
+        self.assertIn("re-plan of a split issue above it", pull["reason"])
+        self.assertEqual(data["needs_person"], [])
+
     def test_lists_pull_requests_closed_because_the_base_branch_holds_their_change(self):
         for number, issue, outcome in ((30, 27, "already_on_base"), (32, 7, "needs_human")):
             self.gh.add_pull(number, issue, state="closed")

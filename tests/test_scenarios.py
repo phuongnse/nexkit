@@ -5129,11 +5129,13 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(pipe.gh.issues[5]["state"], "open")
         self.assertTrue(pipe.gh.comments_matching(5, "Every sub-issue of this parent issue"))
 
-    def revised_split(self, revision, merge=True, parts=3, ask=lambda number: True):
+    def revised_split(self, revision, merge=True, parts=3, ask=lambda number: True, during=None):
         """A pipeline in which autopilot split `#5` into `parts` parts, whose second plan of `#5` is
         `revision(pipe)`, a list of split entries. The plan of each part whose number `ask` (a
         function) accepts waits for a person, with a question that has no recommended option; the
-        others need nobody. Played until it rests; no writer has changed `#5` yet."""
+        others need nobody. Played until it rests; no writer has changed `#5` yet, unless `during`
+        (a function of the pipeline and the command's inputs) makes a change, and gives the
+        outcome of that other command, while it runs."""
         first = [
             {"title": f"Part {n}", "body": f"Do {n}.", "depends_on": []}
             for n in range(1, parts + 1)
@@ -5143,7 +5145,7 @@ class ScenarioTests(unittest.TestCase):
 
         def script(pipe, inputs):
             if inputs["command"] != "plan":
-                return done()
+                return during(pipe, inputs) if during else done()
             if inputs["number"] == "5":
                 if next(plans) == 0:
                     return plan(too_large=True, split=first)
@@ -5311,6 +5313,50 @@ class ScenarioTests(unittest.TestCase):
         )
         self.assertEqual(step["reason"], autopilot.PARENT_WAIT)
         self.assertFalse(step["person"])
+
+    def test_a_part_whose_round_ran_while_the_split_changed_merges_after_the_re_plan(self):
+        seen = {}
+        written = []
+
+        def during(pipe, inputs):
+            # A writer changes `#5` while part 6's implement round runs, once its pull request
+            # is open.
+            found = done()
+            if inputs["command"] == "go" and inputs["number"] == "6" and not written:
+                found["meanwhile"] = lambda pipe, pull: written.append(self.writer_comments(pipe))
+            return found
+
+        def revision(pipe):
+            # What the merge and the round of the part's pull request look like while the new
+            # plan of `#5` is made: the round ended, its merge waits.
+            [pull] = pipe.gh.pulls
+            seen["merged"] = list(pipe.gh.merged)
+            seen["outcome"] = pipe.gh.run_comments(pull)[-1]["run"]["outcome"]
+            seen["checks"] = pipe.gh.run_comments(pull)[-1]["run"].get("verdict")
+            first, second, third = (sub["number"] for sub in pipe.gh.sub_issues(5))
+            return [
+                {"title": f"Part {n}", "body": f"Do {n}.", "depends_on": [], "part": part}
+                for n, part in enumerate((first, second, third), 1)
+            ]
+
+        pipe = self.revised_split(revision, ask=lambda number: number != 6, during=during)
+        self.assertEqual(len(written), 1)
+        # The round ended and recorded its review, and only its merge waited.
+        self.assertEqual(
+            seen, {"merged": [], "outcome": autopilot.SPLIT_WAITING, "checks": "approve"}
+        )
+        # The re-plan changed no part, and then the unchanged part merged without a new round.
+        self.assertEqual(
+            [(c, n) for c, n, _ in pipe.played if n == 6],
+            [("plan", 6), ("go", 6)],
+        )
+        self.assertEqual(len(pipe.gh.merged), 1)
+        self.assertEqual(
+            (pipe.gh.issues[6]["state"], pipe.gh.issues[6]["state_reason"]), ("closed", "completed")
+        )
+        self.assertEqual([pipe.gh.issues[n]["state"] for n in (7, 8)], ["open", "open"])
+        self.assertFalse(pipe.gh.comments_matching(6, "@olivia"))
+        pipe.check(quiet=True)
 
     def test_a_merged_part_stays_merged_and_untouched_when_the_new_plan_adds_a_part(self):
         def revision(pipe):

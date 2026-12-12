@@ -41,6 +41,8 @@ from nexkit.state import (
     answers_marker,
     empty_state,
     latest_plan,
+    part_change_marker,
+    part_change_record,
     plan_data,
     plan_data_record,
     plan_record,
@@ -571,7 +573,7 @@ class RevisedSplitTest(HostCase):
         issue.update(id=90000 + number, **fields)
         self.gh.parents[number] = 5
 
-    def revision(self, change=("6",), drop=("7",), added=True):
+    def revision(self, change=("6",), drop=("7",), added=True, writer=""):
         """Store the state of the split parent as the new plan's revision leaves it, with its
         parts 6, 7 and 8 listed, and give the step that the host takes from it."""
         create = action(
@@ -605,6 +607,7 @@ class RevisedSplitTest(HostCase):
         )
         view.listed = [held["item"] for held in doc["parts"]]
         view.cause = self.CAUSE
+        view.writer = writer
         return view.carry(doc["pending"], [], [])
 
     def carry_out(self, **kind):
@@ -708,6 +711,41 @@ class RevisedSplitTest(HostCase):
         # A person's edit of the same text is taken as one.
         self.gh.edit_issue(6, "Do it another way.", login="alice", at="2026-01-03T00:00:00Z")
         self.assertEqual(self.taken_events(6), ["textChanged"])
+
+    def test_a_part_that_it_rewrites_carries_the_writers_change_in_a_marker_only_it_reads(self):
+        # The parts have their state before the revision, as parts that were planned do.
+        seed(self.gh, self.cfg, 6)
+        seed(self.gh, self.cfg, 8)
+        self.carry_out(writer="alice")
+        [note] = self.gh.comments_matching(6, "rewrote the title and text of this part")
+        record = part_change_record(note)
+        self.assertEqual(
+            record,
+            {"parent": 5, "writer": "alice", "cause": self.CAUSE, "what": ["title", "text"]},
+        )
+        # The marker ends the comment, and it is the only one: the plan's text opens none.
+        self.assertTrue(note["body"].rstrip().endswith("-->"))
+        self.assertEqual(note["body"].count("<!-- nexkit:"), 1)
+        # Only the part that the revision rewrote has one.
+        for untouched in (7, 8):
+            self.assertFalse(self.gh.comments_matching(untouched, "nexkit:part-change"))
+        # The part's own state takes it as that writer's change of the part, and nothing else.
+        self.assertEqual(self.taken_events(6), ["textChanged"])
+        self.assertEqual(self.taken_events(8), [])
+        # A person's edit of the marker comment, even of one character, voids it.
+        note["editors"] = ["mallory"]
+        self.assertIsNone(part_change_record(note))
+
+    def test_a_rewrite_with_no_writer_to_name_leaves_the_part_with_no_marker(self):
+        seed(self.gh, self.cfg, 6)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.carry_out()
+        self.assertIn("::warning::", out.getvalue())
+        self.assertEqual(self.gh.issues[6]["title"], "New first part")
+        [note] = self.gh.comments_matching(6, "rewrote the title and text of this part")
+        self.assertNotIn("nexkit:part-change", note["body"])
+        self.assertEqual(self.taken_events(6), [])
 
     def taken_events(self, number):
         """The kinds of the events that `take` sends to the engine, which stands still."""
@@ -1419,6 +1457,60 @@ class TakeTest(TestCase):
         with mock.patch.object(host, "step", step):
             self.assertEqual(host.take(self.gh, self.CFG, 42), [])
         return events
+
+    PART_CAUSE = "https://github.com/acme/app/issues/5#issuecomment-800"
+
+    def part_change(self, writer="olivia", parent=5, what=("text",), **fields):
+        """Make issue 42 a part of `parent` that autopilot filed, and the App's comment on it that
+        says a revised split rewrote it after `writer`'s change: the comment as GitHub holds it,
+        with `fields` set on it."""
+        self.gh.issues[42].update(user={"login": BOT_LOGIN}, body="<!-- nexkit:part 5 -->\nText.")
+        record = {"parent": parent, "writer": writer, "cause": self.PART_CAUSE, "what": list(what)}
+        text = "NexKit autopilot rewrote the text of this part.\n\n" + part_change_marker(record)
+        comment = self.gh.comment(42, text)
+        comment.update(created_at=LATER, **fields)
+        return comment
+
+    def test_the_apps_comment_on_a_rewritten_part_gives_one_text_changed_from_the_writer(self):
+        comment = self.part_change()
+        [event] = self.taken_events()
+        self.assertEqual(
+            (event["kind"], event["id"]), ("textChanged", f"part-change-{comment['id']}")
+        )
+        self.assertEqual(event["by"], {"id": "olivia", "role": "writer"})
+        self.assertEqual(event["text"], {"name": "body", "ref": "42"})
+        self.assertEqual(event["at"], LATER)
+        self.assertEqual(self.cursor(), (LATER, f"part-change-{comment['id']}"))
+        # The comment gives no second event as a comment, and nothing the next time.
+        self.assertEqual(self.taken_events(), [])
+
+    def test_the_comment_on_a_rewritten_part_starts_nothing_when_it_cannot_count(self):
+        def kinds():
+            return [event["kind"] for event in self.taken_events()]
+
+        # Someone else changed it beyond its checkboxes.
+        self.part_change(editors=["mallory"])
+        self.assertEqual(kinds(), [])
+        # A person wrote it, with a marker that looks like the App's: it is a plain comment.
+        marker = part_change_marker(
+            {"parent": 5, "writer": "olivia", "cause": self.PART_CAUSE, "what": ["text"]}
+        )
+        self.gh.human_comment(42, f"The text changed.\n\n{marker}", login="olivia", at=LATER)
+        self.assertEqual(kinds(), ["commented"])
+        # The issue is no part of the parent that the comment names.
+        self.part_change(parent=9)
+        self.assertEqual(kinds(), [])
+        # The writer it names can no longer write.
+        self.gh.roles["olivia"] = "read"
+        self.part_change()
+        self.assertEqual(kinds(), [])
+
+    def test_a_writer_that_cannot_write_by_the_time_of_a_later_run_gives_no_event(self):
+        self.part_change()
+        self.gh.roles["olivia"] = "read"
+        self.assertEqual(self.taken_events(), [])
+        self.gh.roles["olivia"] = "write"
+        self.assertEqual([e["kind"] for e in self.taken_events()], ["textChanged"])
 
     def test_a_hold_label_added_counts_only_when_autopilot_takes_the_issue(self):
         gh = self.gh

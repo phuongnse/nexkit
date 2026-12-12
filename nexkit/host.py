@@ -1026,7 +1026,9 @@ def _sources(gh, number, pull, comments, changes=()):
     (`changes`, from `autopilot.issue_changes`, `autopilot.comment_changes` and
     `autopilot.plan_edit`): a change of the item's text is an `edit`, an author's change of their
     own comment a `comment-edit` and a writer's change of its plan comment a `plan-edit`, each
-    named by no number of GitHub's, so the Unix second of its time is its number."""
+    named by no number of GitHub's, so the Unix second of its time is its number. A revised
+    split's rewrite of the item, a part, is a `part-change`, named by the id of the App's comment
+    on it (`autopilot.part_changes`)."""
     found = [("comment", raw, number) for raw in comments]
     if pull:
         found += [("comment", raw, pull) for raw in gh.comments(pull)] if pull != number else []
@@ -1038,6 +1040,10 @@ def _sources(gh, number, pull, comments, changes=()):
             found.append(("plan-edit" if change["what"] == "plan" else "edit", raw, number))
         elif change["what"] == "comment":
             found.append(("comment-edit", raw, number))
+        elif change["what"] == "part":
+            # A revised split's rewrite of this part, named by the App's comment that says so.
+            raw = {"id": change["comment"], "created_at": change["at"]}
+            found.append(("part-change", raw, number))
     sources = []
     for kind, raw, on in found:
         try:
@@ -1059,7 +1065,8 @@ def _newer(one, cursor, stored):
     at = stored.get("created_at") or NO_TIME
     if one.at == at and one.kind in ("edit", "plan-edit", "comment-edit"):
         return True
-    return one.at > at or (one.at == at and one.kind == "comment" and one.raw["id"] > stored["id"])
+    same = one.kind in ("comment", "part-change")
+    return one.at > at or (one.at == at and same and one.raw["id"] > stored["id"])
 
 
 def _edit_event(number, change):
@@ -1073,6 +1080,9 @@ def _edit_event(number, change):
         return _event("commented", number, change["at"], change["name"], by=by, text=text)
     if change["what"] == "plan":
         text = {"name": "plan", "ref": str(change["comment"]["id"])}
+    elif change["what"] == "part":
+        # The part's text, which the writer's change of its parent led the App to rewrite.
+        text = {"name": "body", "ref": str(number)}
     else:
         text = {"name": "title" if change["what"] == "title" else "body", "ref": str(number)}
     return _event(
@@ -1103,7 +1113,7 @@ def _taken_event(gh, number, pull, comments, holds, one, taken=lambda: True, cha
     user = raw.get("user") or {}
     login = user.get("login") or ""
     renamed = one.kind == "issue-event" and raw.get("event") == "renamed"
-    if one.kind in ("edit", "plan-edit", "comment-edit") or renamed:
+    if one.kind in ("edit", "plan-edit", "comment-edit", "part-change") or renamed:
         return next((_edit_event(number, c) for c in changes if c["name"] == name), None)
     if one.kind == "issue-event":
         label = (raw.get("label") or {}).get("name")
@@ -1344,6 +1354,8 @@ def _untaken(gh, cfg, number, comment, doc, comments):
         changes = [
             *autopilot.issue_changes(gh, number),
             *autopilot.comment_changes(gh, comments, after),
+            # A revised split's rewrite of this part, as from the writer whose change led to it.
+            *autopilot.part_changes(gh, number, comments),
         ]
         # A writer's change of the plan comment: while the item has a pull request, only one made
         # after it opened, since an older one waits for a person as it does without a change to
@@ -1359,7 +1371,7 @@ def _untaken(gh, cfg, number, comment, doc, comments):
     ]
     # Each run takes only the newest change to the title or text.
     named = {change["name"] for change in changes}
-    kinds = ("edit", "plan-edit", "issue-event")
+    kinds = ("edit", "plan-edit", "issue-event", "part-change")
     changed = [one for one in sources if one.name in named and one.kind in kinds]
     newest = changed[-1].cursor if changed else None
     holds = {name for name, does in autopilot.autopilot_labels(cfg).items() if does.get("hold")}
@@ -1843,7 +1855,7 @@ def _requirement_entries(gh, number, comments, pull_comments, since, pull):
     for change in edit_changes(gh, number, {"created_at": since}, comments):
         entry = edit_note(change, redact)
         link = _change_link(gh, number, change)
-        what = f"edited {_edited_what(change)}"
+        what = _edited_phrase(change)
         at = autopilot.parse_iso(change["at"])
         entries.append((at, change["name"], change["login"], link, what, entry["text"]))
     rewritten = autopilot.pull_plan_edit(gh, comments, pull)
@@ -2042,6 +2054,11 @@ def after_plan(gh, cfg, issue, plan, run, record, start, comments, pull=None, wr
     view = _PlanView(issue, plan, data, run, start, pull, picked, said, limits)
     view.listed = [held["item"] for held in state["parts"]]
     view.cause = record.get("cause") or ""
+    if record.get("command") == "plan":
+        # Whose change started this plan, which autopilot saved with its record; a plan that a
+        # person started, or whose record lost it, finds the writer when it revises a split.
+        view.writer = record.get("writer") or ""
+    view.find_writer = lambda: _revision_writer(gh, number, comments, plan)
     if edit:
         view.edit, view.link = edit, _change_link(gh, number, edit)
     # Only plain comments after the plan, and no edit in the whole span (the newest edit alone
@@ -2051,6 +2068,31 @@ def after_plan(gh, cfg, issue, plan, run, record, start, comments, pull=None, wr
         subs = [sub for sub in gh.sub_issues(number) if autopilot.in_repository(gh, sub)]
         return autopilot._parent_wait(gh, cfg, issue, subs)
     return view.carry(state["pending"], before, after)
+
+
+def _revision_writer(gh, number, comments, plan):
+    """The login of the writer whose change the plan comment `plan` of issue `number` followed:
+    the newest change that counts (a comment, an edit of the issue, of the plan or of a comment)
+    after the plan before it and not after `plan`, or "" when there is none or no plan before.
+    A revised split names it on each part that it rewrites."""
+    before = latest_plan([c for c in comments if c["id"] < plan["id"]])
+    if before is None:
+        return ""
+    limit = usage.parse_iso(plan.get("created_at"))
+    said = [
+        c
+        for c in autopilot._commented_after(comments, before)
+        if c["id"] < plan["id"] and autopilot._counts(gh, (c.get("user") or {}).get("login"))
+    ]
+    edits = [
+        change
+        for change in autopilot.changed_after(gh, number, comments, before)
+        if limit is None or (usage.parse_iso(change["at"]) or limit) <= limit
+    ]
+    edit = _newer_edit(said, edits)
+    if edit:
+        return edit["login"]
+    return ((said[-1].get("user") or {}).get("login") or "") if said else ""
 
 
 def _first_split_result(gh, number, state, events):
@@ -2097,6 +2139,9 @@ def _change_link(gh, number, change):
         return change["url"]
     if change["what"] == "plan":
         return change["comment"].get("html_url") or autopilot.issue_url(gh, number)
+    if change["what"] == "part":
+        # The writer's change of the parent, else the App's comment that rewrote this part.
+        return progress._own_link(gh, change["cause"]) or change["url"]
     return autopilot.issue_url(gh, number)
 
 
@@ -2106,9 +2151,24 @@ def _edited_what(change):
     return {"comment": "their comment", "plan": "the plan"}.get(change["what"], "the issue")
 
 
+def _edited_phrase(change):
+    """What `change`, an edit that counts, did, as a run comment's reason says it: "edited the
+    issue", or, for a revised split's rewrite of a part, "changed #P, so this part changed"."""
+    if change["what"] == "part":
+        return f"changed #{change['parent']}, so this part changed"
+    return f"edited {_edited_what(change)}"
+
+
 def edit_reason(edit):
     """Why a plan starts again for the change `edit` (`autopilot.changed_after`,
-    `autopilot.plan_edit`): who edited what."""
+    `autopilot.plan_edit`): who edited what. For a revised split's rewrite of a part, who changed
+    the parent and what NexKit rewrote of the part."""
+    if edit["what"] == "part":
+        parent, fields = edit["parent"], " and ".join(edit["fields"])
+        return (
+            f"#{parent} changed, so this part changed: `@{edit['login']}` changed #{parent}, "
+            f"and NexKit rewrote the {fields} of this part"
+        )
     after = "" if edit["what"] == "plan" else " after the plan"
     return f"`@{edit['login']}` edited {_edited_what(edit)}{after}"
 
@@ -2194,6 +2254,8 @@ def _change_who(gh, number, said, edit):
     if edit:
         template = WHO_EDITED_COMMENT if edit["what"] == "comment" else WHO_EDITED
         who = template.format(login=edit["login"])
+        if edit["what"] == "part":
+            who = f"`@{edit['login']}` {_edited_phrase(edit)}"
         url = _change_link(gh, number, edit)
     elif said:
         login = (said[-1].get("user") or {}).get("login")
@@ -2325,6 +2387,8 @@ class _PlanView:
         # The items that the stored state lists as parts, and the link to the writer's change
         # that led to the plan, for a revised split (`split`).
         self.listed, self.cause = [], ""
+        # Whose change led to the plan, which a revision names on each part that it rewrites.
+        self.writer, self.find_writer = "", lambda: ""
         # Whether collaborators' plain comments after the plan are the only change since it.
         self.only_said = False
 
@@ -2437,6 +2501,7 @@ class _PlanView:
             "listed": self.listed,
             "plan_url": self.plan.get("html_url") or "",
             "cause": self.cause,
+            "writer": self.writer or self.find_writer(),
         }
         return self.step("revise", "the new plan revises the split", **fields, **self.start)
 
@@ -2462,13 +2527,16 @@ class _PlanView:
             reason, cause = "the issue changed while its plan ran, so autopilot plans again", {}
             if self.edit:
                 reason = edit_reason(self.edit)
-                cause = {"cause": self.link}
+                cause = {"cause": self.link, "writer": self.edit["login"]}
             elif self.said:
                 said = self.said[-1]
                 login = (said.get("user") or {}).get("login")
                 if login:
                     reason = f"`@{login}` commented after the plan"
                 cause = {"cause": said["html_url"]} if said.get("html_url") else {}
+                if login:
+                    # Whose change this plan follows, for the parts that its revision rewrites.
+                    cause["writer"] = login
                 if self.only_said:
                     start = {**start, "auto": f"{autopilot.AUTO},{COMMENTED}"}
             return self.step("start", reason, command="plan", **start, **cause)
@@ -3066,8 +3134,8 @@ class _RoundView:
         # here is the newest change, even when it is an author's edit of their own comment,
         # which the engine hears as a `commented` event.
         if self.edit and not self.closed:
-            what = _edited_what(self.edit)
-            reason = f"`@{self.edit['login']}` edited {what} after the stopped `/nexkit go`"
+            what = _edited_phrase(self.edit)
+            reason = f"`@{self.edit['login']}` {what} after the stopped `/nexkit go`"
             cause = {"cause": self.link}
         elif self.by_event == "commented":
             reason = "collaborators commented after the stopped `/nexkit go`"

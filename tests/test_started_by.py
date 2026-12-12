@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from nexkit import autopilot, progress
+from nexkit import autopilot, host, progress
 from nexkit.publish import post_plan, revise_criteria
 from nexkit.route import route
 from nexkit.state import empty_state, latest_plan, render_run, render_state, run_comments
@@ -111,6 +111,34 @@ class AutopilotReasonTests(unittest.TestCase):
         # The writer, not the App that dispatched the round, and the writer's change.
         self.assertIn(f"`@olivia`'s [change]({change}): 1 changed.*", body)
         self.assertNotIn(BOT_LOGIN, body)
+
+    def test_a_rewritten_parts_plan_says_the_parent_changed_names_the_writer_and_links_the_change(
+        self,
+    ):
+        change = "https://github.com/acme/app/issues/6#issuecomment-31"
+        edit = {
+            "name": "part-change-40",
+            "at": "2026-01-02T00:00:00Z",
+            "login": "alice",
+            "what": "part",
+            "parent": 6,
+            "cause": change,
+            "url": "https://github.com/acme/app/issues/5#issuecomment-40",
+            "comment": 40,
+            "fields": ["title", "text"],
+            "before": None,
+            "after": None,
+        }
+        reason = host.edit_reason(edit)
+        self.started(reason, cause=host._change_link(self.gh, 5, edit), writer="alice")
+        decision = {"action": "plan", "issue": 5, "autopilot": True, "actor": BOT_LOGIN}
+        line = progress.started_by(self.gh, decision)
+        self.assertEqual(line, f"autopilot started it: {reason} ([what caused it]({change}))")
+        for expected in ("#6 changed, so this part changed", "`@alice`", "title and text"):
+            self.assertIn(expected, line)
+        # A change that is not on this repository's page links the part's own comment instead.
+        edit["cause"] = "https://example.com/elsewhere"
+        self.assertEqual(host._change_link(self.gh, 5, edit), edit["url"])
 
     def test_a_requirements_round_with_no_record_names_a_writer_and_another_autopilot_round_none(
         self,

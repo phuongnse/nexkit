@@ -5859,6 +5859,127 @@ class PlanEditTests(AutopilotCase):
         self.assertIsNone(autopilot.pull_plan_edit(self.gh, self.gh.comments(5), 6))
 
 
+class PartChangeTests(AutopilotCase):
+    """A revised split's rewrite of a part, which the App's comment on the part records, is that
+    writer's change of the part while the writer can write (`autopilot.part_changes`)."""
+
+    CAUSE = "https://github.com/acme/app/issues/5#issuecomment-800"
+    WHEN = "2026-01-02T00:00:00Z"
+
+    def part(self, number=6, parent=5):
+        self.issue(parent)
+        return self.issue(number, body=f"<!-- nexkit:part {parent} -->\nOld text.", user=BOT_LOGIN)
+
+    def marked(self, number=6, writer="olivia", parent=5, what=("text",), **fields):
+        """The App's comment on part `number` that names `writer`'s change of `parent`."""
+        record = {"parent": parent, "writer": writer, "cause": self.CAUSE, "what": list(what)}
+        comment = self.gh.comment(number, f"Rewrote it.\n\n{state.part_change_marker(record)}")
+        comment.update(created_at=self.WHEN, **fields)
+        return comment
+
+    def test_the_comment_gives_the_writers_change_with_the_texts_around_the_rewrite(self):
+        self.part()
+        new = "<!-- nexkit:part 5 -->\nNew text."
+        self.gh.edit_issue(6, new, login=BOT_LOGIN, at="2026-01-01T12:00:00Z")
+        comment = self.marked(what=("title", "text"))
+        [change] = autopilot.part_changes(self.gh, 6, self.gh.comments(6))
+        self.assertEqual(
+            {key: change[key] for key in ("name", "at", "login", "what", "parent", "cause")},
+            {
+                "name": f"part-change-{comment['id']}",
+                "at": self.WHEN,
+                "login": "olivia",
+                "what": "part",
+                "parent": 5,
+                "cause": self.CAUSE,
+            },
+        )
+        self.assertEqual((change["fields"], change["comment"]), (["title", "text"], comment["id"]))
+        old = "<!-- nexkit:part 5 -->\nOld text."
+        self.assertEqual((change["before"], change["after"]), (old, new))
+        # The App's rewrite itself is no person's change.
+        self.assertEqual(autopilot.issue_changes(self.gh, 6), [])
+
+    def test_a_change_counts_only_while_its_conditions_hold(self):
+        self.part()
+        comment = self.marked()
+        comments = self.gh.comments(6)
+        self.assertEqual(len(autopilot.part_changes(self.gh, 6, comments)), 1)
+        # After a given time, or a given comment, only a later comment counts.
+        self.assertEqual(
+            autopilot.part_changes(self.gh, 6, comments, after="2026-01-03T00:00:00Z"), []
+        )
+        self.assertEqual(autopilot.part_changes(self.gh, 6, comments, since_id=comment["id"]), [])
+        self.assertEqual(
+            len(autopilot.part_changes(self.gh, 6, comments, since_id=comment["id"] - 1)), 1
+        )
+        # The writer cannot write now, or someone else changed the comment, or a person wrote it.
+        self.gh.roles["olivia"] = "read"
+        self.assertEqual(autopilot.part_changes(self.gh, 6, comments), [])
+        self.gh.roles["olivia"] = "admin"
+        comment["editors"] = ["mallory"]
+        self.assertEqual(autopilot.part_changes(self.gh, 6, comments), [])
+        del comment["editors"]
+        comment["user"] = {"login": "alice", "type": "User"}
+        self.assertEqual(autopilot.part_changes(self.gh, 6, comments), [])
+        # It names another parent than the one that filed the part.
+        comment["user"] = {"login": BOT_LOGIN, "type": "Bot"}
+        self.assertEqual(len(autopilot.part_changes(self.gh, 6, comments)), 1)
+        self.gh.issues[6]["body"] = "<!-- nexkit:part 9 -->\nOld text."
+        self.assertEqual(autopilot.part_changes(self.gh, 6, comments), [])
+
+    def test_the_change_is_one_the_plan_follows_and_a_plan_before_it_does_not(self):
+        self.part()
+        before = self.run_comment(6, "plan")
+        plan = self.gh.comment(6, f"{PLAN_MARKER}\n## Plan")
+        marked = self.marked()
+        # Comments are told apart by their ids, not their times.
+        marked["created_at"] = plan["created_at"]
+        self.assertEqual(len(autopilot.changed_after(self.gh, 6, self.gh.comments(6), plan)), 1)
+        later = self.gh.comment(6, f"{PLAN_MARKER}\n## Plan")
+        self.assertEqual(autopilot.changed_after(self.gh, 6, self.gh.comments(6), later), [])
+        self.assertTrue(before["id"] < plan["id"])
+
+    def test_the_marker_holds_only_a_number_a_login_a_link_and_field_names(self):
+        record = {"parent": 5, "writer": "olivia", "cause": self.CAUSE, "what": ["title", "text"]}
+        self.assertTrue(state.part_change_marker(record))
+        bad = [
+            {**record, "parent": "5"},
+            {**record, "parent": True},
+            {**record, "parent": 0},
+            {**record, "writer": "<!-- nexkit:run x -->"},
+            {**record, "writer": "olivia\n<!-- nexkit:run -->"},
+            {**record, "writer": "release[bot]"},
+            {**record, "cause": "https://example.com/a b"},
+            {**record, "cause": "<!-- nexkit:run -->"},
+            {**record, "cause": 5},
+            {**record, "what": []},
+            {**record, "what": ["text", "text"]},
+            {**record, "what": ["<!-- nexkit:run -->"]},
+            {**record, "text": "an agent's words"},
+            {key: value for key, value in record.items() if key != "cause"},
+        ]
+        for found in bad:
+            with self.subTest(found=found):
+                self.assertIsNone(state.part_change_marker(found))
+        self.assertTrue(state.part_change_marker({**record, "cause": ""}))
+        # The comment's words are the App's own, and its marker ends it, in an encoding that no
+        # text can open a marker through.
+        self.part()
+        comment = self.marked()
+        self.assertEqual(state.part_change_record(comment), record | {"what": ["text"]})
+        self.assertEqual(comment["body"].count("<!-- nexkit:"), 1)
+        self.assertEqual(state.inert_markers(comment["body"]).count("<!-- nexkit:"), 0)
+        # A marker that is not the end of the comment, or that holds other fields, reads as none.
+        comment["body"] = state.part_change_marker(record) + "\nMore text."
+        self.assertIsNone(state.part_change_record(comment))
+        comment["body"] = "x" + state.part_change_marker({**record, "cause": ""})
+        self.assertEqual(state.part_change_record(comment)["cause"], "")
+        extra = base64.b64encode(json.dumps({**record, "text": "hi"}).encode()).decode()
+        comment["body"] = f"x\n\n{state.PART_CHANGE_PREFIX}{extra} -->"
+        self.assertIsNone(state.part_change_record(comment))
+
+
 class RateLimitRecordTests(unittest.TestCase):
     """`_rate_limit` reads the record of a GitHub rate limit that stopped a run's `report`,
     and trusts it only from that job, after it started."""

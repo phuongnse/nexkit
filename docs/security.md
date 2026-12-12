@@ -147,6 +147,11 @@ hold:
   comment, which names the newest source that NexKit took from GitHub, counts only on the line
   before the state marker.
 
+  The App's comment on a part that a revised split rewrote ends with a part change marker. It
+  counts only in that comment, unchanged beyond its checkboxes, and holds only the parent's number,
+  a login, a link and the names of the fields that changed, so no text from outside or from an
+  agent is in it. The part takes it as that writer's change only while the writer can write.
+
   A plan too long for one comment continues in more comments, each starting with a marker
   that names the plan's first comment and its number. That marker counts only at the start of a
   comment of the App, and only once, by its first copy. The first comment's record says how many

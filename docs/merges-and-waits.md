@@ -24,7 +24,7 @@ A pull request whose issue a person closed meanwhile is not merged. The round's 
 
 Just before every automatic merge, NexKit takes the issue's events that it has not taken yet, since a sweep notices a change only when it runs. When a writer changed the requirements since the review, that is, edited the issue or their own comment, or posted a plain comment, and no round carried the change on, NexKit does not merge.
 
-With autopilot, the round ends as `carry_on`: its comment says that the requirements changed since the review, and a fix round carries the change on and revises the plan's criteria ([Change a plan](stages.md#change-a-plan)). The pull request merges after its checks and review pass again.
+With autopilot, the round ends as `carry_on`: its comment says that the requirements changed since the review, and a fix round carries the change on and revises the plan's criteria ([Change a plan](change-a-plan.md#change-a-plan)). The pull request merges after its checks and review pass again.
 
 Without autopilot, or while a label holds the issue, the round ends as `merge_refused`, and its comment and mention say to comment `/nexkit fix <the change>` on the pull request. A pull request with no such change merges as before, also when the only new comments come from people who cannot write.
 

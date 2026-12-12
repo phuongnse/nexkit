@@ -18,6 +18,7 @@ from nexkit.protocol.size import (
     KEY,
     LONGEST,
     MOST,
+    SHORTENED,
     STATE_LIMIT,
     dump,
     encoded,
@@ -916,7 +917,78 @@ class ConfirmedCriteriaTests(unittest.TestCase):
         self.assertEqual(self.confirmed(None, histories[1]), {})
 
 
+def step_name(group):
+    """The name of a step of `size.SHORTENED`: its function and the value that a closure holds,
+    such as `_findings:suggestion`."""
+    name = group.__qualname__.split(".")[0]
+    return name + "".join(f":{cell.cell_contents}" for cell in group.__closure__ or ())
+
+
+# Each step of `size.SHORTENED` with the words that docs/engine.md gives it, in the page's order.
+SHORTENING = (
+    ("_findings:suggestion", "the suggestions"),
+    ("_findings:blocking", "the blocking findings"),
+    ("_questions", "the questions and their options"),
+    ("_paths", "the protected paths"),
+    ("_attention", "the attention's text"),
+    (
+        "_repeated",
+        f"the names of repeated checks past the {DIAGNOSES} that a diagnosis round looks into",
+    ),
+    ("_review:suggestion", "the last review's suggestions"),
+    ("_review:blocking", "its blocking findings"),
+    (
+        "_fix_texts",
+        "the fix records' notes, summaries and causes and the note of the round under way",
+    ),
+    ("_fix_checks", "the check names, failure signatures and conflicting files of the fix records"),
+    ("_review_files", "the locations of the last review's findings"),
+)
+
+
 class SizeTest(unittest.TestCase):
+    def test_the_page_lists_the_shortening_order_of_the_code(self):
+        text = (ROOT / "docs" / "engine.md").read_text(encoding="utf-8")
+        bullet = text.split("\n- **It has a size.**", 1)[1].split("\n- ", 1)[0]
+        bullet = " ".join(bullet.split())
+        _, lead, after = bullet.partition("in this order: ")
+        listed, kept, _ = after.partition(", which only the host keeps")
+        _, history_lead, after = bullet.partition("Only then does it shorten the history: ")
+        history, end, _ = after.partition(". ")
+        self.assertTrue(
+            lead and kept and history_lead and end,
+            "the shortening lists in docs/engine.md lost a marker that this test reads",
+        )
+        page = f"{listed}, {history}"
+
+        code = [step_name(group) for group in SHORTENED]
+        named = [name for name, _ in SHORTENING]
+        for name in code:
+            with self.subTest(name):
+                self.assertIn(name, named, f"SHORTENING has no row for the code's step {name}")
+        for name in named:
+            with self.subTest(name):
+                self.assertIn(name, code, f"the code has no step {name}")
+        self.assertEqual(code, named)
+
+        spans, position = [], 0
+        for name, phrase in SHORTENING:
+            with self.subTest(name):
+                index = page.find(phrase, position)
+                self.assertNotEqual(
+                    index, -1, f"the page does not list {phrase!r} after the steps before it"
+                )
+                spans.append((index, index + len(phrase)))
+                position = index + len(phrase)
+        pieces, last = [], 0
+        for start, stop in spans:
+            pieces.append(page[last:start])
+            last = stop
+        pieces.append(page[last:])
+        leftover = " ".join(" ".join(pieces).split()).strip(" ,")
+        if not re.fullmatch(r"[\s,]*(?:(?:and|then)[\s,]*)*", leftover):
+            self.fail(f"the page lists text that no step of the code gives: {leftover!r}")
+
     def test_the_page_names_the_bounds_of_the_code(self):
         text = (ROOT / "docs" / "engine.md").read_text(encoding="utf-8")
         bullet = text.split("\n- **It has a size.**", 1)[1].split("\n- ", 1)[0]

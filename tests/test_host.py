@@ -9703,6 +9703,34 @@ class ChangeNoticeTest(HostCase):
         # A round that is given no pull request's comments says nothing.
         self.assertEqual(self.notice(since=run, stage="fix"), "")
 
+    def test_a_round_tells_whether_a_writer_changed_the_requirements_after_it_began(self):
+        run, _ = self.round_on_pull()
+        url = f"https://github.com/acme/app/actions/runs/{self.runs}"
+
+        def after():
+            """Whether the round, as `report` looks for it, has a change after its comment."""
+            with mock.patch.object(reports, "run_url", return_value=url):
+                return reports._changed_during_round(self.gh, {"issue": 5}, 6)
+
+        self.assertFalse(after())
+        # A change before the round's comment, and one of a reader or of a bot, is no change
+        # during the round.
+        self.gh.human_comment(6, "Allow 400.", login="alice", at="2025-01-01T00:00:00Z")
+        self.gh.human_comment(6, "Allow 500.", login="bob", at="2026-06-01T00:00:00Z")
+        self.assertFalse(after())
+        self.gh.human_comment(6, "Allow 200.", login="alice", at="2026-06-01T00:00:00Z")
+        self.assertTrue(after())
+        # A run comment that is not found, or a GitHub that fails, makes no claim.
+        with mock.patch.object(reports, "run_url", return_value=url + "0"):
+            self.assertFalse(reports._changed_during_round(self.gh, {"issue": 5}, 6))
+        with mock.patch.object(self.gh, "comments", side_effect=GitHubError(500, "down")):
+            self.assertFalse(after())
+        self.assertTrue(
+            host.requirements_changed_since(
+                self.gh, 5, self.gh.comments(5), self.gh.comments(6), run["created_at"], 6
+            )
+        )
+
     def stored_change(self, **fields):
         """Item 5 stored with its pull request 6 open, a change of requirements that began at the
         issue's edit, and no run of an agent, as a writer's edit leaves it without autopilot."""

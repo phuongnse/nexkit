@@ -47,8 +47,8 @@ mistake. A plan and a review check a change against each of them.
   `outbox`, `carried`, `counts`, `budget`, `give-back`, `due`, `automatic`, `diagnosis`,
   `usage-limit`, `retry`, `lost`, `not-run`, `no-change-asked`, `hold`, `answers`, `questions`, `after-failure`, `split`,
   `parent-end`, `revise`, `trust`, `start`, `accept-conflict`, `sweep`, `required-checks`, `accept-behind`,
-  `behind-checks`, `setup-update`, `accept-again`, `approvals`, `refusals`, `started`, `waiting`
-  and `requirements`.
+  `behind-checks`, `setup-update`, `accept-again`, `approvals`, `refusals`, `started`, `waiting`,
+  `requirements` and `carrying`.
 
   A rule that only the
   GitHub host observes comes with a unit test that fails when it is broken. A new workflow job
@@ -69,7 +69,7 @@ owner decides such items and approves them ([Delivery](delivery.md#issues-and-pu
 
 ## The smoke test
 
-The smoke test runs every agent stage against real Claude Code, at the version that
+The smoke test runs every agent stage and the change check against real Claude Code, at the version that
 `nexkit/__init__.py` pins, on a tiny repository, with no matrix of versions. It exercises the CLI's
 real flags, event stream and structured results, which the unit tests replace with a fake. It runs
 each stage through [the runner](engine-hosts.md#runners) and fails when the runner's result or
@@ -79,7 +79,7 @@ what it covers.
 
 Run it when changing `scripts/smoke.py`, `nexkit/engine/prompts/`, `nexkit/engine/prompt.py`,
 `nexkit/textutil.py`, `nexkit/protocol/stages.py`, `nexkit/agent.py`, `nexkit/schema.py`,
-`nexkit/runtimes/` or a runtime's pin in `nexkit/__init__.py`.
+`nexkit/change_check.py`, `nexkit/runtimes/` or a runtime's pin in `nexkit/__init__.py`.
 `live.yml` runs it on such a pull request from a branch of this repository, never from a fork,
 because a fork's pull request gets no secrets, and on the pull request of `update-agents.yml` for
 the runtime it updates.

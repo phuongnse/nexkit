@@ -1475,7 +1475,9 @@ def _take(gh, cfg, number, tries, sleep):
         # A writer's comment that comes while a change of requirements waits for its round or runs
         # (`requirementsChanged`) is taken as a change too, though the engine records nothing new.
         waits = "waitingChange" in state or (
-            "requirementsChanged" in state and stored and stored[1]["by"]["role"] == "writer"
+            "requirementsChanged" in state
+            and stored
+            and (stored[1].get("by") or {}).get("role") == "writer"
         )
         if stored and (stored[0] or waits):
             _acknowledge(gh, stored[1])
@@ -1839,6 +1841,18 @@ def requirements_note(gh, number, comments, pull_comments, since, pull):
     _, _, login, link, what, _ = entries[-1]
     # The size that the engine keeps of a fix round's note.
     return _history_text(note, "note"), (login, link, what)
+
+
+def requirements_changed_since(gh, number, comments, pull_comments, since, pull):
+    """Whether a writer changed the requirements of work item `number` after the time `since`,
+    such as the start of a round: an edit of the issue, of the plan or of their own comment, or a
+    plain comment on the issue or on the pull request `pull`, by the rules of
+    `requirements_note`. It decides nothing and only words a run comment. A time or a GitHub
+    answer that cannot be read gives False."""
+    try:
+        return bool(_requirement_entries(gh, number, comments, pull_comments, since, pull))
+    except (GitHubError, Refused):
+        return False
 
 
 def _requirement_entries(gh, number, comments, pull_comments, since, pull):
@@ -3644,6 +3658,7 @@ def command(
         if _cancelled_later(taken, name):
             # A writer's edit taken after the command replaced its implement round with a plan.
             return "refused"
+        _began_round(gh, cfg, item, pull, name, mine[0])
         return starts(mine[0]) or "refused"
     _, seen_doc = stored(gh, cfg, item)
     if sourced and seen_doc is not None and {name, f"{name}-moved"} & set(seen_doc["recentEvents"]):
@@ -3712,6 +3727,20 @@ def command(
         fix = [a for a in actions if a["kind"] == "runAgent" and a.get("stage") == "fix"]
         carried.extend(fix[:1])
     return starts(actions) or "refused"
+
+
+def _began_round(gh, cfg, item, pull, name, actions):
+    """Store `actionStarted` for the implement or fix round that the actions of the person's
+    request `name` issued, as the run that carries it out begins. A dispatch reports its own start
+    (`command`), but a person's comment or review gives the run no dispatch, so without this the
+    engine would take the round as not begun until it ends, and a writer's change made while it
+    runs would count as one that the round's note shows (`Events.requirements_changed`). It
+    changes nothing when a later event already replaced or ended the round."""
+    for action in actions:
+        if action["kind"] == "runAgent" and action["stage"] in ("implement", "fix"):
+            began = _event("actionStarted", item, None, f"{name}-started", action=action["id"])
+            decide(gh, cfg, item, began, pull=pull, write=True)
+            return
 
 
 def _cancelled_later(taken, name):
@@ -5121,8 +5150,9 @@ def conflict_up_to_date(gh, cfg, decision, write=False):
 
 def no_change_asked(gh, cfg, decision, ran, write=False):
     """What follows a fix round of the NexKit pull request of `decision` that carried writers'
-    plain comments and whose agent job found, before setup and any fix agent, that the comments
-    ask for no change (`change_check`), as the engine decides it from the stored state alone. The
+    plain comments and whose agent job found that the comments ask for no change, before setup
+    and any fix agent (`change_check`) or from the fix agent's own result that changed no files,
+    as the engine decides it from the stored state alone. The
     result is the pending fix run's, with `noChangeAsked` (protocol 1.7), and what the check
     spent, from the runner's result `ran` (`run.json`, or None). The round counts no automatic
     fix round, and the engine drops the change of requirements that it carried. The word is:

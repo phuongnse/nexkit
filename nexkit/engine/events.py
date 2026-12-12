@@ -328,11 +328,11 @@ class Events:
     def requirements_changed(self, event):
         """A writer's edit or comment on an item that has a change is a change of requirements,
         which a fix round carries onto it: it is kept as `requirementsChanged`, with the time of
-        the first that no round carries yet, or as `next` when a round that started after that
-        one runs. An item that rests starts the round at once under automatic approval with no
-        hold (`carry_requirements`), and one that waits to accept stops waiting for it. Anyone
-        else's change, a review-only item's and a merged or emptied change's start nothing.
-        Whether the state changed."""
+        the first that no round carries yet, or as `next` when a round that carries it has begun
+        its run. A change that comes before that is in the round's note. An item that rests
+        starts the round at once under automatic approval with no hold (`carry_requirements`),
+        and one that waits to accept stops waiting for it. Anyone else's change, a review-only
+        item's and a merged or emptied change's start nothing. Whether the state changed."""
         observed = self.observed() or {}
         if (
             self.review_only
@@ -345,9 +345,11 @@ class Events:
         record, recorded = self.s.get("requirementsChanged"), True
         if record is None:
             self.s["requirementsChanged"] = {"since": self.at}
-        elif "carrying" in record and "next" not in record:
+        elif "carrying" in record and "next" not in record and not self.round_unstarted():
             record["next"] = self.at
         else:
+            # A change that comes before the carrying round starts is in that round's note, which
+            # the host builds when it starts the round, so it makes no second round.
             recorded = False
         if not self.resting():
             return recorded
@@ -358,6 +360,16 @@ class Events:
             self.requirements_wait()
             return True
         return recorded
+
+    def round_unstarted(self):
+        """Whether an implement or fix round is issued and its run has not begun
+        (`actionStarted`)."""
+        return any(
+            action["kind"] == "runAgent"
+            and action["stage"] in ("implement", "fix")
+            and not action.get("started")
+            for action in self.s["pending"]
+        )
 
     def resting(self):
         """Whether the item waits for the next step of its change with nothing running: in

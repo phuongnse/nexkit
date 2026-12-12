@@ -82,6 +82,7 @@ OPTIONAL = {
         "cause": "",
         "cause_outside": False,
         "acceptance_criteria": [],
+        "no_change_asked": False,
         "open_conflicts": [],
     },
 }
@@ -527,6 +528,19 @@ def unchanged(result):
     return f"{error} What it found: {found}" if found else error
 
 
+def asked_no_change(result):
+    """Rewrite a fix result whose agent found that the carried comments ask for no change into
+    the agent job's `no_change_asked` result: status `change_check.STATUS`, `reason` the agent's
+    summary, stripped, and `fix_agent` true, which says that a fix agent ran. It keeps the output,
+    the tokens, the seconds and the attempts, and sets no `error`."""
+    from . import change_check  # change_check imports this module
+
+    summary = str((result.get("output") or {}).get("summary") or "").strip()
+    found = {k: v for k, v in result.items() if k not in ("error", "unchanged")}
+    found.update(status=change_check.STATUS, reason=summary, fix_agent=True)
+    return found
+
+
 def no_cause(result, repeated):
     """A diagnosis round that found no cause and changed nothing ends as `blocked`, with
     what the evidence shows as the question for a person."""
@@ -752,14 +766,16 @@ def stage_spec(stage, cfg, home, dirs=(), session=None, schema=None):
     """What the runtime needs to run `stage`, with `home` for the CLI's own files and
     `dirs`, folders outside the checkout that the agent reads, such as CI runs' evidence.
     `session` names a session that NexKit may continue, and `schema` replaces the stage's
-    result schema, for a run outside the pipeline that keeps the stage's agent and access."""
+    result schema, for a run outside the pipeline that keeps the stage's agent and access.
+    The runtime gets the schema without the keys that only describe it (`protocol.ANNOTATIONS`),
+    because Claude Code's `--json-schema` refuses `$schema`."""
     settings = configuration.stage(cfg, stage)
     return Spec(
         session=session,
         stage=stage,
         model=settings["model"],
         effort=settings["effort"],
-        schema=schema or stage_schema(stage, cfg),
+        schema=protocol.plain(schema or stage_schema(stage, cfg)),
         home=Path(home),
         dirs=tuple(Path(d) for d in dirs),
     )
@@ -1414,6 +1430,15 @@ def run_stage(
                 # such as a registry that failed: the checks and the review run once more
                 # on the same commit.
                 result["recheck"] = True
+            elif (
+                stage == "fix"
+                and context.get("change_check")
+                and (result.get("output") or {}).get("no_change_asked") is True
+                and not (result.get("output") or {}).get("acceptance_criteria")
+            ):
+                # The fix agent found that the writers' plain comments it carries ask for no
+                # change, such as a question: the round ends as the change check's does.
+                result = asked_no_change(result)
             else:
                 result.update(status="error", error=unchanged(result), unchanged=True)
     if stage in ("plan", "implement") and result.get("output"):

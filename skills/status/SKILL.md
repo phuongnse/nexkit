@@ -43,7 +43,7 @@ that repository. If so, run again with `NEXKIT_KIT_REPOSITORY=<that repository>`
 
    Examples: the answers to a plan's questions, `/nexkit fix <instructions>` for another round or to answer a blocked conflict, or `/nexkit review` after a manual change is pushed, also on a person's pull request, such as one that changes a protected path.
 
-   For a pull request that is ready to merge, suggest the checks in [Reviewing a pull request](../../docs/how-it-works.md#reviewing-a-pull-request). For a change to a plan, see [Changing a plan](../../docs/stages.md#change-a-plan). To see a plan, read its newest comment (`gh issue view <n> --comments`): it names the profile, each stage's models and why triage chose them.
+   For a pull request that is ready to merge, suggest the checks in [Reviewing a pull request](../../docs/how-it-works.md#reviewing-a-pull-request). For a change to a plan, see [Changing a plan](../../docs/change-a-plan.md#change-a-plan). To see a plan, read its newest comment (`gh issue view <n> --comments`): it names the profile, each stage's models and why triage chose them.
 
    With autopilot on, do not post `/nexkit plan` or `/nexkit go` on an issue whose autopilot state is `start` or `active`: autopilot starts it or already did. Nor suggest one for what autopilot does by itself after a comment ([Autopilot](../../docs/autopilot.md#autopilot)). To make autopilot look again at once, for example after a *blocked by* change, start a sweep:
    `gh workflow run nexkit.yml -f command=autopilot -f number=autopilot`.

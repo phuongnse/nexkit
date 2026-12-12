@@ -1676,24 +1676,36 @@ def _up_to_date(gh, cfg, decision, agent, message, workflow_ref, default_branch)
 
 
 def _no_change_asked(gh, cfg, decision, agent, ran, workflow_ref, default_branch):
-    """End a fix round whose agent job found, before setup and any fix agent, that the comments
-    it carries ask for no change (`change_check`). The engine hears it as the pending fix run's
-    result and decides what follows (`host.no_change_asked`), and the round carries it out: the
-    merge for `merge`, `/nexkit review` on the same head for `review`, the conflict round for
-    `round`, and nothing for the others, which only say what waits: `carry`, where the sweep
-    starts the round that carries a later change, `ready` and `waits`. The message says that the
-    comment asked for no change and quotes the check's reason, which is redacted agent text.
-    When the engine refuses, a person is needed. The round counts no automatic fix round: the
-    engine gives it back (`_stop_round`)."""
+    """End a fix round whose agent job found that the comments it carries ask for no change: the
+    change check before setup and any fix agent (`change_check`), or the fix agent, which changed
+    no files and said so (`agent.asked_no_change`, `fix_agent`). The engine hears it as the
+    pending fix run's result and decides what follows (`host.no_change_asked`), and the round
+    carries it out: the merge for `merge`, `/nexkit review` on the same head for `review`, the
+    conflict round for `round`, and nothing for the others, which only say what waits: `carry`,
+    where the sweep starts the round that carries a later change, `ready` and `waits`. The
+    message says that the comment asked for no change and quotes the check's reason or the fix
+    agent's summary, which is redacted agent text. When the engine refuses, a person is needed.
+    The round counts no automatic fix round: the engine gives it back (`_stop_round`)."""
     from . import host
 
     pr = decision["pr"]
-    message = "\n\n".join(
-        [
-            _said("**The comment asked for no change:**", agent.get("reason")),
-            "No fix agent ran, and the round counts against no limit.",
-        ]
-    )
+    if agent.get("fix_agent"):
+        message = "\n\n".join(
+            [
+                _said(
+                    "**The fix agent found that the comment asks for no change:**",
+                    agent.get("reason"),
+                ),
+                "It changed no files, and the round counts against no limit.",
+            ]
+        )
+    else:
+        message = "\n\n".join(
+            [
+                _said("**The comment asked for no change:**", agent.get("reason")),
+                "No fix agent ran, and the round counts against no limit.",
+            ]
+        )
     outcome, reason, fields = "no_change_asked", None, {}
     try:
         answer = host.no_change_asked(gh, cfg, decision, ran, write=True)
@@ -3161,6 +3173,29 @@ def _ci_wait(gh, cfg, decision, checks, default_branch):
         return None
 
 
+def _changed_during_round(gh, decision, pull):
+    """Whether a writer changed the requirements after this round started, which is after its
+    run comment on the pull request `pull` (`host.requirements_changed_since`). A round whose run
+    comment cannot be found or read, or whose GitHub reads fail, counts as having none, so its
+    comment makes no claim about the time of the change."""
+    from . import host
+    from .state import find_run
+
+    try:
+        number = decision["issue"]
+        pull_comments = gh.comments(pull)
+        found = find_run(pull_comments, run_url())[0]
+        comment = next((c for c in pull_comments if c["id"] == found), None)
+        if comment is None or not comment.get("created_at"):
+            return False
+        return host.requirements_changed_since(
+            gh, number, gh.comments(number), pull_comments, comment["created_at"], pull
+        )
+    except (GitHubError, KeyError) as exc:
+        print(f"::warning::Could not look for a change during the round: {autopilot.logged(exc)}")
+        return False
+
+
 def _say_change_waits(gh, decision, cfg):
     """Let the run comment of a round say that a writer's edit or a collaborator's comment came
     while the round ran, and what follows (`host.change_notice`). The change waits for the round
@@ -3851,10 +3886,17 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
             # while this round ran. It is a person's round: nothing is counted, and autopilot's
             # sweep starts it with the change as its note (`autopilot._requirements_step`).
             outcome = "carry_on"
-            message = (
-                "The requirements changed while this round ran, so a fix round that carries the "
-                "change on and revises the plan's criteria starts next."
-            )
+            if _changed_during_round(gh, decision, pr):
+                message = (
+                    "The requirements changed while this round ran, so a fix round that carries "
+                    "the change on and revises the plan's criteria starts next."
+                )
+            else:
+                # The change came before this round began, and this round did not carry it.
+                message = (
+                    "A change of requirements that this round did not carry starts a fix round "
+                    "next. That round carries it on and revises the plan's criteria."
+                )
         elif ends == "needs_human":
             outcome = "needs_human"
             # A round the engine refused to decide may still have rounds left.

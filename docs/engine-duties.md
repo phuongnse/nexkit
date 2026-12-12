@@ -141,4 +141,5 @@ The protocol is built for delivery at least once, in any order a host's queues g
 - **A host reports when a run begins.** It sends `actionStarted` with the action's id when the run
   of a pending `runAgent` or `runChecks` begins. The engine marks the action `started`. A repeat,
   an unknown id or another kind of action changes nothing. A comment never cancels a run that
-  began.
+  began. A writer's change that comes after a carrying round began waits for the round after it,
+  so a host reports the start of every implement and fix round, a person's too.

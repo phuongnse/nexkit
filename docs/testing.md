@@ -48,7 +48,7 @@ mistake. A plan and a review check a change against each of them.
   `usage-limit`, `retry`, `lost`, `not-run`, `no-change-asked`, `hold`, `answers`, `questions`, `after-failure`, `split`,
   `parent-end`, `revise`, `trust`, `start`, `accept-conflict`, `sweep`, `required-checks`, `accept-behind`,
   `behind-checks`, `setup-update`, `accept-again`, `approvals`, `refusals`, `started`, `waiting`,
-  `requirements` and `carrying`.
+  `requirements`, `carrying` and `carried-recheck`.
 
   A rule that only the
   GitHub host observes comes with a unit test that fails when it is broken. A new workflow job

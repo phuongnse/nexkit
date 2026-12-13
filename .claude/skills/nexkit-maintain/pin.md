@@ -16,3 +16,15 @@ is under `.github/`, so a session makes it as a hand-made change.
    an App permission on the installation or stopping a scheduled session, for the owner.
 3. Hand the merge to the owner, as
    [NexKit on this repository](../../../docs/delivery.md#nexkit-on-this-repository) says.
+4. After the merge, find the milestones that the release left open: run
+   `gh api 'repos/{owner}/{repo}/milestones?state=open'` again. Take each milestone whose row is
+   under *Done* in [the roadmap](../../../docs/roadmap.md) and whose `open_issues` is 0, but not
+   *Releases and upkeep*. Give the owner this
+   command:
+
+   ```sh
+   gh api -X PATCH repos/{owner}/{repo}/milestones/<n> -f state=closed
+   ```
+
+   A parent issue that is still open closes by
+   [the parent-issue rules](../../../docs/merges-and-waits.md#parent-issues).

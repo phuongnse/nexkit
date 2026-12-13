@@ -1317,6 +1317,44 @@ class PromptInputTests(unittest.TestCase):
                 if length:
                     self.assertNotIn("b" * 8, flat)
 
+    def test_a_host_whose_agents_cannot_write_tests_asks_for_none(self):
+        """Without `workspace.reviewSees` the plan asks for a test in the change, the flaky-test
+        advice and the implement prompt's tests rule; with it, none of them."""
+        sees = "the draft's records, which the review reads through the application's tools"
+        for given in (False, True):
+            with self.subTest(reviewSees=given):
+                flat = {}
+                for stage in ("plan", "implement"):
+                    inputs = self.needs(stage)
+                    inputs["workspace"]["text"] = APP_TEXT
+                    if given:
+                        inputs["workspace"]["reviewSees"] = sees
+                    request = self.request(stage, inputs)
+                    answer = engine.answer(request)
+                    self.assertNotIn("error", answer)
+                    flat[stage] = " ".join(answer["text"].split())
+                plan, implement = flat["plan"], flat["implement"]
+                if given:
+                    self.assertIn(f"from what it sees: {sees}, or the result of a project", plan)
+                    self.assertNotIn("a test in the change", plan)
+                    self.assertNotIn("flaky test", plan)
+                    self.assertIn("When a behaviour cannot be shown by what the review sees", plan)
+                    self.assertNotIn("Add or update tests", implement)
+                else:
+                    self.assertIn("from what it sees: a test in the change", plan)
+                    self.assertIn("flaky test", plan)
+                    self.assertIn("Add or update tests", implement)
+                    self.assertNotIn("what the review sees", plan)
+
+    def test_a_review_sees_over_500_characters_is_refused_and_named(self):
+        inputs = self.needs("plan")
+        inputs["workspace"]["text"] = APP_TEXT
+        request = self.request("plan", inputs)
+        request["inputs"]["workspace"]["reviewSees"] = "x" * 501
+        self.assertIn("request.inputs.workspace.reviewSees", engine.answer(request)["error"])
+        request["inputs"]["workspace"]["reviewSees"] = "x" * 500
+        self.assertNotIn("error", engine.answer(request))
+
     def test_a_shortened_linked_change_gets_a_file_named_with_the_changes_noun(self):
         texts = [
             {"kind": "item", "id": 8, "title": "Draft", "change": True, "text": "C" * 70_000},

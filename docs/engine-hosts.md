@@ -22,7 +22,7 @@ A limit on what work costs belongs where its facts are:
 A runner is one of two kinds:
 
 - **An agent CLI in a workspace:** the agent works on files, and the host publishes them. This repository's is [one host's runner](github-host-runner.md#githubs-runner).
-- **A model with tools:** the agent works only through the tools the host offers for the stage, such as an MCP server. A host that keeps its users' keys implements it itself, so that a key never leaves the host.
+- **A model with tools:** the agent works only through the tools the host offers for the stage, such as an MCP server. A host that keeps its users' keys implements it itself, so that a key never leaves the host. Its agents usually cannot write tests, so such a host names what its review can see in the `workspace` input's `reviewSees` (protocol 1.8), and its plans ask for criteria the review can check from that, not for a test ([the prompt](engine-prompt.md#the-prompt)).
 
 The engine never sees a secret, and each runner gets only its own provider's. A usage limit belongs to an account or a key: the item waits for the reset, and the sweep starts no item on that account until then.
 

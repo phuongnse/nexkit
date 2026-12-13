@@ -32,8 +32,7 @@ $linked$shortened$ci_evidence## Rules
 
 - Make the change the plan describes and nothing unrelated. Follow the ${project_kind}'s
   conventions and instructions $instructions.
-- Add or update tests for the behaviour you change.
-- Before finishing, run the project checks and fix any failures you caused:
+$tests_rule- Before finishing, run the project checks and fix any failures you caused:
 $round_checks
 - Run every command in the foreground and wait for it to finish. Nothing wakes you once
   you stop, so a command left running in the background ends the run without a result.

@@ -1255,10 +1255,14 @@ def _protected_rule(name, context, protected, text):
 def build(stage, context, settings, extra=None):
     """The prompt of `stage` from its texts. `settings` holds the workspace's `checks`,
     `protected`, `text` and `implement_minutes`, and the host's `checklist` and `max_parts`, the
-    most parts the plan prompt asks for."""
+    most parts the plan prompt asks for. `review_sees` is the host's sentence on what its review
+    can see, sent only by a host whose agents cannot write tests: with it the plan prompt asks
+    for criteria the review can check from it, drops the advice on a flaky failure and the
+    implement prompt asks for no test; without it they ask for tests, as the GitHub host's do."""
     text = {key: str(value) for key, value in (settings.get("text") or {}).items()}
     protected = ", ".join(f"`{p}`" for p in settings.get("protected") or [])
     person = bool(context.get("person"))
+    sees = settings.get("review_sees")
     limits = template("review_limits_person" if person else "review_limits")
     checks = settings.get("checks") or []
     system = context.get("system_name", "")
@@ -1270,6 +1274,11 @@ def build(stage, context, settings, extra=None):
         "checks": _checks_text(checks, system),
         "round_checks": _round_checks_text(checks, system, context.get("project_kind", "")),
         "writing": fill(template("writing"), context),
+        "review_sees": sees or "a test in the change",
+        "criteria_more": fill(template("plan_no_tests" if sees else "plan_flaky"), context).rstrip(
+            "\n"
+        ),
+        "tests_rule": "" if sees else "- Add or update tests for the behaviour you change.\n",
         "protected": protected,
         "protected_rule": _protected_rule("protected_rule", context, protected, text),
         "protected_blocked": _protected_rule("protected_blocked", context, protected, text),
@@ -1344,8 +1353,8 @@ def _implement_seconds(policies):
 
 def settings(inputs, policies):
     """What `build` reads beside the texts: the workspace's `checks`, `protected`, `text` and
-    `version_length`, the implement stage's time, the host's `checklist`, its `no_change`
-    findings and its `splitParts`, as `max_parts`."""
+    `version_length`, `review_sees`, the implement stage's time, the host's `checklist`, its
+    `no_change` findings and its `splitParts`, as `max_parts`."""
     workspace = inputs.get("workspace") or {}
     seconds = _implement_seconds(policies)
     return {
@@ -1353,6 +1362,7 @@ def settings(inputs, policies):
         "protected": workspace.get("protected") or [],
         "text": dict(workspace.get("text") or {}),
         "version_length": workspace.get("version_length"),
+        "review_sees": workspace.get("review_sees"),
         "implement_minutes": seconds // 60 if seconds is not None else None,
         "checklist": policies.get("checklist") or [],
         "no_change": policies.get("noChange") or [],

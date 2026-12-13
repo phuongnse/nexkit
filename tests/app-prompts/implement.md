@@ -32,7 +32,6 @@ None.
 
 - Make the change the plan describes and nothing unrelated. Follow the application's
   conventions and instructions (the application's style notes).
-- Add or update tests for the behaviour you change.
 - Before finishing, run the project checks and fix any failures you caused:
   - `validate`: `validate`
 - Run every command in the foreground and wait for it to finish. Nothing wakes you once

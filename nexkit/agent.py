@@ -83,6 +83,7 @@ OPTIONAL = {
         "cause_outside": False,
         "acceptance_criteria": [],
         "no_change_asked": False,
+        "already_done": False,
         "open_conflicts": [],
     },
 }
@@ -1439,6 +1440,15 @@ def run_stage(
                 # The fix agent found that the writers' plain comments it carries ask for no
                 # change, such as a question: the round ends as the change check's does.
                 result = asked_no_change(result)
+            elif (
+                stage == "fix"
+                and context.get("carries_change")
+                and (result.get("output") or {}).get("already_done") is True
+            ):
+                # The branch already does what the writer's change asks, such as an earlier
+                # round having made it: nothing to publish, and the round is not an error.
+                # The publish revises the plan's criteria and the checks run again.
+                result["already_done"] = True
             else:
                 result.update(status="error", error=unchanged(result), unchanged=True)
     if stage in ("plan", "implement") and result.get("output"):

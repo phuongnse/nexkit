@@ -944,6 +944,8 @@ def fetch(gh, decision, stage, fix_result=None, results=None, ci=None, cfg=None,
         )
         inputs["discussion"]["change"] = entries(pr_comments)
         if decision.get("requirements") and decision.get("pr"):
+            # The host marks the round, not the agent: only here may `already_done` count.
+            host["carries_change"] = True
             asked = change_check_input(gh, decision, issue, comments, pr_comments, inputs)
             if asked:
                 host["change_check"] = asked
@@ -1248,7 +1250,8 @@ def record(stage, inputs, host):
     `state` document) and the fields that the agent and publish steps read: `title`,
     `person`, `replan` (a plan that revises an earlier one), `untrusted`, `change_check` (the
     comments that a fix round or a re-plan carries, when every one is a plain comment),
-    `merge_moved_base`,
+    `carries_change` (a fix round that autopilot started to carry a writer's change of
+    requirements onto the pull request), `merge_moved_base`,
     `reported_conflict` (a conflict round: whether GitHub reports the pull request as conflicting),
     `linked.read`, `ci_evidence`, `diagnose`, `previous_head` (the version the last review
     read, for a person's pull request or a review of one) and `merged` (a review's merge of
@@ -1266,6 +1269,8 @@ def record(stage, inputs, host):
         found["untrusted"] = host["untrusted"]
     if host.get("change_check"):
         found["change_check"] = host["change_check"]
+    if host.get("carries_change"):
+        found["carries_change"] = True
     if "merge_moved_base" in host:
         found["merge_moved_base"] = host["merge_moved_base"]
     if "reported_conflict" in host:

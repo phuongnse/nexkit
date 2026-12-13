@@ -99,6 +99,8 @@ Besides `summary`, a fix result has `cause`: the cause of the failures the round
 
 A fix round that a person's note started, such as `/nexkit fix Allow names up to 200 characters`, or that autopilot started to carry a writer's change on, also shows the plan's acceptance criteria and asks which of them the note adds, changes or drops. When the note changes any, the fix result lists the whole revised criteria in `acceptance_criteria`, each untouched criterion word for word. When it changes none, as "fix the typo in the error message" does, the list is empty or left out.
 
+When the branch already does what the note asks, the agent changes no files and returns the revised list with `already_done: true`. The round publishes no commit and revises the criteria as below.
+
 Failing checks and review findings are no change of requirements, so a round without a note, such as an automatic one, shows no criteria and revises none.
 
 After the round pushes its commit, NexKit's App rewrites the *Acceptance criteria* of the issue's latest plan comment with the revised list. A line under the list names who asked, links their comment and counts the criteria changed, added and dropped. A criterion that the list keeps word for word keeps its tick, and a new or changed one starts unticked, so the review checks it again.

@@ -62,7 +62,7 @@ The usual path runs through `new`, `planning`, `awaitingApproval`, `working`, `c
   left, and otherwise a person decides (`roundsUsedUp`). While it waits, a person's push and review
   request are checked, and a person's fix request runs that fix. The round that waited stops
   waiting, and none of these counts, since the checks and review that follow decide the next round.
-- **A fix round that found the cause outside** left the change as it was, and is followed by no other. What still fails on that version is a person's (`roundsUsedUp`), until a person's request starts work on it again.
+- **A fix round that found the cause outside** left the change as it was, and is followed by no other. What still fails on that version is a person's (`roundsUsedUp`), until a person's request starts work on it again. A round that carried a change of requirements sets no such mark.
 - **Which rounds count.** Only an automatic fix round counts toward `fixRounds`: one the engine
   issues, or a `fix` request with `automatic` true that the host sends with `by` null for NexKit's
   own dispatch. Such a request counts and diagnoses like the engine's own round. A `fix` request

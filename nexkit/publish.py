@@ -667,6 +667,20 @@ def publish(gh, decision, result, context, cfg, repo, out_dir):
     if result.get("no_change"):
         # Nothing to publish: `report` closes the issue with the agent's finding.
         return {"published": False, "no_change": True}
+    if result.get("already_done"):
+        # The branch already does what the writer's change asks: nothing is pushed, the plan's
+        # criteria are revised and the checks and the review run again on the same commit.
+        try:
+            revise_plan(gh, decision, result)
+        except GitHubError as exc:
+            print(f"::warning::The plan of #{decision['issue']} was not revised: {exc}")
+        return {
+            "published": False,
+            "recheck": True,
+            "already_done": True,
+            "pr": decision["pr"],
+            "head": decision["head"],
+        }
     if result.get("recheck"):
         # Nothing to publish: the checks and the review run again on the same commit.
         return {"published": False, "recheck": True, "pr": decision["pr"], "head": decision["head"]}

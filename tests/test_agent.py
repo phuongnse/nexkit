@@ -1864,6 +1864,32 @@ class ConflictTests(StageCase):
                 )
                 self.assertTrue(result["unchanged"])
 
+    def test_already_done_ends_a_round_only_where_the_host_marks_a_carried_change(self):
+        self.repos.push_commit("dev", "nexkit/issue-5", {"calc.py": CALC + SUB}, "Add sub")
+        summary = "The branch already does it: round 2 added the test."
+        said = {**FIX_DONE, "summary": summary, "already_done": True, "acceptance_criteria": ["A."]}
+        for result_context, files, status in (
+            (context_with(carries_change=True), False, "done"),
+            (context_with(carries_change=True), True, "done"),
+            # A round with findings, or a person's, changes no files: it is still an error.
+            (context_with(), False, "error"),
+        ):
+            self.checkout_branch()
+            write = {"calc.py": CALC + SUB + "\n# x\n"} if files else {}
+            self.claude.configure(result=said, write=write)
+            result = self.run_stage("fix", make_config(), result_context, base="main")
+            self.assertEqual(result["status"], status)
+            marked = True if not files and status == "done" else None
+            self.assertEqual(result.get("already_done"), marked)
+            if status == "error":
+                self.assertEqual(
+                    result["error"],
+                    f"The agent finished without changing any files. What it found: {summary}",
+                )
+                self.assertTrue(result["unchanged"])
+            else:
+                self.assertFalse(result.get("error"))
+
     def test_a_round_after_failed_checks_with_a_cause_outside_the_code_checks_again(self):
         self.repos.push_commit("dev", "nexkit/issue-5", {"calc.py": CALC + SUB}, "Add sub")
         self.checkout_branch()

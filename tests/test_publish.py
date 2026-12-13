@@ -595,6 +595,31 @@ class PublishTests(unittest.TestCase):
         self.assertIn("- [ ] add(2, 3) returns 6.", body)
         self.assertNotIn("returns 5.", body)
 
+    def test_a_fix_round_that_found_the_change_already_done_pushes_nothing_and_revises_the_plan(
+        self,
+    ):
+        post_plan(self.gh, 5, {**PLAN, "acceptance_criteria": ["add(2, 3) returns 5."]})
+        before = git(self.repos.origin, "rev-parse", "main")
+        output = {"cause": "", "acceptance_criteria": ["add(2, 3) returns 6."]}
+        outcome = publish(
+            self.gh,
+            decision("fix", pr=6, target=6, head="a" * 40, note="It must return 6.", actor="alice"),
+            self.result(before, output=output, already_done=True),
+            CONTEXT,
+            self.cfg,
+            self.repos.clone("publisher"),
+            self.out,
+        )
+        self.assertEqual(
+            outcome,
+            {"published": False, "recheck": True, "already_done": True, "pr": 6, "head": "a" * 40},
+        )
+        self.assertEqual(git(self.repos.origin, "rev-parse", "main"), before)
+        self.assertNotIn("nexkit/issue-5", git(self.repos.origin, "branch", "--list"))
+        body = latest_plan(self.gh.comments(5))["body"]
+        self.assertIn("- [ ] add(2, 3) returns 6.", body)
+        self.assertNotIn("returns 5.", body)
+
     def test_a_plan_that_cannot_be_rewritten_only_warns_once_the_commit_is_pushed(self):
         out = io.StringIO()
         error = GitHubError(500, "Server error")

@@ -3578,7 +3578,10 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
 
     pr = publish.get("pr") or decision["pr"]
     head = publish.get("head") or decision["head"]
-    recheck = action == "fix" and bool(publish.get("recheck"))
+    already_done = action == "fix" and bool(publish.get("already_done"))
+    # A round that found the branch already does what the change asks is no recheck of a cause
+    # outside the code: a review that still fails starts an automatic fix round.
+    recheck = action == "fix" and bool(publish.get("recheck")) and not already_done
     # The round's commit conflicts with the base branch's tip: no checks or review ran.
     conflicting = action in ("implement", "fix") and bool(publish.get("conflicts"))
     # With the checks that route skipped, which ran on no runner.
@@ -3907,6 +3910,13 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
             )
 
     cause = str(((agent or {}).get("output") or {}).get("cause") or "").strip()
+    if already_done:
+        said = str(((agent or {}).get("output") or {}).get("summary") or "").strip()
+        intro = "The fix agent changed no files: the branch already does what the change asks."
+        message = (
+            f"{_said(intro, said)}\n\nNexKit carried the change on and ran the checks and "
+            f"the review again on `{head[:7]}`.\n\n{message}"
+        )
     if recheck:
         message = (
             "The fix agent changed nothing: the cause lies outside the code. NexKit ran the "

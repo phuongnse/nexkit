@@ -652,6 +652,11 @@ class Pipeline:
             if outcome.get("meanwhile"):
                 # What happens elsewhere while the round checks and reviews its pull request.
                 outcome["meanwhile"](self, pull["number"])
+        elif decision["action"] == "fix" and agent and agent.get("already_done"):
+            # The publish job revises the plan's criteria and pushes nothing.
+            revise_plan(self.gh, decision, written)
+            published = {"published": False, "recheck": True, "already_done": True}
+            published.update(pr=decision["pr"], head=decision["head"])
         elif decision["action"] == "fix" and agent and agent.get("recheck"):
             published = {"published": False, "recheck": True, "pr": decision["pr"]}
             published["head"] = decision["head"]
@@ -2393,6 +2398,50 @@ class ScenarioTests(unittest.TestCase):
         [go_round] = pipe.gh.comments_matching(6, "the requirements changed since the review")
         self.assertIn("A fix round carries the change on", go_round["body"])
         self.assertNotIn("requirementsChanged", item_state.read(pipe.gh, 5)[1])
+
+    def test_a_carry_round_whose_agent_finds_the_branch_already_does_the_change_carries_it(self):
+        revised = "A name has at most 200 characters."
+        found_by_agent = "The branch already does it: round 2 added the test."
+        fixes = []
+
+        def edit(pipe, pull):
+            at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+            pipe.gh.edit_issue(5, "Please add it.\nA name has at most 200 characters.", at=at)
+
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                return plan(acceptance_criteria=["A name has at most 100 characters."])
+            if inputs["command"] == "go":
+                return {**done(), "meanwhile": edit}
+            fixes.append(inputs)
+            found = done()
+            found["agent"]["already_done"] = True
+            found["agent"]["output"] = {
+                "status": "done",
+                "summary": found_by_agent,
+                "checks_run": [],
+                "acceptance_criteria": [revised],
+                "already_done": True,
+            }
+            return found
+
+        pipe = Pipeline(self, config(merge={"auto": True}), script)
+        pipe.issue(5)
+        played = pipe.play()
+        self.assertEqual(played, [("plan", 5), ("go", 5), ("fix", 6)])
+        self.assertEqual(len(fixes), 1)
+        self.assertEqual([m[0] for m in pipe.gh.merged], [6])
+        self.assertIn(f"- [ ] {revised}", latest_plan(pipe.gh.comments(5))["body"])
+        stored = item_state.read(pipe.gh, 5)[1]
+        self.assertNotIn("requirementsChanged", stored)
+        self.assertEqual(stored["rounds"]["counted"], 0)
+        self.assertNotIn("recheck", stored["rounds"])
+        self.assertIsNone(stored.get("attention"))
+        self.assertNotEqual(stored["state"], "failed")
+        rounds = [c for c in pipe.gh.comments(6) if "### NexKit round" in c["body"]]
+        self.assertIn(found_by_agent, rounds[-1]["body"])
+        self.assertIn("the branch already does what the change asks", rounds[-1]["body"])
+        self.assertNotIn("finished without changing any files", rounds[-1]["body"])
 
     def question_during_go(self, asks_change, fix_agent_asks_no_change=False):
         """A writer's question on pull request 6 while the go round of issue 5 reviews it, with

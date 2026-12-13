@@ -4,7 +4,7 @@ Each file in tests/conformance/ is a case: the host's policies, the state it sta
 or an example of `nexkit/protocol/v1/examples/state/` with fields set), and events in order,
 each with the state, the `changed` flag and the kinds of actions it must give, or the error it
 must be refused with. A step may also name fields of the state to `expect`, by dotted path, the
-top-level fields that must be `absent`, and `policies` that the host sends from that step on.
+fields, by dotted path, that must be `absent`, and `policies` that the host sends from that step on.
 Events name only what a case needs; the runner fills in the rest, each with an id of its own
 unless the case gives one. A `note` is for people.
 
@@ -179,6 +179,15 @@ def at(value, path):
     for part in path.split("."):
         value = value[int(part)] if isinstance(value, list) else value[part]
     return value
+
+
+def has(value, path):
+    """Whether the dotted `path` leads to a field of `value`."""
+    for part in path.split("."):
+        if not isinstance(value, dict) or part not in value:
+            return False
+        value = value[part]
+    return True
 
 
 def table_transitions():
@@ -361,7 +370,7 @@ class ConformanceTest(unittest.TestCase):
             for path_, value in step.get("expect", {}).items():
                 self.assertEqual(at(new, path_), value, f"{where}: {path_}")
             for field in step.get("absent", ()):
-                self.assertNotIn(field, new, f"{where}: {field}")
+                self.assertFalse(has(new, field), f"{where}: {field}")
             open_ = self.check_outbox(open_, event, answer, where)
             self.check_due(new, where)
             self.check_questions(new, where)

@@ -12,11 +12,11 @@ from .common import ANSWERED, _closes, _most, _question, newest
 class Rounds:
     def next_fix(self):
         """The checks or the review fail: an automatic fix round while one is left.
-        A fix round that changed nothing is not run again, since another
-        could only change nothing too. The round waits while the base branch has the same
-        failure, for the item about it to close or the base to pass again, since a fix here
-        would only fix that again; and while a hold is on, as nothing new starts by itself
-        (`due`). It is counted when its run is issued (`issue_fix`)."""
+        A fix round that changed nothing is not run again, since another could only change
+        nothing too, unless it carried a change of requirements. The round waits while the base
+        branch has the same failure, for the item about it to close or the base to pass again,
+        since a fix here would only fix that again; and while a hold is on, as nothing new
+        starts by itself (`due`). It is counted when its run is issued (`issue_fix`)."""
         rounds = self.s["rounds"]
         # The round's checks or review judged it, so its count stands.
         rounds.pop("automatic", None)
@@ -272,14 +272,19 @@ class Rounds:
             return
         before = self.version
         self.took_change(result)
-        if action["stage"] in ("implement", "fix") and action.get("by"):
+        carried = (
+            action["stage"] in ("implement", "fix")
+            and bool(action.get("by"))
             # Only a round started for a person shows the change, so only it carries it on.
-            self.requirements_carried()
+            and self.requirements_carried()
+        )
         # A fix round that left the change as it was found the cause outside it: its checks
-        # and review run again on the same version, and what still fails is a person's.
+        # and review run again on the same version, and what still fails is a person's. Not
+        # a round that carried a change: it found that the branch already does what the change
+        # asks, and a failing review names findings that another round can fix.
         rounds = self.s["rounds"]
         rounds.pop("recheck", None)
-        if action["stage"] == "fix" and self.version == before:
+        if action["stage"] == "fix" and self.version == before and not carried:
             rounds["recheck"] = self.version
         # The checks of the version a fix round published compare with the checks before it.
         rounds.pop("fixed", None)
@@ -298,14 +303,15 @@ class Rounds:
     def requirements_carried(self):
         """The round that started after a change of requirements published its result, whether or
         not it changed the version: the change is carried on. A change that came after the round
-        started waits for the next one."""
+        started waits for the next one. Returns whether a change was carried."""
         record = self.s.get("requirementsChanged")
         if not record or "carrying" not in record:
-            return
+            return False
         if "next" in record:
             self.s["requirementsChanged"] = {"since": record["next"]}
         else:
             del self.s["requirementsChanged"]
+        return True
 
     def check(self):
         if self.conflicted():

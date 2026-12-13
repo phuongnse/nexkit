@@ -36,6 +36,14 @@ FOLDERS = ("nexkit/engine/", "nexkit/protocol/")
 SUITE = ["tests.test_conformance", "tests.test_sweep"]
 
 MUTANTS = {
+    # A fix round that carried a change and published the version it found sets a recheck, so a
+    # failing review waits for a person instead of starting an automatic round
+    # (`carried-recheck`). The conformance suite and the walker see it.
+    "carried-round-sets-recheck": {
+        "path": ROUNDS,
+        "old": """self.version == before and not carried:""",
+        "new": """self.version == before:""",
+    },
     # An automatic fix round marks a waiting change of requirements as carrying, though its note
     # does not show the change, so a person's round never carries it (`carrying`). The walker
     # sees it.

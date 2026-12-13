@@ -496,6 +496,30 @@ class ContextTests(unittest.TestCase):
         d = decision("fix", pr=6, target=6, head=HEAD, auto=True)
         self.assertNotIn("change_check", gather(self.gh, d, stage="fix"))
 
+    def test_a_round_that_carries_a_change_is_marked_as_a_carry_round(self):
+        # The host marks it, from the decision, so `already_done` counts only in such a round.
+        self.store()
+        self.assertTrue(self.fetch()["carries_change"])
+
+    def test_a_carry_round_is_marked_whatever_the_change_check_asks(self):
+        self.store()
+        self.comment("Why 100?", "2026-01-02T00:00:01Z")
+        self.gh.edit_issue(5, "add() is wrong, and sub() too", at="2026-01-02T00:00:02Z")
+        found = self.fetch()
+        self.assertNotIn("change_check", found)
+        self.assertTrue(found["carries_change"])
+
+    def test_a_round_that_carries_no_change_is_not_marked(self):
+        self.store()
+        for auto in (True, False):
+            d = decision("fix", pr=6, target=6, head=HEAD, auto=auto)
+            self.assertNotIn("carries_change", gather(self.gh, d, stage="fix"))
+
+    def test_a_carry_round_with_no_pull_request_is_not_marked(self):
+        self.store()
+        d = decision("fix", pr=None, target=5, head=HEAD, auto=False, requirements=True)
+        self.assertNotIn("carries_change", gather(self.gh, d, stage="fix"))
+
     def test_a_state_that_cannot_be_read_counts_the_comments_as_a_change(self):
         self.store()
         self.comment("Why 100?", "2026-01-02T00:00:01Z")

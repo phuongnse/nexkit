@@ -40,7 +40,9 @@ every step it gives a person was followed in a test. The protocol is 1.7.
   runs and no round counts (#1550, #1553, #1551, #1554, #1552, #1555). No schema that NexKit hands
   an agent runtime carries the keys that only describe it, so the check runs on Claude Code, and the
   smoke test runs it (#1563, #1566, #1569, #1567, #1585). A fix round whose agent finds that the
-  comments it carries ask for no change ends as `no_change_asked` too (#1565, #1568). See [The
+  comments it carries ask for no change ends as `no_change_asked` too (#1565, #1568). One whose
+  agent finds that the branch already does what the change asks carries the change: it revises the
+  criteria and reviews the same head again (#1594, #1595). See [The
   change check](docs/agents-and-profiles.md#the-change-check).
 - With autopilot, a writer's change to an issue that autopilot split plans it again and revises
   the split. It files the new parts. A part that the new plan rewrites is planned again, or gets a
@@ -84,7 +86,8 @@ every step it gives a person was followed in a test. The protocol is 1.7.
   - for revised splits, the `reviseSplits` policy, `change` and `drop` in `createParts` and `kept`
     in its result, `part` and `changed` in a plan, the `split` and `criteria` prompt inputs, and the
     fix result's `acceptance_criteria` (1.6);
-  - `noChangeAsked` on the result of `runAgent` and `no_change_asked` in the fix result (1.7).
+  - `noChangeAsked` on the result of `runAgent`, and `no_change_asked` and `already_done` in the fix
+    result (1.7).
 
   The engine's state document is at schema version 4. The engine and the GitHub host step stored
   documents of versions 1 to 3 up to it. See [Versions](docs/engine.md#versions).
@@ -93,7 +96,11 @@ every step it gives a person was followed in a test. The protocol is 1.7.
   names, the settings of each automatic task, and the order in which the engine shortens texts.
   Tests keep those lists equal to the code (#1571, #1584, #1492, #1504, #1494, #1506, #1495, #1507,
   #1493, #1505, #1486, #1498, #1418, #1437, #1419, #1439, #1488, #1500, #1489, #1501, #1414, #1432,
-  #1415, #1433, #1416, #1434, #1417, #1436, #1487, #1499, #1490, #1502, #1491, #1503).
+  #1415, #1433, #1416, #1434, #1417, #1436, #1487, #1499, #1490, #1502, #1491, #1503). The docs
+  audit also corrected the pages on autopilot's waits, CI issue titles, engine hosts, the GitHub
+  host's words, the engine, runs that need a person, security and testing, and its own skill
+  (#1573, #1586, #1574, #1587, #1575, #1588, #1577, #1589, #1576, #1590, #1578, #1591, #1579, #1592,
+  #1580, #1593, #1572, #1582).
 
 ### Upgrade
 

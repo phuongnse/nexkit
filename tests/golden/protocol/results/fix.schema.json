@@ -79,6 +79,11 @@
       "type": "boolean",
       "x-since": "1.7"
     },
+    "already_done": {
+      "$comment": "Only in a round whose note carries a writer's change of requirements: true when the branch already does what the change asks, so the agent changed no files, says in `summary` what in the branch does it and returns the revised criteria in `acceptance_criteria`. False or left out otherwise.",
+      "type": "boolean",
+      "x-since": "1.7"
+    },
     "open_conflicts": {
       "type": "array",
       "items": {

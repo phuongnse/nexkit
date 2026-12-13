@@ -2443,15 +2443,23 @@ class ScenarioTests(unittest.TestCase):
         self.assertIn("the branch already does what the change asks", rounds[-1]["body"])
         self.assertNotIn("finished without changing any files", rounds[-1]["body"])
 
-    def question_during_go(self, asks_change, fix_agent_asks_no_change=False):
+    def question_during_go(self, asks_change, fix_agent_asks_no_change=False, conflict=False):
         """A writer's question on pull request 6 while the go round of issue 5 reviews it, with
         `merge.auto` on. The check of the fix round that carries it is faked at its result: the
         agent job builds its result with `change_check.outcome`, as `cli._agent` does. Returns
         (pipe, the fix runs' inputs, the played commands, the comment, the stored `rounds.counted`
         before the question). With `fix_agent_asks_no_change`, the fix agent runs, changes no files
-        and answers the question, as the agent job's `agent.asked_no_change` ends such a round."""
+        and answers the question, as the agent job's `agent.asked_no_change` ends such a round.
+        With `conflict`, another pull request merges into `main` while the fix round runs, so
+        GitHub refuses the merge of the round that changed nothing for a conflict, and a conflict
+        round merges `main`."""
         revised = "A name has at most 200 characters."
         fixes, asked = [], []
+
+        def move_base(pipe, pull):
+            pipe.gh.branches["main"] = "e" * 40
+            pipe.gh.pulls[pull]["mergeable"] = False
+            pipe.gh.merge_error = [GitHubError(405, "Pull Request has merge conflicts")]
 
         def question(pipe, pull):
             at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -2462,6 +2470,9 @@ class ScenarioTests(unittest.TestCase):
                 return plan(acceptance_criteria=["A name has at most 100 characters."])
             if inputs["command"] == "go":
                 return {**done(), "meanwhile": question}
+            if inputs["auto"] == "conflicts":
+                pipe.gh.pulls[int(inputs["number"])]["mergeable"] = True
+                return done()
             fixes.append(inputs)
             checked = {
                 "status": "done",
@@ -2470,7 +2481,7 @@ class ScenarioTests(unittest.TestCase):
             }
             found = change_check.outcome(checked)
             if found:
-                return {"agent": found}
+                return {"agent": found, **({"meanwhile": move_base} if conflict else {})}
             found = done()
             if fix_agent_asks_no_change:
                 found["agent"] = agent.asked_no_change(
@@ -2521,6 +2532,26 @@ class ScenarioTests(unittest.TestCase):
         self.assertIn("It asks about the limit.", rounds[-1]["body"])
         self.assertIn("No fix agent ran", rounds[-1]["body"])
         self.assertIn((asked["id"], "eyes"), pipe.gh.reactions)
+
+    def test_a_carry_round_that_asks_for_no_change_starts_the_conflict_round_at_a_refused_merge(
+        self,
+    ):
+        pipe, fixes, played, _ = self.question_during_go(asks_change=False, conflict=True)
+        self.assertEqual(played, [("plan", 5), ("go", 5), ("fix", 6), ("fix", 6)])
+        self.assertEqual([outcome for *_, outcome in pipe.played[2:]], ["conflict_fix", "merged"])
+        conflicts = [d for d in pipe.gh.dispatches if d["inputs"]["auto"] == "conflicts"]
+        self.assertEqual(len(conflicts), 1)
+        self.assertEqual(len(fixes), 1)
+        self.assertEqual([m[0] for m in pipe.gh.merged], [6])
+        for number in (5, 6):
+            self.assertFalse(pipe.gh.comments_matching(number, "a person is needed"))
+        self.assertIsNone(item_state.read(pipe.gh, 5)[1].get("attention"))
+        rounds = [r for _, r in run_comments(pipe.gh.comments(6)) if "round" in r]
+        [carry] = [r for r in rounds if r["outcome"] == "conflict_fix"]
+        self.assertEqual(carry["conflicts_started"], "e" * 40)
+        self.assertEqual(carry["next"]["auto"], "conflicts")
+        body = "".join(c["body"] for c in pipe.gh.comments(6))
+        self.assertNotIn("started no round to resolve it", body)
 
     def test_a_fix_agent_that_finds_no_change_asked_lets_the_pull_request_merge(self):
         pipe, fixes, played, _ = self.question_during_go(
@@ -7308,6 +7339,50 @@ class UpToDateConflictRoundTest(unittest.TestCase):
         self.assertEqual(state.conflict_rounds_used(rounds), 1)
         self.assertEqual(stored["state"], "ready")
         self.assertEqual([a for a in stored["pending"] if a["kind"] == "runAgent"], [])
+        pipe.check(quiet=True)
+
+    def test_a_conflict_at_the_merge_of_a_round_that_found_nothing_starts_the_conflict_round(self):
+        """A conflict round finds nothing to merge, the engine answers the merge, and GitHub
+        refuses it for a conflict: the next conflict round starts, with nobody mentioned."""
+        ran = []
+
+        def conflicting(sha):
+            def move(pipe, pull):
+                pipe.gh.branches["main"] = sha
+                pipe.gh.pulls[pull]["mergeable"] = False
+                pipe.gh.merge_error = [GitHubError(405, "Pull Request has merge conflicts")]
+
+            return move
+
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                return plan()
+            if inputs["command"] == "go":
+                return {**done(), "meanwhile": conflicting("e" * 40)}
+            ran.append(inputs["auto"])
+            if len(ran) == 1:
+                # Nothing to merge, and another move of `main` before its merge.
+                return {"agent": agent.up_to_date("main"), "meanwhile": conflicting("f" * 40)}
+            pipe.gh.pulls[int(inputs["number"])]["mergeable"] = True
+            return done()
+
+        pipe = Pipeline(self, config(merge={"auto": True}), script)
+        pipe.issue(5)
+        pipe.play()
+        self.assertEqual(
+            [outcome for *_, outcome in pipe.played[1:]], ["conflict_fix", "conflict_fix", "merged"]
+        )
+        self.assertEqual(ran, ["conflicts", "conflicts"])
+        self.assertEqual([m[0] for m in pipe.gh.merged], [6])
+        for number in (5, 6):
+            self.assertFalse(pipe.gh.comments_matching(number, "a person is needed"))
+        self.assertIsNone(self.stored(pipe).get("attention"))
+        rounds = [r for _, r in run_comments(pipe.gh.comments(6)) if "round" in r]
+        [found] = [r for r in rounds if r.get("up_to_date")]
+        self.assertEqual(found["conflicts_started"], "f" * 40)
+        self.assertEqual(found["outcome"], "conflict_fix")
+        body = "".join(c["body"] for c in pipe.gh.comments(6))
+        self.assertNotIn("started no round to resolve it", body)
         pipe.check(quiet=True)
 
     def test_the_round_comment_of_a_merge_answer_is_marked_up_to_date(self):

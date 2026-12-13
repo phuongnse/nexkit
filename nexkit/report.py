@@ -1630,11 +1630,27 @@ def _start_review(gh, decision, fields, message, found, workflow_ref, default_br
     return message, None
 
 
+def _merge_ending(gh, cfg, decision, target, fields, message, workflow_ref, default_branch):
+    """`merge_pull` for a round that ends without a change of its own (`_up_to_date`,
+    `_no_change_asked`). It gets the ending round's row, so that a conflict round started by a
+    refused merge sees that round as ending (`start_conflict_round`), and what the merge writes
+    on the row (`on_base`, `after_merge`, `conflicts_started`, `next`) is copied into `fields`,
+    which `_stop_round` saves. Returns (outcome, message)."""
+    _, row = progress.find_round(gh.comments(decision["pr"]), decision)
+    before = dict(row)
+    outcome, text = merge_pull(
+        gh, cfg, target, row, message, workflow_file(workflow_ref), default_branch
+    )
+    fields.update({k: v for k, v in row.items() if before.get(k) != v})
+    return outcome, text
+
+
 def _up_to_date(gh, cfg, decision, agent, message, workflow_ref, default_branch):
     """End a conflict round whose agent job found that the base branch merges cleanly into the
     pull request already. The engine hears it as the pending fix run's result and decides what
     follows (`host.conflict_up_to_date`), and the round carries it out: nothing for `ready`, the
-    merge for `merge`, and `/nexkit review` on the same head for `review`, as after a head that
+    merge for `merge` (a conflict at that merge starts the conflict round, recorded on the
+    round's row), and `/nexkit review` on the same head for `review`, as after a head that
     moved (`_head_moved`). When the engine refuses, a person is needed. The round counts no
     automatic fix round and no conflict round: the engine gives the conflict round back, and the
     row keeps `up_to_date` whatever the outcome becomes (`_stop_round`)."""
@@ -1650,8 +1666,8 @@ def _up_to_date(gh, cfg, decision, agent, message, workflow_ref, default_branch)
         answer, reason = None, host.refused_reason(error)
     if answer == "merge":
         target = {k: decision[k] for k in ("pr", "head", "issue", "base")}
-        outcome, message = merge_pull(
-            gh, cfg, target, fields, message, workflow_file(workflow_ref), default_branch
+        outcome, message = _merge_ending(
+            gh, cfg, decision, target, fields, message, workflow_ref, default_branch
         )
         found = {"pull": True, **target.get("found", {})}
         reason = needs_person(outcome, cfg, found=found)
@@ -1680,7 +1696,8 @@ def _no_change_asked(gh, cfg, decision, agent, ran, workflow_ref, default_branch
     change check before setup and any fix agent (`change_check`), or the fix agent, which changed
     no files and said so (`agent.asked_no_change`, `fix_agent`). The engine hears it as the
     pending fix run's result and decides what follows (`host.no_change_asked`), and the round
-    carries it out: the merge for `merge`, `/nexkit review` on the same head for `review`, the
+    carries it out: the merge for `merge` (a conflict at it starts the conflict round, recorded
+    on the round's row), `/nexkit review` on the same head for `review`, the
     conflict round for `round`, and nothing for the others, which only say what waits: `carry`,
     where the sweep starts the round that carries a later change, `ready` and `waits`. The
     message says that the comment asked for no change and quotes the check's reason or the fix
@@ -1716,8 +1733,8 @@ def _no_change_asked(gh, cfg, decision, agent, ran, workflow_ref, default_branch
         answer, reason = None, host.refused_reason(error)
     if answer == "merge":
         target = {k: decision[k] for k in ("pr", "head", "issue", "base")}
-        outcome, merged = merge_pull(
-            gh, cfg, target, fields, message, workflow_file(workflow_ref), default_branch
+        outcome, merged = _merge_ending(
+            gh, cfg, decision, target, fields, message, workflow_ref, default_branch
         )
         # A merge that went through starts its text over: the reason stays above it.
         message = merged if message in merged else f"{message}\n\n{merged}"

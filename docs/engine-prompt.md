@@ -20,7 +20,7 @@ For the call's signature and its purity, see [The engine](engine.md#the-engine).
 | `evidence` | What the host kept of the runs the item names, with the host's own description: its `name` for the heading ("the CI runs") and a paragraph on where the files are and what they hold, each run's files, what is missing from it and its `since` text, which says whether a newer run passed, and the most bytes the host keeps; and the result files of failing checks, with the host's note on how much its checks keep of them. The engine writes no word about the kind of evidence |
 | `parts`, `split` | The earlier parts of the same split that a part relies on. `runAgent` names only `parts`: the host sends `split` (protocol 1.6) with it, the item's own parts in order, each with its id, title, text and state (`open`, `openChange` for an open change, `merged` or `closed`), at most ten, which a plan of an item that was split uses to revise its split. It is null or left out for an item that is not split |
 | `diff` | The change, `text`, against its `base`, the branch it goes onto. Its `since` is the change since the last review (null when the host cannot show it). `merged` is the merge of the base that the newest fix record made, with the files it conflicted in. A fix round's `merging` holds the base's `version` that it merges in and the files. `sides` holds, in those conflicted files, the base's changes and then the change's, or null when the host cannot show them. The review prompt shows each side cut short. When `sides` is null, the prompt says the sides are not in the host's `workspaceName` and asks the agent to read the files directly |
-| `workspace` | The checks, each with its `name` and `run`, whether it is `slow`, and whether only the host can run it (`hostOnly`): the implement and fix prompts list such a check as one the system runs after the round, and ask the agent to run none of them. A check's optional `shards` object sets `shards.max`. The prompts that list checks say the system runs that check in up to `shards.max` shards, each with `NEXKIT_SHARD=k/N`. Also what only a person changes (`protected`), and the host's texts on how the agent sees and edits the change |
+| `workspace` | The checks, each with its `name` and `run`, whether it is `slow`, and whether only the host can run it (`hostOnly`): the implement and fix prompts list such a check as one the system runs after the round, and ask the agent to run none of them. A check's optional `shards` object sets `shards.max`. The prompts that list checks say the system runs that check in up to `shards.max` shards, each with `NEXKIT_SHARD=k/N`. Also what only a person changes (`protected`), the host's texts on how the agent sees and edits the change, and, for a host whose agents cannot write tests, `reviewSees` (protocol 1.8): what its review can see |
 
 - **The host's words.** The call's `words` object names, as the host's people see them, what the
   prompts say in place of one host's own:
@@ -119,6 +119,21 @@ For the call's signature and its purity, see [The engine](engine.md#the-engine).
   characters when the `workspace` gives that optional number (7 for a commit), and a host whose
   versions are not commits gets the diff since the last review and the merge sections as it sends
   them.
+- **What the review sees, for a host whose agents cannot write tests.** The `workspace` input's
+  optional `reviewSees` (protocol 1.8) is one sentence of the host's own fixed text, at most 500
+  characters with no line break, on what its review can see of a change besides the checks'
+  results, such as the app's `the draft's records, which the review reads through the
+  application's tools`. A host sends it only when its agents cannot write tests.
+
+  The plan prompt then asks for criteria the review can check from that sentence or from a
+  project check, in place of a test in the change, and drops its advice to reproduce a flaky
+  failure in a test. It still asks the plan to name in `risks` what nothing can show. The
+  implement prompt no longer asks to add or update tests. The review and fix prompts do not change.
+
+  A host that leaves `reviewSees` out, as the GitHub host does, gets a test in the change, the
+  flaky-test advice and the tests rule. As the workspace texts, it sits outside the `<untrusted>`
+  tags, so a host builds it only from its own fixed text, never from what people wrote. The engine
+  refuses one over 500 characters and names `request.inputs.workspace.reviewSees`.
 - **What a stage needs.** Every stage needs `item`, and every stage but triage `workspace`.
   Implement, fix and review need `plan`, which is null when the item has none, and fix and review
   need `diff`. The engine refuses a call without them.

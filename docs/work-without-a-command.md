@@ -141,7 +141,7 @@ A person's command, a plan's questions, a blocked or failed run and a `needs_hum
 
 Each question in a plan or a blocked round has options, and the number of the one the agent recommends, or 0 for none. A number cannot be copied loosely, as an option's text can, so NexKit records the option's text.
 
-With `autopilot.answer: "recommended"` and a recommendation for every question, autopilot posts the answers in a comment with its own marker. It then plans again, or starts the blocked command again with the answers as its note. The prompts read that comment as the owner's discussion, and a comment by any other bot never counts.
+With `autopilot.answer: "recommended"` and a recommendation for every question, autopilot posts the answers in a comment with its own marker. It then plans again, or starts the blocked command again with the answers as its note. The plan, implement and fix prompts tell agents that those answers are the owner's decisions, which they must not ask again. A comment by any other bot never counts.
 
 Autopilot answers once in a row. If the plan or round its answers started asks again, with no comment by a person since, it waits for a person. So the same question cannot start another run.
 

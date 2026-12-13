@@ -134,6 +134,12 @@ For the call's signature and its purity, see [The engine](engine.md#the-engine).
   flaky-test advice and the tests rule. As the workspace texts, it sits outside the `<untrusted>`
   tags, so a host builds it only from its own fixed text, never from what people wrote. The engine
   refuses one over 500 characters and names `request.inputs.workspace.reviewSees`.
+- **Autopilot's answers.** An `answers` entry of the discussion is shown under the heading
+  `<systemName> autopilot for the owner (<at>):`. When the discussion holds one, the plan, implement
+  and fix prompts add a rule outside the untrusted tags: the answers are the owner's decisions, as
+  binding as a person's, and the agent follows them without asking again. The fix prompt, which
+  shows no discussion, lists those entries in a section of its own. A line of a person's comment
+  that starts with the heading is shown quoted, so only the engine's entry carries it.
 - **What a stage needs.** Every stage needs `item`, and every stage but triage `workspace`.
   Implement, fix and review need `plan`, which is null when the item has none, and fix and review
   need `diff`. The engine refuses a call without them.

@@ -20,7 +20,7 @@ $body
 <untrusted>
 $discussion
 </untrusted>
-$previous$current_parts$earlier_parts
+$previous$answers$current_parts$earlier_parts
 ## Note from the person who asked for this plan
 
 <untrusted>

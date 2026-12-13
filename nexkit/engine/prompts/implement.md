@@ -21,7 +21,7 @@ $body
 <untrusted>
 $discussion
 </untrusted>
-
+$answers
 ## Note from the approver
 
 <untrusted>

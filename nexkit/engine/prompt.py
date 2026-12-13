@@ -262,6 +262,20 @@ def _fit(entries, shelf, limit=BLOCK_LIMIT):
     return shown[::-1]
 
 
+# What follows the system's name in the heading of an autopilot entry. Only the engine writes it.
+ANSWERS_HEADING = "autopilot for the owner"
+
+
+def quote_headings(text, system):
+    """`text` with `> ` before each line that starts with the heading of an autopilot entry, so
+    that a person's comment cannot copy it. Line endings stay as they were."""
+    heading = f"{system} {ANSWERS_HEADING}".strip().casefold()
+    return "".join(
+        f"> {line}" if line.lstrip().casefold().startswith(heading) else line
+        for line in (text or "").splitlines(keepends=True)
+    )
+
+
 def discussion(entries, notes=False, shelf=None, limit=BLOCK_LIMIT):
     """A discussion's entries as the prompt shows them, oldest first. Each entry is
     {id, author, at, text, kind}: a person's `comment`, a `note` on a command, which counts
@@ -275,7 +289,7 @@ def discussion(entries, notes=False, shelf=None, limit=BLOCK_LIMIT):
         key = f"comment-{entry['id']}"
         if entry["kind"] == "answers":
             # Autopilot answered for the owner, with the options the system recommended.
-            header = f"{shelf.system} autopilot for the owner ({when}):\n"
+            header = f"{shelf.system} {ANSWERS_HEADING} ({when}):\n"
             rows.append((header, entry["text"], f"autopilot's answers of {when}", key))
             times.append(when)
             continue
@@ -283,7 +297,8 @@ def discussion(entries, notes=False, shelf=None, limit=BLOCK_LIMIT):
             continue
         login = entry["author"]
         name = f"the comment of `@{login}` of {when}"
-        rows.append((f"@{login} ({when}):\n", entry["text"], name, key))
+        body = quote_headings(entry["text"], shelf.system)
+        rows.append((f"@{login} ({when}):\n", body, name, key))
         times.append(when)
     older, rows = rows[:-MAX_COMMENTS], rows[-MAX_COMMENTS:]
     texts = _fit(rows, shelf, limit)
@@ -745,6 +760,13 @@ def texts(stage, inputs, shelf, state=None, words=None):
             + f"\n\n---\n\nOn the {words['change_kind']}:\n\n"
             + discussion(on_change, shelf=Shelf(system=name))
         )
+    if stage in ("plan", "implement"):
+        context["answered"] = any(e["kind"] == "answers" for e in on_item)
+    elif stage == "fix":
+        found = [e for e in on_item + on_change if e["kind"] == "answers"]
+        if found:
+            context["answered"] = True
+            context["fix_answers"] = discussion(found, shelf=Shelf(system=name))
     context["discussion"] = shown or discussion(on_item, shelf=shelf)
     if shelf.cut:
         context["shortened"] = shelf.cut
@@ -928,6 +950,16 @@ def previous_plan(context):
     return fill(
         template("plan_previous"), context, plan=context["plan"], since_plan=context["since_plan"]
     )
+
+
+def answers_text(stage, context):
+    """The section of the plan, implement and fix prompts that says what an autopilot answer
+    is, or "" when the prompt's discussion holds none."""
+    if not context.get("answered"):
+        return ""
+    rule = fill(template("answers_rule"), context).rstrip("\n")
+    name = "fix_answers" if stage == "fix" else "answers"
+    return fill(template(name), context, rule=rule, answers=context.get("fix_answers", ""))
 
 
 def earlier_parts_text(context):
@@ -1218,6 +1250,8 @@ def extras(
         extra["earlier_fixes"] = context.get("earlier_fixes") or fill(NO_EARLIER_FIXES, context)
         extra["diagnosis"] = diagnosis_text(context.get("diagnose"), context)
         extra["criteria"] = criteria_text(context.get("criteria"), context)
+    if stage in ("plan", "implement", "fix"):
+        extra["answers"] = answers_text(stage, context)
     if stage == "plan":
         extra["previous"] = previous_plan(context)
     if stage == "review":
@@ -1294,6 +1328,7 @@ def build(stage, context, settings, extra=None):
         "current_parts": current_parts_text(context),
         "linked": linked_text(context, stage),
         "max_parts": settings.get("max_parts") or MAX_PARTS,
+        "answers": "",
         **(extra or {}),
     }
     return Template(template(stage)).safe_substitute({k: str(v) for k, v in values.items()})

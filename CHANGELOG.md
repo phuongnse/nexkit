@@ -57,6 +57,9 @@ every step it gives a person was followed in a test. The protocol is 1.8.
   later (#1558, #1560). See [Parts of a split](docs/autopilot.md#parts-of-a-split).
 - The limits on parts are settings: `autopilot.max_parts` (10) and `autopilot.max_depth` (3)
   (#1373, #1391). See [Limits on parts](docs/work-without-a-command.md#limits-on-parts).
+- Plan, implement and fix prompts say that autopilot's answers in the discussion are the owner's,
+  by the owner's own setting, so an agent follows them as a person's and does not ask again. A
+  person's comment that copies the autopilot heading is shown quoted (#1600, #1601).
 - Every run comment has a **Why:** line that says why the run started. It names the person and
   their command, autopilot's reason or the kind of automatic round (#1364, #1371, #1431, #1438).
 - NexKit shows what it quotes whole. A plan, a review or a run report too long for one comment

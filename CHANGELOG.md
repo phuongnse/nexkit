@@ -7,7 +7,7 @@ NexKit follows a writer's changes to an issue, to its plan and to their own comm
 An issue that autopilot split has its parts revised. The plan's acceptance criteria show what the
 review verified, and a writer's tick confirms the rest, which can merge the pull request: see
 *Upgrade*. Every run comment says why the run started. NexKit shows the text it quotes whole, and
-every step it gives a person was followed in a test. The protocol is 1.7.
+every step it gives a person was followed in a test. The protocol is 1.8.
 
 - A tick in a checkbox of a NexKit comment no longer voids the comment, so its markers still count
   and autopilot goes on. Any other edit still voids it (#1368, #1372, D19, proposed). A writer's
@@ -19,6 +19,8 @@ every step it gives a person was followed in a test. The protocol is 1.7.
   criteria, a `ready` pull request merges under `merge.auto`, as an approved one does. This applies
   only when it has no checklist item for a person (#1457, #1468, #1473). See
   [Merging after a writer's tick](docs/work-without-a-command.md#merging-after-a-writers-tick).
+  A host whose agents cannot write tests sends what its review can see, and its plans then ask for
+  criteria the review can verify there and its implement rounds for no test (#1597, #1598).
 - With autopilot, a writer's change after the plan plans the issue again, as a comment does. The
   change can be an edit of the issue's title or text (#1456, #1475), of the plan comment beyond its
   checkboxes (#1460, #1479), or of their own comment (#1458, #1477). The re-plan's prompt lists each
@@ -42,7 +44,8 @@ every step it gives a person was followed in a test. The protocol is 1.7.
   smoke test runs it (#1563, #1566, #1569, #1567, #1585). A fix round whose agent finds that the
   comments it carries ask for no change ends as `no_change_asked` too (#1565, #1568). One whose
   agent finds that the branch already does what the change asks carries the change: it revises the
-  criteria and reviews the same head again (#1594, #1595). See [The
+  criteria and reviews the same head again (#1594, #1595). A round that changed nothing and whose
+  merge conflicts with the base branch starts the conflict round (#1596, #1599). See [The
   change check](docs/agents-and-profiles.md#the-change-check).
 - With autopilot, a writer's change to an issue that autopilot split plans it again and revises
   the split. It files the new parts. A part that the new plan rewrites is planned again, or gets a
@@ -80,14 +83,15 @@ every step it gives a person was followed in a test. The protocol is 1.7.
   - An open review finding stays until a later review resolves it, and a person's `/nexkit fix`
     shows the fix agent every open finding (#1483, #1496).
 - The pipeline installs claude-code 2.1.332 (#1357).
-- The protocol is 1.7, with optional fields that an older host neither sends nor needs. They are:
+- The protocol is 1.8, with optional fields that an older host neither sends nor needs. They are:
   - `startAgain` on `actionLost` (1.4, #1358, #1365);
   - `setup` on the result of `runAgent` (1.5);
   - for revised splits, the `reviseSplits` policy, `change` and `drop` in `createParts` and `kept`
     in its result, `part` and `changed` in a plan, the `split` and `criteria` prompt inputs, and the
     fix result's `acceptance_criteria` (1.6);
   - `noChangeAsked` on the result of `runAgent`, and `no_change_asked` and `already_done` in the fix
-    result (1.7).
+    result (1.7);
+  - `reviewSees` in the prompt call's `workspace`, for a host whose agents cannot write tests (1.8).
 
   The engine's state document is at schema version 4. The engine and the GitHub host step stored
   documents of versions 1 to 3 up to it. See [Versions](docs/engine.md#versions).

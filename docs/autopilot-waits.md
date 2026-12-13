@@ -44,7 +44,9 @@ NexKit closes a parent issue only by the rules of [Parent issues](merges-and-wai
 
 ### A parent's parts all closed and it stays open
 
-With `close_parent_issues` off, the default, NexKit never closes a parent. The reason in `nexkit status` names the setting, autopilot lists the parent under *Needs a person*, and NexKit posts no comment. With the setting on, NexKit closes the parent once a part was completed. Without a completed part it leaves the parent open with a comment that lists how each sub-issue closed. [Parent issues](merges-and-waits.md#parent-issues) gives the other cases. Decide whether the parent is done: close it, or open new parts for what is left.
+With `close_parent_issues` off, the default, NexKit never closes a parent. The reason in `nexkit status` names the setting, autopilot lists the parent under *Needs a person*, and NexKit posts no note that lists the sub-issues. Like any other wait for a person, autopilot mentions the people in `notify`.
+
+With the setting on, NexKit closes the parent once a part was completed. Without a completed part it leaves the parent open with a comment that lists how each sub-issue closed. [Parent issues](merges-and-waits.md#parent-issues) gives the other cases. Decide whether the parent is done: close it, or open new parts for what is left.
 
 ### A parent has fewer sub-issues than its plan lists parts
 

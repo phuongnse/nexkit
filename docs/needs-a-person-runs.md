@@ -8,7 +8,9 @@ For the other stops, see [When a person is needed](needs-a-person.md#when-nexkit
 
 ### Publishing failed after `/nexkit go`
 
-Read the quoted error and the `publish` job's log. A server error, rate limit or dropped connection is not the cause, since `publish` already retries or waits for a near reset, and NexKit runs the command again after each wait of `retry.wait_minutes` (see [A run kept stopping on a transient error](#a-run-kept-stopping-on-a-transient-error)). When the base branch was force-pushed, the same `/nexkit go` implements the plan again (see [the troubleshooting entry](troubleshooting.md#which-is-no-longer-on-main)). Otherwise find the cause, such as a branch rule or a missing App permission, then comment `/nexkit plan`.
+Read the quoted error and the `publish` job's log. A server error, rate limit or dropped connection is not the cause, since `publish` already retries or waits for a near reset, and NexKit runs the command again after each wait of `retry.wait_minutes` (see [A run kept stopping on a transient error](#a-run-kept-stopping-on-a-transient-error)).
+
+Find the cause, such as a branch rule, a missing App permission or a base branch that was force-pushed (see [the troubleshooting entry](troubleshooting.md#which-is-no-longer-on-main)). Then comment `/nexkit plan` once autopilot's sweep lets the stopped run go. Without autopilot, first delete the issue's `### NexKit state` comment. A `/nexkit go` is refused until then.
 
 ### A question without a recommended option, or asked again
 
@@ -27,7 +29,7 @@ When a question comes back, the recommended option did not settle it. Read what 
 
 ### A run kept stopping on a transient error
 
-NexKit already ran the command again after each wait of [`retry.wait_minutes`](merges-and-waits.md#transient-errors), and the comment lists every error. Read them and the run logs. When the cause has passed, post the same command again. Otherwise wait, since another run stops the same way. After the last wait, the run ends as `retry_failed`.
+NexKit already ran the command again after each wait of [`retry.wait_minutes`](merges-and-waits.md#transient-errors), and the comment lists every error. Read them and the run logs. When the cause has passed, post the same command again. After a `/nexkit go` with no pull request, comment `/nexkit plan` instead, since `/nexkit go` is refused once the run has failed. Otherwise wait, since another run stops the same way. After the last wait, the run ends as `retry_failed`.
 
 When the stops were results that did not fit the schema, the cause is the model: post the command once more, and if it stops the same way, use a stronger model for that stage. When a service that the repository's `setup` downloads from has outages longer than the waits, add longer waits, such as `[15, 30, 60, 120, 240]`.
 

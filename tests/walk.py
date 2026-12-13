@@ -150,6 +150,8 @@ INVARIANTS = {
     "round on an item that waits to accept starts a person's round, counting no round",
     "carrying": "only a round started for a person marks a change of requirements as carrying, and "
     "once a carrying round published, no round carries a change that came before it began",
+    "carried-recheck": "a fix round that carried a change of requirements and published the "
+    "version it found sets no `rounds.recheck`: a failing review then starts an automatic round",
 }
 
 # What each agent run spends in a walk: the item's own budget counts it.
@@ -811,6 +813,18 @@ class Walker:
             flag("no-change-asked", "the change that the round carried stands", info)
         if after and not after.get("carrying") and new["state"] == "fixing":
             flag("no-change-asked", "a fixing item has a change that no round carries", info)
+
+    def carried_recheck(self, done, result, state, new, info):
+        """A fix round that carried a change of requirements and published the version it found
+        (the branch already did what the change asks) leaves no `rounds.recheck`."""
+        if not (done and done["kind"] == "publish" and done["stage"] == "fix" and done.get("by")):
+            return
+        if not (state.get("requirementsChanged") or {}).get("carrying"):
+            return
+        found = (result or {}).get("change")
+        if found and found["version"] == (state["change"] or {}).get("version"):
+            if new["rounds"].get("recheck"):
+                self.flag("carried-recheck", "a round that carried a change set a recheck", info)
 
     def carrying(self, state, event, new, actions, memory, flag, info):
         """Which rounds carry a change of requirements. The engine's own round shows no change, so
@@ -1530,6 +1544,7 @@ class Walker:
         # a round whose comments ask for no change
         if done and done["kind"] == "runAgent" and result.get("noChangeAsked"):
             self.no_change_check(done, state, new, actions, info)
+        self.carried_recheck(done, result, state, new, info)
         again = (state.get("again") or {}).get("transient", 0)
         after = (new.get("again") or {}).get("transient", 0)
         stopped = bool(done and done["kind"] == "runAgent" and result.get("transient"))

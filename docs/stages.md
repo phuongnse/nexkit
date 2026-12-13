@@ -9,7 +9,7 @@ This page is for people who use NexKit on a repository. After it, you know what 
 | Review | Read the checkout and never change it | The pull request review and the `nexkit/review` status | [Review](#review) |
 | A person's pull request | Read the checkout and never change it | The review and both statuses, never a push or a merge | [A person's pull request](a-persons-pull-request.md#a-persons-pull-request) |
 
-What each stage can see and change is set out in [Agents](agents-and-profiles.md#what-each-stage-can-see-and-change). What a run's jobs are, and what you see during one, is in [How it works](how-it-works.md). What NexKit does after a merge, and when a person closes an issue or a pull request, is in [Merged and closed work](merged-and-closed-work.md). How to change a plan, before and after `/nexkit go`, is in [Change a plan](change-a-plan.md#change-a-plan).
+What each stage can see and change is set out in [Agents](agents-and-profiles.md#what-each-stage-can-see-and-change). What a run's jobs are, and what you see during one, is in [How it works](how-it-works.md). What NexKit does after a merge, and when a person closes an issue or a pull request, is in [Merged and closed work](merged-and-closed-work.md). What a stage writes when the issue needs no change is in [When no change is needed](when-no-change-is-needed.md). How to change a plan, before and after `/nexkit go`, is in [Change a plan](change-a-plan.md#change-a-plan).
 
 ## What every agent writes
 
@@ -77,18 +77,6 @@ For a failure that happens only at times, the plan prefers a test that reproduce
 
 A re-plan revises the latest plan. The agent gets that plan and the discussion since it. It keeps what nothing asks to change and applies what the discussion and the note ask for. Where the issue now differs from the plan, the issue wins. A note that asks for a plan from scratch, such as `/nexkit plan from scratch`, makes the agent plan again without the latest plan's choices. *Since the last plan* says which happened, and lists each decision, acceptance criterion or scope item that was added, changed or removed.
 
-## When no change is needed
-
-A plan or an implement round may find that the issue needs no change, and it says so in `no_change`. For example, a commit on the base branch already fixed the failure. Or a CI failure came from outside the repository, such as a download host that refused requests, and a newer run of the workflow passed on the default branch. The evidence names that cause and the run that passed since. A `no_change` with no text, once quotes and whitespace are removed, such as `""`, is no finding. The plan or round then goes on as with an empty string.
-
-A plan that finds no change is needed writes the finding in `no_change`. With autopilot, the issue closes with it.
-
-An implement agent that finds no change is needed writes the finding and its evidence in `no_change`, and changes nothing. The run's comment adds a link to each run that passed since. If the issue, the plan or the discussion says to stop without a change in that case, the agent returns `done`. NexKit then opens no pull request, closes the issue as completed, and the run's comment shows the finding (outcome `no_change`).
-
-Otherwise the agent returns `blocked` with a question whose recommended option is to close the issue. The question names that option in `closes`, and [autopilot](work-without-a-command.md#autopilot) answers it by closing the issue.
-
-A round blocked for any other reason leaves `no_change` empty. A round that changed files and returned `done` is a change, whatever `no_change` holds. NexKit publishes it as usual, adds the text to the pull request's *Notes for the reviewer*, shows it in the round's comment as a note from the implement agent, and keeps the issue open. Only a round that changed no file closes the issue with its finding.
-
 ## Implement and fix
 
 The implement round writes the change for an approved plan, with full access to a disposable runner. A fix round changes an open pull request for the feedback it has.
@@ -110,6 +98,8 @@ Every fix round's prompt also lists the pull request's earlier fix rounds, from 
 Besides `summary`, a fix result has `cause`: the cause of the failures the round addressed, with the evidence that shows it, such as trace, log or output lines, or an empty string. It also has `cause_outside`: whether that cause lies outside the code. Only an automatic round after failing checks uses `cause_outside` (see [Failing checks the base branch fixed](base-branch.md#failing-checks-the-base-branch-fixed)). The round's comment and commit message show a cause when there is one, and so does the next review's *Previous round* section.
 
 A fix round that a person's note started, such as `/nexkit fix Allow names up to 200 characters`, or that autopilot started to carry a writer's change on, also shows the plan's acceptance criteria and asks which of them the note adds, changes or drops. When the note changes any, the fix result lists the whole revised criteria in `acceptance_criteria`, each untouched criterion word for word. When it changes none, as "fix the typo in the error message" does, the list is empty or left out.
+
+When the branch already does what the note asks, the agent changes no files and returns the revised list with `already_done: true`. The round publishes no commit and revises the criteria as below.
 
 Failing checks and review findings are no change of requirements, so a round without a note, such as an automatic one, shows no criteria and revises none.
 

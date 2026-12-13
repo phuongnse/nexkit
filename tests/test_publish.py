@@ -449,7 +449,7 @@ class PublishTests(unittest.TestCase):
         other = self.repos.push_commit("dev", "other", {"x.py": "1\n"}, "Elsewhere")
         for start in (other, "a" * 40, "main", None):
             with self.subTest(start=start):
-                with self.assertRaisesRegex(PublishError, "no longer on `main`"):
+                with self.assertRaisesRegex(PublishError, "no longer on `main`") as caught:
                     publish(
                         self.gh,
                         decision("implement"),
@@ -459,6 +459,7 @@ class PublishTests(unittest.TestCase):
                         self.repos.clone(f"publisher-{start}"),
                         self.out,
                     )
+                self.assertNotIn("/nexkit go", str(caught.exception))
         self.assertEqual(git(self.repos.origin, "branch", "--list", "nexkit/*"), "")
         self.assertFalse(self.gh.pulls)
 
@@ -590,6 +591,31 @@ class PublishTests(unittest.TestCase):
     def test_a_fix_round_with_a_note_revises_the_plans_criteria_after_it_pushes(self):
         outcome = self.fix_with_revised_criteria()
         self.assertTrue(outcome["published"])
+        body = latest_plan(self.gh.comments(5))["body"]
+        self.assertIn("- [ ] add(2, 3) returns 6.", body)
+        self.assertNotIn("returns 5.", body)
+
+    def test_a_fix_round_that_found_the_change_already_done_pushes_nothing_and_revises_the_plan(
+        self,
+    ):
+        post_plan(self.gh, 5, {**PLAN, "acceptance_criteria": ["add(2, 3) returns 5."]})
+        before = git(self.repos.origin, "rev-parse", "main")
+        output = {"cause": "", "acceptance_criteria": ["add(2, 3) returns 6."]}
+        outcome = publish(
+            self.gh,
+            decision("fix", pr=6, target=6, head="a" * 40, note="It must return 6.", actor="alice"),
+            self.result(before, output=output, already_done=True),
+            CONTEXT,
+            self.cfg,
+            self.repos.clone("publisher"),
+            self.out,
+        )
+        self.assertEqual(
+            outcome,
+            {"published": False, "recheck": True, "already_done": True, "pr": 6, "head": "a" * 40},
+        )
+        self.assertEqual(git(self.repos.origin, "rev-parse", "main"), before)
+        self.assertNotIn("nexkit/issue-5", git(self.repos.origin, "branch", "--list"))
         body = latest_plan(self.gh.comments(5))["body"]
         self.assertIn("- [ ] add(2, 3) returns 6.", body)
         self.assertNotIn("returns 5.", body)

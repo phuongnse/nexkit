@@ -24,4 +24,7 @@ criteria it adds, changes or drops.
 - When the note asks for no change at all, such as a question, thanks or a remark, answer it in
   `summary`, change no files, leave `acceptance_criteria` empty and return `no_change_asked: true`.
   Otherwise leave `no_change_asked` out or false.
+- When the branch already does what the note asks, such as an earlier round having made the
+  change, change no files. Say in `summary` what in the branch does it, return the revised
+  criteria as above and return `already_done: true`. Otherwise leave `already_done` out or false.
 

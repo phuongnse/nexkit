@@ -944,8 +944,9 @@ class CompatibilityTest(unittest.TestCase):
             )
 
     def test_the_tree_keeps_the_copy_of_the_last_release(self):
-        # `tests/golden/protocol/` is empty until the release pull request that freezes 1.0 runs
-        # `scripts/protocol_freeze.py` (docs/engine.md#versions): the rules are proven above.
+        # The tree's schemas may change the copy that the last release froze into
+        # `tests/golden/protocol/` only as its minor version allows (docs/engine.md#versions).
+        # The tests above prove the rules.
         golden = HERE / "golden" / "protocol"
         if not (golden / "version.json").exists():
             return

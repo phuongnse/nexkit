@@ -57,7 +57,7 @@ A host gives the engine its policies in its configuration. Each has a default, w
 | Answers (`answers`) | `never`, `recommended`; the engine answers only with `autoWhenClean` | `never` |
 | Review after failing checks (`reviewAfterFailingChecks`) | `always`, `onlyAfterPassing` | `onlyAfterPassing` |
 | Accept (`accept`) | `person`, `autoWhenPassed` | `autoWhenPassed` only when the application and the request allow it, else the person who sent it |
-| Fix rounds (`fixRounds`) | 0–10 | 3; a request for changes and a retry start the count again |
+| Fix rounds (`fixRounds`) | 0–10 | 3; the rounds a person requests or retries count nothing |
 | When fix rounds run out (`whenRoundsRunOut`) | `person`, `failed` | `person`: the draft is ready with its open findings |
 | Conflicts (`conflicts`, `conflictRounds`) | `person`, `resolve`, `redo`, by who accepted; the most rounds that resolve or redo, 1–10 | The agent's accept: `redo` on a new draft. A person's accept: the person asks to make it again |
 | Budgets (`budgets`) | Tokens, seconds and model calls per stage; tokens and seconds per item | Tokens and time per request, model calls per stage |
@@ -121,7 +121,7 @@ Each host maps its platform onto the engine's words. The table says what a host 
 [`tests/apphost.py`](../tests/apphost.py) is the example of an application host. It reaches the
 engine only over HTTP, stores each request's state in a row and carries out only pending actions.
 [`tests/test_apphost.py`](../tests/test_apphost.py) plays it against `nexkit-engine serve`. The host keeps
-a clock that sends `tick` when a wait's time comes, makes parts that start when created, and carries
-out every action kind, which a test checks. It also keeps each prompt it gets: the plan, implement, fix
-and review prompts of one request are kept as goldens in `tests/app-prompts/`, as
-[Testing](testing.md#which-check-covers-what) says.
+a clock that sends `tick` when a wait's time comes, makes parts that each start once every part they
+need has closed, and carries out every action kind, which a test checks. It also keeps each prompt
+it gets: the plan, implement, fix and review prompts of one request are kept as goldens in
+`tests/app-prompts/`, as [Testing](testing.md#which-check-covers-what) says.

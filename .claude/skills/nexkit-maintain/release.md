@@ -17,8 +17,21 @@ leaves those steps to the owner.
 4. Run the sandbox scenarios the table names on the head, and record which ran.
 5. Move the finished rows in the same pull request. List the open milestones with
    `gh api 'repos/{owner}/{repo}/milestones?state=open'`. For each one except *Releases and upkeep*
-   whose `open_issues` is 0, move its row under *Done* in [the roadmap](../../../docs/roadmap.md),
-   with the release that first had the feature in *Since*.
+   whose `open_issues` is 0, or whose every open issue waits for the pin, move its row under *Done*
+   in [the roadmap](../../../docs/roadmap.md), with the release that first had the feature in
+   *Since*.
+
+   An issue waits for the pin when it, or its open pull request, says it can merge only once the
+   pin moves to this release. A parent issue waits when each of its open sub-issues waits, at any
+   depth. To check, list a milestone's open issues, the pull requests that mention one, and a
+   parent's sub-issues:
+
+   ```sh
+   gh issue list --milestone '<title>' --state open --json number,title,body
+   gh pr list --state open --search '<n> in:body' --json number,body
+   gh api repos/{owner}/{repo}/issues/<n>/sub_issues
+   ```
+
 6. Stop. Give the owner the `--missing` command to run again right before the merge, and the
    scenario to run again for any new item that is not `unit`. Give the owner too the steps that
    remain, as commands to run after the merge, with the release notes written to a file:
@@ -28,4 +41,6 @@ leaves those steps to the owner.
    gh api -X PATCH repos/{owner}/{repo}/milestones/<n> -f state=closed
    ```
 
-   Add the last command once for each milestone that step 5 moved.
+   Add the last command once for each milestone that step 5 moved. For one that waits for the pin,
+   say that the owner runs it only after [the pin's pull request](pin.md) has merged and the
+   milestone's `open_issues` is 0.

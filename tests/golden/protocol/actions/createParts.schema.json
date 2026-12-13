@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/phuongnse/nexkit/protocol/v1/actions/createParts.schema.json",
-  "$comment": "Make the parts of a split. `needs` names earlier parts by `key`.",
+  "$comment": "Make the parts of a split. `needs` names earlier added parts by `key`, and `needsItems` names existing parts by id. A revision of an existing split carries `change` and `drop`, and a first split carries neither.",
   "type": "object",
   "properties": {
     "id": {
@@ -39,6 +39,14 @@
             "items": {
               "type": "integer"
             }
+          },
+          "needsItems": {
+            "$comment": "Existing parts, by item id, that this added part depends on.",
+            "type": "array",
+            "items": {
+              "$ref": "../common.schema.json#/$defs/id"
+            },
+            "x-since": "1.6"
           }
         },
         "required": [
@@ -46,6 +54,46 @@
           "title",
           "body",
           "needs"
+        ]
+      }
+    },
+    "change": {
+      "$comment": "Existing parts whose title and text the host rewrites.",
+      "type": "array",
+      "x-since": "1.6",
+      "items": {
+        "type": "object",
+        "properties": {
+          "item": {
+            "$ref": "../common.schema.json#/$defs/id"
+          },
+          "title": {
+            "type": "string"
+          },
+          "body": {
+            "$ref": "../common.schema.json#/$defs/text"
+          }
+        },
+        "required": [
+          "item",
+          "title",
+          "body"
+        ]
+      }
+    },
+    "drop": {
+      "$comment": "Open parts that the host closes, or keeps open when one has an open change.",
+      "type": "array",
+      "x-since": "1.6",
+      "items": {
+        "type": "object",
+        "properties": {
+          "item": {
+            "$ref": "../common.schema.json#/$defs/id"
+          }
+        },
+        "required": [
+          "item"
         ]
       }
     }

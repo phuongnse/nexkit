@@ -21,6 +21,22 @@
           "item"
         ]
       }
+    },
+    "kept": {
+      "$comment": "Dropped parts that the host left open because they have an open change.",
+      "type": "array",
+      "x-since": "1.6",
+      "items": {
+        "type": "object",
+        "properties": {
+          "item": {
+            "$ref": "../common.schema.json#/$defs/id"
+          }
+        },
+        "required": [
+          "item"
+        ]
+      }
     }
   },
   "required": [

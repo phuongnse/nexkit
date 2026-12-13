@@ -5,7 +5,7 @@
   "type": "object",
   "properties": {
     "schemaVersion": {
-      "const": 1
+      "const": 4
     },
     "revision": {
       "type": "integer"
@@ -96,7 +96,7 @@
               "type": "string"
             },
             "ref": {
-              "$comment": "What the person decides on: the ref of the text that asked, for a question or an approval; null otherwise. A decision that names another changes nothing.",
+              "$comment": "What the person decides on: the ref of the text that asked, for a question or an approval, or the first kept part for `splitIncomplete` after a revision; null otherwise. A decision that names another changes nothing.",
               "type": [
                 "string",
                 "null"
@@ -117,6 +117,40 @@
     },
     "hold": {
       "type": "boolean"
+    },
+    "waitingChange": {
+      "$comment": "A change (a writer's edit or a comment from anyone but `outside`) that came during a plan or implement round on an item with no change: `since` is the time of the first. A later change keeps it, every plan run clears it, and a final state ends it. Under automatic approval with no hold it starts one plan, when the plan's result arrives, when an implement round ends without publishing a change, or when a hold ends. Otherwise it stays, so a host can say that the item changed since its plan. Left out when there is none.",
+      "x-since": "1.5",
+      "type": "object",
+      "properties": {
+        "since": {
+          "$ref": "common.schema.json#/$defs/time"
+        }
+      },
+      "required": [
+        "since"
+      ],
+      "additionalProperties": false
+    },
+    "requirementsChanged": {
+      "$comment": "A writer's change of requirements (an edit of the item's text or a comment from a `writer` or `decides`) on an item that has a change, not yet carried onto it: `since` is the time of the first one no round carries. `carrying` marks that an implement or fix round started after `since`, which reads everything up to then; `next` is the time of the first change that came after that round started, which the next round carries. The engine asks for no accept while it stands, and it clears when the carrying round publishes its result (`next`, when there is one, then takes its place as `since`). Under automatic approval with no hold it starts one fix round that a person asked for, which no counted round pays for. Otherwise a person's fix request carries it. A final state, or a split, ends it. Left out when there is none.",
+      "x-since": "1.5",
+      "type": "object",
+      "properties": {
+        "since": {
+          "$ref": "common.schema.json#/$defs/time"
+        },
+        "carrying": {
+          "const": true
+        },
+        "next": {
+          "$ref": "common.schema.json#/$defs/time"
+        }
+      },
+      "required": [
+        "since"
+      ],
+      "additionalProperties": false
     },
     "refusedAcceptable": {
       "$comment": "The version whose accept was refused while the latest observation of it said it was acceptable (`acceptable`): the engine does not accept it again for that observation, since a second refusal of it would only repeat (docs/engine-states.md#states). The engine drops it when the item's version changes. Left out when there is none.",
@@ -810,6 +844,10 @@
         },
         "parentEnd": {
           "$ref": "policies.schema.json#/properties/parentEnd"
+        },
+        "reviseSplits": {
+          "x-since": "1.6",
+          "$ref": "policies.schema.json#/properties/reviseSplits"
         },
         "retryWaits": {
           "$ref": "policies.schema.json#/properties/retryWaits"

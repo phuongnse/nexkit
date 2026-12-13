@@ -97,6 +97,12 @@
       ],
       "default": "whenPartAccepted"
     },
+    "reviseSplits": {
+      "$comment": "Whether a writer's change to a split item plans it again, with `splits` and automatic plan approval on. The new plan adds, changes and drops the parts in one `createParts`, never touching a part that ended. A plan that cannot revise the split sends the item back to `split` to wait for a person. Only a split parent would read it, so a round's stored policies leave it out.",
+      "x-since": "1.6",
+      "type": "boolean",
+      "default": false
+    },
     "retryWaits": {
       "$comment": "The waits in minutes before an agent run that stopped on a transient error runs again, one for each run again, at most 10, each from 0 to 330; a wait of 0 runs it again at once, and after the last a person decides.",
       "type": "array",

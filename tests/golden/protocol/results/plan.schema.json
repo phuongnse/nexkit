@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/phuongnse/nexkit/protocol/v1/results/plan.schema.json",
-  "$comment": "The plan stage's result. `questions[].closes` names the option that only closes the work item; `split[].depends_on` the earlier parts a part needs, from 1; `no_change` the finding when nothing needs to change, or empty.",
+  "$comment": "The plan stage's result. `questions[].closes` names the option that only closes the work item; `split[].depends_on` the earlier parts a part needs, from 1; `split[].part` the listed part of the item's own split that the part keeps, or 0 for a new part, and `split[].changed` that a kept part's title or text is rewritten; `no_change` the finding when nothing needs to change, or empty.",
   "type": "object",
   "properties": {
     "summary": {
@@ -97,6 +97,14 @@
             "items": {
               "type": "integer"
             }
+          },
+          "part": {
+            "type": "integer",
+            "x-since": "1.6"
+          },
+          "changed": {
+            "type": "boolean",
+            "x-since": "1.6"
           }
         },
         "required": [

@@ -289,8 +289,10 @@ class Plumbing:
             }
         record = self.s.get("requirementsChanged")
         before = copy.deepcopy(record)
-        if stage in ("implement", "fix") and not again and record:
-            # The round reads the item as it is now, so it carries every change so far on.
+        if stage in ("implement", "fix") and not again and record and by is not None:
+            # A round started for a person (`by`) shows the change in its note, so it carries
+            # every change so far on. The engine's own rounds (findings, checks, a conflict)
+            # do not show it, so they leave it waiting.
             record["carrying"] = True
             record.pop("next", None)
         limits = self.p["budgets"].get(stage) or {}

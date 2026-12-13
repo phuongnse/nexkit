@@ -195,6 +195,10 @@ A 403 that never reached the API, such as Cloudflare's challenge page for the ru
 
 The implement or fix agent found nothing to change. The comment says what it found.
 
+A fix round that carries only writers' plain comments does not end here when its agent says that the comments ask for no change, such as a question. It ends as "no change asked": it counts no round, and the pull request goes on as before the comments. Its comment quotes the agent's answer.
+
+A fix round that autopilot started to carry a writer's change does not end here either when its agent finds that the branch already does what the change asks and returns `already_done: true`. NexKit revises the plan's criteria from the agent's result, runs the checks and the review again on the same commit and goes on as after any carry round. A person's `/nexkit fix` and a round after findings or failing checks end here with no change.
+
 When an automatic fix round after failing checks names a cause outside the code, such as a package registry or a service that failed while a check ran (`cause_outside`), NexKit runs the checks and the review once more on the same commit. It does so within the same automatic round, and merges or reports as usual when they pass. When they fail again, the round ends as `recheck_failed` and waits for a person.
 
 The mention gives the agent's finding. Check the service, then comment `/nexkit review`. Or comment `/nexkit fix <instructions>` if the failure does come from the code. See [failing checks the base branch fixed](base-branch.md#failing-checks-the-base-branch-fixed).
@@ -257,7 +261,7 @@ Something was merged into the base branch while the agent worked. NexKit opens t
 
 ### "which is no longer on `main`"
 
-The base branch was rewritten (for example, force-pushed) while the agent worked. The commit the change is built on is gone from it. Comment `/nexkit go` to implement the plan again on the current base branch.
+The base branch was rewritten (for example, force-pushed) while the agent worked. The commit the change is built on is gone from it. NexKit opened no pull request. The issue takes a new plan, as [Publishing failed after `/nexkit go`](needs-a-person-runs.md#publishing-failed-after-nexkit-go) says.
 
 ### "Conflicts with `main` that need your decision"
 

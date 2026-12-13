@@ -59,6 +59,7 @@ from .state import (
     CONTINUED,
     FAILURE,
     NEEDS_A_PERSON,
+    NOTHING_DONE,
     PAUSED,
     PLAN_MARKER,
     RUNNING,
@@ -77,6 +78,8 @@ from .state import (
     inert_markers,
     is_bot,
     latest_plan,
+    part_change_marker,
+    part_change_record,
     plan_data,
     planned_parts,
     protected_of,
@@ -135,7 +138,9 @@ AGAIN = (
     timedelta(minutes=120),
 )
 # What the record keeps from one start to the next.
-STICKY = ("split_asked", "titles_asked", "parts_asked", "fewer_asked")
+# The time of the latest split or revision is kept too: `unfiled` tells a plan posted after it, a
+# new plan of the split, from a split cut short.
+STICKY = ("split_asked", "titles_asked", "parts_asked", "fewer_asked", "split_at")
 # The note on the plan that autopilot asks for after an agent ran out of time.
 SPLIT_NOTE = (
     "The last implement or fix round did not finish within its time limit. Split this issue: "
@@ -300,6 +305,10 @@ CI_WAITING = "ci_waiting"
 # it did not start, "fix", "merge" or "conflicts", which a sweep starts once no label holds
 # the issue.
 HELD = "held"
+# The outcome of a round whose merge waits because an issue above its part is being planned
+# again or revised, or has a writer's change that no plan holds yet (see `split_above`). A sweep
+# tries the merge again once nothing above moves.
+SPLIT_WAITING = "split_waiting"
 # The `mergeable_state` of a pull request that GitHub would merge: a check that it does not
 # require may fail (`unstable`), or hooks may run (`has_hooks`).
 MERGEABLE_STATES = ("clean", "unstable", "has_hooks")
@@ -1144,13 +1153,82 @@ def comment_changes(gh, comments, after=None):
     return sorted(found.values(), key=lambda change: (parse_iso(change["at"]), change["name"]))
 
 
+def part_changes(gh, number, comments, after=None, since_id=None):
+    """The changes that a revised split made to issue `number`, a part, which count: one for each
+    comment of `comments` that is the App's own record (`state.part_change_record`) of a part that
+    a writer's change of its parent led to, oldest first, as dicts {name, at, login, what, issue,
+    parent, cause, chain, url, comment, fields, before, after}. `what` is "part", `login` the
+    writer whose change of the parent `parent` it was, `cause` the link to that change or "",
+    `issue` the part `number`, `chain` the changes above `parent`, top first, as {issue, link}
+    pairs (empty at the first level, `state.part_change_marker`), `url` the link to the comment,
+    `comment` its id, `fields` what the App rewrote ("title", "text"), and `before` and `after`
+    the part's text around the App's rewrite, None for one that GitHub did not give. A change is
+    named `part-change-<comment id>`. It counts when `number` is a part that autopilot filed of
+    `parent` and the writer can write now and is no bot (`_counts`), as for any writer's change.
+    With `since_id`, only a comment with a higher id counts, as `_commented_after` reads comments
+    after one, and with `after`, a time, only a comment posted then or later."""
+    limit = parse_iso(after) if after else None
+    found = []
+    issue = None
+    for comment in comments:
+        record = part_change_record(comment)
+        when = parse_iso(comment.get("created_at"))
+        if record is None or when is None or (limit and when < limit):
+            continue
+        if since_id is not None and comment["id"] <= since_id:
+            continue
+        if not _counts(gh, record["writer"]):
+            continue
+        issue = issue or gh.issue(number)
+        if not _part_of(issue, record["parent"]):
+            continue
+        before = text = None
+        if "text" in record["what"]:
+            before, text = _rewrite_texts(gh.issue_revisions(number), when)
+        found.append(
+            {
+                "name": f"part-change-{comment['id']}",
+                "at": comment["created_at"],
+                "login": record["writer"],
+                "what": "part",
+                "issue": number,
+                "parent": record["parent"],
+                "cause": record["cause"],
+                "chain": [dict(step) for step in record.get("chain", [])],
+                "url": comment.get("html_url") or "",
+                "comment": comment["id"],
+                "fields": record["what"],
+                "before": before,
+                "after": text,
+            }
+        )
+    return sorted(found, key=lambda change: (parse_iso(change["at"]), change["name"]))
+
+
+def _rewrite_texts(revisions, when):
+    """(before, after) of the App's newest revision of an issue's text at or before the time
+    `when`, from `revisions`, (login, text, time) oldest first, or (None, None) when there is
+    none or one has no text."""
+    for at in range(len(revisions) - 1, 0, -1):
+        login, text, edited = revisions[at]
+        stamp = parse_iso(edited)
+        if is_bot(login) and stamp is not None and stamp <= when:
+            before = revisions[at - 1][1]
+            return (before, text) if before is not None and text is not None else (None, None)
+    return None, None
+
+
 def changed_after(gh, number, comments, since):
-    """The changes that count (`issue_changes`, `comment_changes`) after the comment `since`:
-    those of issue `number`'s title or text, which it reads only when GitHub lists an edit by a
-    person after the comment (`edited_after`), and edits of the comments `comments`, oldest
-    first."""
+    """The changes that count (`issue_changes`, `comment_changes`, `part_changes`) after the
+    comment `since`: those of issue `number`'s title or text, which it reads only when GitHub
+    lists an edit by a person after the comment (`edited_after`), edits of the comments
+    `comments`, and a revised split's rewrite of the part `number`, oldest first."""
     after = since.get("created_at")
-    found = [*edited_after(gh, number, since), *comment_changes(gh, comments, after)]
+    found = [
+        *edited_after(gh, number, since),
+        *comment_changes(gh, comments, after),
+        *part_changes(gh, number, comments, None if "id" in since else after, since.get("id")),
+    ]
     return sorted(found, key=lambda change: (parse_iso(change["at"]), change["name"]))
 
 
@@ -1228,6 +1306,20 @@ def plan_edit(gh, comments):
     if newest is None or not changed_by(newest) or _continued(comments, newest):
         return None
     return writer_plan_edit(gh, newest)
+
+
+def pull_plan_edit(gh, comments, pull):
+    """The change that writers made to the newest plan comment (`plan_edit`) while the pull
+    request `pull` is open, or None: when there is none, or when it was made before the pull
+    request opened. Such an edit stays one for a person: a `/nexkit go` after it implemented the
+    older plan, and the state that `go` stored never takes it. It is None too when GitHub gives
+    no time for the edit or the pull request, or one that cannot be read."""
+    edit = plan_edit(gh, comments)
+    if edit is None:
+        return None
+    opened = parse_iso((gh.pull(pull) or {}).get("created_at"))
+    at = parse_iso(edit["at"])
+    return edit if opened and at and at >= opened else None
 
 
 def _continued(comments, plan):
@@ -1336,7 +1428,7 @@ REPLANNED_NOTE = (
 )
 # Outcomes of runs that changed nothing about an issue: they only ran a command once more,
 # found nothing to merge, or ended without a report.
-UNCHANGED = {"retry", RETRY_WAITING, "lost", "up_to_date"}
+UNCHANGED = {"retry", RETRY_WAITING, "lost", *NOTHING_DONE}
 # What every comment that mentions the people in `notify` says before its reason.
 NEEDED = "a person is needed: "
 # A mention of `notify` starts with the people it mentions, then `NEEDED`: only there, so
@@ -1569,7 +1661,7 @@ def _meaningful(rounds):
     """(comment, round) for the latest round that says something about the pull request:
     a round that found nothing to merge does not."""
     for comment, run in reversed(rounds):
-        if run.get("outcome") != "up_to_date":
+        if run.get("outcome") not in NOTHING_DONE:
             return comment, run
     return rounds[-1] if rounds else (None, None)
 
@@ -2229,6 +2321,8 @@ def _pull_outcome(
         )
     if latest.get("outcome") == "merge_waiting":
         return _merge_step(gh, cfg, issue, pull, comment, latest, start, now, write=write)
+    if latest.get("outcome") == SPLIT_WAITING:
+        return _split_wait_step(gh, cfg, issue, pull, comment, latest, start, write=write)
     if latest.get("outcome") == PULL_CLOSED:
         return _step(issue, "waits", person(*REOPENED))
     if latest.get("outcome") == "merge_refused":
@@ -2270,7 +2364,7 @@ def _requirements_step(gh, cfg, issue, pull, comments, pull_comments, start, wri
         return None
     state, _ = found
     since = state["requirementsChanged"]["since"]
-    note, newest = requirements_note(gh, issue["number"], comments, pull_comments, since)
+    note, newest = requirements_note(gh, issue["number"], comments, pull_comments, since, pull)
     login, link, what = newest or ("", "", "")
     who = f"`@{login}` {what}" if login else "a writer changed the requirements"
     reason = (
@@ -2463,6 +2557,32 @@ def _merge_step(gh, cfg, issue, pull, comment, run, start, now, write=False):
         return _step(issue, "waits", person(do, why))
     base = (details.get("base") or {}).get("ref") or ""
     reason = f"pull request #{pull} waits for its required checks"
+    return _step(issue, "merge", reason, round_comment=comment["id"], base=base)
+
+
+def _split_wait_step(gh, cfg, issue, pull, comment, run, start, write=False):
+    """The step for a pull request whose merge waits for the re-plan of a split issue above its
+    part (`split_above`): another issue's run carries it on, so it waits for no person while an
+    issue above moves, and the merge is tried again once none does, however long it waited. A
+    new commit on its branch gets `/nexkit review`, as for a merge that waits for checks. The six
+    hours of required checks do not count. A read that fails waits for the next sweep. While it
+    waits it takes no place within `autopilot.max_parallel` (`split_wait`), since the re-plan that
+    it waits for may need that place."""
+    try:
+        details = gh.pull(pull)
+        head = details["head"]["sha"]
+        if head != run.get("head"):
+            why = "while its merge waited for the split above it"
+            return _moved_head(gh, cfg, issue, pull, head, why, start, write=write)
+        above = split_above(gh, cfg, issue)
+    except GitHubError as exc:
+        reason = f"NexKit could not read what is above #{issue['number']}: {quoted(exc)}"
+        return _step(issue, "waits", reason, person=False)
+    if above is not None:
+        reason = f"its merge waits until the re-plan of #{above} above it has ended"
+        return _step(issue, "waits", reason, person=False, split_wait=True)
+    base = (details.get("base") or {}).get("ref") or ""
+    reason = f"nothing above pull request #{pull} is being planned again, so autopilot merges it"
     return _step(issue, "merge", reason, round_comment=comment["id"], base=base)
 
 
@@ -2705,21 +2825,91 @@ UNFILED_DO = (
 )
 
 
+# What a person does for a part that a revised split drops while its work is under way.
+KEPT_PART_DO = "close part #{part}, or let its pull request merge to keep it"
+PARENT_WAIT = "a parent issue: autopilot works on its sub-issues"
+
+
+def _parent_wait(gh, cfg, issue, parts):
+    """The step of a parent issue that waits on its sub-issues `parts`: for a person, when the
+    stored state of the parent is in `split` with a part that a revision dropped but kept open
+    (`host.split_kept`), and that part is still open; otherwise for its parts, which needs no
+    person. Once the part closes or merges, the parent goes back to its usual wait."""
+    from .host import split_kept
+
+    kept = split_kept(gh, cfg, issue["number"])
+    part = next(
+        (
+            sub["number"]
+            for sub in parts
+            if kept and str(sub["number"]) == kept and sub.get("state") == "open"
+        ),
+        None,
+    )
+    if part is None:
+        return _step(issue, "waits", PARENT_WAIT, person=False)
+    why = f"the new plan of this split issue drops part #{part}, whose work is under way"
+    return _step(issue, "waits", person(KEPT_PART_DO.format(part=part), why))
+
+
+def _writer_changed(gh, number):
+    """Whether a writer changed the issue `number` after its latest plan: a comment, other than a
+    command, of someone who can write now and is no bot, an edit of the issue's title or text or
+    of a comment of its author's that counts (`changed_after`), or an edit of the plan comment
+    beyond its checkboxes (`plan_edit`, read first, as `_assess` does)."""
+    comments = gh.comments(number)
+    edited = plan_edit(gh, comments)
+    plan = edited["comment"] if edited else latest_plan(comments)
+    if plan is None:
+        return False
+    if edited or changed_after(gh, number, comments, plan):
+        return True
+    return any(
+        _counts(gh, (comment.get("user") or {}).get("login"))
+        for comment in _commented_after(comments, plan)
+    )
+
+
+def split_above(gh, cfg, issue):
+    """The number of the nearest issue above `issue` that is being planned again or revised
+    (`host.split_moving`) or that a writer changed after its latest plan (`_writer_changed`),
+    walking up only while each link is one of autopilot's parts; None when nothing moves, or
+    when autopilot is off, since only autopilot plans a split again and retries the merge.
+    Raises GitHubError."""
+    from .host import split_moving
+
+    if not takes(cfg):
+        return None
+    child = issue
+    for parent in lineage(gh, issue):
+        if not _part_of(child, parent["number"]):
+            return None
+        number = parent["number"]
+        if split_moving(gh, cfg, number) or _writer_changed(gh, number):
+            return number
+        child = parent
+    return None
+
+
 def unfiled(gh, number, subs):
     """Why the sub-issues `subs` of the parent issue `number` are not all its work, or "":
     autopilot filed parts of it, and its latest plan lists more parts than it has
     sub-issues in this repository, such as a split cut short. A plan posted after autopilot's
-    latest split record on the parent is a new plan of the split, whose parts the engine
-    files (`revise`), so it never reads as a split cut short. A parent that a person split
-    by hand, with none of autopilot's parts, has the parts that person chose."""
+    latest split or revision (`split_at` of its record, or `at` of a record that a person's
+    `/nexkit split` made) is a new plan of the split, whose parts the engine files (`revise`),
+    so it never reads as a split cut short, whatever record autopilot saved since. A parent that
+    a person split by hand, with none of autopilot's parts, has the parts that person chose."""
     subs = [sub for sub in subs if in_repository(gh, sub)]
     if not any(_part_of(sub, number) for sub in subs):
         return ""
     comments = gh.comments(number)
     plan = latest_plan(comments)
     record = find_record(comments)[1]
-    if plan and record.get("command") == "split":
-        posted, filed = parse_iso(plan.get("created_at")), parse_iso(record.get("at"))
+    if plan:
+        posted = parse_iso(plan.get("created_at"))
+        filed = parse_iso(record.get("split_at"))
+        if record.get("command") == "split":
+            filed = filed or parse_iso(record.get("at"))
         if posted and filed and posted > filed:
             return ""
     planned = planned_parts(plan, plan_data(plan)) if plan else 0
@@ -2820,14 +3010,25 @@ def _assess(gh, cfg, issue, open_pulls, now=None, where=None, write=False):
         if not ends_without_change(gh, cfg, number):
             return _parent_step(gh, cfg, issue, parts, write=write)
     elif parts:
-        reason = "a parent issue: autopilot works on its sub-issues"
-        return _step(issue, "waits", reason, person=False)
+        from .host import split_moving
+
+        # A parent waits on its parts, unless the engine is planning its split again or revising
+        # it, or a writer changed it after its latest plan: then the usual flow below goes on.
+        filed = [part for part in parts if in_repository(gh, part) and _part_of(part, number)]
+        open_parts = [part for part in filed if part.get("state") == "open"]
+        if not open_parts or not (split_moving(gh, cfg, number) or _writer_changed(gh, number)):
+            return _parent_wait(gh, cfg, issue, parts)
     comments = gh.comments(number)
     pull = open_pulls.get(number)
     pull_comments = gh.comments(pull) if pull else []
     # A plan comment that a writer edited, whose edit history is whole, is a change to plan
     # again with, not a comment to stop at: the newest plan comment then takes its place.
     replaced = replaced_plan_edits(gh, comments, pull)
+    if pull:
+        # One that was made after the pull request opened is carried onto it as any change of
+        # requirements (`_requirements_step`), so it stops nothing either.
+        carried = pull_plan_edit(gh, comments, pull)
+        replaced |= {carried["comment"]["id"]} if carried else set()
     changed = changed_comment([*(c for c in comments if c["id"] not in replaced), *pull_comments])
     if changed:
         do = CHANGED_PULL_DO.format(pull=pull) if pull else CHANGED_DO
@@ -2835,7 +3036,7 @@ def _assess(gh, cfg, issue, open_pulls, now=None, where=None, write=False):
     current = basis(comments, pull_comments)
     _, record = find_record(comments)
     now = now or datetime.now(UTC)
-    if record.get("basis") == current:
+    if record.get("basis") == current and record.get("command") != "split":
         command = f"`/nexkit {record['command']}`"
         if not _lost(gh, cfg, record, now):
             return _step(issue, "active", f"waits for the {command} that autopilot started")
@@ -2846,7 +3047,7 @@ def _assess(gh, cfg, issue, open_pulls, now=None, where=None, write=False):
             "basis": current,
             **({"auto": record["auto"]} if record.get("auto") else {}),
             # A round that carries a change of requirements keeps who changed what.
-            **{key: record[key] for key in ("writer", "cause") if record.get(key)},
+            **{key: record[key] for key in ("writer", "cause", "chain") if record.get(key)},
         }
         what = f"the {command} that autopilot started did not run"
         if record.get("refused"):
@@ -3093,6 +3294,8 @@ def preview(gh, cfg):
             bool(step.get("pull"))
             and step["state"] != "held"
             and (step["state"] != "waits" or not step["person"])
+            # Its merge waits for a re-plan above it, which needs a place to start.
+            and not step.get("split_wait")
         )
         for step in steps
     )
@@ -3280,6 +3483,9 @@ def start(gh, step, workflow, ref, now=None):
     if step.get("writer"):
         # Whose change a round carries on, for the line under its revised criteria.
         record["writer"] = step["writer"]
+    if step.get("chain"):
+        # The changes above a part's re-plan, which its revision passes on to the parts it rewrites.
+        record["chain"] = step["chain"]
     run = f" in [a new run]({record['url']})" if record.get("url") else ""
     on = "" if target == step["number"] else f" on #{target}"
     text = textutil.ended(
@@ -3423,15 +3629,22 @@ def split(gh, step, now=None):
         close_pull(gh, step["pull"], f"Superseded by {listing}, the parts of #{number}.")
     text = f"NexKit autopilot split this issue as its plan suggests: {listing}."
     parts = [issue["number"] for issue in created]
-    _save_record(gh, step, {"command": "split", "target": number, "parts": parts}, text, now)
+    record = {"command": "split", "target": number, "parts": parts}
+    _save_record(gh, step, {**record, "split_at": iso(now or datetime.now(UTC))}, text, now)
     return f"Split #{number} into {listing}."
 
 
-def _revised_part(gh, number, change, plan, why):
+def _revised_part(gh, number, change, plan, why, writer="", cause="", chain=()):
     """Rewrite the part that `change` names, {number, key, title, body}, of the issue `number`, as
     the new plan has it, and say so on the part. A part that is closed, such as a merged one,
     or is not a part that autopilot filed of this issue, is never touched. `why` names the new
-    plan and the change that led to it. Returns whether the part changed."""
+    plan and the change that led to it. The comment ends with a part change marker that names
+    `number`, `writer`, whose change led to the revision, and the link `cause` to it, which the
+    part's own state reads as that writer's change of the part (`part_changes`); without a writer
+    it carries no marker, and the part follows nothing. `chain`, the changes that led to the
+    re-plan of `number`, top first, as {issue, link} pairs and ending with that re-plan's own
+    step, makes the marker carry the steps above `number` and takes `cause` from the last one.
+    Returns whether the part changed."""
     part = gh.issue(change["number"])
     if part.get("state") != "open" or not _part_of(part, number):
         return False
@@ -3447,11 +3660,27 @@ def _revised_part(gh, number, change, plan, why):
     if not what:
         return False
     gh.rewrite_issue(part["number"], title, body)
-    gh.comment(
-        part["number"],
+    text = (
         f"NexKit autopilot rewrote the {' and '.join(what)} of this part: the new plan "
-        f"changes it ({why}).",
+        f"changes it ({why})."
     )
+    record = {"parent": number, "writer": writer or "", "cause": cause or "", "what": what}
+    chained = None
+    if len(chain) >= 2 and chain[-1].get("issue") == number:
+        chained = {**record, "cause": chain[-1].get("link") or "", "chain": list(chain[:-1])}
+    marker = (
+        (chained and part_change_marker(chained))
+        or part_change_marker(record)
+        or part_change_marker({**record, "cause": ""})
+    )
+    if marker:
+        text += "\n\n" + marker
+    else:
+        print(
+            f"::warning::The change of #{number} that led to the revision names no writer, so "
+            f"part #{part['number']} follows no change of it."
+        )
+    gh.comment(part["number"], text)
     return True
 
 
@@ -3523,7 +3752,16 @@ def revise(gh, cfg, step, now=None):
     changed = [
         change["number"]
         for change in step["change"]
-        if _revised_part(gh, number, change, plan, why)
+        if _revised_part(
+            gh,
+            number,
+            change,
+            plan,
+            why,
+            step.get("writer") or "",
+            step.get("cause") or "",
+            step.get("chain") or [],
+        )
     ]
     kept, closed = [], []
     for dropped in step["drop"]:
@@ -3538,7 +3776,7 @@ def revise(gh, cfg, step, now=None):
         if numbers:
             text += f"\n- {group.capitalize()}: {', '.join(f'#{n}' for n in numbers)}"
     record = {"command": "split", "target": number, "parts": groups.pop("added"), **groups}
-    _save_record(gh, step, record, text, now)
+    _save_record(gh, step, {**record, "split_at": iso(now or datetime.now(UTC))}, text, now)
     lines = [f"Revised the split of #{number}."]
     try:
         parts_revised(gh, cfg, number, step["action"], made, kept, write=True)

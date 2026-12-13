@@ -428,6 +428,33 @@ class ParentTests(AutopilotCase):
         why = autopilot.unfiled(self.gh, 5, self.gh.sub_issues(5))
         self.assertEqual(why, "its plan lists 3 parts, but it has 2 sub-issues")
 
+    def test_the_time_of_the_split_stays_in_the_record_when_a_plan_record_follows(self):
+        self.autopilot_parts()
+        legacy_plan(self.gh, 5, parts=3)
+        step = {"number": 5, "basis": [0, 0]}
+        split = {"command": "split", "target": 5, "parts": [6, 7]}
+        for split_at, cut_short in (
+            ("2025-12-31T00:00:00Z", False),
+            ("2026-02-01T00:00:00Z", True),
+        ):
+            self.gh.issue_comments[5] = [
+                c for c in self.gh.issue_comments[5] if not autopilot.find_record([c])[1]
+            ]
+            autopilot._save_record(
+                self.gh,
+                step,
+                {**split, "split_at": split_at},
+                "Split.",
+                datetime(2026, 2, 1, tzinfo=UTC),
+            )
+            # A later record, such as the start of the plan that revises the split, keeps it.
+            plan = {"command": "plan", "target": 5}
+            autopilot._save_record(self.gh, step, plan, "Plans.", datetime(2026, 3, 1, tzinfo=UTC))
+            [record] = [autopilot.find_record([c])[1] for c in self.gh.comments(5)][-1:]
+            self.assertEqual((record["command"], record["split_at"]), ("plan", split_at))
+            why = autopilot.unfiled(self.gh, 5, self.gh.sub_issues(5))
+            self.assertEqual(bool(why), cut_short, why)
+
     def test_a_parent_whose_plan_split_is_all_filed_is_closed(self):
         cfg = make_config(autopilot={"enabled": True}, close_parent_issues=True)
         self.autopilot_parts()
@@ -449,6 +476,90 @@ class ParentTests(AutopilotCase):
             lines = self.sweep(cfg)
         self.assertFalse(self.gh.comments_matching(5, "@olivia"))
         self.assertFalse([line for line in lines if "waits for a person" in line])
+
+
+class SplitChangeTests(AutopilotCase):
+    """A parent that autopilot split, with both parts open and its plan stored: only a writer's
+    change after its latest plan starts a new plan (`autopilot._writer_changed`); otherwise it
+    waits on its parts."""
+
+    def setUp(self):
+        super().setUp()
+        self.issue(5, body="Add it.")
+        for number in (6, 7):
+            self.issue(number, user=BOT_LOGIN, body="<!-- nexkit:part 5 -->\nDo it.")
+            self.gh.parents[number] = 5
+        ParentTests.split_by(self, ParentTests.split_plan(self, 2), filed=(6, 7))
+        self.later = (datetime.now(UTC) + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def step(self, write=False):
+        return autopilot.assess(self.gh, self.cfg, self.gh.issue(5), {}, write=write)
+
+    def assertWaitsOnParts(self):
+        step = self.step()
+        self.assertEqual(
+            (step["state"], step["reason"], step["person"]), ("waits", autopilot.PARENT_WAIT, False)
+        )
+        self.assertEqual(item_state.read(self.gh, 5)[1]["state"], "split")
+
+    def assertPlansAgain(self, reason):
+        step = self.step()
+        self.assertEqual((step["state"], step.get("command")), ("start", "plan"), step)
+        self.assertEqual(step["reason"], reason)
+
+    def test_a_split_parent_that_nothing_changed_waits_on_its_parts(self):
+        self.assertWaitsOnParts()
+
+    def test_a_writers_comment_or_edit_plans_it_again(self):
+        self.gh.human_comment(5, "Also rename it.", "alice", at=self.later)
+        self.assertPlansAgain("`@alice` commented after the plan")
+        self.gh.issue_comments[5].pop()
+        self.assertWaitsOnParts()
+        self.gh.edit_issue(5, "Add it, and rename it.", "alice", at=self.later)
+        self.assertPlansAgain("`@alice` edited the issue after the plan")
+
+    def test_a_change_by_someone_who_cannot_write_starts_no_plan(self):
+        # A comment of a stranger, and of a collaborator whose role is read only.
+        self.gh.human_comment(5, "Also rename it.", "mallory", "NONE", at=self.later)
+        self.gh.human_comment(5, "Also rename it.", "bob", "COLLABORATOR", at=self.later)
+        self.assertWaitsOnParts()
+        # A comment of a bot, and an edit of the issue by a reader.
+        self.gh.human_comment(5, "Also rename it.", "some[bot]", "COLLABORATOR", at=self.later)
+        self.gh.edit_issue(5, "Add it, and rename it.", "bob", at=self.later)
+        self.assertWaitsOnParts()
+
+    def test_an_edit_by_the_app_starts_no_plan(self):
+        self.gh.edit_issue(5, "Add it, and rename it.", BOT_LOGIN, at=self.later)
+        self.assertWaitsOnParts()
+
+    def test_an_edit_that_changes_only_formatting_starts_no_plan(self):
+        self.gh.edit_issue(5, "Add  it.\n\n", "alice", at=self.later)
+        self.assertWaitsOnParts()
+        self.gh.edit_issue(5, "**Add** it.", "alice", at=self.later)
+        self.assertWaitsOnParts()
+
+    def test_a_writers_comment_before_the_plan_starts_no_plan(self):
+        plan = self.gh.comments_matching(5, "## Plan")[0]
+        self.gh.issue_comments[5].remove(plan)
+        self.gh.human_comment(5, "Also rename it.", "alice", at=self.later)
+        self.gh.issue_comments[5].append(plan)
+        self.assertWaitsOnParts()
+
+    def test_a_writers_comment_on_a_parent_split_by_hand_starts_no_plan(self):
+        # The parts are the ones a writer named with `/nexkit split`, and none is autopilot's.
+        for number in (6, 7):
+            self.gh.issues[number].update(user={"login": "olivia"}, body="Do it.")
+        self.gh.human_comment(5, "/nexkit split #6 #7", "olivia", "OWNER")
+        record = {"command": "split", "target": 5, "parts": [6, 7]}
+        autopilot._save_record(self.gh, {"number": 5, "basis": [0, 0]}, record, "Split.")
+        self.gh.human_comment(5, "Also rename it.", "alice", at=self.later)
+        before = item_state.read(self.gh, 5)[1]
+        step = self.step(write=True)
+        self.assertEqual(
+            (step["state"], step["reason"], step["person"]), ("waits", autopilot.PARENT_WAIT, False)
+        )
+        self.assertEqual(item_state.read(self.gh, 5)[1], before)
+        self.assertEqual(before["state"], "split")
 
 
 class SweepTests(AutopilotCase):
@@ -5705,6 +5816,238 @@ class PlanEditTests(AutopilotCase):
         self.assertEqual(found(), set())
         self.assertEqual(found(6), set())
 
+    def pulled(self, opened, editors=None):
+        """Issue 5, its plan comment edited on 2026-01-02, and pull request 6 that opened at
+        `opened`, as `editors` (login, time) make the plan's revisions."""
+        self.issue(5)
+        self.gh.add_issue(6, title="Fix", user=BOT_LOGIN)
+        self.gh.add_pull(6, 5)
+        self.gh.pulls[6]["created_at"] = opened
+        who, at = editors or ("olivia", "2026-01-02T00:00:00Z")
+        revisions = [(BOT_LOGIN, self.WRITTEN, "2026-01-01T00:00:00Z"), (who, self.EDITED, at)]
+        comment = self.edited(revisions)
+        comment["editors"] = state.record_editors([(login, text) for login, text, _ in revisions])
+        return comment
+
+    def test_a_writer_s_edit_made_after_the_pull_request_opened_stops_nothing(self):
+        comment = self.pulled("2026-01-01T12:00:00Z")
+        edit = autopilot.pull_plan_edit(self.gh, self.gh.comments(5), 6)
+        self.assertEqual(edit["comment"]["id"], comment["id"])
+        step = autopilot._assess(self.gh, self.cfg, self.gh.issue(5), {5: 6})
+        self.assertNotIn(autopilot.CHANGED_ENTRY, step["reason"])
+
+    def test_an_edit_by_a_reader_or_a_bot_still_waits_while_the_pull_request_is_open(self):
+        for who in ("bob", "dependabot[bot]"):
+            with self.subTest(who):
+                self.gh = FakeGitHub()
+                self.pulled("2026-01-01T12:00:00Z", (who, "2026-01-02T00:00:00Z"))
+                self.assertIsNone(autopilot.pull_plan_edit(self.gh, self.gh.comments(5), 6))
+                step = autopilot._assess(self.gh, self.cfg, self.gh.issue(5), {5: 6})
+                self.assertEqual(step["state"], "waits")
+                self.assertIn(autopilot.CHANGED_PULL_DO.format(pull=6), step["reason"])
+
+    def test_a_writer_s_edit_made_before_the_pull_request_opened_still_waits(self):
+        self.pulled("2026-01-03T00:00:00Z")
+        self.assertIsNone(autopilot.pull_plan_edit(self.gh, self.gh.comments(5), 6))
+        step = autopilot._assess(self.gh, self.cfg, self.gh.issue(5), {5: 6})
+        self.assertEqual(step["state"], "waits")
+        self.assertIn(autopilot.CHANGED_PULL_DO.format(pull=6), step["reason"])
+
+    def test_an_edit_waits_when_github_gives_no_time_for_the_pull_request(self):
+        self.pulled("2026-01-01T12:00:00Z")
+        del self.gh.pulls[6]["created_at"]
+        self.assertIsNone(autopilot.pull_plan_edit(self.gh, self.gh.comments(5), 6))
+
+
+class PartChangeTests(AutopilotCase):
+    """A revised split's rewrite of a part, which the App's comment on the part records, is that
+    writer's change of the part while the writer can write (`autopilot.part_changes`)."""
+
+    CAUSE = "https://github.com/acme/app/issues/5#issuecomment-800"
+    WHEN = "2026-01-02T00:00:00Z"
+
+    def part(self, number=6, parent=5):
+        self.issue(parent)
+        return self.issue(number, body=f"<!-- nexkit:part {parent} -->\nOld text.", user=BOT_LOGIN)
+
+    def marked(self, number=6, writer="olivia", parent=5, what=("text",), **fields):
+        """The App's comment on part `number` that names `writer`'s change of `parent`."""
+        record = {"parent": parent, "writer": writer, "cause": self.CAUSE, "what": list(what)}
+        comment = self.gh.comment(number, f"Rewrote it.\n\n{state.part_change_marker(record)}")
+        comment.update(created_at=self.WHEN, **fields)
+        return comment
+
+    def test_the_comment_gives_the_writers_change_with_the_texts_around_the_rewrite(self):
+        self.part()
+        new = "<!-- nexkit:part 5 -->\nNew text."
+        self.gh.edit_issue(6, new, login=BOT_LOGIN, at="2026-01-01T12:00:00Z")
+        comment = self.marked(what=("title", "text"))
+        [change] = autopilot.part_changes(self.gh, 6, self.gh.comments(6))
+        self.assertEqual(
+            {
+                key: change[key]
+                for key in ("name", "at", "login", "what", "issue", "parent", "cause", "chain")
+            },
+            {
+                "name": f"part-change-{comment['id']}",
+                "at": self.WHEN,
+                "login": "olivia",
+                "what": "part",
+                "issue": 6,
+                "parent": 5,
+                "cause": self.CAUSE,
+                "chain": [],
+            },
+        )
+        self.assertEqual((change["fields"], change["comment"]), (["title", "text"], comment["id"]))
+        old = "<!-- nexkit:part 5 -->\nOld text."
+        self.assertEqual((change["before"], change["after"]), (old, new))
+        # The App's rewrite itself is no person's change.
+        self.assertEqual(autopilot.issue_changes(self.gh, 6), [])
+
+    def test_a_change_counts_only_while_its_conditions_hold(self):
+        self.part()
+        comment = self.marked()
+        comments = self.gh.comments(6)
+        self.assertEqual(len(autopilot.part_changes(self.gh, 6, comments)), 1)
+        # After a given time, or a given comment, only a later comment counts.
+        self.assertEqual(
+            autopilot.part_changes(self.gh, 6, comments, after="2026-01-03T00:00:00Z"), []
+        )
+        self.assertEqual(autopilot.part_changes(self.gh, 6, comments, since_id=comment["id"]), [])
+        self.assertEqual(
+            len(autopilot.part_changes(self.gh, 6, comments, since_id=comment["id"] - 1)), 1
+        )
+        # The writer cannot write now, or someone else changed the comment, or a person wrote it.
+        self.gh.roles["olivia"] = "read"
+        self.assertEqual(autopilot.part_changes(self.gh, 6, comments), [])
+        self.gh.roles["olivia"] = "admin"
+        comment["editors"] = ["mallory"]
+        self.assertEqual(autopilot.part_changes(self.gh, 6, comments), [])
+        del comment["editors"]
+        comment["user"] = {"login": "alice", "type": "User"}
+        self.assertEqual(autopilot.part_changes(self.gh, 6, comments), [])
+        # It names another parent than the one that filed the part.
+        comment["user"] = {"login": BOT_LOGIN, "type": "Bot"}
+        self.assertEqual(len(autopilot.part_changes(self.gh, 6, comments)), 1)
+        self.gh.issues[6]["body"] = "<!-- nexkit:part 9 -->\nOld text."
+        self.assertEqual(autopilot.part_changes(self.gh, 6, comments), [])
+
+    def test_the_change_is_one_the_plan_follows_and_a_plan_before_it_does_not(self):
+        self.part()
+        before = self.run_comment(6, "plan")
+        plan = self.gh.comment(6, f"{PLAN_MARKER}\n## Plan")
+        marked = self.marked()
+        # Comments are told apart by their ids, not their times.
+        marked["created_at"] = plan["created_at"]
+        self.assertEqual(len(autopilot.changed_after(self.gh, 6, self.gh.comments(6), plan)), 1)
+        later = self.gh.comment(6, f"{PLAN_MARKER}\n## Plan")
+        self.assertEqual(autopilot.changed_after(self.gh, 6, self.gh.comments(6), later), [])
+        self.assertTrue(before["id"] < plan["id"])
+
+    def test_the_marker_holds_only_a_number_a_login_a_link_and_field_names(self):
+        record = {"parent": 5, "writer": "olivia", "cause": self.CAUSE, "what": ["title", "text"]}
+        self.assertTrue(state.part_change_marker(record))
+        bad = [
+            {**record, "parent": "5"},
+            {**record, "parent": True},
+            {**record, "parent": 0},
+            {**record, "writer": "<!-- nexkit:run x -->"},
+            {**record, "writer": "olivia\n<!-- nexkit:run -->"},
+            {**record, "writer": "release[bot]"},
+            {**record, "cause": "https://example.com/a b"},
+            {**record, "cause": "<!-- nexkit:run -->"},
+            {**record, "cause": 5},
+            {**record, "what": []},
+            {**record, "what": ["text", "text"]},
+            {**record, "what": ["<!-- nexkit:run -->"]},
+            {**record, "text": "an agent's words"},
+            {key: value for key, value in record.items() if key != "cause"},
+        ]
+        for found in bad:
+            with self.subTest(found=found):
+                self.assertIsNone(state.part_change_marker(found))
+        self.assertTrue(state.part_change_marker({**record, "cause": ""}))
+        # The comment's words are the App's own, and its marker ends it, in an encoding that no
+        # text can open a marker through.
+        self.part()
+        comment = self.marked()
+        self.assertEqual(state.part_change_record(comment), record | {"what": ["text"]})
+        self.assertEqual(comment["body"].count("<!-- nexkit:"), 1)
+        self.assertEqual(state.inert_markers(comment["body"]).count("<!-- nexkit:"), 0)
+        # A marker that is not the end of the comment, or that holds other fields, reads as none.
+        comment["body"] = state.part_change_marker(record) + "\nMore text."
+        self.assertIsNone(state.part_change_record(comment))
+        comment["body"] = "x" + state.part_change_marker({**record, "cause": ""})
+        self.assertEqual(state.part_change_record(comment)["cause"], "")
+        extra = base64.b64encode(json.dumps({**record, "text": "hi"}).encode()).decode()
+        comment["body"] = f"x\n\n{state.PART_CHANGE_PREFIX}{extra} -->"
+        self.assertIsNone(state.part_change_record(comment))
+
+    CHAIN = [{"issue": 3, "link": "https://github.com/acme/app/issues/3#issuecomment-70"}]
+
+    def chained(self, **fields):
+        record = {"parent": 5, "writer": "olivia", "cause": self.CAUSE, "what": ["text"]}
+        return {**record, "chain": self.CHAIN, **fields}
+
+    def test_a_marker_with_a_chain_round_trips_and_each_change_follows_it(self):
+        self.part()
+        record = self.chained(chain=[*self.CHAIN, {"issue": 4, "link": ""}])
+        comment = self.gh.comment(6, f"Rewrote it.\n\n{state.part_change_marker(record)}")
+        comment.update(created_at=self.WHEN)
+        self.assertEqual(state.part_change_record(comment), record)
+        [change] = autopilot.part_changes(self.gh, 6, self.gh.comments(6))
+        self.assertEqual((change["issue"], change["parent"]), (6, 5))
+        self.assertEqual(change["chain"], record["chain"])
+        # A marker without a chain stays what it was, and reads with no chain key.
+        plain = {key: value for key, value in record.items() if key != "chain"}
+        self.assertTrue(state.part_change_marker(plain))
+
+    def test_a_chain_that_is_too_long_repeats_an_issue_or_holds_more_than_a_pair_fits_no_marker(
+        self,
+    ):
+        steps = [{"issue": n, "link": ""} for n in range(10, 21)]
+        self.assertTrue(state.part_change_marker(self.chained(chain=steps[:10])))
+        bad = [
+            self.chained(chain=steps),
+            self.chained(chain=[]),
+            self.chained(chain="5"),
+            self.chained(chain=[*self.CHAIN, *self.CHAIN]),
+            self.chained(chain=[{"issue": 5, "link": ""}]),
+            self.chained(chain=[{"issue": 3, "link": "", "text": "hi"}]),
+            self.chained(chain=[{"issue": 3}]),
+            self.chained(chain=[{"issue": "3", "link": ""}]),
+            self.chained(chain=[{"issue": True, "link": ""}]),
+            self.chained(chain=[{"issue": 0, "link": ""}]),
+            self.chained(chain=["https://github.com/acme/app/issues/3"]),
+            self.chained(extra="an agent's words"),
+        ]
+        for found in bad:
+            with self.subTest(found=found):
+                self.assertIsNone(state.part_change_marker(found))
+
+    def test_a_chain_link_with_text_that_opens_a_marker_or_a_link_fits_no_marker(self):
+        link = "https://github.com/acme/app/issues/3"
+        for unsafe in (
+            f"{link}#a b",
+            f"{link}#<!-- nexkit:plan -->",
+            f"{link}#<!--nexkit:plan-->",
+            f"{link})[x](https://example.com",
+            f"{link}#(x)",
+            f"{link}#[x]",
+            "javascript:alert(1)",
+            "https://github.com/" + "a" * state.PART_CHANGE_LINK,
+        ):
+            with self.subTest(link=unsafe):
+                found = self.chained(chain=[{"issue": 3, "link": unsafe}])
+                self.assertIsNone(state.part_change_marker(found))
+        # A hand-made marker that holds such a link is read as no record.
+        self.part()
+        found = self.chained(chain=[{"issue": 3, "link": f"{link}#<!-- nexkit:plan -->"}])
+        raw = base64.b64encode(json.dumps(found).encode()).decode()
+        comment = self.gh.comment(6, f"x\n\n{state.PART_CHANGE_PREFIX}{raw} -->")
+        self.assertIsNone(state.part_change_record(comment))
+
 
 class RateLimitRecordTests(unittest.TestCase):
     """`_rate_limit` reads the record of a GitHub rate limit that stopped a run's `report`,
@@ -6999,10 +7342,11 @@ class StepDispatchTests(AutopilotCase):
         self.assertNotEqual(self.effects(self.gh), before)
         return self.effects(self.gh), self.effects(sweep_gh)
 
-    def merge_waiting(self):
+    def merge_waiting(self, outcome="merge_waiting", since=None):
         """An approved round of pull request 10 that waits to merge: the engine stores its checks
         passing and its approving review, with `merge.auto` on, so the `accept` stays pending.
-        `merge.auto` is set before the plan, since a round keeps the policies it starts with."""
+        `merge.auto` is set before the plan, since a round keeps the policies it starts with.
+        The round's `outcome` is `merge_waiting`, and its wait began at `since`, by default now."""
         self.cfg = {**self.cfg, "merge": {**self.cfg["merge"], "auto": True}}
         self.issue(5)
         self.posted_plan(5)
@@ -7012,9 +7356,9 @@ class StepDispatchTests(AutopilotCase):
             "round": 1,
             "trigger": "implement (autopilot)",
             "status": "success",
-            "outcome": "merge_waiting",
+            "outcome": outcome,
             "head": self.HEAD,
-            "waiting_since": autopilot.iso(NOW),
+            "waiting_since": autopilot.iso(since or NOW),
         }
         self.gh.comment(10, render_run(run))
         self.store_published(5, 10, self.HEAD)
@@ -7022,6 +7366,48 @@ class StepDispatchTests(AutopilotCase):
         self.store_reviewed(5, 10, self.HEAD, "approve")
         pending = item_state.read(self.gh, 5)[1]["pending"]
         self.assertIn("accept", [action["kind"] for action in pending])
+
+    def split_waiting(self):
+        """The round of pull request 10 waits as `split_waiting`, seven hours after it began. Its
+        issue five is a part that autopilot filed of issue four, whose plan a writer changed."""
+        self.issue(4)
+        self.posted_plan(4)
+        self.merge_waiting(autopilot.SPLIT_WAITING, NOW - timedelta(hours=7))
+        self.gh.issues[5].update(body="<!-- nexkit:part 4 -->\nDo it.", user={"login": BOT_LOGIN})
+        self.gh.parents[5] = 4
+        self.gh.human_comment(4, "Please change the plan.")
+
+    def pull_step(self):
+        [step] = [s for s in autopilot.preview(self.gh, self.cfg)[1] if s["number"] == 5]
+        return step
+
+    def test_a_split_waiting_merge_waits_for_another_issue_while_one_above_moves(self):
+        self.split_waiting()
+        with mock.patch.object(host, "checks_waited", side_effect=AssertionError("six hours")):
+            step = self.pull_step()
+        self.assertEqual((step["state"], step["person"]), ("waits", False))
+        self.assertIn("re-plan of #4 above it", step["reason"])
+        # It holds no place within `max_parallel`, so the re-plan above it can start.
+        self.assertTrue(step["split_wait"])
+
+    def test_a_split_waiting_merge_is_tried_once_nothing_above_moves_however_late(self):
+        self.split_waiting()
+        # The writer's change is planned: a new plan after it, seven hours after the round began.
+        self.gh.comment(4, f"{PLAN_MARKER}\n## Plan\n\nAdd it, changed.")
+        with mock.patch.object(host, "checks_waited", side_effect=AssertionError("six hours")):
+            step = self.pull_step()
+        self.assertEqual(step["state"], "merge")
+        self.assertEqual(step["round_comment"], self.gh.run_comments(10)[0]["id"])
+        lines = autopilot.carry_out(self.gh, self.cfg, step, "nexkit.yml", "main")
+        self.assertEqual(self.gh.merged, [(10, self.HEAD, "squash")])
+        self.assertTrue(lines)
+
+    def test_a_split_waiting_merge_whose_branch_moved_gets_a_review(self):
+        self.split_waiting()
+        self.gh.comment(4, f"{PLAN_MARKER}\n## Plan\n\nAdd it, changed.")
+        self.gh.pulls[10]["head"]["sha"] = "d" * 40
+        step = self.pull_step()
+        self.assertEqual((step["state"], step.get("command")), ("start", "review"))
 
     def test_a_start_is_what_a_sweep_did(self):
         self.issue(5)

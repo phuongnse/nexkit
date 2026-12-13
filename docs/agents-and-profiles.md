@@ -12,7 +12,7 @@ The access of each stage is the same for every runtime:
 
 | Stage | Access | Claude Code |
 |---|---|---|
-| triage | none: an empty working directory | no tools |
+| triage, change check | none: an empty working directory | no tools |
 | plan, review | read the checkout, never change it | `Read`, `Grep`, `Glob` |
 | implement, fix | anything on the disposable runner, which holds only a read-only GitHub token | every tool, permissions bypassed, background tasks off |
 
@@ -62,7 +62,7 @@ When a prompt does not show all that NexKit kept, NexKit writes it to `texts/` t
 
 ### A result that does not fit
 
-An agent may finish its work and still give no result that fits the stage's schema. For example, the result leaves out a field, or Claude Code turns it down as often as it allows (`error_max_structured_output_retries`). A field whose empty value means the same as leaving it out takes that empty value instead: `questions`, `blocker`, `outside_plan`, `reviewer_notes`, `protected`, `no_change`, `too_large`, `split`, `cause`, `cause_outside`, `acceptance_criteria` or `open_conflicts`. A blocked implement or fix result with an empty `blocker`, and no question or open conflict to answer, does not fit either, because a blocked result must say why it stopped.
+An agent may finish its work and still give no result that fits the stage's schema. For example, the result leaves out a field, or Claude Code turns it down as often as it allows (`error_max_structured_output_retries`). A field whose empty value means the same as leaving it out takes that empty value instead: `questions`, `blocker`, `outside_plan`, `reviewer_notes`, `protected`, `no_change`, `too_large`, `split`, `cause`, `cause_outside`, `acceptance_criteria`, `no_change_asked`, `already_done` or `open_conflicts`. A blocked implement or fix result with an empty `blocker`, and no question or open conflict to answer, does not fit either, because a blocked result must say why it stopped.
 
 Otherwise NexKit asks the same session once for its result alone, saying what was wrong. It leaves the working tree as the agent left it, so an implement or fix round keeps its change. That request gets at most 10 minutes of the time the stage has left, and the log and `result-again/` in the agent's artifact show it. A result that fits then goes on as usual.
 
@@ -70,7 +70,7 @@ When the session gives no fitting result, runs out of that time, or the runtime 
 
 ### How secrets reach an agent
 
-The repository's workflow passes the pipeline `secrets: inherit`. `route` works out which agents each job may run and names their secrets. For the `agent` job, those are the secrets of its stage's agent and its fallback agents. For a plan, they include triage and the plan of every profile, since triage chooses one in the job. For the `review` job, they are the secrets of the review's agent and its fallback agents.
+The repository's workflow passes the pipeline `secrets: inherit`. `route` works out which agents each job may run and names their secrets. For the `agent` job, those are the secrets of its stage's agent and its fallback agents. For a plan, they include triage and the plan of every profile, since triage chooses one in the job. For a plan or a fix round that comments alone started, they also include the secrets of the [change check](#the-change-check)'s agent. For the `review` job, they are the secrets of the review's agent and its fallback agents.
 
 The job reads each named secret into one of 8 slots, and NexKit gives it back its name. Names that start with `GITHUB_` or `NEXKIT_` are never read. Within the job, each CLI process gets an environment without any agent secret, plus the ones its provider names. Setup and check commands get none. Keys are never put on a command line or in a file.
 
@@ -89,6 +89,16 @@ Every `/nexkit plan` starts with a triage call in the `agent` job. It is one age
 3. Otherwise triage picks the profile whose `when` text fits the issue.
 
 The plan then runs with the profile's settings. Triage has its own run summary, with its own tokens.
+
+### The change check
+
+A fix round that carries only writers' plain comments onto an open pull request starts with a change check in the `agent` job, before setup and any repository code ([Change a plan](change-a-plan.md#change-a-plan)). So does a plan that autopilot started again only because of such comments before `/nexkit go`, before triage. It is one agent session like triage: no tools, an empty working directory, and the comments fenced as untrusted text. It returns whether the comments ask for a change and a short reason.
+
+With profiles, the check runs on the `stages.triage` agent, model and effort. Without profiles, it runs on the top-level `agent`, `model` and `effort`, so that agent's runtime is installed and its secret is asked for even when no stage uses it. Either way it has triage's time-out, 5 minutes by default. Only a round of these kinds gets the check agent's secrets and minutes, and no job may need more than 8 secrets with them. Any failure of the check lets the fix round or the plan run.
+
+When the check lets a fix round run, its fix agent may still find that the comments ask for no change, such as a question. It answers in `summary`, changes no files and returns `no_change_asked: true` in its result. The round then ends as when the check finds no change: it counts no round and drops the carried change. The run comment quotes the agent's summary. Any other fix round that changes no files still fails, except one that [finds the branch already does the change](change-a-plan.md#change-a-plan).
+
+NexKit gives every runtime the result schema without `$schema`, `$id`, `$comment` and `x-since`, which Claude Code's `--json-schema` refuses.
 
 ### When triage fails
 
@@ -114,4 +124,4 @@ While the issue waits to start or for plan approval, after a round failed, or wh
 
 ### Job timeouts
 
-A stage may run for its `timeout_minutes` once for each agent of its [fallback list](configuration.md#fallback-agents), at most 340 minutes. The `agent` job adds `limits.setup_timeout_minutes`, and `review` adds time for its own steps. For a plan, `route` does not know the profile yet, so the `agent` job allows for the triage call and the longest plan of all profiles.
+A stage may run for its `timeout_minutes` once for each agent of its [fallback list](configuration.md#fallback-agents), at most 340 minutes. The `agent` job adds `limits.setup_timeout_minutes`, and `review` adds time for its own steps. For a plan, `route` does not know the profile yet, so the `agent` job allows for the triage call and the longest plan of all profiles. A fix round that carries writers' comments, and a plan that comments alone started, add the change check's minutes.

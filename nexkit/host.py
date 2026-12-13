@@ -478,9 +478,12 @@ from .checks import failing_signatures
 from .github import TRUSTED_ASSOCIATIONS, GitHubError
 from .protocol.size import BLOCKERS, DIAGNOSES, LONGEST, MOST
 from .report import TOO_LARGE
+from .route import COMMENTED
 from .schema import filled
 from .state import (
     MAX_PARTS,
+    PART_CHANGE_CHAIN,
+    PART_CHANGE_UNSAFE,
     PLAN_MARKER,
     asked_last,
     by_bot,
@@ -672,9 +675,9 @@ def policies(cfg, profile=None, taken=None):
         "splits": taken,
         "splitParts": cfg["autopilot"]["max_parts"],
         "splitDepth": cfg["autopilot"]["max_depth"],
-        # The host carries out a revision (`autopilot.revise`), but nothing on GitHub plans a
-        # split issue again yet: it turns this on once a writer's change starts that plan.
-        "reviseSplits": False,
+        # A writer's change to a split issue plans it again, and the host carries out the
+        # revision (`autopilot.revise`). `_split_policies` turns it off for a split made by hand.
+        "reviseSplits": taken,
         "retryWaits": list(cfg["retry"]["wait_minutes"]),
         "lostWaits": [int(wait.total_seconds() // 60) for wait in autopilot.AGAIN] if taken else [],
         # Triage has a time only when there are profiles to choose from.
@@ -962,10 +965,12 @@ def _picked(text, data):
     return None
 
 
-def _said(gh, number, comment, picked, asked):
+def _said(gh, number, comment, picked, asked, writer=False):
     """The event of a collaborator's `comment` on the plan that waits, whose text the ref
     `asked` names: an answer when it picks the option that only closes the issue, which `picked`
-    names, otherwise a comment."""
+    names, otherwise a comment. With `writer`, the caller has checked that the comment's author
+    can write now and is no bot (`autopilot._counts`), and the comment is a writer's: a split
+    item follows only a writer's change."""
     by = (comment.get("user") or {}).get("login") or ""
     at = comment.get("created_at")
     if picked:
@@ -978,7 +983,7 @@ def _said(gh, number, comment, picked, asked):
     # A collaborator, as `autopilot._commented_after` reads them: whether they may write
     # matters only to an answer that closes.
     text = {"name": "comment", "ref": str(comment["id"])}
-    by = _person(by, "reader")
+    by = _person(by, "writer" if writer else "reader")
     return _event("commented", number, at, event_id("comment", comment), by=by, text=text)
 
 
@@ -1023,7 +1028,9 @@ def _sources(gh, number, pull, comments, changes=()):
     (`changes`, from `autopilot.issue_changes`, `autopilot.comment_changes` and
     `autopilot.plan_edit`): a change of the item's text is an `edit`, an author's change of their
     own comment a `comment-edit` and a writer's change of its plan comment a `plan-edit`, each
-    named by no number of GitHub's, so the Unix second of its time is its number."""
+    named by no number of GitHub's, so the Unix second of its time is its number. A revised
+    split's rewrite of the item, a part, is a `part-change`, named by the id of the App's comment
+    on it (`autopilot.part_changes`)."""
     found = [("comment", raw, number) for raw in comments]
     if pull:
         found += [("comment", raw, pull) for raw in gh.comments(pull)] if pull != number else []
@@ -1035,6 +1042,10 @@ def _sources(gh, number, pull, comments, changes=()):
             found.append(("plan-edit" if change["what"] == "plan" else "edit", raw, number))
         elif change["what"] == "comment":
             found.append(("comment-edit", raw, number))
+        elif change["what"] == "part":
+            # A revised split's rewrite of this part, named by the App's comment that says so.
+            raw = {"id": change["comment"], "created_at": change["at"]}
+            found.append(("part-change", raw, number))
     sources = []
     for kind, raw, on in found:
         try:
@@ -1056,7 +1067,8 @@ def _newer(one, cursor, stored):
     at = stored.get("created_at") or NO_TIME
     if one.at == at and one.kind in ("edit", "plan-edit", "comment-edit"):
         return True
-    return one.at > at or (one.at == at and one.kind == "comment" and one.raw["id"] > stored["id"])
+    same = one.kind in ("comment", "part-change")
+    return one.at > at or (one.at == at and same and one.raw["id"] > stored["id"])
 
 
 def _edit_event(number, change):
@@ -1070,6 +1082,9 @@ def _edit_event(number, change):
         return _event("commented", number, change["at"], change["name"], by=by, text=text)
     if change["what"] == "plan":
         text = {"name": "plan", "ref": str(change["comment"]["id"])}
+    elif change["what"] == "part":
+        # The part's text, which the writer's change of its parent led the App to rewrite.
+        text = {"name": "body", "ref": str(number)}
     else:
         text = {"name": "title" if change["what"] == "title" else "body", "ref": str(number)}
     return _event(
@@ -1100,7 +1115,7 @@ def _taken_event(gh, number, pull, comments, holds, one, taken=lambda: True, cha
     user = raw.get("user") or {}
     login = user.get("login") or ""
     renamed = one.kind == "issue-event" and raw.get("event") == "renamed"
-    if one.kind in ("edit", "plan-edit", "comment-edit") or renamed:
+    if one.kind in ("edit", "plan-edit", "comment-edit", "part-change") or renamed:
         return next((_edit_event(number, c) for c in changes if c["name"] == name), None)
     if one.kind == "issue-event":
         label = (raw.get("label") or {}).get("name")
@@ -1341,17 +1356,24 @@ def _untaken(gh, cfg, number, comment, doc, comments):
         changes = [
             *autopilot.issue_changes(gh, number),
             *autopilot.comment_changes(gh, comments, after),
+            # A revised split's rewrite of this part, as from the writer whose change led to it.
+            *autopilot.part_changes(gh, number, comments),
         ]
-        # A writer's change of the plan comment, while the item has no pull request: with one,
-        # it waits for a person as it does without a change to follow.
-        rewritten = None if pull else autopilot.plan_edit(gh, comments)
+        # A writer's change of the plan comment: while the item has a pull request, only one made
+        # after it opened, since an older one waits for a person as it does without a change to
+        # follow.
+        rewritten = (
+            autopilot.pull_plan_edit(gh, comments, pull)
+            if pull
+            else autopilot.plan_edit(gh, comments)
+        )
         changes += [rewritten] if rewritten else []
     sources = [
         one for one in _sources(gh, number, pull, comments, changes) if _newer(one, cursor, comment)
     ]
     # Each run takes only the newest change to the title or text.
     named = {change["name"] for change in changes}
-    kinds = ("edit", "plan-edit", "issue-event")
+    kinds = ("edit", "plan-edit", "issue-event", "part-change")
     changed = [one for one in sources if one.name in named and one.kind in kinds]
     newest = changed[-1].cursor if changed else None
     holds = {name for name, does in autopilot.autopilot_labels(cfg).items() if does.get("hold")}
@@ -1453,7 +1475,9 @@ def _take(gh, cfg, number, tries, sleep):
         # A writer's comment that comes while a change of requirements waits for its round or runs
         # (`requirementsChanged`) is taken as a change too, though the engine records nothing new.
         waits = "waitingChange" in state or (
-            "requirementsChanged" in state and stored and stored[1]["by"]["role"] == "writer"
+            "requirementsChanged" in state
+            and stored
+            and (stored[1].get("by") or {}).get("role") == "writer"
         )
         if stored and (stored[0] or waits):
             _acknowledge(gh, stored[1])
@@ -1794,21 +1818,23 @@ def requirements_round(gh, cfg, number, comments, write=False):
     return None
 
 
-def requirements_note(gh, number, comments, pull_comments, since):
+def requirements_note(gh, number, comments, pull_comments, since, pull):
     """(note, newest) of the change of requirements that began at `since`, the time that the
     state's `requirementsChanged` holds: the note of the fix round that carries it on, and
     `newest`, (login, link, what) of the latest change, such as ("alice", link, "edited the issue")
     or ("alice", link, "commented"), or None when none is found.
 
     The note holds, oldest first, what writers changed after `since`: the diffs of their edits of
-    the issue and of their own comments (`context.edit_notes`) and the texts of their plain
-    comments on the issue and the pull request, each with its author, and the link to a comment.
+    the issue and of their own comments (`context.edit_notes`), the diff of their edit of the plan
+    comment that they made after the pull request `pull` opened (`autopilot.pull_plan_edit`) and
+    the texts of their plain comments on the issue and the pull request, each with its author,
+    and the link to a comment.
     Each text is redacted, has its marker openings made inert and mentions no one, and the note
     is clipped to `HISTORY["note"]` characters. A comment counts when its author may write and is
     no bot (`autopilot._counts`) and it is no command."""
     from .context import _history_text
 
-    entries = _requirement_entries(gh, number, comments, pull_comments, since)
+    entries = _requirement_entries(gh, number, comments, pull_comments, since, pull)
     if not entries:
         return "", None
     note = "\n\n".join(f"`@{login}` {text}" for _, _, login, _, _, text in entries)
@@ -1817,12 +1843,24 @@ def requirements_note(gh, number, comments, pull_comments, since):
     return _history_text(note, "note"), (login, link, what)
 
 
-def _requirement_entries(gh, number, comments, pull_comments, since):
+def requirements_changed_since(gh, number, comments, pull_comments, since, pull):
+    """Whether a writer changed the requirements of work item `number` after the time `since`,
+    such as the start of a round: an edit of the issue, of the plan or of their own comment, or a
+    plain comment on the issue or on the pull request `pull`, by the rules of
+    `requirements_note`. It decides nothing and only words a run comment. A time or a GitHub
+    answer that cannot be read gives False."""
+    try:
+        return bool(_requirement_entries(gh, number, comments, pull_comments, since, pull))
+    except (GitHubError, Refused):
+        return False
+
+
+def _requirement_entries(gh, number, comments, pull_comments, since, pull):
     """The writers' changes of requirements after `since`, oldest first, each (at, name, login,
     link, what, text): `what` is "edited the issue", "edited their comment" and so on, or
     "commented", and `text` is redacted, has its marker openings made inert and mentions no one.
     The rules of what counts are those of `requirements_note`."""
-    from .context import edit_changes, edit_note
+    from .context import edit_changes, edit_note, plan_edit_note
     from .redact import Redactor
     from .route import parse_command
     from .state import inert_markers
@@ -1833,9 +1871,15 @@ def _requirement_entries(gh, number, comments, pull_comments, since):
     for change in edit_changes(gh, number, {"created_at": since}, comments):
         entry = edit_note(change, redact)
         link = _change_link(gh, number, change)
-        what = f"edited {_edited_what(change)}"
+        what = _edited_phrase(change)
         at = autopilot.parse_iso(change["at"])
         entries.append((at, change["name"], change["login"], link, what, entry["text"]))
+    rewritten = autopilot.pull_plan_edit(gh, comments, pull)
+    when = autopilot.parse_iso(rewritten["at"]) if rewritten else None
+    if rewritten and (limit is None or when >= limit):
+        link = _change_link(gh, number, rewritten)
+        text = plan_edit_note(rewritten)["text"]
+        entries.append((when, rewritten["name"], rewritten["login"], link, "edited the plan", text))
     for raw in [*comments, *pull_comments]:
         login = (raw.get("user") or {}).get("login") or ""
         posted = autopilot.parse_iso(raw.get("created_at"))
@@ -1871,6 +1915,43 @@ def ends_without_change(gh, cfg, number):
         and doc["state"] == "noChange"
         and any(action["kind"] == "close" for action in doc["pending"])
     )
+
+
+def split_moving(gh, cfg, number):
+    """Whether the engine's stored state of work item `number` holds a split that is being
+    planned again or revised, which autopilot's step carries on whatever a writer changed since:
+    its state lists parts and is not `split` (it was moved to `planning`, or beyond), or its
+    outbox holds a plan run or a `createParts` that carries `drop`. False with no state to read,
+    since nothing is decided then. It decides nothing and stores nothing."""
+    try:
+        _, doc = stored(gh, cfg, number)
+    except Refused:
+        return False
+    if doc is None:
+        return False
+    if doc["parts"] and doc["state"] != "split":
+        return True
+    return any(
+        (action["kind"] == "runAgent" and action.get("stage") == "plan")
+        or (action["kind"] == "createParts" and "drop" in action)
+        for action in doc["pending"]
+    )
+
+
+def split_kept(gh, cfg, number):
+    """The part, as an issue number in text, that a revision of the split of work item `number`
+    left open for a person: the `ref` of the stored attention `splitIncomplete`, while the item
+    is in `split`. None otherwise, and with no state to read. It never raises."""
+    try:
+        _, doc = stored(gh, cfg, number)
+    except (Refused, GitHubError):
+        return None
+    if doc is None or doc["state"] != "split":
+        return None
+    attention = doc.get("attention") or {}
+    if attention.get("reason") != "splitIncomplete":
+        return None
+    return attention.get("ref")
 
 
 def close_done(gh, cfg, number):
@@ -1912,11 +1993,23 @@ def after_plan(gh, cfg, issue, plan, run, record, start, comments, pull=None, wr
     nothing to carry out, the item waits for a person. `record` is autopilot's record, which gives
     the marks of the plan's own re-plan before the answer, and `start` what a command that the
     step starts begins from. With `write`, which only the run of the item's group passes, the
-    engine's answer is stored (`decide`). Raises `Refused`, with no configuration."""
+    engine's answer is stored (`decide`).
+
+    For a parent whose stored state is `split`, only a writer's change counts: a comment of
+    someone who cannot write now, or of a bot, is left out, and a comment is sent as a writer's,
+    since the engine plans a split item again only for a writer (`reviseSplits`). When the state
+    still holds the first split's `createParts`, and a change is sent or already held
+    (`waitingChange`), the first event of the row is that action's result, built from the
+    sub-issues that autopilot filed (`_parts_result`), so that the engine plans instead of only
+    holding the change. A parent in `split` whose outbox then holds nothing to carry out waits as
+    it does for its parts (`autopilot._parent_wait`). Raises `Refused`, with no
+    configuration."""
     if cfg is None:
         raise Unread(NO_CONFIG)
     number, data = issue["number"], plan_data(plan)
     said = [] if pull else autopilot._commented_after(comments, plan)
+    if said and (stored(gh, cfg, number)[1] or {}).get("state") == "split":
+        said = [c for c in said if autopilot._counts(gh, (c.get("user") or {}).get("login"))]
     edits = [] if pull else autopilot.changed_after(gh, number, comments, plan)
     rewritten = None if pull else autopilot.plan_edit(gh, comments)
     if rewritten and rewritten["comment"]["id"] == plan["id"]:
@@ -1955,11 +2048,15 @@ def after_plan(gh, cfg, issue, plan, run, record, start, comments, pull=None, wr
                 events.append(_edit_event(number, edit))
         elif said and event_id("comment", said[-1]) not in seen:
             asked = (state.get("attention") or {}).get("ref") or str(plan["id"])
-            events.append(_said(gh, number, said[-1], picked, asked))
-        return events
+            writer = state["state"] == "split"
+            events.append(_said(gh, number, said[-1], picked, asked, writer=writer))
+        return [*_first_split_result(gh, number, state, events), *events]
 
     def named(events):
-        return [("runAgent", "plan") if e["kind"] == "actionFinished" else None for e in events]
+        return [
+            ("runAgent", "plan") if e["kind"] == "actionFinished" and "action" not in e else None
+            for e in events
+        ]
 
     state, answers, changed = decide_all(
         gh, cfg, number, row, pull=pull, action=named, write=write, with_changed=True
@@ -1971,11 +2068,86 @@ def after_plan(gh, cfg, issue, plan, run, record, start, comments, pull=None, wr
     after = [name for name in state["asked"] if name in REMEMBER]
     limits = (cfg["autopilot"]["max_parts"], cfg["autopilot"]["max_depth"])
     view = _PlanView(issue, plan, data, run, start, pull, picked, said, limits)
+    view.gh = gh
     view.listed = [held["item"] for held in state["parts"]]
     view.cause = record.get("cause") or ""
+    if record.get("command") == "plan":
+        # Whose change started this plan, which autopilot saved with its record; a plan that a
+        # person started, or whose record lost it, finds the writer when it revises a split.
+        view.writer = record.get("writer") or ""
+        view.chain = record.get("chain") or []
+    view.find_writer = lambda: _revision_writer(gh, number, comments, plan)
     if edit:
         view.edit, view.link = edit, _change_link(gh, number, edit)
+    # Only plain comments after the plan, and no edit in the whole span (the newest edit alone
+    # shows in `edit`): the plan's agent job may first run the change check.
+    view.only_said = bool(said) and not edits
+    if state["state"] == "split" and not _carries_out(gh, number, state):
+        subs = [sub for sub in gh.sub_issues(number) if autopilot.in_repository(gh, sub)]
+        return autopilot._parent_wait(gh, cfg, issue, subs)
     return view.carry(state["pending"], before, after)
+
+
+def _revision_writer(gh, number, comments, plan):
+    """The login of the writer whose change the plan comment `plan` of issue `number` followed:
+    the newest change that counts (a comment, an edit of the issue, of the plan or of a comment)
+    after the plan before it and not after `plan`, or "" when there is none or no plan before.
+    A revised split names it on each part that it rewrites."""
+    before = latest_plan([c for c in comments if c["id"] < plan["id"]])
+    if before is None:
+        return ""
+    limit = usage.parse_iso(plan.get("created_at"))
+    said = [
+        c
+        for c in autopilot._commented_after(comments, before)
+        if c["id"] < plan["id"] and autopilot._counts(gh, (c.get("user") or {}).get("login"))
+    ]
+    edits = [
+        change
+        for change in autopilot.changed_after(gh, number, comments, before)
+        if limit is None or (usage.parse_iso(change["at"]) or limit) <= limit
+    ]
+    edit = _newer_edit(said, edits)
+    if edit:
+        return edit["login"]
+    return ((said[-1].get("user") or {}).get("login") or "") if said else ""
+
+
+def _first_split_result(gh, number, state, events):
+    """The events that report the result of the first split's `createParts` that the stored
+    `state` of the parent `number` still holds, to send before `events`, the row's: a list with
+    that action's result, or an empty one. It reports it only for a parent in `split` whose
+    action has no `drop`, when `events` carry a writer's change or the state holds one that
+    waits (`waitingChange`), and when autopilot filed parts of the parent. Without the result the
+    engine only holds the change, since it takes the parts as still being filed."""
+    if state["state"] != "split" or not (events or "waitingChange" in state):
+        return []
+    filing = [a for a in state["pending"] if a["kind"] == "createParts" and "drop" not in a]
+    if not filing:
+        return []
+    subs = [sub for sub in gh.sub_issues(number) if autopilot.in_repository(gh, sub)]
+    if not any(autopilot._part_of(sub, number) for sub in subs):
+        return []
+    ended = {held["item"]: held["state"] for held in state["parts"]}
+    return [_parts_result(number, subs, filing[0], ended)[0]]
+
+
+def _carries_out(gh, number, state):
+    """Whether the outbox of the stored `state` of the parent `number`, which is in `split`, holds
+    something for autopilot's step to carry out after a plan: a close, a plan run, a wait for a
+    person (but not for the part that a revision kept, which is the parent's own wait on its
+    parts), a revision (`createParts` with `drop`), or the first split's `createParts` while
+    autopilot filed no part of it. With the parts filed, carrying it out again would file them
+    twice, and the parent waits for them."""
+    for action in state["pending"]:
+        kind = action["kind"]
+        if kind in ("close", "runAgent") or (kind == "createParts" and "drop" in action):
+            return True
+        if kind == "needPerson" and action["reason"] != "splitIncomplete":
+            return True
+        if kind == "createParts" and not autopilot.filed_split(gh, number):
+            return True
+    return False
 
 
 def _change_link(gh, number, change):
@@ -1985,6 +2157,9 @@ def _change_link(gh, number, change):
         return change["url"]
     if change["what"] == "plan":
         return change["comment"].get("html_url") or autopilot.issue_url(gh, number)
+    if change["what"] == "part":
+        # The writer's change of the parent, else the App's comment that rewrote this part.
+        return progress._own_link(gh, change["cause"]) or change["url"]
     return autopilot.issue_url(gh, number)
 
 
@@ -1994,9 +2169,73 @@ def _edited_what(change):
     return {"comment": "their comment", "plan": "the plan"}.get(change["what"], "the issue")
 
 
-def edit_reason(edit):
+def _edited_phrase(change):
+    """What `change`, an edit that counts, did, as a run comment's reason says it: "edited the
+    issue", or, for a revised split's rewrite of a part, "changed #P, so this part changed". Below
+    the first level, it names the chain: "changed #A, so part #B changed, so this part changed"."""
+    if change["what"] == "part":
+        chain = [step["issue"] for step in change.get("chain") or []]
+        if chain:
+            above = "".join(f", so part #{n} changed" for n in [*chain[1:], change["parent"]])
+            return f"changed #{chain[0]}{above}, so this part changed"
+        return f"changed #{change['parent']}, so this part changed"
+    return f"edited {_edited_what(change)}"
+
+
+def _safe_link(link):
+    """`link`, or "" when it holds `<>()[]`, which a marker's chain refuses."""
+    return "" if PART_CHANGE_UNSAFE.search(link) else link
+
+
+def _part_steps(gh, edit):
+    """The steps of the chain of changes that led to the revised split's rewrite `edit` of a part,
+    top first, as {issue, link} pairs ending with the part itself, or [] at the first level, where
+    `edit` has no chain. A link that is not on this repository's page, or holds `<>()[]`, is "",
+    so it cannot end its Markdown link or open a marker."""
+    chain = edit.get("chain")
+    if not chain:
+        return []
+    steps = [
+        *chain,
+        {"issue": edit["parent"], "link": edit["cause"]},
+        {"issue": edit.get("issue"), "link": edit["url"]},
+    ]
+    return [
+        {
+            "issue": step["issue"],
+            "link": _safe_link(link),
+        }
+        for step in steps
+        for link in [progress._own_link(gh, step["link"]) if gh else ""]
+    ]
+
+
+def edit_reason(edit, gh=None):
     """Why a plan starts again for the change `edit` (`autopilot.changed_after`,
-    `autopilot.plan_edit`): who edited what."""
+    `autopilot.plan_edit`): who edited what. For a revised split's rewrite of a part, who changed
+    the parent and what NexKit rewrote of the part. Below the first level it names the chain,
+    "#A changed, so part #B changed, so part #C changed", each step with its link on this
+    repository's page, which needs `gh`."""
+    if edit["what"] == "part":
+        parent, fields = edit["parent"], " and ".join(edit["fields"])
+        steps = _part_steps(gh, edit)
+        if steps:
+            names = [
+                f"[#{step['issue']} changed]({step['link']})"
+                if step["link"]
+                else f"#{step['issue']} changed"
+                for step in steps
+            ]
+            head = ", so part ".join(names)
+            first = steps[0]["issue"]
+            return (
+                f"{head}: `@{edit['login']}` changed #{first}, and NexKit rewrote the {fields} "
+                "of this part"
+            )
+        return (
+            f"#{parent} changed, so this part changed: `@{edit['login']}` changed #{parent}, "
+            f"and NexKit rewrote the {fields} of this part"
+        )
     after = "" if edit["what"] == "plan" else " after the plan"
     return f"`@{edit['login']}` edited {_edited_what(edit)}{after}"
 
@@ -2082,6 +2321,8 @@ def _change_who(gh, number, said, edit):
     if edit:
         template = WHO_EDITED_COMMENT if edit["what"] == "comment" else WHO_EDITED
         who = template.format(login=edit["login"])
+        if edit["what"] == "part":
+            who = f"`@{edit['login']}` {_edited_phrase(edit)}"
         url = _change_link(gh, number, edit)
     elif said:
         login = (said[-1].get("user") or {}).get("login")
@@ -2106,7 +2347,7 @@ def _requirement_who(gh, entry):
 
 
 def change_notice(
-    gh, cfg, number, comments, *, since=None, stage=None, reply=False, pull_comments=None
+    gh, cfg, number, comments, *, since=None, stage=None, reply=False, pull_comments=None, pull=None
 ):
     """One line that says a change to work item `number` waits for a round, came after its plan,
     or changed its requirements while its pull request is open, or "" when there is none to say.
@@ -2119,12 +2360,12 @@ def change_notice(
     With `since`, the run comment of a `stage` round of the issue (`plan` or `implement`), the
     line says that the newest change after it waits for the round to end, and what follows. A
     `fix` or `review` round of the issue's pull request gives its comment as `since` and
-    `pull_comments`, the pull request's comments: the change is then a writer's change of
-    requirements after it (`requirements_note` counts them), and the line says what carries it
-    on. With no `since`, it is for an issue that autopilot does not take, where nothing starts
-    by itself, and only for a reply (`reply`) or the run comment of a `/nexkit go`. A reply says
-    only what works for its reader: while the stored state holds a change of requirements
-    (`requirementsChanged`, an open pull request) and no run of an agent, it says that
+    `pull_comments`, the pull request's comments, and `pull` its number: the change is then a
+    writer's change of requirements after it (`requirements_note` counts them), and the line says
+    what carries it on. With no `since`, it is for an issue that autopilot does not take, where
+    nothing starts by itself, and only for a reply (`reply`) or the run comment of a `/nexkit go`.
+    A reply says only what works for its reader: while the stored state holds a change of
+    requirements (`requirementsChanged`, an open pull request) and no run of an agent, it says that
     `/nexkit fix <change>` on the pull request carries it on, and once a fix round has carried
     it on nothing; otherwise it says that the issue changed after its plan and that
     `/nexkit plan` plans it again, while that command works: the stored state holds no change
@@ -2137,7 +2378,7 @@ def change_notice(
                 if pull_comments is None or not since.get("created_at"):
                     return ""
                 entries = _requirement_entries(
-                    gh, number, comments, pull_comments, since["created_at"]
+                    gh, number, comments, pull_comments, since["created_at"], pull
                 )
                 if not entries:
                     return ""
@@ -2190,7 +2431,9 @@ def _requirements_reply(gh, number, comments, doc):
     except (KeyError, TypeError, ValueError):
         return ""
     since = (doc["requirementsChanged"] or {}).get("since")
-    entries = _requirement_entries(gh, number, comments, gh.comments(pull), since) if since else []
+    entries = (
+        _requirement_entries(gh, number, comments, gh.comments(pull), since, pull) if since else []
+    )
     who, link = _requirement_who(gh, entries[-1] if entries else None)
     notice = CHANGE_REQUIREMENTS_REPLY.format(who=who, link=link, pull=pull)
     return progress.sanitised(notice)
@@ -2211,6 +2454,13 @@ class _PlanView:
         # The items that the stored state lists as parts, and the link to the writer's change
         # that led to the plan, for a revised split (`split`).
         self.listed, self.cause = [], ""
+        # Whose change led to the plan, which a revision names on each part that it rewrites.
+        self.writer, self.find_writer = "", lambda: ""
+        # The changes down to this plan, as {issue, link} pairs, for a part's re-plan, and the
+        # GitHub client whose repository's page its links must be on.
+        self.chain, self.gh = [], None
+        # Whether collaborators' plain comments after the plan are the only change since it.
+        self.only_said = False
 
     def carry(self, pending, before, after):
         """The step for what the stored outbox `pending` holds, the first action of each kind
@@ -2321,6 +2571,8 @@ class _PlanView:
             "listed": self.listed,
             "plan_url": self.plan.get("html_url") or "",
             "cause": self.cause,
+            "writer": self.writer or self.find_writer(),
+            "chain": self.chain,
         }
         return self.step("revise", "the new plan revises the split", **fields, **self.start)
 
@@ -2345,14 +2597,31 @@ class _PlanView:
             # Neither a comment nor an edit after the plan: a change that came while the plan ran.
             reason, cause = "the issue changed while its plan ran, so autopilot plans again", {}
             if self.edit:
-                reason = edit_reason(self.edit)
-                cause = {"cause": self.link}
+                reason = edit_reason(self.edit, self.gh)
+                cause = {"cause": self.link, "writer": self.edit["login"]}
+                if self.edit["what"] == "part" and self.edit.get("issue"):
+                    # The chain of changes down to this part, for the parts that its revision
+                    # rewrites.
+                    steps = [
+                        *self.edit.get("chain", []),
+                        {"issue": self.edit["parent"], "link": self.edit["cause"]},
+                        {"issue": self.issue["number"], "link": self.edit["url"]},
+                    ]
+                    # A link that a marker's chain would refuse is left out, not the chain.
+                    steps = [{**step, "link": _safe_link(step["link"])} for step in steps]
+                    if len(steps) <= PART_CHANGE_CHAIN + 1:
+                        cause["chain"] = steps
             elif self.said:
                 said = self.said[-1]
                 login = (said.get("user") or {}).get("login")
                 if login:
                     reason = f"`@{login}` commented after the plan"
                 cause = {"cause": said["html_url"]} if said.get("html_url") else {}
+                if login:
+                    # Whose change this plan follows, for the parts that its revision rewrites.
+                    cause["writer"] = login
+                if self.only_said:
+                    start = {**start, "auto": f"{autopilot.AUTO},{COMMENTED}"}
             return self.step("start", reason, command="plan", **start, **cause)
         [name] = asked
         start = {**start, "note": self.note(name), "remember": {REMEMBER[name]: True}}
@@ -2948,8 +3217,8 @@ class _RoundView:
         # here is the newest change, even when it is an author's edit of their own comment,
         # which the engine hears as a `commented` event.
         if self.edit and not self.closed:
-            what = _edited_what(self.edit)
-            reason = f"`@{self.edit['login']}` edited {what} after the stopped `/nexkit go`"
+            what = _edited_phrase(self.edit)
+            reason = f"`@{self.edit['login']}` {what} after the stopped `/nexkit go`"
             cause = {"cause": self.link}
         elif self.by_event == "commented":
             reason = "collaborators commented after the stopped `/nexkit go`"
@@ -2977,7 +3246,7 @@ def _carries_on(actions):
     """Whether the engine's `actions` after a stopped round start a run or close the issue.
     Any wait for a person, the recommended answer that only closes the issue included, needs
     that person now, so `report` mentions them and the sweep does not (see
-    `docs/github-host.md#the-engines-words-on-github`)."""
+    `docs/github-host-words.md#the-engines-words-on-github`)."""
     return any(action["kind"] in ("runAgent", "close") for action in actions)
 
 
@@ -3389,6 +3658,7 @@ def command(
         if _cancelled_later(taken, name):
             # A writer's edit taken after the command replaced its implement round with a plan.
             return "refused"
+        _began_round(gh, cfg, item, pull, name, mine[0])
         return starts(mine[0]) or "refused"
     _, seen_doc = stored(gh, cfg, item)
     if sourced and seen_doc is not None and {name, f"{name}-moved"} & set(seen_doc["recentEvents"]):
@@ -3457,6 +3727,20 @@ def command(
         fix = [a for a in actions if a["kind"] == "runAgent" and a.get("stage") == "fix"]
         carried.extend(fix[:1])
     return starts(actions) or "refused"
+
+
+def _began_round(gh, cfg, item, pull, name, actions):
+    """Store `actionStarted` for the implement or fix round that the actions of the person's
+    request `name` issued, as the run that carries it out begins. A dispatch reports its own start
+    (`command`), but a person's comment or review gives the run no dispatch, so without this the
+    engine would take the round as not begun until it ends, and a writer's change made while it
+    runs would count as one that the round's note shows (`Events.requirements_changed`). It
+    changes nothing when a later event already replaced or ended the round."""
+    for action in actions:
+        if action["kind"] == "runAgent" and action["stage"] in ("implement", "fix"):
+            began = _event("actionStarted", item, None, f"{name}-started", action=action["id"])
+            decide(gh, cfg, item, began, pull=pull, write=True)
+            return
 
 
 def _cancelled_later(taken, name):
@@ -4626,6 +4910,39 @@ def parts_revised(gh, cfg, parent, action_id, made, kept, write=True):
     decide_all(gh, cfg, parent, row, found_policies=parent_policies(cfg), write=write)
 
 
+def _parts_result(parent, subs, action, ended):
+    """(event, ended) for the `createParts` `action` of the parent `parent`, whose sub-issues are
+    `subs`: the event that reports its result, and `ended`, {item: state or None}, which the
+    parent's parts hold, with the parts that the action filed. The result matches the action's
+    part keys, in order, to the sub-issues that autopilot filed for `parent`
+    (`autopilot._part_of`). For a revision (`drop`), the keys go only to the sub-issues that
+    `ended` does not list, and `kept` holds the dropped parts that are still open. The event is
+    named `parts-<parent>` for a first split and `parts-<parent>-<action>` for a revision, so
+    the engine drops a second report of the same result as a duplicate."""
+    keys = [made["key"] for made in action["parts"]]
+    revision = "drop" in action
+    known = set(ended) if revision else set()
+    filed = sorted(
+        sub["number"]
+        for sub in subs
+        if autopilot._part_of(sub, parent) and str(sub["number"]) not in known
+    )
+    pairs = zip(keys, filed, strict=False)
+    named = [{"key": key, "item": str(item)} for key, item in pairs]
+    result = {"parts": named}
+    name = f"parts-{parent}"
+    if revision:
+        open_ = {str(sub["number"]) for sub in subs if sub.get("state") == "open"}
+        dropped = [found["item"] for found in action["drop"] if found["item"] in open_]
+        result["kept"] = [{"item": item} for item in dropped]
+        name = f"parts-{parent}-{action['id']}"
+        ended = {**ended, **{made["item"]: None for made in named}}
+    else:
+        ended = {made["item"]: ended.get(made["item"]) for made in named[: MOST["split"]]}
+    fields = {"action": action["id"], "changeVersion": None, "result": result}
+    return _event("actionFinished", parent, None, name, **fields), ended
+
+
 def part_ended(gh, cfg, parent, subs, part, state, write=False):
     """Whether the parent issue `parent` ends once its sub-issue `part`, which closed as
     `state`, ended, as the engine decides it on the parent's stored state alone
@@ -4723,28 +5040,8 @@ def part_ended(gh, cfg, parent, subs, part, state, write=False):
             ended = {held["item"]: held["state"] for held in stored_state["parts"]}
         filing = [a for a in stored_state.get("pending") or [] if a["kind"] == "createParts"]
         if filing:
-            keys = [made["key"] for made in filing[0]["parts"]]
-            revision = "drop" in filing[0]
-            known = set(ended) if revision else set()
-            filed = sorted(
-                sub["number"]
-                for sub in subs
-                if autopilot._part_of(sub, parent) and str(sub["number"]) not in known
-            )
-            pairs = zip(keys, filed, strict=False)
-            named = [{"key": key, "item": str(item)} for key, item in pairs]
-            result = {"parts": named}
-            name = f"parts-{parent}"
-            if revision:
-                open_ = {str(sub["number"]) for sub in subs if sub.get("state") == "open"}
-                dropped = [found["item"] for found in filing[0]["drop"] if found["item"] in open_]
-                result["kept"] = [{"item": item} for item in dropped]
-                name = f"parts-{parent}-{filing[0]['id']}"
-                ended = {**ended, **{made["item"]: None for made in named}}
-            else:
-                ended = {made["item"]: ended.get(made["item"]) for made in named[: MOST["split"]]}
-            fields = {"action": filing[0]["id"], "changeVersion": None, "result": result}
-            events.append(_event("actionFinished", parent, None, name, **fields))
+            event, ended = _parts_result(parent, subs, filing[0], ended)
+            events.append(event)
         for sub in subs:
             number, how = str(sub["number"]), autopilot.part_end(sub)
             if number != own and how and number in ended and ended[number] is None:
@@ -4849,6 +5146,91 @@ def conflict_up_to_date(gh, cfg, decision, write=False):
     if person in ("accept", "unverifiableCriterion", "personChecklistItem"):
         return "ready"
     raise Unfit(f"The engine answers {sorted(kinds)} to a conflict round with nothing to do.")
+
+
+def no_change_asked(gh, cfg, decision, ran, write=False):
+    """What follows a fix round of the NexKit pull request of `decision` that carried writers'
+    plain comments and whose agent job found that the comments ask for no change, before setup
+    and any fix agent (`change_check`) or from the fix agent's own result that changed no files,
+    as the engine decides it from the stored state alone. The
+    result is the pending fix run's, with `noChangeAsked` (protocol 1.7), and what the check
+    spent, from the runner's result `ran` (`run.json`, or None). The round counts no automatic
+    fix round, and the engine drops the change of requirements that it carried. The word is:
+    `merge` when the engine answers with an `accept` action, `review` when it starts the checks
+    on this head, `round` when it starts a conflict round, `carry` when it starts a fix round
+    that carries a later change (`requirementsChanged.carrying` is set again), `ready` when a
+    person accepts the pull request (`accept`, `unverifiableCriterion` or
+    `personChecklistItem`), and `waits` for any other need of a person or for no action, such
+    as under a hold. The result's id holds the pull request, its head and the run
+    (`_run_event_id`), so a second end of the same job is dropped. `Refused` propagates, as it
+    does when the stored state holds no pending fix run. With `write`, which only a run of the
+    item's group passes, the answer is stored (`decide`)."""
+    number, pr = decision["issue"], decision["pr"]
+    version = str(decision.get("head") or pr)
+    result = {**spent(ran), "changeVersion": version, "output": None, "noChangeAsked": True}
+    fields = {"changeVersion": version, "result": result}
+    name = f"nochange-{pr}-{version}-{_run_event_id()}"
+    event = _event("actionFinished", number, None, name, **fields)
+    state, actions = decide(
+        gh, cfg, number, event, pull=pr, action=("runAgent", "fix"), write=write
+    )
+    kinds = {a["kind"]: a for a in actions}
+    person = (kinds.get("needPerson") or {}).get("reason")
+    if "accept" in kinds:
+        return "merge"
+    if "runChecks" in kinds:
+        return "review"
+    if (kinds.get("runAgent") or {}).get("stage") == "fix":
+        carrying = ((state or {}).get("requirementsChanged") or {}).get("carrying")
+        return "carry" if carrying else "round"
+    if person in ("accept", "unverifiableCriterion", "personChecklistItem"):
+        return "ready"
+    return "waits"
+
+
+def plan_no_change_asked(gh, cfg, decision, ran, write=False):
+    """What follows a plan run of work item `decision["issue"]` that autopilot started only for
+    collaborators' plain comments after the latest plan, and whose agent job found, before triage
+    and any plan agent, that the comments ask for no change (`change_check`), as the engine
+    decides it from the stored state alone. The result is the pending plan run's, with
+    `noChangeAsked` (protocol 1.7), and what the check spent, from the runner's result `ran` (or
+    None). The engine takes the stored plan again, with no new plan comment. The word is: `go`
+    when it starts the implement round (autopilot's next sweep starts `/nexkit go`), `plan` when
+    it plans again, `split` when the item is a split that waits on its parts, `close` when it
+    closes the item, and `waits` for any other need of a person or for no action. The event's id
+    holds the run (`_run_event_id`), so a second end of the same job is dropped. `Refused`
+    propagates, as it does when the stored state holds no pending plan run, and `Unfit` when the
+    engine took the result for nothing. With `write`, which only a run of the item's group
+    passes, the answer is stored (`decide`)."""
+    if cfg is None:
+        raise Unread(NO_CONFIG)
+    number = decision["issue"]
+    version = _plan_version(gh, cfg, number)
+    result = {**spent(ran), "changeVersion": version, "output": None, "noChangeAsked": True}
+    event = _event(
+        "actionFinished",
+        number,
+        None,
+        f"nochange-{number}-{_run_event_id()}",
+        changeVersion=version,
+        result=result,
+    )
+    state, actions, changed = decide(
+        gh, cfg, number, event, action=("runAgent", "plan"), write=write, with_changed=True
+    )
+    if not changed:
+        raise Unfit("The item has no plan run that this result answers.")
+    kinds = {action["kind"]: action for action in actions}
+    stage = (kinds.get("runAgent") or {}).get("stage")
+    if stage == "implement":
+        return "go"
+    if stage == "plan":
+        return "plan"
+    if "close" in kinds:
+        return "close"
+    if (state or {}).get("state") == "split":
+        return "split"
+    return "waits"
 
 
 def not_run(gh, cfg, number, pull, write=False):
@@ -5194,7 +5576,9 @@ def _published_pull(gh, doc, pending):
 def _replaced_reason(gh, number):
     """(reason, fields) of the plan that replaced a lost `/nexkit go`: who changed the issue
     after its latest plan, when its title or text was the newest change, else the general
-    reason that collaborators commented (`lost_again`). `fields` hold the link to the issue."""
+    reason that collaborators commented (`lost_again`). `fields` hold the link to the issue, or
+    the `auto` kinds that mark the plan as one that only comments started (`_PlanView.only_said`)
+    when no edit of any kind came after the plan."""
     reason = "collaborators commented after the plan"
     comments = gh.comments(number)
     plan = latest_plan(comments)
@@ -5207,9 +5591,12 @@ def _replaced_reason(gh, number):
         edits = autopilot.changed_after(gh, number, comments, plan)
         if rewritten:
             edits = sorted([*edits, rewritten], key=lambda change: usage.parse_iso(change["at"]))
-        edit = _newer_edit(autopilot._commented_after(comments, plan), edits)
+        said = autopilot._commented_after(comments, plan)
+        edit = _newer_edit(said, edits)
         if edit:
-            return edit_reason(edit), {"cause": _change_link(gh, number, edit)}
+            return edit_reason(edit, gh), {"cause": _change_link(gh, number, edit)}
+        if said and not edits:
+            return reason, {"auto": f"{autopilot.AUTO},{COMMENTED}"}
     return reason, {}
 
 

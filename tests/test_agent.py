@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from nexkit import agent, program, protocol, runlog
+from nexkit import agent, change_check, program, protocol, runlog
 from nexkit.checks import kept_output
 from nexkit.context import ci_input, for_prompt
 from nexkit.engine import prompt as engine_prompt
@@ -113,6 +113,16 @@ VERDICT = {
 
 
 CHECKLIST = ["Docs change with the code", "A setting has a safe default"]
+
+
+def annotations(value):
+    """Every key in `protocol.ANNOTATIONS` that `value` holds, at any depth."""
+    if isinstance(value, dict):
+        found = [key for key in value if key in protocol.ANNOTATIONS]
+        return found + [key for sub in value.values() for key in annotations(sub)]
+    if isinstance(value, list):
+        return [key for item in value for key in annotations(item)]
+    return []
 
 
 class ChecklistTests(unittest.TestCase):
@@ -687,6 +697,50 @@ class PromptTests(unittest.TestCase):
         self.assertEqual(fix[fix.index("--effort") + 1], "high")
         schema = json.loads(fix[fix.index("--json-schema") + 1])
         self.assertIn("status", schema["required"])
+
+    def sent_schema(self, spec, cfg):
+        argv = RUNTIMES["claude-code"].launch(cfg["agents"]["claude"], spec, {}).argv
+        return json.loads(argv[argv.index("--json-schema") + 1])
+
+    def test_no_stage_schema_reaches_claude_code_with_a_descriptive_key(self):
+        cfg = profile_config(review={"checklist": CHECKLIST})
+        for stage in agent.SCHEMAS:
+            argv = self.argv(stage, cfg)
+            sent = json.loads(argv[argv.index("--json-schema") + 1])
+            self.assertEqual(annotations(sent), [], stage)
+
+    def test_the_change_check_reaches_claude_code_without_its_schema_key(self):
+        cfg = profile_config()
+        self.assertIn("$schema", change_check.SCHEMA)
+        spec = agent.stage_spec("triage", cfg, "/nonexistent", schema=change_check.SCHEMA)
+        sent = self.sent_schema(spec, cfg)
+        self.assertEqual(annotations(sent), [])
+        wanted = {k: v for k, v in change_check.SCHEMA.items() if k != "$schema"}
+        self.assertEqual(sent, wanted)
+
+    def test_a_custom_schema_loses_only_its_descriptive_keys(self):
+        schema = {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "$id": "https://example.com/custom",
+            "$comment": "About the file",
+            "type": "object",
+            "properties": {
+                "a": {"type": "string", "maxLength": 5, "x-since": "1.0", "$comment": "About a"},
+            },
+            "required": ["a"],
+            "additionalProperties": False,
+        }
+        spec = agent.stage_spec("triage", profile_config(), "/nonexistent", schema=schema)
+        self.assertEqual(
+            spec.schema,
+            {
+                "type": "object",
+                "properties": {"a": {"type": "string", "maxLength": 5}},
+                "required": ["a"],
+                "additionalProperties": False,
+            },
+        )
+        self.assertIn("$id", schema)
 
     def test_a_read_only_stage_reads_the_folders_it_is_given(self):
         cfg = make_config()
@@ -1783,6 +1837,58 @@ class ConflictTests(StageCase):
         )
         self.assertTrue(result["unchanged"])
         self.assertNotIn("## Merge of", self.claude.call()["prompt"])
+
+    def test_a_carry_round_whose_agent_finds_no_change_asked_ends_as_the_check_does(self):
+        self.repos.push_commit("dev", "nexkit/issue-5", {"calc.py": CALC + SUB}, "Add sub")
+        summary = "Changed no code. It is a question."
+        asked = {**FIX_DONE, "summary": summary, "no_change_asked": True}
+        check = {"number": 5, "title": "Add", "criteria": [], "comments": []}
+        for result_context, files, status in (
+            (context_with(change_check=check), False, "no_change_asked"),
+            (context_with(change_check=check), True, "done"),
+            (context_with(), False, "error"),
+        ):
+            self.checkout_branch()
+            write = {"calc.py": CALC + SUB + "\n# x\n"} if files else {}
+            self.claude.configure(result=asked, write=write)
+            result = self.run_stage("fix", make_config(), result_context, base="main")
+            self.assertEqual(result["status"], status)
+            if status == "no_change_asked":
+                self.assertEqual(result["reason"], "Changed no code. It is a question.")
+                self.assertTrue(result["fix_agent"])
+                self.assertIsNone(result.get("error"))
+            if status == "error":
+                self.assertEqual(
+                    result["error"],
+                    f"The agent finished without changing any files. What it found: {summary}",
+                )
+                self.assertTrue(result["unchanged"])
+
+    def test_already_done_ends_a_round_only_where_the_host_marks_a_carried_change(self):
+        self.repos.push_commit("dev", "nexkit/issue-5", {"calc.py": CALC + SUB}, "Add sub")
+        summary = "The branch already does it: round 2 added the test."
+        said = {**FIX_DONE, "summary": summary, "already_done": True, "acceptance_criteria": ["A."]}
+        for result_context, files, status in (
+            (context_with(carries_change=True), False, "done"),
+            (context_with(carries_change=True), True, "done"),
+            # A round with findings, or a person's, changes no files: it is still an error.
+            (context_with(), False, "error"),
+        ):
+            self.checkout_branch()
+            write = {"calc.py": CALC + SUB + "\n# x\n"} if files else {}
+            self.claude.configure(result=said, write=write)
+            result = self.run_stage("fix", make_config(), result_context, base="main")
+            self.assertEqual(result["status"], status)
+            marked = True if not files and status == "done" else None
+            self.assertEqual(result.get("already_done"), marked)
+            if status == "error":
+                self.assertEqual(
+                    result["error"],
+                    f"The agent finished without changing any files. What it found: {summary}",
+                )
+                self.assertTrue(result["unchanged"])
+            else:
+                self.assertFalse(result.get("error"))
 
     def test_a_round_after_failed_checks_with_a_cause_outside_the_code_checks_again(self):
         self.repos.push_commit("dev", "nexkit/issue-5", {"calc.py": CALC + SUB}, "Add sub")

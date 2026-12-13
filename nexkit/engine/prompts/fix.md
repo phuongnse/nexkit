@@ -20,7 +20,7 @@ repeat a change that did not help.
 $earlier_fixes
 </untrusted>
 
-$diagnosis## Note from the person who requested this round
+$diagnosis$answers## Note from the person who requested this round
 
 <untrusted>
 $note

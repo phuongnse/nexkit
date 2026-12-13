@@ -41,6 +41,8 @@ from nexkit.state import (
     answers_marker,
     empty_state,
     latest_plan,
+    part_change_marker,
+    part_change_record,
     plan_data,
     plan_data_record,
     plan_record,
@@ -571,7 +573,7 @@ class RevisedSplitTest(HostCase):
         issue.update(id=90000 + number, **fields)
         self.gh.parents[number] = 5
 
-    def revision(self, change=("6",), drop=("7",), added=True):
+    def revision(self, change=("6",), drop=("7",), added=True, writer=""):
         """Store the state of the split parent as the new plan's revision leaves it, with its
         parts 6, 7 and 8 listed, and give the step that the host takes from it."""
         create = action(
@@ -605,6 +607,7 @@ class RevisedSplitTest(HostCase):
         )
         view.listed = [held["item"] for held in doc["parts"]]
         view.cause = self.CAUSE
+        view.writer = writer
         return view.carry(doc["pending"], [], [])
 
     def carry_out(self, **kind):
@@ -708,6 +711,41 @@ class RevisedSplitTest(HostCase):
         # A person's edit of the same text is taken as one.
         self.gh.edit_issue(6, "Do it another way.", login="alice", at="2026-01-03T00:00:00Z")
         self.assertEqual(self.taken_events(6), ["textChanged"])
+
+    def test_a_part_that_it_rewrites_carries_the_writers_change_in_a_marker_only_it_reads(self):
+        # The parts have their state before the revision, as parts that were planned do.
+        seed(self.gh, self.cfg, 6)
+        seed(self.gh, self.cfg, 8)
+        self.carry_out(writer="alice")
+        [note] = self.gh.comments_matching(6, "rewrote the title and text of this part")
+        record = part_change_record(note)
+        self.assertEqual(
+            record,
+            {"parent": 5, "writer": "alice", "cause": self.CAUSE, "what": ["title", "text"]},
+        )
+        # The marker ends the comment, and it is the only one: the plan's text opens none.
+        self.assertTrue(note["body"].rstrip().endswith("-->"))
+        self.assertEqual(note["body"].count("<!-- nexkit:"), 1)
+        # Only the part that the revision rewrote has one.
+        for untouched in (7, 8):
+            self.assertFalse(self.gh.comments_matching(untouched, "nexkit:part-change"))
+        # The part's own state takes it as that writer's change of the part, and nothing else.
+        self.assertEqual(self.taken_events(6), ["textChanged"])
+        self.assertEqual(self.taken_events(8), [])
+        # A person's edit of the marker comment, even of one character, voids it.
+        note["editors"] = ["mallory"]
+        self.assertIsNone(part_change_record(note))
+
+    def test_a_rewrite_with_no_writer_to_name_leaves_the_part_with_no_marker(self):
+        seed(self.gh, self.cfg, 6)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.carry_out()
+        self.assertIn("::warning::", out.getvalue())
+        self.assertEqual(self.gh.issues[6]["title"], "New first part")
+        [note] = self.gh.comments_matching(6, "rewrote the title and text of this part")
+        self.assertNotIn("nexkit:part-change", note["body"])
+        self.assertEqual(self.taken_events(6), [])
 
     def taken_events(self, number):
         """The kinds of the events that `take` sends to the engine, which stands still."""
@@ -1010,6 +1048,65 @@ class AfterPlanTest(HostCase):
         self.assertEqual(self.started(), [("go", 5)])
         for number in (5, 6):
             self.assertEqual(item_state.read(self.gh, number), stored[number])
+
+
+class RequirementsNoteTest(HostCase):
+    """The note of the fix round that carries a writer's change of requirements onto an open pull
+    request (`host.requirements_note`) holds a writer's edit of the plan comment too."""
+
+    WRITTEN = f"{PLAN_MARKER}\n## Plan\n\n### Acceptance criteria\n\n- [ ] It works."
+    EDITED = WRITTEN.replace("It works.", "It works fast.")
+    SINCE = "2026-01-01T12:00:00Z"
+
+    def edited(self, opened, at="2026-01-02T00:00:00Z"):
+        """Issue 5, its plan comment that `olivia` edited at `at`, and pull request 6 that opened
+        at `opened`."""
+        self.issue(5)
+        self.gh.add_issue(6, title="Fix", user=BOT_LOGIN)
+        self.gh.add_pull(6, 5)
+        self.gh.pulls[6]["created_at"] = opened
+        revisions = [(BOT_LOGIN, self.WRITTEN, "2026-01-01T00:00:00Z"), ("olivia", self.EDITED, at)]
+        comment = self.gh.comment(5, self.EDITED)
+        comment["editors"] = record_editors([(who, text) for who, text, _ in revisions])
+        comment["revisions"] = revisions
+        return comment
+
+    def note(self, since=SINCE):
+        comments = self.gh.comments(5)
+        return host.requirements_note(self.gh, 5, comments, self.gh.comments(6), since, 6)
+
+    def test_the_note_holds_the_diff_and_the_newest_change_names_the_plan_comment(self):
+        comment = self.edited(self.SINCE)
+        note, newest = self.note()
+        self.assertEqual(newest, ("olivia", comment["html_url"], "edited the plan"))
+        self.assertIn("`@olivia` Edited NexKit's plan comment", note)
+        self.assertIn("-- [ ] It works.\n+- [ ] It works fast.", note)
+
+    def test_an_edit_before_the_pull_request_or_before_the_change_is_no_part_of_it(self):
+        self.edited("2026-01-03T00:00:00Z")
+        self.assertEqual(self.note(), ("", None))
+        self.gh = FakeGitHub()
+        self.edited(self.SINCE)
+        self.assertEqual(self.note("2026-01-03T00:00:00Z"), ("", None))
+
+    def test_a_part_changes_phrase_names_the_chain_of_changes_above_it(self):
+        link = "https://github.com/acme/app/issues/5#issuecomment-31"
+        change = {"what": "part", "issue": 8, "parent": 6, "cause": link, "chain": []}
+        # A first-level change, or a record of before chains, reads as it did.
+        self.assertEqual(host._edited_phrase(change), "changed #6, so this part changed")
+        without = {key: value for key, value in change.items() if key != "chain"}
+        self.assertEqual(host._edited_phrase(without), "changed #6, so this part changed")
+        one = {"issue": 5, "link": link}
+        change["chain"] = [one]
+        self.assertEqual(
+            host._edited_phrase(change), "changed #5, so part #6 changed, so this part changed"
+        )
+        change.update(parent=7, chain=[one, {"issue": 6, "link": ""}])
+        self.assertEqual(
+            host._edited_phrase(change),
+            "changed #5, so part #6 changed, so part #7 changed, so this part changed",
+        )
+        self.assertEqual(host._edited_phrase({"what": "text"}), "edited the issue")
 
 
 class CommentEditTest(HostCase):
@@ -1379,6 +1476,60 @@ class TakeTest(TestCase):
         with mock.patch.object(host, "step", step):
             self.assertEqual(host.take(self.gh, self.CFG, 42), [])
         return events
+
+    PART_CAUSE = "https://github.com/acme/app/issues/5#issuecomment-800"
+
+    def part_change(self, writer="olivia", parent=5, what=("text",), **fields):
+        """Make issue 42 a part of `parent` that autopilot filed, and the App's comment on it that
+        says a revised split rewrote it after `writer`'s change: the comment as GitHub holds it,
+        with `fields` set on it."""
+        self.gh.issues[42].update(user={"login": BOT_LOGIN}, body="<!-- nexkit:part 5 -->\nText.")
+        record = {"parent": parent, "writer": writer, "cause": self.PART_CAUSE, "what": list(what)}
+        text = "NexKit autopilot rewrote the text of this part.\n\n" + part_change_marker(record)
+        comment = self.gh.comment(42, text)
+        comment.update(created_at=LATER, **fields)
+        return comment
+
+    def test_the_apps_comment_on_a_rewritten_part_gives_one_text_changed_from_the_writer(self):
+        comment = self.part_change()
+        [event] = self.taken_events()
+        self.assertEqual(
+            (event["kind"], event["id"]), ("textChanged", f"part-change-{comment['id']}")
+        )
+        self.assertEqual(event["by"], {"id": "olivia", "role": "writer"})
+        self.assertEqual(event["text"], {"name": "body", "ref": "42"})
+        self.assertEqual(event["at"], LATER)
+        self.assertEqual(self.cursor(), (LATER, f"part-change-{comment['id']}"))
+        # The comment gives no second event as a comment, and nothing the next time.
+        self.assertEqual(self.taken_events(), [])
+
+    def test_the_comment_on_a_rewritten_part_starts_nothing_when_it_cannot_count(self):
+        def kinds():
+            return [event["kind"] for event in self.taken_events()]
+
+        # Someone else changed it beyond its checkboxes.
+        self.part_change(editors=["mallory"])
+        self.assertEqual(kinds(), [])
+        # A person wrote it, with a marker that looks like the App's: it is a plain comment.
+        marker = part_change_marker(
+            {"parent": 5, "writer": "olivia", "cause": self.PART_CAUSE, "what": ["text"]}
+        )
+        self.gh.human_comment(42, f"The text changed.\n\n{marker}", login="olivia", at=LATER)
+        self.assertEqual(kinds(), ["commented"])
+        # The issue is no part of the parent that the comment names.
+        self.part_change(parent=9)
+        self.assertEqual(kinds(), [])
+        # The writer it names can no longer write.
+        self.gh.roles["olivia"] = "read"
+        self.part_change()
+        self.assertEqual(kinds(), [])
+
+    def test_a_writer_that_cannot_write_by_the_time_of_a_later_run_gives_no_event(self):
+        self.part_change()
+        self.gh.roles["olivia"] = "read"
+        self.assertEqual(self.taken_events(), [])
+        self.gh.roles["olivia"] = "write"
+        self.assertEqual([e["kind"] for e in self.taken_events()], ["textChanged"])
 
     def test_a_hold_label_added_counts_only_when_autopilot_takes_the_issue(self):
         gh = self.gh
@@ -2254,6 +2405,43 @@ class DecideTest(HostCase):
         with mock.patch.object(host, "step", spy):
             self.after_plan(write=True)
         self.assertEqual(len(seen), 2)
+
+    def test_a_plan_that_only_comments_started_is_marked_commented(self):
+        comment = self.gh.human_comment(5, "Is it fast?")
+        plan_running(self.gh, self.cfg, 5, recentEvents=[host.event_id("comment", comment)])
+        step = self.after_plan(write=True)
+        self.assertEqual((step["state"], step["command"]), ("start", "plan"))
+        self.assertEqual(step["auto"], "autopilot,commented")
+
+    def test_an_edit_before_a_later_comment_leaves_the_plan_unmarked(self):
+        # The newest change is a comment, but the edit before it hides behind it: the check
+        # would drop the edit, which counts as a change by nature.
+        self.gh.edit_issue(5, "Please add it, quickly.", login="alice", at="2026-01-02T00:00:00Z")
+        comment = self.gh.human_comment(5, "Is it fast?", at="2026-01-03T00:00:00Z")
+        plan_running(self.gh, self.cfg, 5, recentEvents=[host.event_id("comment", comment)])
+        step = self.after_plan(write=True)
+        self.assertEqual((step["state"], step["command"]), ("start", "plan"))
+        self.assertNotIn("auto", step)
+
+    def test_an_edit_after_a_comment_leaves_the_plan_unmarked(self):
+        self.gh.human_comment(5, "Is it fast?")
+        self.gh.edit_issue(5, "Please add it, quickly.", login="alice", at="2026-01-03T00:00:00Z")
+        step = self.after_plan(write=True)
+        self.assertEqual((step["state"], step["command"]), ("start", "plan"))
+        self.assertNotIn("auto", step)
+
+    def test_the_plan_that_replaces_a_go_is_marked_commented_only_for_plain_comments(self):
+        self.gh.human_comment(5, "Is it fast?")
+        self.assertEqual(
+            host._replaced_reason(self.gh, 5),
+            ("collaborators commented after the plan", {"auto": "autopilot,commented"}),
+        )
+        # An edit before the comment is a change by nature, which the check never judges.
+        self.gh.edit_issue(5, "Please add it, quickly.", login="alice", at="2026-01-02T00:00:00Z")
+        self.gh.human_comment(5, "And fast?", at="2026-01-03T00:00:00Z")
+        reason, fields = host._replaced_reason(self.gh, 5)
+        self.assertEqual(reason, "collaborators commented after the plan")
+        self.assertEqual(fields, {})
 
     def test_an_edit_after_the_plan_is_sent_once(self):
         self.gh.edit_issue(5, "Please add it, quickly.", login="alice", at="2026-01-02T00:00:00Z")
@@ -3337,7 +3525,7 @@ class PoliciesTest(HostCase):
                 "splits": True,
                 "splitParts": 10,
                 "splitDepth": 3,
-                "reviseSplits": False,
+                "reviseSplits": True,
                 "retryWaits": [15, 30, 60],
                 "lostWaits": [0, 30, 60, 120],
                 "budgets": {
@@ -3358,6 +3546,10 @@ class PoliciesTest(HostCase):
         found = host.policies(self.cfg | {"autopilot": {**self.cfg["autopilot"], "enabled": False}})
         found = (found["planApproval"], found["answers"], found["afterFailure"], found["splits"])
         self.assertEqual(found, ("person", "never", "person", False))
+        # An item that autopilot takes is revised when a writer changes it, and one that it does
+        # not take never is.
+        self.assertIs(host.policies(pilot())["reviseSplits"], True)
+        self.assertIs(host.policies(pilot(), taken=False)["reviseSplits"], False)
         self.assertIs(host.policies(make_config())["reviseSplits"], False)
         cfg = make_config(
             merge={"auto": True},
@@ -6235,7 +6427,9 @@ class AutomaticGoTest(HostCase):
             (step["command"], step["target"], step["note"], step["remember"], step["basis"]),
             ("plan", 5, "", {}, "b1"),
         )
-        self.assertNotIn("auto", step)
+        # The lost go's own `auto` kind (`true`) is not the plan's: only plain comments after the
+        # plan mark it, so that its agent job may first run the change check.
+        self.assertEqual(step["auto"], "autopilot,commented")
         self.assertEqual(self.read(), before)
 
     def test_a_lost_review_or_fix_with_a_pending_plan_is_not_a_replaced_go(self):
@@ -9009,6 +9203,106 @@ class ConflictUpToDateTest(HostCase):
         self.assertEqual(self.read()["revision"], revision)
 
 
+class NoChangeAskedTest(HostCase):
+    """The end of a fix round that carried writers' plain comments and whose agent job found
+    that they ask for no change (`host.no_change_asked`): the engine's answer, as a name, from the
+    stored state alone."""
+
+    HEAD = "c" * 40
+    REVIEW = {"round": 1, "version": HEAD, "verdict": "approve", "findings": []}
+
+    def stored(self, cfg, review=None, carrying=True, record=None, **fields):
+        """Issue 5 with its fix round on pull request 6 running at `HEAD`, which carries the
+        change of requirements `record`, under the configuration `cfg`."""
+        self.cfg = cfg
+        self.gh.add_issue(5)
+        self.gh.add_pull(6, 5, head_sha=self.HEAD)
+        last = review or self.REVIEW
+        change = {"since": "2026-01-02T00:00:00Z", **({"carrying": True} if carrying else {})}
+        round_stored(
+            self.gh,
+            cfg,
+            5,
+            6,
+            self.HEAD,
+            state="fixing",
+            pending=[engine_run("fix", self.HEAD)],
+            rounds={"lastReview": last, "criteria": ["met"], "started": 1, "counted": 1},
+            requirementsChanged=record or change,
+            **fields,
+        )
+
+    def end(self, ran=None, write=False):
+        decision = {"issue": 5, "pr": 6, "head": self.HEAD}
+        with mock.patch.dict(os.environ, {"GITHUB_RUN_ID": "7"}):
+            return host.no_change_asked(self.gh, self.cfg, decision, ran, write=write)
+
+    def read(self):
+        return item_state.read(self.gh, 5)[1]
+
+    def test_a_review_of_the_head_leaves_the_item_ready_while_a_person_merges(self):
+        self.stored(make_config(merge={"auto": False}))
+        self.assertEqual(self.end(), "ready")
+
+    def test_a_review_of_the_head_merges_with_automatic_merging_on(self):
+        self.stored(make_config(merge={"auto": True}))
+        self.assertEqual(self.end(), "merge")
+
+    def test_a_review_of_an_earlier_version_reviews_the_head_again(self):
+        self.stored(make_config(merge={"auto": True}), review={**self.REVIEW, "version": "b" * 40})
+        self.assertEqual(self.end(), "review")
+
+    def test_a_held_item_waits(self):
+        self.stored(make_config(merge={"auto": True}), hold=True)
+        self.assertEqual(self.end(), "waits")
+
+    def test_the_end_is_stored_drops_the_change_and_counts_no_round(self):
+        self.stored(make_config(merge={"auto": False}))
+        before = self.read()
+        self.assertEqual(self.end(), "ready")
+        self.assertEqual(self.read(), before)  # a preview stores nothing
+        tokens = {"input": 9, "cached": 0, "output": 1}
+        spent = {**host.AGENT, "tokens": tokens, "seconds": 4, "output": None}
+        self.assertEqual(self.end(spent, write=True), "ready")
+        after = self.read()
+        self.assertEqual(after["revision"], before["revision"] + 1)
+        self.assertNotIn("requirementsChanged", after)
+        self.assertEqual(after["rounds"]["counted"], 1)
+        self.assertEqual(after["rounds"]["started"], 0)
+        self.assertEqual(after["used"]["tokens"]["input"], 9)
+        self.assertIn(f"nochange-6-{self.HEAD}-run-7", after["recentEvents"])
+
+    def test_a_later_change_stays_and_starts_its_own_round(self):
+        self.stored(
+            make_config(merge={"auto": False}),
+            record={
+                "since": "2026-01-02T00:00:00Z",
+                "carrying": True,
+                "next": "2026-01-03T00:00:00Z",
+            },
+        )
+        answer = self.end(write=True)
+        self.assertIn(answer, ("carry", "waits", "ready"))
+        record = self.read().get("requirementsChanged")
+        self.assertEqual((record or {}).get("since"), "2026-01-03T00:00:00Z")
+        self.assertNotIn("next", record or {})
+
+    def test_a_fix_round_that_carries_no_change_is_refused(self):
+        self.stored(make_config(merge={"auto": True}), carrying=False)
+        before = self.read()
+        with self.assertRaises(host.Refused):
+            self.end(write=True)
+        self.assertEqual(self.read(), before)
+
+    def test_a_second_end_of_the_same_run_is_not_stored_again(self):
+        self.stored(make_config(merge={"auto": False}))
+        self.assertEqual(self.end(write=True), "ready")
+        revision = self.read()["revision"]
+        with self.assertRaises(host.Refused):
+            self.end(write=True)
+        self.assertEqual(self.read()["revision"], revision)
+
+
 class NotRunTest(HostCase):
     """The end of an agent run that the stored state holds as pending and that never started
     (`host.not_run`): None without one, and otherwise the engine's answer, as a name, with the
@@ -9408,6 +9702,34 @@ class ChangeNoticeTest(HostCase):
             self.assertEqual(self.requirements_notice(run, comments, pilot(), stage), "")
         # A round that is given no pull request's comments says nothing.
         self.assertEqual(self.notice(since=run, stage="fix"), "")
+
+    def test_a_round_tells_whether_a_writer_changed_the_requirements_after_it_began(self):
+        run, _ = self.round_on_pull()
+        url = f"https://github.com/acme/app/actions/runs/{self.runs}"
+
+        def after():
+            """Whether the round, as `report` looks for it, has a change after its comment."""
+            with mock.patch.object(reports, "run_url", return_value=url):
+                return reports._changed_during_round(self.gh, {"issue": 5}, 6)
+
+        self.assertFalse(after())
+        # A change before the round's comment, and one of a reader or of a bot, is no change
+        # during the round.
+        self.gh.human_comment(6, "Allow 400.", login="alice", at="2025-01-01T00:00:00Z")
+        self.gh.human_comment(6, "Allow 500.", login="bob", at="2026-06-01T00:00:00Z")
+        self.assertFalse(after())
+        self.gh.human_comment(6, "Allow 200.", login="alice", at="2026-06-01T00:00:00Z")
+        self.assertTrue(after())
+        # A run comment that is not found, or a GitHub that fails, makes no claim.
+        with mock.patch.object(reports, "run_url", return_value=url + "0"):
+            self.assertFalse(reports._changed_during_round(self.gh, {"issue": 5}, 6))
+        with mock.patch.object(self.gh, "comments", side_effect=GitHubError(500, "down")):
+            self.assertFalse(after())
+        self.assertTrue(
+            host.requirements_changed_since(
+                self.gh, 5, self.gh.comments(5), self.gh.comments(6), run["created_at"], 6
+            )
+        )
 
     def stored_change(self, **fields):
         """Item 5 stored with its pull request 6 open, a change of requirements that began at the

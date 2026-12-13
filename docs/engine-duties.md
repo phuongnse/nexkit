@@ -69,7 +69,7 @@ The protocol is built for delivery at least once, in any order a host's queues g
 
     A result with a change and `observed` null leaves the item with no observation, so nothing
     reconciles until the next one; a change that the host finds closed unmerged is sent so, and the
-    host tells a person, as [the host's own page](github-host.md#the-engines-words-on-github) says
+    host tells a person, as [the host's own page](github-host-words.md#the-engines-words-on-github) says
     for a change closed unmerged; the engine's work on the change goes on until that person decides.
 
     The engine refuses a result whose observation names another change; the host then reports the
@@ -141,4 +141,5 @@ The protocol is built for delivery at least once, in any order a host's queues g
 - **A host reports when a run begins.** It sends `actionStarted` with the action's id when the run
   of a pending `runAgent` or `runChecks` begins. The engine marks the action `started`. A repeat,
   an unknown id or another kind of action changes nothing. A comment never cancels a run that
-  began.
+  began. A writer's change that comes after a carrying round began waits for the round after it,
+  so a host reports the start of every implement and fix round, a person's too.

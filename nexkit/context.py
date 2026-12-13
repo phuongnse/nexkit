@@ -21,8 +21,10 @@ from .autopilot import (
     edited_after_vouch,
     in_repository,
     issue_changes,
+    part_changes,
     part_of_parent,
     plan_edit,
+    pull_plan_edit,
     vouch,
 )
 from .checks import RESULTS_DIR, failing_signatures, results_limit
@@ -161,12 +163,21 @@ def _line_diff(before, after):
 
 def edit_changes(gh, number, plan, comments=()):
     """The changes that writers made to issue `number`'s title or text after the plan comment
-    `plan` (`autopilot.issue_changes`), and the edits that authors made to their own comments
-    `comments` (`autopilot.comment_changes`), oldest first. Only `plan["created_at"]` of `plan`
-    is read."""
+    `plan` (`autopilot.issue_changes`), the edits that authors made to their own comments
+    `comments` (`autopilot.comment_changes`) and the rewrites that a revised split made to the
+    issue, a part (`autopilot.part_changes`), oldest first. Only `plan["created_at"]` and
+    `plan["id"]`, when it has one, are read: a comment that the plan's own comment is not before
+    gives no part change."""
     changes = [
         *issue_changes(gh, number, plan["created_at"]),
         *comment_changes(gh, comments, plan["created_at"]),
+        *part_changes(
+            gh,
+            number,
+            comments,
+            None if "id" in plan else plan["created_at"],
+            plan.get("id"),
+        ),
     ]
     return sorted(changes, key=lambda found: (parse_iso(found["at"]), found["name"]))
 
@@ -198,6 +209,8 @@ def edit_note(change, redact):
             diff = safe(_line_diff(before, after))
             ticks = fence(diff)
             text = f"Edited their comment {link}:\n\n{ticks}diff\n{diff}\n{ticks}"
+    elif change["what"] == "part":
+        text = _part_note(change, safe)
     elif change["what"] == "title":
         old = safe(before) if isinstance(before, str) else "an earlier title"
         new = safe(after) if isinstance(after, str) else "another title"
@@ -218,6 +231,26 @@ def edit_note(change, redact):
         "kind": "note",
         "text": text,
     }
+
+
+def _part_note(change, safe):
+    """The text of the discussion entry for the change `change` that a revised split made to this
+    part: #P changed, and NexKit rewrote the part's text, as a diff when GitHub gave both texts.
+    `safe` makes a text redacted and inert."""
+    parent, link = change["parent"], change["url"]
+    fields = " and ".join(change["fields"])
+    head = f"#{parent} changed, so NexKit rewrote the {fields} of this part ({link})"
+    before, after = change["before"], change["after"]
+    if "text" not in change["fields"]:
+        return f"{head}."
+    if before is None or after is None:
+        return (
+            f"{head}. GitHub did not give the text of this edit, so the part's text in this "
+            "prompt is the current one."
+        )
+    diff = safe(_line_diff(before, after))
+    ticks = fence(diff)
+    return f"{head}:\n\n{ticks}diff\n{diff}\n{ticks}"
 
 
 def plan_edit_note(edit):
@@ -798,6 +831,15 @@ def fetch(gh, decision, stage, fix_result=None, results=None, ci=None, cfg=None,
         "discussion": {"item": on_item, "change": []},
     }
     host = {}
+    # A fix round that carries a writer's edit of the plan comment, made after the pull request
+    # opened, sees the plan as the App wrote it: its note holds the edit as a diff.
+    carried = (
+        pull_plan_edit(gh, comments, decision["pr"])
+        if stage == "fix" and decision.get("requirements") and decision.get("pr")
+        else None
+    )
+    if carried:
+        plan = {**carried["comment"], "body": carried["before"]}
     if stage != "plan":
         inputs["plan"] = plan_text(plan) if plan else None
     if stage == "fix" and plan:
@@ -850,6 +892,10 @@ def fetch(gh, decision, stage, fix_result=None, results=None, ci=None, cfg=None,
             notes += [plan_edit_note(rewritten)] if rewritten else []
             since = sorted([*on_item[before:], *notes], key=_at)
             inputs["discussion"]["item"] = [*on_item[:before], *since]
+            if decision.get("commented") and not decision.get("pr") and not rewritten:
+                asked = plan_check_input(gh, decision, issue, comments, plan)
+                if asked:
+                    host["change_check"] = asked
         if decision.get("previous_profile"):
             previous["profile"] = decision["previous_profile"]
         if previous:
@@ -897,9 +943,109 @@ def fetch(gh, decision, stage, fix_result=None, results=None, ci=None, cfg=None,
             },
         )
         inputs["discussion"]["change"] = entries(pr_comments)
+        if decision.get("requirements") and decision.get("pr"):
+            # The host marks the round, not the agent: only here may `already_done` count.
+            host["carries_change"] = True
+            asked = change_check_input(gh, decision, issue, comments, pr_comments, inputs)
+            if asked:
+                host["change_check"] = asked
     if evidence_found:
         inputs["evidence"] = evidence_found
     return inputs, host
+
+
+def change_check_input(gh, decision, issue, comments, pr_comments, inputs):
+    """What the change check of a fix round that carries a change of requirements reads
+    (`change_check.prompt`), or None when the round may not run it: the issue's number and
+    title, the plan's current criteria and each comment that the round carries, with its login
+    and link. The round carries the changes from `requirementsChanged.since` up to its `next`,
+    when it has one, which is what the engine drops on `noChangeAsked`. The check runs only when
+    every one of them is a writer's plain comment: an edit of the issue, of the plan or of a
+    comment is a change by nature. The texts are redacted, hold no marker opening and mention no
+    one (`host._requirement_entries`). An item state or GitHub that cannot be read gives None,
+    which counts the comments as a change, so the round runs."""
+    from . import item_state
+    from .host import _requirement_entries
+
+    number = decision["issue"]
+    try:
+        _, doc = item_state.read(gh, number)
+        record = (doc or {}).get("requirementsChanged") or {}
+        if not record.get("since"):
+            return None
+        found = _requirement_entries(
+            gh, number, comments, pr_comments, record["since"], decision["pr"]
+        )
+    except (GitHubError, item_state.StateError, item_state.Edited):
+        return None
+    limit = parse_iso(record.get("next"))
+    if record.get("next") and limit is None:
+        return None
+    found = [entry for entry in found if limit is None or entry[0] < limit]
+    if not found or any(entry[4] != "commented" for entry in found):
+        return None
+    redact = Redactor()
+    comments_found = []
+    for _, _, login, link, _, text in found:
+        body = text.removeprefix(f"commented {link}:").strip()
+        comments_found.append({"login": login, "link": link, "text": body})
+    return {
+        "number": number,
+        "title": inert_markers(redact(issue["title"])),
+        "criteria": inert_markers([redact(item) for item in inputs["item"].get("criteria") or []]),
+        "comments": comments_found,
+    }
+
+
+def plan_check_input(gh, decision, issue, comments, plan):
+    """What the change check of a plan that autopilot starts again only because of comments
+    reads (`change_check.prompt`), or None when the plan may not run it: `stage` is `plan`, and
+    the issue's number and title, the criteria of the latest plan `plan` and each comment since
+    the run comment of the plan run that posted it, with its login and link. That run comment is
+    the newest one of a plan before `plan`, and `plan` itself when none is found. It starts
+    there, not at the plan, since a comment made while that plan ran, which that plan never
+    held, can start this re-plan too.
+
+    It runs only when every one of them is a collaborator's plain comment: an edit of the issue
+    or of a comment in that span is a change by nature, and so is one of the plan. The texts are
+    redacted, hold no marker opening and mention no one. A comment of someone who cannot write
+    now, or that GitHub cannot read, gives None, which lets the plan run."""
+    from .autopilot import _commented_after, _counts, changed_after, unmentioned
+    from .state import run_comments
+
+    number = decision["issue"]
+    since = next(
+        (
+            comment
+            for comment, run in reversed(list(run_comments(comments)))
+            if comment["id"] < plan["id"] and run.get("command") == "plan"
+        ),
+        plan,
+    )
+    try:
+        if plan_edit(gh, comments) or changed_after(gh, number, comments, since):
+            return None
+        said = _commented_after(comments, since)
+        if not said or not all(_counts(gh, (c.get("user") or {}).get("login")) for c in said):
+            return None
+    except GitHubError:
+        return None
+    redact = Redactor()
+    found = [
+        {
+            "login": (comment.get("user") or {}).get("login") or "",
+            "link": comment.get("html_url") or "",
+            "text": unmentioned(inert_markers(redact(comment.get("body") or ""))),
+        }
+        for comment in said
+    ]
+    return {
+        "stage": "plan",
+        "number": number,
+        "title": inert_markers(redact(issue["title"])),
+        "criteria": inert_markers([redact(box[3]) for box in criteria_boxes([plan["body"]])]),
+        "comments": found,
+    }
 
 
 def _empty(item):
@@ -1102,7 +1248,10 @@ def gather(
 def record(stage, inputs, host):
     """What the context step hands the agent step: what `fetch` fetched (`inputs`, and the
     `state` document) and the fields that the agent and publish steps read: `title`,
-    `person`, `replan` (a plan that revises an earlier one), `untrusted`, `merge_moved_base`,
+    `person`, `replan` (a plan that revises an earlier one), `untrusted`, `change_check` (the
+    comments that a fix round or a re-plan carries, when every one is a plain comment),
+    `carries_change` (a fix round that autopilot started to carry a writer's change of
+    requirements onto the pull request), `merge_moved_base`,
     `reported_conflict` (a conflict round: whether GitHub reports the pull request as conflicting),
     `linked.read`, `ci_evidence`, `diagnose`, `previous_head` (the version the last review
     read, for a person's pull request or a review of one) and `merged` (a review's merge of
@@ -1118,6 +1267,10 @@ def record(stage, inputs, host):
     }
     if host.get("untrusted"):
         found["untrusted"] = host["untrusted"]
+    if host.get("change_check"):
+        found["change_check"] = host["change_check"]
+    if host.get("carries_change"):
+        found["carries_change"] = True
     if "merge_moved_base" in host:
         found["merge_moved_base"] = host["merge_moved_base"]
     if "reported_conflict" in host:

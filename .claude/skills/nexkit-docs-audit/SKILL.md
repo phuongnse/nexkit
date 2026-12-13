@@ -53,7 +53,7 @@ and report the findings, `standard` included, instead of opening issues.
 ## Reading a page
 
 Compare every statement of the page that the repository can confirm with the code: `nexkit/`,
-`bin/`, `scripts/`, `.github/`, `.nexkit/`, `.claude-plugin/`, `skills/`, the protocol's schemas
+`cli/`, `scripts/`, `.github/`, `.nexkit/`, `.claude-plugin/`, `skills/`, the protocol's schemas
 and the tests. The code is the evidence, not another doc, except as the next paragraph says.
 
 For a skill, AGENTS.md or the README, check each command, path, script, setting and step: it

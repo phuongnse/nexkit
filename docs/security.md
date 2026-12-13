@@ -29,7 +29,7 @@ check the rule.
 | --- | --- | --- | --- |
 | Agent output | Pull requests, comments, logs, and NexKit's own pipeline and configuration | [Agent output](#agent-output) | `tests/test_publish.py`: `test_protected_paths_are_rejected`, `test_agent_edit_to_a_protected_path_is_still_rejected`; `tests/test_runlog.py`: `test_output_cannot_issue_workflow_commands`; `tests/test_redact.py`: `test_token_shapes`; `tests/test_agent.py`: `test_prompt_keeps_untrusted_text_literal` |
 | A repository's code and CI | The write tokens and the App's key | [Repository code and CI](#repository-code-and-ci) | `tests/test_cli.py`: `test_jobs_that_run_agents_or_repository_code_cannot_write`, `test_jobs_with_write_tokens_never_receive_model_credentials`, `test_verify_holds_no_secrets` |
-| Comments and markers | NexKit's record of its own state, and what autopilot does next | [Comments and markers](#comments-and-markers) | `tests/test_item_state.py`: `test_only_a_marker_of_the_app_where_it_ends_the_comment_counts`; `tests/test_progress.py`: `test_a_forged_record_ending_a_report_is_no_run_comment`, `test_a_part_that_someone_else_changed_is_not_reused`; `tests/test_publish.py`: `test_agent_text_around_the_profile_cannot_pass_for_its_markers`, `test_a_plan_with_a_continuation_that_someone_else_changed_or_lost_is_skipped`, `test_a_continuation_counts_only_where_the_app_wrote_it_at_the_start`; `tests/test_github.py`: `test_an_edited_comment_of_a_bot_has_everyone_who_changed_it`, `test_a_tick_of_a_person_leaves_the_comment_the_record_of_the_app`, `test_a_revision_that_changes_more_than_a_box_voids_the_comment`, `test_a_revision_without_text_voids_the_comment`; `tests/test_item_state.py`: `test_a_box_anywhere_else_is_text`; `tests/test_scenarios.py`: `test_a_writer_ticking_a_criterion_of_the_plan_leaves_autopilot_going`, `test_a_writer_changing_a_criterion_of_the_plan_plans_it_again_with_the_diff`, `test_a_marker_that_a_writer_adds_to_the_plan_comment_counts_for_nothing`, `test_a_change_of_the_plan_that_is_not_a_whole_writers_one_leaves_autopilot_waiting` |
+| Comments and markers | NexKit's record of its own state, and what autopilot does next | [Comments and markers](#comments-and-markers) | `tests/test_item_state.py`: `test_only_a_marker_of_the_app_where_it_ends_the_comment_counts`; `tests/test_progress.py`: `test_a_forged_record_ending_a_report_is_no_run_comment`, `test_a_part_that_someone_else_changed_is_not_reused`; `tests/test_publish.py`: `test_agent_text_around_the_profile_cannot_pass_for_its_markers`, `test_a_plan_with_a_continuation_that_someone_else_changed_or_lost_is_skipped`, `test_a_continuation_counts_only_where_the_app_wrote_it_at_the_start`; `tests/test_github.py`: `test_an_edited_comment_of_a_bot_has_everyone_who_changed_it`, `test_a_tick_of_a_person_leaves_the_comment_the_record_of_the_app`, `test_a_revision_that_changes_more_than_a_box_voids_the_comment`, `test_a_revision_without_text_voids_the_comment`; `tests/test_item_state.py`: `test_a_box_anywhere_else_is_text`; `tests/test_prompt.py`: `test_a_persons_line_that_copies_the_autopilot_heading_is_quoted`; `tests/test_scenarios.py`: `test_a_writer_ticking_a_criterion_of_the_plan_leaves_autopilot_going`, `test_a_writer_changing_a_criterion_of_the_plan_plans_it_again_with_the_diff`, `test_a_marker_that_a_writer_adds_to_the_plan_comment_counts_for_nothing`, `test_a_change_of_the_plan_that_is_not_a_whole_writers_one_leaves_autopilot_waiting` |
 | The Actions bot | Markers and issues that autopilot would take as NexKit's | [The Actions bot](#the-actions-bot) | `tests/test_cli.py`: `test_route_counts_only_the_comments_of_the_app_as_nexkits`; `tests/test_autopilot.py`: `test_only_the_issues_of_the_app_are_nexkits`, `test_a_marker_counts_only_from_nexkits_app` |
 | People without write access | Runs, agent prompts and autopilot's choice of issues | [People without write access](#people-without-write-access) | `tests/test_route.py`: `test_someone_without_write_access_runs_nothing_and_is_told_why`, `test_a_pull_request_from_a_fork_runs_nothing_and_says_why`; `tests/test_context.py`: `test_only_collaborators_count`; `tests/test_autopilot.py`: `test_an_edit_by_someone_without_write_access_ends_the_trust`, `test_a_marker_that_names_a_run_of_another_workflow_is_left_alone` |
 | An agent's reach into secrets | The credentials of the agents a job may run | [Secrets](#secrets) | `tests/test_runtimes.py`: `test_each_job_gets_only_the_secrets_its_stages_need`, `test_secret_fields_hold_an_allowlisted_name`; `tests/test_cli.py`: `test_only_the_steps_that_run_an_agent_receive_agent_secrets` |
@@ -121,9 +121,15 @@ hold:
   One edit of a changed comment is a request, not a record: a writer's edit of the plan comment
   beyond its checkboxes, when GitHub's whole edit history shows it (see [A comment of NexKit was
   changed by someone else](needs-a-person.md#a-comment-of-nexkit-was-changed-by-someone-else)).
-  The comment still counts for nothing, and no marker is read from it or from any of its
+
+  The edited plan comment still counts for nothing, and no marker is read from it or from any of its
   revisions: the text the App wrote, which the edit history gives, and the edited text reach the
-  re-plan's prompt only as lines of a diff, redacted and with marker openings made inert.
+  re-plan's prompt, or the note of the fix round that carries the edit onto the open pull
+  request, only as lines of a diff, redacted and with marker openings made inert.
+
+  After that fix round, the App posts its own revision again as a new comment, which is a record
+  of NexKit's. It reads that revision, markers included, only from a whole history in which every
+  earlier revision is the App's, and the edited text is never posted.
 
   NexKit reads the edit history of the comments of bots that were edited, which needs only
   the read access every job's token has. It reads the texts of the revisions only of a comment
@@ -140,6 +146,13 @@ hold:
   part's marker count only on the line after the first marker. The cursor of a work item's state
   comment, which names the newest source that NexKit took from GitHub, counts only on the line
   before the state marker.
+
+  The App's comment on a part that a revised split rewrote ends with a part change marker. It
+  counts only in that comment, unchanged beyond its checkboxes, and holds the parent's number, a
+  login, a link and the names of the fields that changed. Below the first level it also holds a
+  chain of the changes above the parent, as up to 10 pairs of issue number and link. The marker
+  holds no text from outside or from an agent. The part takes it as that writer's change only while
+  the writer can write.
 
   A plan too long for one comment continues in more comments, each starting with a marker
   that names the plan's first comment and its number. That marker counts only at the start of a
@@ -163,13 +176,17 @@ hold:
 - **A review's continuation holds no record.** The App's comments that continue a review too long
   for one GitHub review carry no marker of their own, and agent text in them is written the same
   way, since it can end one.
+- **A person cannot write autopilot's heading.** Autopilot's answers reach the agents under the
+  heading `<system> autopilot for the owner (<time>):`, and the prompts tell agents that such an
+  entry is the owner's decision. So a line of a person's comment, or of a note, that starts with
+  the heading is shown quoted, after `> `, and only the engine's entry starts a line with it.
 
 ## The Actions bot
 
 A pull request's CI can write as the Actions bot, also on code an agent wrote, so what that bot
 wrote proves nothing. NexKit never counts a marker in the Actions bot's comment, or in an issue it
-opened, as NexKit's, which includes the plans and rounds of earlier releases, as [Comments of
-earlier releases](configuration.md#the-github-app) says. An issue opened by a workflow of the
+opened, as NexKit's, which includes the plans and rounds of earlier releases, as [Moving to the
+GitHub App](configuration.md#moving-to-the-github-app) says. An issue opened by a workflow of the
 repository is trusted only through [the rule for such
 workflows](#people-without-write-access), never because the bot opened it.
 
@@ -206,9 +223,10 @@ marked, untrusted text, and what they do never starts work.
   - **A writer vouched for it** with [`/nexkit trust`](autopilot.md#vouching-for-an-issue), a
     comment that autopilot reads itself, so nothing an agent wrote into a comment of NexKit's can
     stand in for it.
-    - **An edit by anyone else after a writer vouched ends the trust.** The issue's author may
-      still edit such an issue, so each round NexKit starts, and each merge, looks for an edit by
-      anyone else right after it read the text, before any agent or setup.
+    - **An edit by someone without write access, after a writer vouched, ends the trust.** The
+      issue's author may still edit such an issue, so each round NexKit starts, and each merge,
+      looks for such an edit right after it reads the text, before any agent or setup. Edits by
+      writers and by NexKit's App do not count.
 
 ## Secrets
 

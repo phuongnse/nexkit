@@ -26,11 +26,11 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
-from nexkit import agent, autopilot, cli, host, item_state, progress, state
+from nexkit import agent, autopilot, change_check, cli, host, item_state, progress, state
 from nexkit.checks import check_matrix
 from nexkit.github import GitHubError
 from nexkit.maintain import maintain, paused_runs, start_conflict_round, within_reach
-from nexkit.publish import issue_closed, publish_plan, revise_criteria, store_round
+from nexkit.publish import issue_closed, publish_plan, revise_plan, store_round
 from nexkit.report import report
 from nexkit.route import (
     CALLS,
@@ -355,8 +355,9 @@ class Pipeline:
         lines = maintain(
             self.gh, decision, self.cfg, workflow="nexkit.yml", ref="main", alerts=self.alerts
         )
-        # A split that GitHub refused in part still starts the sweep.
-        if any(line.startswith(("Split #", "Could not split #")) for line in lines):
+        # A split that GitHub refused in part still starts the sweep, and so does a revised one.
+        starts = ("Split #", "Could not split #", "Revised the split of #")
+        if any(line.startswith(starts) for line in lines):
             self.split_sweeps.update(
                 place
                 for place in range(before, len(self.gh.dispatches))
@@ -651,13 +652,18 @@ class Pipeline:
             if outcome.get("meanwhile"):
                 # What happens elsewhere while the round checks and reviews its pull request.
                 outcome["meanwhile"](self, pull["number"])
+        elif decision["action"] == "fix" and agent and agent.get("already_done"):
+            # The publish job revises the plan's criteria and pushes nothing.
+            revise_plan(self.gh, decision, written)
+            published = {"published": False, "recheck": True, "already_done": True}
+            published.update(pr=decision["pr"], head=decision["head"])
         elif decision["action"] == "fix" and agent and agent.get("recheck"):
             published = {"published": False, "recheck": True, "pr": decision["pr"]}
             published["head"] = decision["head"]
         elif decision["action"] == "fix" and agent and agent["status"] == "done":
             published = {"published": True, "pr": decision["pr"], "head": self.head(decision["pr"])}
             # The publish job revises the plan's criteria right after it pushes the commit.
-            revise_criteria(self.gh, decision, written)
+            revise_plan(self.gh, decision, written)
         published.update(outcome.get("publish") or {})
         tip = self.gh.branch_sha("main")
         if published.get("head") and tip != start and not published.get("conflicts"):
@@ -739,8 +745,10 @@ class Pipeline:
                 match = autopilot.RECORD_PATTERN.search(comment["body"])
                 if match and comment["user"]["login"] == BOT_LOGIN:
                     record = json.loads(base64.b64decode(match.group(1)))
-                    at = datetime.fromisoformat(record["at"].replace("Z", "+00:00")) - step
-                    record["at"] = autopilot.iso(at)
+                    for key in ("at", "split_at"):
+                        if record.get(key):
+                            at = datetime.fromisoformat(record[key].replace("Z", "+00:00")) - step
+                            record[key] = autopilot.iso(at)
                     comment["body"] = autopilot.RECORD_PATTERN.sub(
                         autopilot.record_marker(record), comment["body"]
                     )
@@ -806,8 +814,13 @@ class Pipeline:
                 awaited = {int(n) for n in re.findall(r"#(\d+)", step["reason"])}
                 # A parent that waits for its sub-issues awaits each, one of which may wait
                 # for a person. Another issue that has sub-issues does not wait for them.
+                # A part that is itself split waits for its own, and so on down the levels.
                 if step["reason"] == "a parent issue: autopilot works on its sub-issues":
-                    awaited |= {part["number"] for part in self.gh.sub_issues(step["number"])}
+                    below = [step["number"]]
+                    while below:
+                        found = {part["number"] for part in self.gh.sub_issues(below.pop())}
+                        below += sorted(found - awaited)
+                        awaited |= found
                 # A label that holds an issue is a person's own choice.
                 self.test.assertTrue(
                     step["state"] == "held"
@@ -1145,12 +1158,13 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(waiting, ["autopilot"])
         return self.rewrite_plan(pipe, edit, login, history)
 
-    def rewrite_plan(self, pipe, edit, login="olivia", history=None):
-        """`login` edits the newest plan comment of issue 5 as `edit` says, now, and GitHub
-        keeps the history (see `edit_plan_after_it_was_posted`). Returns the pipeline."""
+    def rewrite_plan(self, pipe, edit, login="olivia", history=None, criterion="A test shows it."):
+        """`login` edits the newest plan comment of issue 5, which lists `criterion`, as `edit`
+        says, now, and GitHub keeps the history (see `edit_plan_after_it_was_posted`). Returns
+        the pipeline."""
         [comment] = pipe.gh.comments_matching(5, "nexkit:plan")[-1:]
         written = comment["body"]
-        self.assertIn("- [ ] A test shows it.", written)
+        self.assertIn(f"- [ ] {criterion}", written)
         comment["body"] = edit(written)
         at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         comment["updated_at"] = at
@@ -1577,6 +1591,66 @@ class ScenarioTests(unittest.TestCase):
         # The comment replaced the go with a plan, so the first go was refused and ran no agent.
         self.assertIn("starts nothing", pipe.played[1][2])
         self.assertEqual(len(pipe.gh.pulls), 1)
+        self.assertEqual(pipe.played[3][2], "merged")
+        self.assertEqual(pipe.gh.issues[5]["state"], "closed")
+
+    def question_before_go(self, asks_change):
+        """A writer's question after the plan, before the first go's run begins, as in
+        `test_a_comment_before_the_go_begins_plans_again_and_the_first_go_runs_no_agent`. The
+        change check of the plan that the question starts is faked at its result: the agent
+        job builds its result with `change_check.outcome`, as `cli._agent` does. Returns
+        (pipe, the plan runs' inputs, the played commands)."""
+        plans, gos = [], []
+
+        def now():
+            return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                plans.append(inputs)
+                if len(plans) == 1:
+                    return plan()
+                checked = {
+                    "status": "done",
+                    "output": {"asks_change": asks_change, "reason": "It asks about the port."},
+                    "attempts": [],
+                }
+                found = change_check.outcome(checked, "plan")
+                return {"agent": found} if found else plan()
+            gos.append(inputs)
+            if len(gos) == 1:
+                # A collaborator comments after the plan, before the first go's run begins.
+                pipe.gh.human_comment(5, "Why port 8080?", at=now())
+            return done()
+
+        pipe = Pipeline(self, config(), script)
+        pipe.issue(5)
+        return pipe, plans, pipe.play()
+
+    def test_a_question_before_the_go_begins_runs_no_plan_agent_and_the_old_plan_goes_on(self):
+        pipe, plans, played = self.question_before_go(asks_change=False)
+        self.assertEqual(played, [("plan", 5), ("go", 5), ("plan", 5), ("go", 5)])
+        # The question replaced the first go with a plan whose comments only commented.
+        self.assertIn("starts nothing", pipe.played[1][2])
+        self.assertEqual(plans[1]["auto"], "autopilot,commented")
+        self.assertEqual(plans[0]["auto"], "autopilot")
+        # The check found no change: no plan comment came, and the go ran on the old plan.
+        self.assertEqual(pipe.played[2][2], "no_change_asked")
+        self.assertEqual(len(pipe.gh.comments_matching(5, "nexkit:plan")), 1)
+        rows = [r for r in pipe.gh.run_comments(5) if r["run"]["command"] == "plan"]
+        self.assertIn("The comment asked for no change:", rows[-1]["body"])
+        self.assertIn("It asks about the port.", rows[-1]["body"])
+        self.assertIn("starts `/nexkit go` on the plan", rows[-1]["body"])
+        self.assertEqual(pipe.played[3][2], "merged")
+        self.assertEqual(len(pipe.gh.pulls), 1)
+        self.assertEqual(pipe.gh.issues[5]["state"], "closed")
+
+    def test_a_comment_before_the_go_that_asks_for_a_change_still_plans_again(self):
+        pipe, plans, played = self.question_before_go(asks_change=True)
+        self.assertEqual(played, [("plan", 5), ("go", 5), ("plan", 5), ("go", 5)])
+        self.assertEqual(plans[1]["auto"], "autopilot,commented")
+        self.assertEqual(pipe.played[2][2], "planned")
+        self.assertEqual(len(pipe.gh.comments_matching(5, "nexkit:plan")), 2)
         self.assertEqual(pipe.played[3][2], "merged")
         self.assertEqual(pipe.gh.issues[5]["state"], "closed")
 
@@ -2223,6 +2297,40 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(item_state.read(pipe.gh, 5)[1]["state"], "ready")
         self.assertNotIn("requirementsChanged", item_state.read(pipe.gh, 5)[1])
 
+    def test_a_writers_edit_of_the_plan_while_its_pull_request_is_open_posts_a_new_plan(self):
+        revised = "A name has at most 200 characters."
+
+        def edit(pipe):
+            self.rewrite_plan(
+                pipe,
+                lambda text: text.replace("at most 100", "at most 200"),
+                criterion="A name has at most 100 characters.",
+            )
+
+        pipe, fixes, played, counted, (before, after) = self.carried_change(edit)
+        self.assertEqual(played, [("plan", 5), ("go", 5), ("fix", 6)])
+        [fix] = fixes
+        self.assertEqual(fix["auto"], "autopilot,requirements")
+        self.assertIn("+- [ ] A name has at most 200 characters.", fix["note"])
+        self.assertIn("`@olivia` Edited NexKit's plan comment", fix["note"])
+        plans = pipe.gh.comments_matching(5, "nexkit:plan")
+        self.assertEqual(len(plans), 2)
+        # The new comment is the App's own text, with the round's criteria and the writer named.
+        plan_comment = latest_plan(pipe.gh.comments(5))
+        self.assertEqual(plan_comment["id"], plans[-1]["id"])
+        self.assertTrue(state.bot_record(plan_comment))
+        self.assertIn(f"- [ ] {revised}", plan_comment["body"])
+        self.assertNotIn("at most 100 characters", plan_comment["body"])
+        link = plans[0]["html_url"]
+        self.assertIn(f"`@olivia`'s [change]({link}): 1 changed.", plan_comment["body"])
+        review = {"action": "review", "issue": 5, "pr": 6, "note": ""}
+        self.assertIn(revised, support.prompt_texts(pipe.gh, review, "review")["plan"])
+        [started] = pipe.gh.comments_matching(5, "NexKit autopilot started `/nexkit fix`")
+        self.assertIn("`@olivia` edited the plan while pull request #6 is open", started["body"])
+        self.assertEqual(pipe.gh.comments_matching(5, "a person is needed"), [])
+        self.assertEqual((before, after, counted), (before, before, []))
+        self.assertEqual(item_state.read(pipe.gh, 5)[1]["state"], "ready")
+
     def test_a_writers_comment_on_the_pull_request_carries_its_text_into_a_fix_round(self):
         text = "Allow names up to 200 characters, not 100."
         comments = []
@@ -2291,6 +2399,193 @@ class ScenarioTests(unittest.TestCase):
         self.assertIn("A fix round carries the change on", go_round["body"])
         self.assertNotIn("requirementsChanged", item_state.read(pipe.gh, 5)[1])
 
+    def test_a_carry_round_whose_agent_finds_the_branch_already_does_the_change_carries_it(self):
+        revised = "A name has at most 200 characters."
+        found_by_agent = "The branch already does it: round 2 added the test."
+        fixes = []
+
+        def edit(pipe, pull):
+            at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+            pipe.gh.edit_issue(5, "Please add it.\nA name has at most 200 characters.", at=at)
+
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                return plan(acceptance_criteria=["A name has at most 100 characters."])
+            if inputs["command"] == "go":
+                return {**done(), "meanwhile": edit}
+            fixes.append(inputs)
+            found = done()
+            found["agent"]["already_done"] = True
+            found["agent"]["output"] = {
+                "status": "done",
+                "summary": found_by_agent,
+                "checks_run": [],
+                "acceptance_criteria": [revised],
+                "already_done": True,
+            }
+            return found
+
+        pipe = Pipeline(self, config(merge={"auto": True}), script)
+        pipe.issue(5)
+        played = pipe.play()
+        self.assertEqual(played, [("plan", 5), ("go", 5), ("fix", 6)])
+        self.assertEqual(len(fixes), 1)
+        self.assertEqual([m[0] for m in pipe.gh.merged], [6])
+        self.assertIn(f"- [ ] {revised}", latest_plan(pipe.gh.comments(5))["body"])
+        stored = item_state.read(pipe.gh, 5)[1]
+        self.assertNotIn("requirementsChanged", stored)
+        self.assertEqual(stored["rounds"]["counted"], 0)
+        self.assertNotIn("recheck", stored["rounds"])
+        self.assertIsNone(stored.get("attention"))
+        self.assertNotEqual(stored["state"], "failed")
+        rounds = [c for c in pipe.gh.comments(6) if "### NexKit round" in c["body"]]
+        self.assertIn(found_by_agent, rounds[-1]["body"])
+        self.assertIn("the branch already does what the change asks", rounds[-1]["body"])
+        self.assertNotIn("finished without changing any files", rounds[-1]["body"])
+
+    def question_during_go(self, asks_change, fix_agent_asks_no_change=False, conflict=False):
+        """A writer's question on pull request 6 while the go round of issue 5 reviews it, with
+        `merge.auto` on. The check of the fix round that carries it is faked at its result: the
+        agent job builds its result with `change_check.outcome`, as `cli._agent` does. Returns
+        (pipe, the fix runs' inputs, the played commands, the comment, the stored `rounds.counted`
+        before the question). With `fix_agent_asks_no_change`, the fix agent runs, changes no files
+        and answers the question, as the agent job's `agent.asked_no_change` ends such a round.
+        With `conflict`, another pull request merges into `main` while the fix round runs, so
+        GitHub refuses the merge of the round that changed nothing for a conflict, and a conflict
+        round merges `main`."""
+        revised = "A name has at most 200 characters."
+        fixes, asked = [], []
+
+        def move_base(pipe, pull):
+            pipe.gh.branches["main"] = "e" * 40
+            pipe.gh.pulls[pull]["mergeable"] = False
+            pipe.gh.merge_error = [GitHubError(405, "Pull Request has merge conflicts")]
+
+        def question(pipe, pull):
+            at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+            asked.append(pipe.gh.human_comment(6, "Why 100?", login="olivia", at=at))
+
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                return plan(acceptance_criteria=["A name has at most 100 characters."])
+            if inputs["command"] == "go":
+                return {**done(), "meanwhile": question}
+            if inputs["auto"] == "conflicts":
+                pipe.gh.pulls[int(inputs["number"])]["mergeable"] = True
+                return done()
+            fixes.append(inputs)
+            checked = {
+                "status": "done",
+                "output": {"asks_change": asks_change, "reason": "It asks about the limit."},
+                "attempts": [],
+            }
+            found = change_check.outcome(checked)
+            if found:
+                return {"agent": found, **({"meanwhile": move_base} if conflict else {})}
+            found = done()
+            if fix_agent_asks_no_change:
+                found["agent"] = agent.asked_no_change(
+                    {
+                        "stage": "fix",
+                        "status": "done",
+                        "tokens": TOKENS,
+                        "output": {
+                            "status": "done",
+                            "summary": "Changed no code. The note is a question.",
+                            "checks_run": [],
+                            "no_change_asked": True,
+                        },
+                    }
+                )
+                return found
+            found["agent"]["output"] = {
+                "status": "done",
+                "summary": "Allowed 200.",
+                "checks_run": [],
+                "changes": [],
+                "testing": "",
+                "acceptance_criteria": [revised],
+            }
+            return found
+
+        pipe = Pipeline(self, config(merge={"auto": True}), script)
+        pipe.issue(5)
+        played = pipe.play()
+        return pipe, fixes, played, asked[0]
+
+    def test_a_writers_question_on_the_pull_request_runs_no_fix_agent_and_lets_it_merge(self):
+        pipe, fixes, played, asked = self.question_during_go(asks_change=False)
+        self.assertEqual(played, [("plan", 5), ("go", 5), ("fix", 6)])
+        [fix] = fixes
+        self.assertEqual(fix["auto"], "autopilot,requirements")
+        # No fix agent output was published: the criteria stand, and no automatic round counts.
+        plan_comment = latest_plan(pipe.gh.comments(5))
+        self.assertIn("- [ ] A name has at most 100 characters.", plan_comment["body"])
+        self.assertNotIn("200", plan_comment["body"])
+        stored = item_state.read(pipe.gh, 5)[1]
+        self.assertEqual(stored["rounds"]["counted"], 0)
+        self.assertNotIn("requirementsChanged", stored)
+        self.assertEqual([m[0] for m in pipe.gh.merged], [6])
+        self.assertEqual(pipe.played[-1][2], "merged")
+        rounds = [c for c in pipe.gh.comments(6) if "### NexKit round" in c["body"]]
+        self.assertIn("The comment asked for no change:", rounds[-1]["body"])
+        self.assertIn("It asks about the limit.", rounds[-1]["body"])
+        self.assertIn("No fix agent ran", rounds[-1]["body"])
+        self.assertIn((asked["id"], "eyes"), pipe.gh.reactions)
+
+    def test_a_carry_round_that_asks_for_no_change_starts_the_conflict_round_at_a_refused_merge(
+        self,
+    ):
+        pipe, fixes, played, _ = self.question_during_go(asks_change=False, conflict=True)
+        self.assertEqual(played, [("plan", 5), ("go", 5), ("fix", 6), ("fix", 6)])
+        self.assertEqual([outcome for *_, outcome in pipe.played[2:]], ["conflict_fix", "merged"])
+        conflicts = [d for d in pipe.gh.dispatches if d["inputs"]["auto"] == "conflicts"]
+        self.assertEqual(len(conflicts), 1)
+        self.assertEqual(len(fixes), 1)
+        self.assertEqual([m[0] for m in pipe.gh.merged], [6])
+        for number in (5, 6):
+            self.assertFalse(pipe.gh.comments_matching(number, "a person is needed"))
+        self.assertIsNone(item_state.read(pipe.gh, 5)[1].get("attention"))
+        rounds = [r for _, r in run_comments(pipe.gh.comments(6)) if "round" in r]
+        [carry] = [r for r in rounds if r["outcome"] == "conflict_fix"]
+        self.assertEqual(carry["conflicts_started"], "e" * 40)
+        self.assertEqual(carry["next"]["auto"], "conflicts")
+        body = "".join(c["body"] for c in pipe.gh.comments(6))
+        self.assertNotIn("started no round to resolve it", body)
+
+    def test_a_fix_agent_that_finds_no_change_asked_lets_the_pull_request_merge(self):
+        pipe, fixes, played, _ = self.question_during_go(
+            asks_change=True, fix_agent_asks_no_change=True
+        )
+        self.assertEqual(played, [("plan", 5), ("go", 5), ("fix", 6)])
+        self.assertEqual(len(fixes), 1)
+        stored = item_state.read(pipe.gh, 5)[1]
+        self.assertEqual(stored["rounds"]["counted"], 0)
+        self.assertNotIn("requirementsChanged", stored)
+        self.assertIsNone(stored["attention"])
+        self.assertNotEqual(stored["state"], "failed")
+        self.assertEqual([m[0] for m in pipe.gh.merged], [6])
+        rounds = [c for c in pipe.gh.comments(6) if "### NexKit round" in c["body"]]
+        body = rounds[-1]["body"]
+        self.assertIn("The fix agent found that the comment asks for no change:", body)
+        self.assertIn("Changed no code. The note is a question.", body)
+        self.assertIn("changed no files", body)
+        self.assertNotIn("finished without changing any files", body)
+
+    def test_a_writers_comment_that_asks_for_a_change_still_runs_its_fix_round(self):
+        pipe, fixes, played, _ = self.question_during_go(asks_change=True)
+        self.assertEqual(played, [("plan", 5), ("go", 5), ("fix", 6)])
+        self.assertEqual(len(fixes), 1)
+        plan_comment = latest_plan(pipe.gh.comments(5))
+        self.assertIn("- [ ] A name has at most 200 characters.", plan_comment["body"])
+        self.assertNotIn("at most 100 characters", plan_comment["body"])
+        stored = item_state.read(pipe.gh, 5)[1]
+        self.assertEqual(stored["rounds"]["counted"], 0)
+        self.assertNotIn("requirementsChanged", stored)
+        self.assertEqual([m[0] for m in pipe.gh.merged], [6])
+        rounds = [c for c in pipe.gh.comments(6) if "### NexKit round" in c["body"]]
+        self.assertNotIn("asked for no change", "".join(c["body"] for c in rounds))
+
     def test_a_comment_of_a_reader_and_an_edit_of_the_app_start_no_fix_round(self):
         def now():
             return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -2334,11 +2629,14 @@ class ScenarioTests(unittest.TestCase):
         pipe.play()
         pipe.gh.human_comment(6, "Allow 200 characters.", login="olivia", at=now())
         played = pipe.play()
-        self.assertEqual(played[2:], [("fix", 6)] * 3)
+        # The second round carries both late comments, which came after the first round began.
+        # A third round for them would show the same note again.
+        self.assertEqual(played[2:], [("fix", 6)] * 2)
         for comment in late:
             self.assertEqual(pipe.gh.reactions.count((comment["id"], "eyes")), 1)
         # Each round is a person's, started as the change it carries: no automatic round counts.
-        self.assertEqual([f["auto"] for f in fixes], ["autopilot,requirements"] * 3)
+        self.assertEqual([f["auto"] for f in fixes], ["autopilot,requirements"] * 2)
+        self.assertIn("And 300 for admins.", fixes[-1]["note"])
         self.assertIn("And 400 for owners.", fixes[-1]["note"])
         self.assertNotIn("requirementsChanged", item_state.read(pipe.gh, 5)[1])
         self.assertEqual(item_state.read(pipe.gh, 5)[1]["rounds"]["counted"], 0)
@@ -2356,6 +2654,127 @@ class ScenarioTests(unittest.TestCase):
         bodies = [c["body"] for c in pipe.gh.comments(6)]
         self.assertTrue(all("Starting automatic fix round" not in body for body in bodies))
         self.assertTrue(any("Automatic fix rounds used: 0." in body for body in bodies))
+
+    def change_during_go_and_question_during_fix(self):
+        """A writer's comment on issue 5 while the go round runs, whose review asks for changes,
+        and a writer's question on pull request 6 while the automatic fix round runs, with
+        `merge.auto` on. Returns (pipe, the played commands, the fix runs' inputs)."""
+        fixes = []
+
+        def now():
+            return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        def requirement(pipe, pull):
+            pipe.gh.human_comment(5, "And 300 for admins.", login="olivia", at=now())
+
+        def question(pipe, pull):
+            pipe.gh.human_comment(6, "Why 300?", login="olivia", at=now())
+
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                return plan(acceptance_criteria=["A name has at most 100 characters."])
+            if inputs["command"] == "go":
+                return {**done(verdict="request_changes"), "meanwhile": requirement}
+            fixes.append(inputs)
+            found = done()
+            if len(fixes) == 1:
+                found["meanwhile"] = question
+            return found
+
+        pipe = Pipeline(self, config(merge={"auto": True}), script)
+        pipe.issue(5)
+        return pipe, pipe.play(), fixes
+
+    def test_a_change_that_came_during_the_go_round_is_carried_by_one_round_after_the_automatic_one(
+        self,
+    ):
+        """An automatic fix round for a review's findings does not show a writer's change, so it
+        leaves the change waiting. One round that shows both comments carries it, and no round
+        follows it."""
+        pipe, played, fixes = self.change_during_go_and_question_during_fix()
+        self.assertEqual(played, [("plan", 5), ("go", 5), ("fix", 6), ("fix", 6)])
+        first, last = fixes
+        self.assertNotEqual(first["auto"], "autopilot,requirements")
+        self.assertEqual(last["auto"], "autopilot,requirements")
+        self.assertIn("And 300 for admins.", last["note"])
+        self.assertIn("Why 300?", last["note"])
+        self.assertNotIn("requirementsChanged", item_state.read(pipe.gh, 5)[1])
+        self.assertEqual([m[0] for m in pipe.gh.merged], [6])
+        # The question came while the automatic round ran, so its comment says so. No change
+        # came while the carrying round ran.
+        rounds = [c["body"] for c in pipe.gh.comments(6) if "### NexKit round" in c["body"]]
+        said = ["requirements changed while this round ran" in body for body in rounds]
+        self.assertEqual(said, [False, True, False])
+        self.assertIn("round 2: fix", rounds[1])
+
+    def test_a_comment_during_a_persons_fix_round_is_carried_by_one_round_after_it(self):
+        """A person's `/nexkit fix` round carries a change that waited under a hold. Its run
+        begins, which the host reports as it does for a dispatch, so a writer's comment made
+        while it runs is not in its note: one round after it carries that comment."""
+        fixes = []
+
+        def now():
+            return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        def question(pipe, pull):
+            # The run of the item's group takes it while the round runs.
+            pipe.gh.human_comment(6, "Why 300?", login="olivia", at=now())
+            pipe.take_run(5)
+
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                return plan(acceptance_criteria=["A name has at most 100 characters."])
+            if inputs["command"] == "go":
+                return done()
+            fixes.append(inputs)
+            found = done()
+            if len(fixes) == 1:
+                found["meanwhile"] = question
+            return found
+
+        settings = {"labels": {"on-hold": {"hold": True}}}
+        pipe = Pipeline(self, config(merge={"auto": False}, autopilot=settings), script)
+        pipe.issue(5)
+        pipe.play()
+        pipe.gh.issues[5]["labels"] = [{"name": "on-hold"}]
+        early = (datetime.now(UTC) - timedelta(seconds=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        pipe.gh.label_event(5, "on-hold", at=early)
+        pipe.gh.human_comment(6, "And 300 for admins.", login="olivia", at=now())
+        pipe.take_run(5)
+        self.assertEqual(pipe.play(), [("plan", 5), ("go", 5)])
+        self.assertIn("requirementsChanged", item_state.read(pipe.gh, 5)[1])
+        asked = pipe.gh.human_comment(6, "/nexkit fix Allow 300.", at=now())
+        event = {"action": "created", "issue": {"number": 6, "pull_request": {}}, "comment": asked}
+        pipe.head(6)
+        decision = self.routed(pipe.gh, pipe.cfg, event)[0]
+        self.assertEqual((decision["action"], decision.get("reason")), ("fix", None))
+        [fix] = [a for a in item_state.read(pipe.gh, 5)[1]["pending"] if a.get("stage") == "fix"]
+        self.assertTrue(fix["started"])
+        pipe.carry_out(decision)
+        # The person's round did not carry the question, which came after it began.
+        record = item_state.read(pipe.gh, 5)[1].get("requirementsChanged")
+        self.assertIsNotNone(record)
+        pipe.gh.issues[5]["labels"] = []
+        pipe.gh.label_event(5, "on-hold", "unlabeled", at=now())
+        pipe.take_run(5)
+        played = pipe.play()
+        # The person's round, then exactly one round that carries the question.
+        self.assertEqual(played, [("plan", 5), ("go", 5), ("fix", 6), ("fix", 6)])
+        self.assertEqual(len(fixes), 2)
+        self.assertEqual(fixes[-1]["auto"], "autopilot,requirements")
+        self.assertIn("Why 300?", fixes[-1]["note"])
+        self.assertNotIn("requirementsChanged", item_state.read(pipe.gh, 5)[1])
+
+    def test_a_round_no_change_came_after_does_not_say_the_requirements_changed_meanwhile(self):
+        with mock.patch("nexkit.report._changed_during_round", return_value=False):
+            pipe, played, _ = self.change_during_go_and_question_during_fix()
+        self.assertEqual(played, [("plan", 5), ("go", 5), ("fix", 6), ("fix", 6)])
+        rounds = [c["body"] for c in pipe.gh.comments(6) if "### NexKit round" in c["body"]]
+        self.assertNotIn("requirements changed while this round ran", "".join(rounds))
+        self.assertIn(
+            "A change of requirements that this round did not carry starts a fix round next.",
+            rounds[1],
+        )
 
     def test_a_base_branch_move_starts_no_round_on_a_persons_pull_request(self):
         pipe = Pipeline(self, config(), lambda pipe, inputs: done())
@@ -4954,6 +5373,352 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(pipe.gh.issues[5]["state"], "open")
         self.assertTrue(pipe.gh.comments_matching(5, "Every sub-issue of this parent issue"))
 
+    def revised_split(self, revision, merge=True, parts=3, ask=lambda number: True, during=None):
+        """A pipeline in which autopilot split `#5` into `parts` parts, whose second plan of `#5` is
+        `revision(pipe)`, a list of split entries. The plan of each part whose number `ask` (a
+        function) accepts waits for a person, with a question that has no recommended option; the
+        others need nobody. Played until it rests; no writer has changed `#5` yet, unless `during`
+        (a function of the pipeline and the command's inputs) makes a change, and gives the
+        outcome of that other command, while it runs."""
+        first = [
+            {"title": f"Part {n}", "body": f"Do {n}.", "depends_on": []}
+            for n in range(1, parts + 1)
+        ]
+        asked = [{"question": "Which port?", "options": ["80", "8080"], "recommended": 0}]
+        plans = itertools.count()
+
+        def script(pipe, inputs):
+            if inputs["command"] != "plan":
+                return during(pipe, inputs) if during else done()
+            if inputs["number"] == "5":
+                if next(plans) == 0:
+                    return plan(too_large=True, split=first)
+                return plan(too_large=True, split=revision(pipe))
+            return plan(questions=asked) if ask(int(inputs["number"])) else plan()
+
+        pipe = Pipeline(self, config(merge={"auto": merge}), script)
+        pipe.issue(5)
+        pipe.play()
+        return pipe
+
+    def writer_comments(self, pipe, text="Please also rename the second part."):
+        """A writer's comment on `#5`, now, which the next play takes as a change."""
+        at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return pipe.gh.human_comment(5, text, at=at)
+
+    def test_a_writers_comment_on_a_split_issue_plans_it_again_and_revises_its_parts(self):
+        def revision(pipe):
+            first, second, third = (sub["number"] for sub in pipe.gh.sub_issues(5))
+            return [
+                {"title": "Part 1", "body": "Do 1.", "depends_on": [], "part": first},
+                {
+                    "title": "Renamed part",
+                    "body": "Do 2 as the writer asks.",
+                    "depends_on": [],
+                    "part": second,
+                    "changed": True,
+                },
+                {"title": "Added part", "body": "Do 4.", "depends_on": [], "part": 0},
+            ]
+
+        pipe = self.revised_split(revision)
+        before = [sub["number"] for sub in pipe.gh.sub_issues(5)]
+        self.assertEqual(before, [6, 7, 8])
+        self.assertEqual(
+            [(c, n) for c, n, _ in pipe.played], [("plan", 5)] + [("plan", n) for n in before]
+        )
+        comment = self.writer_comments(pipe)
+        played = pipe.play()
+        # `#5` was planned once more, and the writer's comment got 👀.
+        self.assertEqual([found for found in played if found[1] == 5], [("plan", 5), ("plan", 5)])
+        # The rewritten part, `#7`, is planned again with its new text, the added part, `#9`, plans
+        # like the others, and the parts that stay start nothing.
+        self.assertEqual(played[4:], [("plan", 5), ("plan", 7), ("plan", 9)])
+        # Only the rewritten part has a comment that carries the writer's change, and it names no
+        # one but the writer and the parent.
+        self.assertEqual(len(pipe.gh.comments_matching(7, "nexkit:part-change")), 1)
+        for untouched in (6, 8):
+            self.assertFalse(pipe.gh.comments_matching(untouched, "nexkit:part-change"))
+        # The part's plan says why it started: the parent changed, who changed it, and the link
+        # to the change, which autopilot's record keeps for the run comment's reason line.
+        [started] = pipe.gh.comments_matching(7, "autopilot started `/nexkit plan`")
+        for expected in (
+            "#5 changed, so this part changed",
+            "`@alice`",
+            "rewrote the title and text",
+        ):
+            self.assertIn(expected, started["body"])
+        _, record = autopilot.find_record(pipe.gh.comments(7))
+        self.assertEqual((record["cause"], record["writer"]), (comment["html_url"], "alice"))
+        self.assertIn((comment["id"], "eyes"), pipe.gh.reactions)
+        # One part's text changed, a part was added, and the unstarted part closed as not planned.
+        self.assertEqual(pipe.gh.issues[7]["title"], "Renamed part")
+        self.assertIn("Do 2 as the writer asks.", pipe.gh.issues[7]["body"])
+        self.assertTrue(pipe.gh.issues[7]["body"].startswith("<!-- nexkit:part 5 -->"))
+        added = [sub["number"] for sub in pipe.gh.sub_issues(5) if sub["number"] not in before]
+        self.assertEqual(len(added), 1)
+        self.assertEqual(pipe.gh.issues[added[0]]["title"], "Added part")
+        self.assertEqual(pipe.gh.issues[8]["state"], "closed")
+        self.assertEqual(pipe.gh.issues[8]["state_reason"], "not_planned")
+        self.assertEqual(pipe.gh.issues[6]["state"], "open")
+        self.assertEqual(item_state.read(pipe.gh, 5)[1]["state"], "split")
+        pipe.check(quiet=True)
+
+    def test_a_rewritten_part_that_is_itself_split_revises_its_split_and_names_the_chain(self):
+        asked = [{"question": "Which port?", "options": ["80", "8080"], "recommended": 0}]
+        plans = {}
+
+        def entries(pipe, number, changed):
+            """The revision of `number`: each of its parts, the first one changed."""
+            subs = [sub["number"] for sub in pipe.gh.sub_issues(number)]
+            return [
+                {
+                    "title": f"Part {part}",
+                    "body": f"Do {part}{' as the writer asks' if at == 0 and changed else ''}.",
+                    "depends_on": [],
+                    "part": part,
+                    **({"changed": True} if at == 0 and changed else {}),
+                }
+                for at, part in enumerate(subs)
+            ]
+
+        def two(name):
+            return [
+                {"title": f"{name} {n}", "body": f"Do {name} {n}.", "depends_on": []}
+                for n in (1, 2)
+            ]
+
+        def script(pipe, inputs):
+            if inputs["command"] != "plan":
+                return done()
+            number = int(inputs["number"])
+            again = next(plans.setdefault(number, itertools.count())) > 0
+            level = len(autopilot._ancestors(pipe.gh, number))
+            if level >= 2:
+                return plan(questions=asked)
+            if again:
+                return plan(too_large=True, split=entries(pipe, number, changed=True))
+            return plan(too_large=True, split=two(f"Level {level} part"))
+
+        pipe = Pipeline(self, config(merge={"auto": False}), script)
+        pipe.issue(5)
+        pipe.play()
+        top = [sub["number"] for sub in pipe.gh.sub_issues(5)]
+        self.assertEqual(len(top), 2)
+        first, second = top
+        leaves = {part: [sub["number"] for sub in pipe.gh.sub_issues(part)] for part in top}
+        self.assertTrue(all(len(found) == 2 for found in leaves.values()))
+        leaf, other_leaf = leaves[first]
+        before = len(pipe.played)
+        started = {
+            n: len(pipe.gh.comments_matching(n, "autopilot started"))
+            for n in (second, *leaves[second], other_leaf)
+        }
+        comment = self.writer_comments(pipe)
+        pipe.play()
+        played = [(command, number) for command, number, _ in pipe.played[before:]]
+        # One re-plan for each level of the changed branch, and nothing in the other branch.
+        self.assertEqual(played, [("plan", 5), ("plan", first), ("plan", leaf)])
+        for untouched in (second, *leaves[second], other_leaf):
+            self.assertFalse(pipe.gh.comments_matching(untouched, "nexkit:part-change"))
+            self.assertEqual(
+                len(pipe.gh.comments_matching(untouched, "autopilot started")), started[untouched]
+            )
+        # The first level carries no chain: `#5`'s change led straight to the part.
+        [middle] = pipe.gh.comments_matching(first, "nexkit:part-change")
+        self.assertEqual(state.part_change_record(middle)["parent"], 5)
+        self.assertNotIn("chain", state.part_change_record(middle))
+        # The leaf two levels down names the chain, with a link for each step.
+        [started] = pipe.gh.comments_matching(leaf, "autopilot started `/nexkit plan`")
+        for expected in (
+            f"[#5 changed]({comment['html_url']})",
+            f"so part [#{first} changed](",
+            f"so part [#{leaf} changed](",
+            "`@alice`",
+        ):
+            self.assertIn(expected, started["body"])
+        # Each step links the change that it names, and the last one links the leaf's own comment.
+        [change] = pipe.gh.comments_matching(leaf, "nexkit:part-change")
+        self.assertIn(f"[#{leaf} changed]({change['html_url']})", started["body"])
+        record = state.part_change_record(change)
+        self.assertEqual(record["parent"], first)
+        self.assertEqual([step["issue"] for step in record["chain"]], [5])
+        self.assertEqual(record["chain"][0]["link"], comment["html_url"])
+        self.assertEqual(record["cause"], middle["html_url"])
+        self.assertIn(f"[#{first} changed]({middle['html_url']})", started["body"])
+        pipe.check(quiet=True)
+
+    def test_a_writers_change_to_a_split_issue_plans_a_waiting_part_again_and_carries_on_a_pull(
+        self,
+    ):
+        def revision(pipe):
+            first, second, third = (sub["number"] for sub in pipe.gh.sub_issues(5))
+            return [
+                {
+                    "title": "Part 1",
+                    "body": "Do 1 as the writer asks.",
+                    "depends_on": [],
+                    "part": first,
+                    "changed": True,
+                },
+                {
+                    "title": "Part 2",
+                    "body": "Do 2 as the writer asks.",
+                    "depends_on": [],
+                    "part": second,
+                    "changed": True,
+                },
+                {"title": "Part 3", "body": "Do 3.", "depends_on": [], "part": third},
+            ]
+
+        # Part 6 has an open pull request, and parts 7 and 8 wait for a person at their plans.
+        pipe = self.revised_split(revision, merge=False, ask=lambda number: number != 6)
+        [pull] = pipe.gh.pulls
+        self.assertEqual(pipe.gh.pulls[pull]["state"], "open")
+        self.writer_comments(pipe)
+        # Merging would happen at once if nothing held the pull request back.
+        pipe.cfg["merge"]["auto"] = True
+        before = len(pipe.played)
+        pipe.play()
+        played = [(command, number) for command, number, _ in pipe.played[before:]]
+        # Part 7 is planned again with its new text, though its plan waited for a person.
+        self.assertIn(("plan", 7), played)
+        # Part 6's pull request gets a fix round that carries the change on, before its merge.
+        fixes = [d["inputs"] for d in pipe.gh.dispatches if d["inputs"]["command"] == "fix"]
+        self.assertEqual(
+            [(f["number"], f["auto"]) for f in fixes], [(str(pull), "autopilot,requirements")]
+        )
+        # The round's note names the writer and the parent's change, and shows what changed.
+        [fix] = fixes
+        self.assertIn("`@alice`", fix["note"])
+        self.assertIn("#5 changed, so NexKit rewrote the text of this part", fix["note"])
+        self.assertIn("+Do 1 as the writer asks.", fix["note"])
+        # The pull request merges only at the end of that round, which carried the change on.
+        rounds = [(c, n, outcome) for c, n, outcome in pipe.played[before:] if n == pull]
+        self.assertEqual(rounds, [("fix", pull, "merged")])
+        self.assertEqual([found[0] for found in pipe.gh.merged], [pull])
+        # Part 8, which the revision left as it was, has no change comment and starts nothing.
+        self.assertFalse(pipe.gh.comments_matching(8, "nexkit:part-change"))
+        self.assertNotIn(("plan", 8), played)
+        self.assertEqual(len(pipe.gh.comments_matching(6, "nexkit:part-change")), 1)
+        self.assertEqual(len(pipe.gh.comments_matching(7, "nexkit:part-change")), 1)
+        self.assertNotIn("requirementsChanged", item_state.read(pipe.gh, 6)[1])
+        pipe.check(quiet=True)
+
+    def test_a_part_with_an_open_pull_request_that_the_new_plan_drops_stays_and_waits_for_a_person(
+        self,
+    ):
+        def revision(pipe):
+            _, second, third = (sub["number"] for sub in pipe.gh.sub_issues(5))
+            return [
+                {"title": "Part 2", "body": "Do 2.", "depends_on": [], "part": second},
+                {"title": "Part 3", "body": "Do 3.", "depends_on": [], "part": third},
+            ]
+
+        # Without `merge.auto`, part 6's pull request waits for a person, and parts 7 and 8 ask.
+        pipe = self.revised_split(revision, merge=False, ask=lambda number: number != 6)
+        pull = next(iter(pipe.gh.pulls))
+        self.assertEqual(pipe.gh.pulls[pull]["state"], "open")
+        self.writer_comments(pipe)
+        pipe.play()
+        # The part and its pull request stay open, and `#5` waits for a person, naming the part.
+        self.assertEqual(pipe.gh.issues[6]["state"], "open")
+        self.assertEqual(pipe.gh.pulls[pull]["state"], "open")
+        self.assertEqual(pipe.gh.issues[7]["state"], "open")
+        step = autopilot.assess(
+            pipe.gh, pipe.cfg, pipe.gh.issue(5), autopilot.nexkit_pulls(pipe.gh)
+        )
+        self.assertEqual((step["state"], step["person"]), ("waits", True), step)
+        self.assertTrue(step["reason"].startswith(autopilot.KEPT_PART_DO.format(part=6)), step)
+        self.assertIn("#6", step["reason"])
+        self.assertTrue(step["mentioned"])
+        self.assertEqual(item_state.read(pipe.gh, 5)[1]["state"], "split")
+        pipe.check(quiet=True)
+        # Once the part closes, `#5` goes back to waiting on its parts, with no person.
+        pipe.gh.close_issue(6, "not_planned")
+        step = autopilot.assess(
+            pipe.gh, pipe.cfg, pipe.gh.issue(5), autopilot.nexkit_pulls(pipe.gh)
+        )
+        self.assertEqual(step["reason"], autopilot.PARENT_WAIT)
+        self.assertFalse(step["person"])
+
+    def test_a_part_whose_round_ran_while_the_split_changed_merges_after_the_re_plan(self):
+        seen = {}
+        written = []
+
+        def during(pipe, inputs):
+            # A writer changes `#5` while part 6's implement round runs, once its pull request
+            # is open.
+            found = done()
+            if inputs["command"] == "go" and inputs["number"] == "6" and not written:
+                found["meanwhile"] = lambda pipe, pull: written.append(self.writer_comments(pipe))
+            return found
+
+        def revision(pipe):
+            # What the merge and the round of the part's pull request look like while the new
+            # plan of `#5` is made: the round ended, its merge waits.
+            [pull] = pipe.gh.pulls
+            seen["merged"] = list(pipe.gh.merged)
+            seen["outcome"] = pipe.gh.run_comments(pull)[-1]["run"]["outcome"]
+            seen["checks"] = pipe.gh.run_comments(pull)[-1]["run"].get("verdict")
+            first, second, third = (sub["number"] for sub in pipe.gh.sub_issues(5))
+            return [
+                {"title": f"Part {n}", "body": f"Do {n}.", "depends_on": [], "part": part}
+                for n, part in enumerate((first, second, third), 1)
+            ]
+
+        pipe = self.revised_split(revision, ask=lambda number: number != 6, during=during)
+        self.assertEqual(len(written), 1)
+        # The round ended and recorded its review, and only its merge waited.
+        self.assertEqual(
+            seen, {"merged": [], "outcome": autopilot.SPLIT_WAITING, "checks": "approve"}
+        )
+        # The re-plan changed no part, and then the unchanged part merged without a new round.
+        self.assertEqual(
+            [(c, n) for c, n, _ in pipe.played if n == 6],
+            [("plan", 6), ("go", 6)],
+        )
+        self.assertEqual(len(pipe.gh.merged), 1)
+        self.assertEqual(
+            (pipe.gh.issues[6]["state"], pipe.gh.issues[6]["state_reason"]), ("closed", "completed")
+        )
+        self.assertEqual([pipe.gh.issues[n]["state"] for n in (7, 8)], ["open", "open"])
+        self.assertFalse(pipe.gh.comments_matching(6, "@olivia"))
+        pipe.check(quiet=True)
+
+    def test_a_merged_part_stays_merged_and_untouched_when_the_new_plan_adds_a_part(self):
+        def revision(pipe):
+            first, second, third = (sub["number"] for sub in pipe.gh.sub_issues(5))
+            return [
+                {"title": "Part 1", "body": "Do 1.", "depends_on": [], "part": first},
+                {"title": "Part 2", "body": "Do 2.", "depends_on": [], "part": second},
+                {"title": "Part 3", "body": "Do 3.", "depends_on": [], "part": third},
+                {"title": "Added part", "body": "Do 4.", "depends_on": [], "part": 0},
+            ]
+
+        # Part 6 runs to its merge, and parts 7 and 8 wait for a person.
+        pipe = self.revised_split(revision, ask=lambda number: number != 6)
+        self.assertEqual(pipe.gh.issues[6]["state"], "closed")
+        self.assertEqual(pipe.gh.issues[6]["state_reason"], "completed")
+        merged = [pull for pull in pipe.gh.pulls.values() if pull["merged"]]
+        self.assertEqual(len(merged), 1)
+        comments = len(pipe.gh.comments(6))
+        body = pipe.gh.issues[6]["body"]
+        self.writer_comments(pipe)
+        pipe.play()
+        # The merged part stays merged and closed, with no new comment and its text as it was.
+        self.assertEqual(pipe.gh.issues[6]["state"], "closed")
+        self.assertEqual(pipe.gh.issues[6]["state_reason"], "completed")
+        self.assertEqual(len(pipe.gh.comments(6)), comments)
+        self.assertEqual(pipe.gh.issues[6]["body"], body)
+        self.assertTrue(all(pull["merged"] for pull in merged))
+        # The new part is filed, and the parts that stay are still open.
+        added = [sub for sub in pipe.gh.sub_issues(5) if sub["number"] > 8]
+        self.assertEqual([sub["title"] for sub in added], ["Added part"])
+        self.assertEqual([pipe.gh.issues[n]["state"] for n in (7, 8)], ["open", "open"])
+        self.assertEqual(item_state.read(pipe.gh, 5)[1]["state"], "split")
+        pipe.check(quiet=True)
+
     def test_a_parent_that_was_not_closed_after_its_last_part_is_closed_by_a_sweep(self):
         parts = [
             {"title": "First part", "body": "A.", "depends_on": []},
@@ -6574,6 +7339,50 @@ class UpToDateConflictRoundTest(unittest.TestCase):
         self.assertEqual(state.conflict_rounds_used(rounds), 1)
         self.assertEqual(stored["state"], "ready")
         self.assertEqual([a for a in stored["pending"] if a["kind"] == "runAgent"], [])
+        pipe.check(quiet=True)
+
+    def test_a_conflict_at_the_merge_of_a_round_that_found_nothing_starts_the_conflict_round(self):
+        """A conflict round finds nothing to merge, the engine answers the merge, and GitHub
+        refuses it for a conflict: the next conflict round starts, with nobody mentioned."""
+        ran = []
+
+        def conflicting(sha):
+            def move(pipe, pull):
+                pipe.gh.branches["main"] = sha
+                pipe.gh.pulls[pull]["mergeable"] = False
+                pipe.gh.merge_error = [GitHubError(405, "Pull Request has merge conflicts")]
+
+            return move
+
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                return plan()
+            if inputs["command"] == "go":
+                return {**done(), "meanwhile": conflicting("e" * 40)}
+            ran.append(inputs["auto"])
+            if len(ran) == 1:
+                # Nothing to merge, and another move of `main` before its merge.
+                return {"agent": agent.up_to_date("main"), "meanwhile": conflicting("f" * 40)}
+            pipe.gh.pulls[int(inputs["number"])]["mergeable"] = True
+            return done()
+
+        pipe = Pipeline(self, config(merge={"auto": True}), script)
+        pipe.issue(5)
+        pipe.play()
+        self.assertEqual(
+            [outcome for *_, outcome in pipe.played[1:]], ["conflict_fix", "conflict_fix", "merged"]
+        )
+        self.assertEqual(ran, ["conflicts", "conflicts"])
+        self.assertEqual([m[0] for m in pipe.gh.merged], [6])
+        for number in (5, 6):
+            self.assertFalse(pipe.gh.comments_matching(number, "a person is needed"))
+        self.assertIsNone(self.stored(pipe).get("attention"))
+        rounds = [r for _, r in run_comments(pipe.gh.comments(6)) if "round" in r]
+        [found] = [r for r in rounds if r.get("up_to_date")]
+        self.assertEqual(found["conflicts_started"], "f" * 40)
+        self.assertEqual(found["outcome"], "conflict_fix")
+        body = "".join(c["body"] for c in pipe.gh.comments(6))
+        self.assertNotIn("started no round to resolve it", body)
         pipe.check(quiet=True)
 
     def test_the_round_comment_of_a_merge_answer_is_marked_up_to_date(self):

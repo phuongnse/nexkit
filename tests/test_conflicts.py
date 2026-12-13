@@ -1,5 +1,6 @@
 """Automatic rounds that merge the base branch into NexKit pull requests."""
 
+import ast
 import contextlib
 import copy
 import io
@@ -2185,6 +2186,27 @@ class MergeConflictEngineTests(RoundCase):
                 said = "NexKit's engine refused to decide its next step: `No.`"
                 self.assertIn(said, outcome["summary"])
                 self.assertFalse(rounds_started(self.gh))
+
+
+class MergeCallSitesTests(unittest.TestCase):
+    """Every merge that `report` makes gets the ending round's row, so that a conflict round it
+    starts sees the round as ending, and the start lands on that row."""
+
+    def test_each_merge_pull_call_passes_the_rounds_row_never_fields(self):
+        source = Path(__file__).resolve().parent.parent / "nexkit" / "report.py"
+        calls = [
+            node
+            for node in ast.walk(ast.parse(source.read_text()))
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "merge_pull"
+        ]
+        self.assertGreaterEqual(len(calls), 3)
+        for call in calls:
+            keyword = [k.value for k in call.keywords if k.arg == "row"]
+            row = keyword[0] if keyword else call.args[3]
+            self.assertIsInstance(row, ast.Name, f"line {call.lineno}")
+            self.assertIn(row.id, {"row", "run"}, f"line {call.lineno}")
 
 
 if __name__ == "__main__":

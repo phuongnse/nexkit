@@ -302,6 +302,9 @@ class Host:
         inputs["workspace"] = {
             "checks": [{"name": "validate", "run": "validate"}],
             "protected": ["settings/limits"],
+            "reviewSees": (
+                "the draft's records, which the review reads through the application's tools"
+            ),
             "text": {
                 "location": (
                     "reading and editing the request's records with the application's tools"

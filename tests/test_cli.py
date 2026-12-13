@@ -1717,6 +1717,115 @@ class PipelineCommandTests(unittest.TestCase):
         self.assertEqual(json.loads(out["agent_secrets"]), claude)
         self.assertEqual(json.loads(out["review_secrets"]), claude)
 
+    def requirements_round(self, auto):
+        """The route output of a `fix` dispatch on pull request 6 whose `auto` is `auto`."""
+        head = "e" * 40
+        self.gh.add_pull(6, 5, head_sha=head)
+        self.gh.round_comment(6, 1, head, "passed")
+        round_stored(
+            self.gh,
+            self.config(),
+            5,
+            6,
+            head,
+            state="ready",
+            attention=ACCEPT_ATTENTION,
+            recentEvents=[],
+            observed=None,
+        )
+        inputs = {"command": "fix", "number": "6", "note": "", "auto": auto}
+        event = {"inputs": inputs, "sender": {"login": "nexkit-acme[bot]"}}
+        with mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "acme/app", "GITHUB_RUN_ID": "99"}):
+            return self.run_route("workflow_dispatch", event)
+
+    def multi_agent_round(self, auto):
+        """(route output, fix minutes, check minutes, setup minutes) of a `fix` round whose `auto`
+        is `auto`, under the configuration with a triage agent of its own."""
+        from tests.test_runtimes import MultiAgentTests
+
+        path = self.root / "repo/.nexkit/config.json"
+        path.write_text(json.dumps({**json.loads(path.read_text()), **MultiAgentTests.RAW}))
+        out = self.requirements_round(auto)
+        cfg = nexkit.config.validate(json.loads(path.read_text()))
+        return (
+            out,
+            nexkit.config.stage_minutes(cfg, "fix"),
+            nexkit.config.stage_minutes(cfg, "triage"),
+            cfg["limits"]["setup_timeout_minutes"],
+        )
+
+    def test_route_gives_a_requirements_fix_round_the_secrets_and_minutes_of_its_check(self):
+        out, fix, check, setup = self.multi_agent_round("autopilot,requirements")
+        self.assertTrue(json.loads(out["decision"])["requirements"])
+        # The implement agent is Claude, and triage's, which the check runs, is `team`.
+        self.assertEqual(
+            json.loads(out["agent_secrets"]), sorted(["CLAUDE_CODE_OAUTH_TOKEN", "TEAM_KEY"])
+        )
+        self.assertGreater(check, 0)
+        self.assertEqual(out["agent_timeout"], str(fix + check + setup))
+
+    def test_route_gives_a_fix_round_without_the_requirements_kind_nothing_for_a_check(self):
+        out, fix, _, setup = self.multi_agent_round("autopilot")
+        self.assertNotIn("requirements", json.loads(out["decision"]))
+        self.assertEqual(json.loads(out["agent_secrets"]), ["CLAUDE_CODE_OAUTH_TOKEN"])
+        self.assertEqual(out["agent_timeout"], str(fix + setup))
+
+    def test_a_requirements_round_without_profiles_checks_by_the_top_level_agent(self):
+        out = self.requirements_round("autopilot,requirements")
+        cfg = nexkit.config.validate(
+            json.loads((self.root / "repo/.nexkit/config.json").read_text())
+        )
+        fix = nexkit.config.stage_minutes(cfg, "fix")
+        check = nexkit.config.TRIAGE_DEFAULTS["timeout_minutes"]
+        setup = cfg["limits"]["setup_timeout_minutes"]
+        self.assertEqual(out["agent_timeout"], str(fix + check + setup))
+        self.assertEqual(json.loads(out["agent_secrets"]), ["CLAUDE_CODE_OAUTH_TOKEN"])
+
+    def plan_dispatch(self, auto):
+        """(route output, plan minutes, check minutes, setup minutes) of a `plan` dispatch on
+        issue 5 whose `auto` is `auto`, under a configuration with no profiles whose plan
+        stage runs by an agent other than the top-level one."""
+        from tests.test_runtimes import CLAUDE, TEAM
+
+        path = self.root / "repo/.nexkit/config.json"
+        raw = {
+            "agents": {**CLAUDE, "team": TEAM},
+            "stages": {"plan": {"agent": "team", "model": "sonnet"}},
+        }
+        path.write_text(json.dumps({**json.loads(path.read_text()), **raw}))
+        inputs = {"command": "plan", "number": "5", "note": "", "auto": auto}
+        event = {"inputs": inputs, "sender": {"login": "nexkit-acme[bot]"}}
+        with mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "acme/app", "GITHUB_RUN_ID": "99"}):
+            out = self.run_route("workflow_dispatch", event)
+        cfg = nexkit.config.validate(json.loads(path.read_text()))
+        return (
+            out,
+            nexkit.config.stage_minutes(cfg, "plan"),
+            nexkit.config.TRIAGE_DEFAULTS["timeout_minutes"],
+            cfg["limits"]["setup_timeout_minutes"],
+        )
+
+    def test_route_gives_a_plan_that_comments_started_the_secrets_and_minutes_of_its_check(self):
+        out, plan, check, setup = self.plan_dispatch("autopilot,commented")
+        self.assertEqual(out["action"], "plan")
+        self.assertTrue(json.loads(out["decision"])["commented"])
+        # The plan agent is `team`, and the check runs by the top-level agent, Claude.
+        self.assertEqual(
+            json.loads(out["agent_secrets"]), sorted(["CLAUDE_CODE_OAUTH_TOKEN", "TEAM_KEY"])
+        )
+        self.assertEqual(out["agent_timeout"], str(plan + check + setup))
+
+    def test_route_gives_a_plan_without_the_commented_kind_nothing_for_a_check(self):
+        out, plan, _, setup = self.plan_dispatch("autopilot")
+        self.assertNotIn("commented", json.loads(out["decision"]))
+        self.assertEqual(json.loads(out["agent_secrets"]), ["TEAM_KEY"])
+        self.assertEqual(out["agent_timeout"], str(plan + setup))
+
+    def test_the_commented_kind_marks_only_a_plan_that_autopilot_started(self):
+        # A kind of someone else's dispatch, or of another command, never marks a plan.
+        out, *_ = self.plan_dispatch("commented")
+        self.assertNotIn("commented", json.loads(out["decision"]))
+
     def test_route_on_pull_request_marks_the_round_running(self):
         self.gh.add_pull(6, 5, head_sha="b" * 40)
         self.round_opened(6, "b" * 40)

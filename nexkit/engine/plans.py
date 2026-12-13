@@ -111,17 +111,31 @@ class Plans:
         self.take_plan(output, {"name": "plan", "ref": number})
         plan = self.s["plan"]
         self.do("show", what="plan", text=plan["text"])
+        self.decide_plan(again, replan, output)
+
+    def decide_plan(self, again, replan, output):
+        """What follows the item's stored plan, whether `finished_plan` took it from the run's
+        `output` or `stored_plan_again` takes it again, with no output. A stored plan of an item
+        that lists parts goes back to `split` to wait on its parts: it files none again and asks
+        no person."""
+        plan = self.s["plan"]
+        number = plan["text"]["ref"]
         if self.change_waits():
             # The plan did not hold the change that came meanwhile: it is shown, not approved,
             # split or closed. One new plan holds the change, or waits for a person under a
             # hold, which `released` ends. The engine's answers do not carry on to it.
             if self.s["hold"]:
-                if self.s["parts"] and self.revises_splits():
+                if self.s["parts"] and output is None:
+                    self.back_to_parts()
+                elif self.s["parts"] and self.revises_splits():
                     self.split_waits()
                 else:
                     self.plan_waits()
             else:
                 self.start_plan()
+            return
+        if self.s["parts"] and output is None:
+            self.back_to_parts()
             return
         if self.s["parts"] and self.revises_splits():
             # A plan of an item that lists parts revises them (`revise_split`), or goes back to
@@ -152,6 +166,33 @@ class Plans:
             # The answers of a re-plan reach the round that follows, past the move that
             # forgets the engine's answers.
             self.s["asked"] += list(ANSWERED)
+
+    def back_to_parts(self):
+        """A stored plan of an item that lists parts, taken again, goes back to `split` where the
+        item was before the comment: it waits on its parts, files none and asks no person."""
+        self.move("split")
+        self.wait("parts")
+        self.parts_ended()
+
+    def stored_plan_again(self):
+        """A plan run whose host found that the comments ask for no change (protocol 1.7) takes
+        the stored plan as its result, with no new `show`, and what follows is decided as for a
+        new plan (`decide_plan`). An item with no stored plan fails for a person, as after
+        `notRun`."""
+        if self.s["plan"] is None:
+            self.move("failed")
+            self.need(
+                "failed",
+                "The plan run found that the comments ask for no change, and the item has no "
+                "plan to go on with.",
+            )
+            return
+        # What follows a plan is the engine's own work, whoever asked for the plan.
+        self.by = None
+        again = "answers" in self.s["asked"]
+        replan = "replan" in self.s["asked"]
+        self.forget_answers()
+        self.decide_plan(again, replan, None)
 
     def ask(self, reason, text):
         """The plan waits for a person, for `reason`."""

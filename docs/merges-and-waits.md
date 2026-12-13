@@ -24,9 +24,15 @@ A pull request whose issue a person closed meanwhile is not merged. The round's 
 
 Just before every automatic merge, NexKit takes the issue's events that it has not taken yet, since a sweep notices a change only when it runs. When a writer changed the requirements since the review, that is, edited the issue or their own comment, or posted a plain comment, and no round carried the change on, NexKit does not merge.
 
-With autopilot, the round ends as `carry_on`: its comment says that the requirements changed since the review, and a fix round carries the change on and revises the plan's criteria ([Change a plan](stages.md#change-a-plan)). The pull request merges after its checks and review pass again.
+With autopilot, the round ends as `carry_on`: its comment says that the requirements changed since the review, and a fix round carries the change on and revises the plan's criteria ([Change a plan](change-a-plan.md#change-a-plan)). The pull request merges after its checks and review pass again.
 
 Without autopilot, or while a label holds the issue, the round ends as `merge_refused`, and its comment and mention say to comment `/nexkit fix <the change>` on the pull request. A pull request with no such change merges as before, also when the only new comments come from people who cannot write.
+
+A part that autopilot filed does not merge while a split issue above it is being planned again or revised, or has a writer's change that no plan holds yet. This holds at any level, up to the issue that was split first, and only along parts that autopilot filed. A round that is already running finishes, and its checks and review are recorded as usual. Only its merge waits.
+
+The round ends as `split_waiting`, and its comment names the issue above that is moving. Nobody is mentioned. A sweep tries the merge again once nothing above is moving. The six hours that required checks may wait do not count here. A new commit on the branch gets `/nexkit review`, as for a merge that waits for checks.
+
+A part that the revised split did not change then merges with the checks and review it already has. A split made by hand, and a repository without autopilot, merge as before. When NexKit cannot read an issue above the part, it does not merge, and the round ends as `merge_refused`: comment `/nexkit review` on the pull request to try again.
 
 ### Merge after a person's part
 
@@ -36,7 +42,7 @@ With autopilot, each sweep also merges the pull request once GitHub reports the 
 
 Each try after a refusal has the guards of every merge. Nothing merges when the issue closed, when an edit by someone without write access came to the vouched issue after a writer vouched for it, when a label holds the issue, or when the base branch already holds the change. A head that moved gets `/nexkit review` instead. A refusal for another reason stays `merge_refused`, and the new mention says why. A pull request that a person merged or closed meanwhile is left as it is, with no mention (`pull_closed`).
 
-A pull request also does not merge when a writer changed the requirements since the review and no round carried the change on, as [Automatic merge](#automatic-merge) says.
+A pull request also does not merge when a writer changed the requirements since the review and no round carried the change on, or while a split above its part is being planned again, as [Automatic merge](#automatic-merge) says.
 
 ### Rules that block a merge
 

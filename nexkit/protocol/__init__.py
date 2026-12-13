@@ -25,7 +25,7 @@ VERSION = 1
 LIMIT = 20
 # The protocol's minor version: the one place it lives. Each field added after 1.0
 # carries `"x-since": "1.<minor>"`, and `describe` reports it.
-MINOR = 6
+MINOR = 8
 ROOT = Path(__file__).parent / f"v{VERSION}"
 # The JSON Schema dialect of every file, and the URI each file's `$id` starts with.
 DIALECT = "https://json-schema.org/draft/2020-12/schema"
@@ -40,11 +40,12 @@ STATE_VERSION = 4
 ANNOTATIONS = ("$comment", "$schema", "$id", "x-since")
 
 
-def _plain(value):
+def plain(value):
+    """A copy of `value` without the keys in `ANNOTATIONS`, at every depth."""
     if isinstance(value, dict):
-        return {key: _plain(sub) for key, sub in value.items() if key not in ANNOTATIONS}
+        return {key: plain(sub) for key, sub in value.items() if key not in ANNOTATIONS}
     if isinstance(value, list):
-        return [_plain(item) for item in value]
+        return [plain(item) for item in value]
     return value
 
 
@@ -56,7 +57,7 @@ def _read(name):
 def load(name):
     """The schema in `v1/<name>`, such as "results/plan.schema.json", without the keys that
     describe the file (`ANNOTATIONS`)."""
-    return _plain(_read(name))
+    return plain(_read(name))
 
 
 def _refs(ref, base):

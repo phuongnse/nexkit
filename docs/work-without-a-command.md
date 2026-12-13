@@ -141,7 +141,7 @@ A person's command, a plan's questions, a blocked or failed run and a `needs_hum
 
 Each question in a plan or a blocked round has options, and the number of the one the agent recommends, or 0 for none. A number cannot be copied loosely, as an option's text can, so NexKit records the option's text.
 
-With `autopilot.answer: "recommended"` and a recommendation for every question, autopilot posts the answers in a comment with its own marker. It then plans again, or starts the blocked command again with the answers as its note. The prompts read that comment as the owner's discussion, and a comment by any other bot never counts.
+With `autopilot.answer: "recommended"` and a recommendation for every question, autopilot posts the answers in a comment with its own marker. It then plans again, or starts the blocked command again with the answers as its note. The plan, implement and fix prompts tell agents that those answers are the owner's decisions, which they must not ask again. A comment by any other bot never counts.
 
 Autopilot answers once in a row. If the plan or round its answers started asks again, with no comment by a person since, it waits for a person. So the same question cannot start another run.
 
@@ -154,6 +154,10 @@ Each part is reviewed only against its own acceptance criteria. So the plan prom
 The plan of a part that needs earlier parts gets the text, state and latest plan of at most six of those parts, the oldest first, found among its twelve oldest blockers. It must name what it assumes those parts do, and check it in the code. Each assumption goes in `decisions`, with the code that shows it. One the code does not bear out, or a part still open, goes in `risks` or `questions`.
 
 The plan of an issue that autopilot split gets its parts, at most ten, each with its state: open, open with a pull request, merged or closed. Its result names each part it keeps by number, marks the parts it rewrites, and never changes or drops a merged part. NexKit sets to 0 a number that names no listed part, and a mark that cannot be right.
+
+With autopilot, a writer's comment on such an issue, or an edit of its title, text or plan beyond the checkboxes, plans it again once, and the comment gets 👀. A change by someone who cannot write, a bot or the App starts nothing, and neither does a formatting-only edit. 
+
+NexKit then rewrites the parts the new plan changes, files the ones it adds and closes the unstarted ones it drops as not planned. A merged part is left alone. A dropped part with an open pull request stays open, with its pull request. The parent then waits for a person, whom `nexkit status` and `notify` name: close the part, or let its pull request merge to keep it. A split that a writer made by hand with `/nexkit split` is not planned again.
 
 An implement or fix agent that ran out of time leads to one re-plan, with a note to split the work. A second time waits for a person (see [An implement or fix round ran out of time again](needs-a-person-rounds.md#an-implement-or-fix-round-ran-out-of-time-again)). The note asks the plan to say why the round did not finish. A failure whose cause was not found makes the first part a diagnosis, with evidence, before the change. With profiles, triage picks that part's profile like any other part's, and does not force it onto `hard`.
 

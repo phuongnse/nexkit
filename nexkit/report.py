@@ -96,6 +96,7 @@ COMPLETED = {
     "carry_on",
     "needs_human",
     "up_to_date",
+    "no_change_asked",
     "conflict_fix",
     "merge_waiting",
     "branch_updated",
@@ -111,6 +112,7 @@ COMPLETED = {
     autopilot.UNTRUSTED_MERGE,
     autopilot.CI_WAITING,
     autopilot.HELD,
+    autopilot.SPLIT_WAITING,
 }
 # What a person does after a run with this outcome, and why NexKit does not, without what
 # the run found (see `needs_person`). The other outcomes need nobody: NexKit continues by
@@ -1095,7 +1097,7 @@ def needs_person(
     found = found or {}
     if outcome == "planned":
         return _planned(plan or {}, gh, cfg, number)
-    if outcome == "merge_waiting":
+    if outcome in ("merge_waiting", autopilot.SPLIT_WAITING):
         # Only a round whose issue autopilot's sweeps look at waits like this.
         return None
     if outcome == "ready":
@@ -1572,7 +1574,7 @@ def _stop_round(gh, cfg, decision, agent, outcome, message, reason=None, **field
     # A round that waits to run again, or runs again at once, has not stopped: the engine decided
     # its transient stop (`host.stage_transient`), and its state holds the run that comes next.
     waiting = outcome in (autopilot.RETRY_WAITING, "retry")
-    found_base = (agent or {}).get("status") == "up_to_date"
+    found_base = (agent or {}).get("status") in ("up_to_date", "no_change_asked")
     if state and state.get("auto_fixes") and not waiting and not found_base:
         from .host import Refused, stopped_counts
 
@@ -1603,11 +1605,52 @@ def _stop_round(gh, cfg, decision, agent, outcome, message, reason=None, **field
     progress.save_round(gh, decision["pr"], comment_id, row, message)
 
 
+def _start_review(gh, decision, fields, message, found, workflow_ref, default_branch):
+    """(message, reason) after a round that found nothing to do (`found`, as a clause) while
+    the last checks and review did not pass its head: `/nexkit review` starts on the same head,
+    as after a head that moved (`_head_moved`), and the start is recorded in `fields["next"]`.
+    When GitHub refuses the dispatch, a person is needed, and `reason` says so; it is None
+    otherwise."""
+    head = str(decision["head"])
+    inputs = {"command": "review", "number": str(decision["pr"]), "note": "", "auto": "true"}
+    try:
+        gh.dispatch(workflow_file(workflow_ref), default_branch, inputs)
+    except GitHubError as error:
+        message += f"\n\nNexKit could not start a review: {error}"
+        why = (
+            f"{found} and its checks and review did not pass this commit, and NexKit could "
+            f"not start a review: {autopilot.quoted(error)}"
+        )
+        return message, autopilot.person(PUSH_REVIEW, why)
+    fields["next"] = inputs
+    message += (
+        f"\n\nNexKit started `/nexkit review` on `{head[:7]}`, since its last checks "
+        "and review did not pass on it."
+    )
+    return message, None
+
+
+def _merge_ending(gh, cfg, decision, target, fields, message, workflow_ref, default_branch):
+    """`merge_pull` for a round that ends without a change of its own (`_up_to_date`,
+    `_no_change_asked`). It gets the ending round's row, so that a conflict round started by a
+    refused merge sees that round as ending (`start_conflict_round`), and what the merge writes
+    on the row (`on_base`, `after_merge`, `conflicts_started`, `next`) is copied into `fields`,
+    which `_stop_round` saves. Returns (outcome, message)."""
+    _, row = progress.find_round(gh.comments(decision["pr"]), decision)
+    before = dict(row)
+    outcome, text = merge_pull(
+        gh, cfg, target, row, message, workflow_file(workflow_ref), default_branch
+    )
+    fields.update({k: v for k, v in row.items() if before.get(k) != v})
+    return outcome, text
+
+
 def _up_to_date(gh, cfg, decision, agent, message, workflow_ref, default_branch):
     """End a conflict round whose agent job found that the base branch merges cleanly into the
     pull request already. The engine hears it as the pending fix run's result and decides what
     follows (`host.conflict_up_to_date`), and the round carries it out: nothing for `ready`, the
-    merge for `merge`, and `/nexkit review` on the same head for `review`, as after a head that
+    merge for `merge` (a conflict at that merge starts the conflict round, recorded on the
+    round's row), and `/nexkit review` on the same head for `review`, as after a head that
     moved (`_head_moved`). When the engine refuses, a person is needed. The round counts no
     automatic fix round and no conflict round: the engine gives the conflict round back, and the
     row keeps `up_to_date` whatever the outcome becomes (`_stop_round`)."""
@@ -1623,29 +1666,21 @@ def _up_to_date(gh, cfg, decision, agent, message, workflow_ref, default_branch)
         answer, reason = None, host.refused_reason(error)
     if answer == "merge":
         target = {k: decision[k] for k in ("pr", "head", "issue", "base")}
-        outcome, message = merge_pull(
-            gh, cfg, target, fields, message, workflow_file(workflow_ref), default_branch
+        outcome, message = _merge_ending(
+            gh, cfg, decision, target, fields, message, workflow_ref, default_branch
         )
         found = {"pull": True, **target.get("found", {})}
         reason = needs_person(outcome, cfg, found=found)
     elif answer == "review":
-        pr, head = decision["pr"], str(decision["head"])
-        inputs = {"command": "review", "number": str(pr), "note": "", "auto": "true"}
-        try:
-            gh.dispatch(workflow_file(workflow_ref), default_branch, inputs)
-        except GitHubError as error:
-            message += f"\n\nNexKit could not start a review: {error}"
-            why = (
-                "the round found nothing to merge and its checks and review did not pass this "
-                f"commit, and NexKit could not start a review: {autopilot.quoted(error)}"
-            )
-            reason = autopilot.person(PUSH_REVIEW, why)
-        else:
-            fields["next"] = inputs
-            message += (
-                f"\n\nNexKit started `/nexkit review` on `{head[:7]}`, since its last checks "
-                "and review did not pass on it."
-            )
+        message, reason = _start_review(
+            gh,
+            decision,
+            fields,
+            message,
+            "the round found nothing to merge",
+            workflow_ref,
+            default_branch,
+        )
     _stop_round(gh, cfg, decision, agent, outcome, message, reason, **fields)
     return {
         "outcome": outcome,
@@ -1653,6 +1688,148 @@ def _up_to_date(gh, cfg, decision, agent, message, workflow_ref, default_branch)
         "head": decision["head"],
         "summary": message,
         "attention": reason,
+    }
+
+
+def _no_change_asked(gh, cfg, decision, agent, ran, workflow_ref, default_branch):
+    """End a fix round whose agent job found that the comments it carries ask for no change: the
+    change check before setup and any fix agent (`change_check`), or the fix agent, which changed
+    no files and said so (`agent.asked_no_change`, `fix_agent`). The engine hears it as the
+    pending fix run's result and decides what follows (`host.no_change_asked`), and the round
+    carries it out: the merge for `merge` (a conflict at it starts the conflict round, recorded
+    on the round's row), `/nexkit review` on the same head for `review`, the
+    conflict round for `round`, and nothing for the others, which only say what waits: `carry`,
+    where the sweep starts the round that carries a later change, `ready` and `waits`. The
+    message says that the comment asked for no change and quotes the check's reason or the fix
+    agent's summary, which is redacted agent text. When the engine refuses, a person is needed.
+    The round counts no automatic fix round: the engine gives it back (`_stop_round`)."""
+    from . import host
+
+    pr = decision["pr"]
+    if agent.get("fix_agent"):
+        message = "\n\n".join(
+            [
+                _said(
+                    "**The fix agent found that the comment asks for no change:**",
+                    agent.get("reason"),
+                ),
+                "It changed no files, and the round counts against no limit.",
+            ]
+        )
+    else:
+        message = "\n\n".join(
+            [
+                _said("**The comment asked for no change:**", agent.get("reason")),
+                "No fix agent ran, and the round counts against no limit.",
+            ]
+        )
+    outcome, reason, fields = "no_change_asked", None, {}
+    try:
+        answer = host.no_change_asked(gh, cfg, decision, ran, write=True)
+    except host.Refused as error:
+        number = decision["issue"]
+        why = autopilot.logged(error)
+        print(f"::warning::The state of #{number} does not hold the end of the round: {why}")
+        answer, reason = None, host.refused_reason(error)
+    if answer == "merge":
+        target = {k: decision[k] for k in ("pr", "head", "issue", "base")}
+        outcome, merged = _merge_ending(
+            gh, cfg, decision, target, fields, message, workflow_ref, default_branch
+        )
+        # A merge that went through starts its text over: the reason stays above it.
+        message = merged if message in merged else f"{message}\n\n{merged}"
+        found = {"pull": True, **target.get("found", {})}
+        reason = needs_person(outcome, cfg, found=found)
+    elif answer == "review":
+        message, reason = _start_review(
+            gh,
+            decision,
+            fields,
+            message,
+            "the comment asked for no change",
+            workflow_ref,
+            default_branch,
+        )
+    elif answer == "round":
+        base = decision["base"]
+        try:
+            _, row = progress.find_round(gh.comments(pr), decision)
+            started = start_conflict_round(
+                gh,
+                pr,
+                base,
+                workflow_file(workflow_ref),
+                default_branch,
+                cfg["conflicts"]["max_rounds"],
+                row=row,
+                left=True,
+            )
+            # The start is recorded on the round's row, which `_stop_round` saves.
+            fields.update({k: row[k] for k in ("conflicts_started", "next") if k in row})
+        except GitHubError as error:
+            started = f"NexKit could not start a round to merge `{base}`: {error}"
+        if started.startswith("Started"):
+            outcome = "conflict_fix"
+        if started:
+            message += f"\n\n{started}"
+    elif answer == "carry":
+        message += (
+            "\n\nA later change of requirements is still not carried on, so a fix round "
+            "carries it, which the next autopilot sweep starts."
+        )
+    elif answer == "ready":
+        message += "\n\nThe pull request waits for a person to accept it."
+    elif answer == "waits":
+        message += "\n\nThe pull request waits for what its latest reply says."
+    _stop_round(gh, cfg, decision, agent, outcome, message, reason, **fields)
+    return {
+        "outcome": outcome,
+        "pr": pr,
+        "head": decision["head"],
+        "summary": message,
+        "attention": reason,
+    }
+
+
+# What follows a plan run that found its comments ask for no change, by the word of
+# `host.plan_no_change_asked`: the plan stands, and the sweep carries on from it.
+PLAN_STANDS = {
+    "go": "Autopilot starts `/nexkit go` on the plan.",
+    "plan": "A later change plans it again.",
+    "split": "The issue waits on its parts.",
+    "close": "The issue closes as its plan says.",
+    "waits": "The plan waits for a person as before.",
+}
+
+
+def _plan_no_change_asked(gh, cfg, decision, agent, ran):
+    """End a plan run whose agent job found, before triage and any plan agent, that the
+    comments that started it ask for no change (`change_check`). The engine hears it as the
+    pending plan run's result and takes the stored plan again (`host.plan_no_change_asked`):
+    nothing is posted and nothing is started here, so the next sweep carries on from the plan
+    as it does after any plan. The message says that the comment asked for no change, quotes the
+    check's reason, which is redacted agent text, and says what follows. When the engine
+    refuses, a person is needed."""
+    from . import host
+
+    reason = None
+    try:
+        answer = host.plan_no_change_asked(gh, cfg, decision, ran, write=True)
+    except host.Refused as error:
+        number = decision["issue"]
+        why = autopilot.logged(error)
+        print(f"::warning::The state of #{number} does not hold the end of the plan run: {why}")
+        answer, reason = None, host.refused_reason(error)
+    lines = [
+        _said("**The comment asked for no change:**", agent.get("reason")),
+        "No plan agent ran, and the plan stands.",
+    ]
+    lines += [PLAN_STANDS[answer]] if answer else []
+    return {
+        "outcome": "no_change_asked",
+        "summary": "\n\n".join(lines),
+        "attention": reason,
+        "agents": agents_ran(agent),
     }
 
 
@@ -1917,6 +2094,11 @@ def merge_pull(gh, cfg, target, row, message, workflow, default_branch):
     stopped = _requirements_guard(gh, cfg, target, message)
     if stopped:
         return stopped
+    # The part's own change started its fix round above. This only holds the merge back while an
+    # issue above is planned again or revised.
+    split = _split_guard(gh, cfg, target, issue, message)
+    if split:
+        return split
     for attempt in range(MERGE_TRIES):
         tip = _tip(gh, target["base"])
         try:
@@ -2015,6 +2197,34 @@ def _requirements_guard(gh, cfg, target, message):
         "on this pull request to carry it on."
     )
     return "merge_refused", (message + text).strip()
+
+
+def _split_guard(gh, cfg, target, issue, message):
+    """None when the merge of `target`'s pull request may go on, else (outcome, message) of a merge
+    that waits for a split above its part: an issue above, reached through autopilot's parts only,
+    is being planned again or revised, or has a writer's change that no plan holds yet
+    (`autopilot.split_above`). The round that reached the merge ran to its end; only the merge
+    waits, as `split_waiting`, and autopilot's sweep tries it again once nothing above moves. The
+    engine hears nothing: its pending `accept` stays, and the merge answers it. An issue above
+    that cannot be read stops the merge as `merge_refused`, since a merge made blind could land
+    a part that the re-plan is about to change."""
+    try:
+        above = autopilot.split_above(gh, cfg, issue)
+    except GitHubError as exc:
+        number = target["issue"]
+        message += f" NexKit did not merge it: it could not read the issues above #{number}: {exc}"
+        found = (
+            "comment `/nexkit review` on the pull request to try the merge again",
+            f"NexKit could not read the issues above #{number}: {autopilot.quoted(exc)}",
+        )
+        return _guarded(gh, cfg, target, "merge_refused", message.strip(), found)
+    if above is None:
+        return None
+    message += (
+        f" NexKit did not merge it: #{above} above it is being planned again, so the merge "
+        "waits until that re-plan has ended. Autopilot's sweep merges it then."
+    )
+    return autopilot.SPLIT_WAITING, message.strip()
 
 
 def _ended(pull):
@@ -2788,6 +2998,8 @@ def merge_waiting(gh, cfg, step, workflow, default_branch, now=None):
         outcome, text = merge_pull(gh, cfg, target, run, intro, workflow, default_branch)
         if outcome == "merge_waiting" and waited:
             return f"#{pr} still waits for its required checks."
+        if outcome == autopilot.SPLIT_WAITING and run.get("outcome") == outcome:
+            return f"#{pr} still waits for the re-plan above it."
         if outcome == autopilot.PULL_CLOSED:
             # Its round stays as it was, as after any merge by a person, and NexKit's own
             # merge that got there first keeps its text.
@@ -2978,6 +3190,29 @@ def _ci_wait(gh, cfg, decision, checks, default_branch):
         return None
 
 
+def _changed_during_round(gh, decision, pull):
+    """Whether a writer changed the requirements after this round started, which is after its
+    run comment on the pull request `pull` (`host.requirements_changed_since`). A round whose run
+    comment cannot be found or read, or whose GitHub reads fail, counts as having none, so its
+    comment makes no claim about the time of the change."""
+    from . import host
+    from .state import find_run
+
+    try:
+        number = decision["issue"]
+        pull_comments = gh.comments(pull)
+        found = find_run(pull_comments, run_url())[0]
+        comment = next((c for c in pull_comments if c["id"] == found), None)
+        if comment is None or not comment.get("created_at"):
+            return False
+        return host.requirements_changed_since(
+            gh, number, gh.comments(number), pull_comments, comment["created_at"], pull
+        )
+    except (GitHubError, KeyError) as exc:
+        print(f"::warning::Could not look for a change during the round: {autopilot.logged(exc)}")
+        return False
+
+
 def _say_change_waits(gh, decision, cfg):
     """Let the run comment of a round say that a writer's edit or a collaborator's comment came
     while the round ran, and what follows (`host.change_notice`). The change waits for the round
@@ -3012,6 +3247,7 @@ def _say_change_waits(gh, decision, cfg):
             since=comment,
             stage=action,
             pull_comments=pull_comments,
+            pull=pull,
         )
     except (GitHubError, KeyError) as exc:
         print(f"::warning::Could not look for a change during the round: {autopilot.logged(exc)}")
@@ -3202,6 +3438,11 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
                 f"`{decision['base']}` merges cleanly into this pull request now; nothing to do."
             )
             return _up_to_date(gh, cfg, decision, agent, message, workflow_ref, default_branch)
+        if agent and agent.get("status") == "no_change_asked":
+            ran = _ran(artifacts / "nexkit-agent" / "run.json")
+            if action == "plan":
+                return _plan_no_change_asked(gh, cfg, decision, agent, ran)
+            return _no_change_asked(gh, cfg, decision, agent, ran, workflow_ref, default_branch)
         if agent and agent.get("status") == "already_on_base":
             return _already_on_base(gh, cfg, decision, agent)
         failure = _stage_failure(decision, agent, publish)
@@ -3354,7 +3595,10 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
 
     pr = publish.get("pr") or decision["pr"]
     head = publish.get("head") or decision["head"]
-    recheck = action == "fix" and bool(publish.get("recheck"))
+    already_done = action == "fix" and bool(publish.get("already_done"))
+    # A round that found the branch already does what the change asks is no recheck of a cause
+    # outside the code: a review that still fails starts an automatic fix round.
+    recheck = action == "fix" and bool(publish.get("recheck")) and not already_done
     # The round's commit conflicts with the base branch's tip: no checks or review ran.
     conflicting = action in ("implement", "fix") and bool(publish.get("conflicts"))
     # With the checks that route skipped, which ran on no runner.
@@ -3662,10 +3906,17 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
             # while this round ran. It is a person's round: nothing is counted, and autopilot's
             # sweep starts it with the change as its note (`autopilot._requirements_step`).
             outcome = "carry_on"
-            message = (
-                "The requirements changed while this round ran, so a fix round that carries the "
-                "change on and revises the plan's criteria starts next."
-            )
+            if _changed_during_round(gh, decision, pr):
+                message = (
+                    "The requirements changed while this round ran, so a fix round that carries "
+                    "the change on and revises the plan's criteria starts next."
+                )
+            else:
+                # The change came before this round began, and this round did not carry it.
+                message = (
+                    "A change of requirements that this round did not carry starts a fix round "
+                    "next. That round carries it on and revises the plan's criteria."
+                )
         elif ends == "needs_human":
             outcome = "needs_human"
             # A round the engine refused to decide may still have rounds left.
@@ -3676,6 +3927,13 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
             )
 
     cause = str(((agent or {}).get("output") or {}).get("cause") or "").strip()
+    if already_done:
+        said = str(((agent or {}).get("output") or {}).get("summary") or "").strip()
+        intro = "The fix agent changed no files: the branch already does what the change asks."
+        message = (
+            f"{_said(intro, said)}\n\nNexKit carried the change on and ran the checks and "
+            f"the review again on `{head[:7]}`.\n\n{message}"
+        )
     if recheck:
         message = (
             "The fix agent changed nothing: the cause lies outside the code. NexKit ran the "

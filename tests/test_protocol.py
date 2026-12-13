@@ -29,7 +29,13 @@ spec.loader.exec_module(freeze)
 # result, and the GitHub host's words and settings. The events and actions are on engine-events.md.
 PAGES = [
     HERE.parent / "docs" / name
-    for name in ("engine-states.md", "engine-events.md", "engine-hosts.md", "github-host.md")
+    for name in (
+        "engine-states.md",
+        "engine-events.md",
+        "engine-hosts.md",
+        "github-host.md",
+        "github-host-words.md",
+    )
 ]
 EXAMPLES = protocol.ROOT / "examples"
 # What each stage's agent receives as its result schema, as `json.dumps` writes it,
@@ -452,7 +458,7 @@ class ProtocolTest(unittest.TestCase):
             "properties": {"new": {"x-since": "1.3", "$comment": "Added.", "type": "string"}},
         }
         self.assertEqual(
-            protocol._plain(raw),
+            protocol.plain(raw),
             {"type": "object", "properties": {"new": {"type": "string"}}},
         )
 
@@ -938,8 +944,9 @@ class CompatibilityTest(unittest.TestCase):
             )
 
     def test_the_tree_keeps_the_copy_of_the_last_release(self):
-        # `tests/golden/protocol/` is empty until the release pull request that freezes 1.0 runs
-        # `scripts/protocol_freeze.py` (docs/engine.md#versions): the rules are proven above.
+        # The tree's schemas may change the copy that the last release froze into
+        # `tests/golden/protocol/` only as its minor version allows (docs/engine.md#versions).
+        # The tests above prove the rules.
         golden = HERE / "golden" / "protocol"
         if not (golden / "version.json").exists():
             return

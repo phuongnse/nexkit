@@ -20,7 +20,7 @@ $body
 <untrusted>
 $discussion
 </untrusted>
-$previous$current_parts$earlier_parts
+$previous$answers$current_parts$earlier_parts
 ## Note from the person who asked for this plan
 
 <untrusted>
@@ -67,19 +67,13 @@ $writing
 - `risks`: what could go wrong, and what the plan leaves out on purpose. One sentence
   each. Empty when there is nothing worth saying.
 - `acceptance_criteria`: one to six observable behaviours, each verifiable by the review
-  from what it sees: a test in the change, or the result of a project check above, run
+  from what it sees: $review_sees, or the result of a project check above, run
   once on $candidate. The review reads the code and cannot run anything, so a
   step only the implementing agent can do, such as repeated runs, putting the cause back
   or a manual probe, is not a criterion; put it in `implementation_notes`. One check per
   criterion, at most about 30 words. Describe code behaviour only. Never write criteria
   about $change_kind text, approvals, releases or other process, because no agent can
-  satisfy them.
-
-  For a failure that happens only at times, such as a flaky test, make the criterion a
-  test that reproduces the cause on every run, for example by forcing the delay or the
-  race, when one is possible. Repeated passes do not show the cause is gone. When a
-  behaviour cannot be shown by a test or a check, say so in `risks`, so the person knows
-  to confirm it.
+  satisfy them.$criteria_more
 - `implementation_notes`: the steps for the implementing agent, in order, one step each:
   the files to change, signatures, data mappings and commands to run, including checks
   only it can run. This is the place for that detail. A step may hold a short fenced code

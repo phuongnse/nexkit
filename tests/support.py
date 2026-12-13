@@ -875,7 +875,10 @@ class FakeGitHub:
     def create_pull(self, title, head, base, body):
         number = max([*self.issues, *self.pulls, 0]) + 1
         pull = self.add_pull(number, int(head.rsplit("-", 1)[1]), branch=head)
-        pull.update(title=title, body=body, base={"ref": base})
+        # As GitHub's pull requests have: a plan edit counts for the pull request when it was made
+        # after the pull request opened (`autopilot.pull_plan_edit`).
+        opened = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        pull.update(title=title, body=body, base={"ref": base}, created_at=opened)
         # GitHub lists a pull request among its author's issues.
         self.issues[number]["user"] = {"login": BOT_LOGIN}
         return pull

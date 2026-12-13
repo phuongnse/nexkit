@@ -21,6 +21,7 @@ from nexkit.report import (
     apply_criteria,
     criterion_status,
     linked_line,
+    merge_pull,
     needs_person,
     place,
     post_review,
@@ -29,6 +30,7 @@ from nexkit.report import (
     review_body,
     review_comments,
     review_failure,
+    run_status,
     shortened_line,
     status_text,
     workflow_file,
@@ -458,6 +460,112 @@ class MergeGuardTests(ReportCase):
         with mock.patch.object(host, "take", side_effect=host.Refused("no")):
             outcome, _, _ = self.merge()
         self.assertEqual(outcome, "merged")
+
+
+class SplitGuardTests(ReportCase):
+    """A part's merge waits while an issue above it, reached through autopilot's parts, is being
+    planned again or revised, or has a writer's change after its plan (`report._split_guard`)."""
+
+    def setUp(self):
+        super().setUp()
+        self.cfg = make_config(
+            autopilot={"enabled": True, "answer": "recommended", "scope": None},
+            merge={"auto": True},
+        )
+        self.target = {"pr": 6, "head": HEAD, "issue": 5, "base": "main"}
+        self.gh.add_issue(4, title="Split issue")
+        self.part(5, 4)
+        store_pending(self.gh, self.cfg, 5, 6, HEAD)
+
+    def part(self, number, parent, by_autopilot=True):
+        """Issue `number` as a part of `parent`, filed by autopilot unless `by_autopilot` is off."""
+        if by_autopilot:
+            issue = self.gh.issues[number]
+            issue.update(body=f"<!-- nexkit:part {parent} -->\nDo it.", user={"login": BOT_LOGIN})
+        self.gh.parents[number] = parent
+
+    def replanned(self, number):
+        """The stored state of `number` holds a plan run, as a writer's change leaves it."""
+        first = host.created_state(self.gh, self.cfg, number)
+        self.assertTrue(item_state.write(self.gh, number, first, (None, None)))
+        store_fields(self.gh, number, pending=[engine_run("plan", "1")])
+
+    def planned(self, number):
+        plan = self.gh.comment(number, f"{state.PLAN_MARKER}\n## Plan\n\nAdd it.")
+        first = host.created_state(self.gh, self.cfg, number)
+        self.assertTrue(item_state.write(self.gh, number, first, (None, None)))
+        return plan
+
+    def merge(self):
+        outcome, text = merge_pull(self.gh, self.cfg, self.target, {}, "", WORKFLOW, "main")
+        return outcome, text
+
+    def assertWaits(self, number):
+        outcome, text = self.merge()
+        self.assertEqual((outcome, self.gh.merged), (autopilot.SPLIT_WAITING, []))
+        self.assertIn(f"#{number} above it is being planned again", text)
+        self.assertIsNone(needs_person(outcome, self.cfg, found={"pull": True}))
+        self.assertEqual(run_status(outcome), "success")
+
+    def test_a_merge_waits_while_its_split_issue_is_planned_again(self):
+        self.replanned(4)
+        self.assertWaits(4)
+        # Nothing was told to the engine: the pending `accept` of the part stays.
+        kinds = [a["kind"] for a in item_state.read(self.gh, 5)[1]["pending"]]
+        self.assertEqual(kinds, ["accept"])
+
+    def test_a_merge_waits_for_a_writers_comment_after_the_plan_of_its_split_issue(self):
+        self.planned(4)
+        self.gh.human_comment(4, "Please also rename the second part.")
+        self.assertWaits(4)
+
+    def test_a_plan_that_no_writer_changed_does_not_hold_the_merge(self):
+        self.planned(4)
+        outcome, _ = self.merge()
+        self.assertEqual((outcome, len(self.gh.merged)), ("merged", 1))
+
+    def test_a_merge_waits_for_a_split_issue_two_levels_above_it(self):
+        self.part(4, 3)
+        self.gh.add_issue(3, title="Top")
+        self.replanned(3)
+        self.assertWaits(3)
+
+    def test_a_merge_waits_for_the_middle_issue_and_merges_once_none_moves(self):
+        self.part(4, 3)
+        self.gh.add_issue(3, title="Top")
+        self.replanned(4)
+        self.assertWaits(4)
+        # The re-plan ended: the stored state of the middle issue holds no plan run any more.
+        store_fields(self.gh, 4, pending=[])
+        outcome, _ = self.merge()
+        self.assertEqual((outcome, len(self.gh.merged)), ("merged", 1))
+
+    def test_a_merge_goes_on_without_autopilot(self):
+        self.cfg = make_config(merge={"auto": True})
+        self.replanned(4)
+        outcome, _ = self.merge()
+        self.assertEqual((outcome, len(self.gh.merged)), ("merged", 1))
+
+    def test_a_sub_issue_that_autopilot_did_not_file_is_not_held(self):
+        self.gh.issues[5].update(body="Please add it.", user={"login": "alice"})
+        self.replanned(4)
+        outcome, _ = self.merge()
+        self.assertEqual((outcome, len(self.gh.merged)), ("merged", 1))
+
+    def test_a_link_that_autopilot_did_not_file_ends_the_walk(self):
+        # The middle issue is split by hand from the top one, so a re-plan of the top holds nothing.
+        self.gh.add_issue(3, title="Top")
+        self.gh.parents[4] = 3
+        self.replanned(3)
+        outcome, _ = self.merge()
+        self.assertEqual((outcome, len(self.gh.merged)), ("merged", 1))
+
+    def test_an_unreadable_issue_above_stops_the_merge_for_a_person(self):
+        with mock.patch.object(autopilot, "split_above", side_effect=GitHubError(502, "down")):
+            outcome, text = self.merge()
+        self.assertEqual((outcome, self.gh.merged), ("merge_refused", []))
+        self.assertIn("could not read the issues above #5", text)
+        self.assertIn("/nexkit review", self.target["found"]["refused"][0])
 
 
 CRITERIA = ["add works", "sub works", "mul works"]

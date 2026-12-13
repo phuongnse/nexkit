@@ -1006,7 +1006,7 @@
       ]
     },
     "workspace": {
-      "$comment": "What the agent's workspace gives it: the checks, and which of them only the host can run, the paths only a person changes and the host's own sentences on how the agent sees and edits the change, as `text`.",
+      "$comment": "What the agent's workspace gives it: the checks, and which of them only the host can run, the paths only a person changes and the host's own sentences on how the agent sees and edits the change, as `text`, and, for a host whose agents cannot write tests, what its review can see, as `reviewSees`.",
       "type": "object",
       "properties": {
         "checks": {
@@ -1059,6 +1059,13 @@
           "$comment": "How many leading characters of a version the prompts show; without it they show a version whole.",
           "type": "integer",
           "minimum": 1
+        },
+        "reviewSees": {
+          "$comment": "Sent only by a host whose agents cannot write tests, such as a model working through the host's tools: one sentence on what the review can see of a change besides the checks' results, such as \"the draft's records, which the review reads through the application's tools\". The plan prompt asks for criteria the review can check from it, and the implement prompt asks for no test. It is the host's own fixed text outside the `<untrusted>` tags, never built from what people wrote, with no line break. Left out, the agents write tests.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "x-since": "1.8"
         }
       },
       "required": [

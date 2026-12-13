@@ -1,15 +1,15 @@
 # Plan, implement, fix and review
 
-This page is for people who use NexKit on a repository. After it, you know what each stage of a run may read and change, what it publishes, and how to change a plan.
+This page is for people who use NexKit on a repository. After it, you know what each stage of a run may read and change, what it publishes.
 
 | Stage | Agent may | Publishes | Read |
 |---|---|---|---|
 | Plan | Read the checkout and never change it | A plan comment on the issue | [Plan](#plan) |
 | Implement and fix | Change files on a disposable runner | A branch and a pull request, or commits on the pull request | [Implement and fix](#implement-and-fix) |
 | Review | Read the checkout and never change it | The pull request review and the `nexkit/review` status | [Review](#review) |
-| A person's pull request | Read the checkout and never change it | The review and both statuses, never a push or a merge | [A person's pull request](#a-persons-pull-request) |
+| A person's pull request | Read the checkout and never change it | The review and both statuses, never a push or a merge | [A person's pull request](a-persons-pull-request.md#a-persons-pull-request) |
 
-What each stage can see and change is set out in [Agents](agents-and-profiles.md#what-each-stage-can-see-and-change). What a run's jobs are, and what you see during one, is in [How it works](how-it-works.md). What NexKit does after a merge, and when a person closes an issue or a pull request, is in [Merged and closed work](merged-and-closed-work.md).
+What each stage can see and change is set out in [Agents](agents-and-profiles.md#what-each-stage-can-see-and-change). What a run's jobs are, and what you see during one, is in [How it works](how-it-works.md). What NexKit does after a merge, and when a person closes an issue or a pull request, is in [Merged and closed work](merged-and-closed-work.md). What a stage writes when the issue needs no change is in [When no change is needed](when-no-change-is-needed.md). How to change a plan, before and after `/nexkit go`, is in [Change a plan](change-a-plan.md#change-a-plan).
 
 ## What every agent writes
 
@@ -77,40 +77,6 @@ For a failure that happens only at times, the plan prefers a test that reproduce
 
 A re-plan revises the latest plan. The agent gets that plan and the discussion since it. It keeps what nothing asks to change and applies what the discussion and the note ask for. Where the issue now differs from the plan, the issue wins. A note that asks for a plan from scratch, such as `/nexkit plan from scratch`, makes the agent plan again without the latest plan's choices. *Since the last plan* says which happened, and lists each decision, acceptance criterion or scope item that was added, changed or removed.
 
-## When no change is needed
-
-A plan or an implement round may find that the issue needs no change, and it says so in `no_change`. For example, a commit on the base branch already fixed the failure. Or a CI failure came from outside the repository, such as a download host that refused requests, and a newer run of the workflow passed on the default branch. The evidence names that cause and the run that passed since. A `no_change` with no text, once quotes and whitespace are removed, such as `""`, is no finding. The plan or round then goes on as with an empty string.
-
-A plan that finds no change is needed writes the finding in `no_change`. With autopilot, the issue closes with it.
-
-An implement agent that finds no change is needed writes the finding and its evidence in `no_change`, and changes nothing. The run's comment adds a link to each run that passed since. If the issue, the plan or the discussion says to stop without a change in that case, the agent returns `done`. NexKit then opens no pull request, closes the issue as completed, and the run's comment shows the finding (outcome `no_change`).
-
-Otherwise the agent returns `blocked` with a question whose recommended option is to close the issue. The question names that option in `closes`, and [autopilot](work-without-a-command.md#autopilot) answers it by closing the issue.
-
-A round blocked for any other reason leaves `no_change` empty. A round that changed files and returned `done` is a change, whatever `no_change` holds. NexKit publishes it as usual, adds the text to the pull request's *Notes for the reviewer*, shows it in the round's comment as a note from the implement agent, and keeps the issue open. Only a round that changed no file closes the issue with its finding.
-
-## Change a plan
-
-Every change to a plan goes into the plan or the round that implements it. The plan is the contract: it holds the acceptance criteria that the review checks the pull request against, and it is the record a later reader looks at. A change that lives only in a follow-up issue is missing from both.
-
-- Before `/nexkit go`, or after a `/nexkit go` that stopped, comment the change on the issue, so the next plan holds it. With autopilot, a collaborator's comment after the latest plan, or after the stopped `/nexkit go`, makes NexKit plan again. Without autopilot, comment `/nexkit plan`. This also changes an answer that autopilot gave.
-- With autopilot, a writer's edit of the issue's title or text, or of their own comment on it, after the latest plan works like a comment, so NexKit plans again before `/nexkit go`. An edited comment counts as a new one, even if posted before the plan. The run comment names the editor and links the edit, and *Since the last plan* shows it as a line diff. An edit starts nothing when it changes only whitespace, Markdown formatting or checkboxes, or comes from a bot, someone without write access or, for a comment, someone but its author.
-- With autopilot, a writer's edit of the plan comment beyond its checkboxes, before `/nexkit go`, works like a comment too: NexKit plans again, and *Since the last plan* shows a line diff from the text NexKit wrote, taken from GitHub's edit history. Its markers are never read, and the new plan comment takes its place.
-  [Some edits still wait for a person](needs-a-person.md#a-comment-of-nexkit-was-changed-by-someone-else).
-- A change that comes while a plan or implement round runs waits for the round to end. The round's run comment says so in a **Change:** line, naming who changed it and linking the change. With autopilot, one more plan follows the round, however many changes came, unless the round opened a pull request, where a fix round carries the change on, as the bullet on `/nexkit go` says. Changes made while a hold label is on start nothing, and one plan follows when the label is removed.
-- A writer's change of requirements while a fix or review round of the pull request runs waits for the round to end too. The round's comment on the pull request says so in a **Change:** line, naming who changed what and linking it. With autopilot, one fix round carries the change on after this round and revises the plan's criteria. Without autopilot, `/nexkit fix <change>` on the pull request carries it on. A comment from someone who cannot write, a command and the App's edits give no line.
-- Without autopilot, nothing plans again by itself after a change. NexKit's next reply on the issue, to a person who can write, while the issue is open, no run is pending and no pull request is open, says that the issue changed since its plan and that `/nexkit plan` plans it again. The run comment of a `/nexkit go` on such an issue says it too, and that the round implements the plan as it was.
-- Without autopilot, while the pull request is open, a writer's change of requirements starts nothing. NexKit's next reply on the issue or the pull request, to a person who can write, while no run is pending, names the change and says that `/nexkit fix <change>` on the pull request carries it on and revises the plan's criteria. A fix round that carried the change on ends the line. A reply to a `/nexkit fix` on the pull request never has it.
-- NexKit adds 👀 to each comment it takes as a change, also one that waits for a running round. Deleting a comment does not undo its change: comment the new rule instead.
-- Once `/nexkit go` has started, post the change on the pull request as `/nexkit fix <change>`. The fix round decides which acceptance criteria the change adds, changes or drops, and NexKit rewrites the plan's *Acceptance criteria* to match, as [Implement and fix](#implement-and-fix) says.
-- With autopilot, while the pull request is open, a writer's edit of the issue or of their own comment, or a plain comment on the issue or the pull request, starts one such fix round by itself, with what changed as its note. Its run comment names who changed what, and the line under the revised criteria names the writer. It counts no automatic round. Changes that come while a round runs get one round after it. A comment that asks for no change, such as a question, still starts a round.
-- The pull request merges only after that fix round ([Automatic merge](merges-and-waits.md#automatic-merge)).
-- After the pull request merged or the issue closed, nothing carries a change on. Open a new issue for it. With autopilot, a writer's comment or edit then gets one reply that says so: see [A change after the merge or the close](merged-and-closed-work.md#a-change-after-the-merge-or-the-close).
-- State only the changes. A re-plan keeps what no newer comment changes, so accepted choices need no comment. Write one short line per change, with the exact values, names and rules, and link what the issue or the docs already say. For example: `Change: limit 2,000 characters; trim before saving; no new endpoint.`
-- To change the profile, comment `/nexkit plan Use the <profile> profile` (see [Profiles](agents-and-profiles.md#profiles)).
-- After the re-plan, check that *Since the last plan* lists every change that was asked for, and that nothing else changed without a reason.
-- Use `/nexkit plan from scratch` only when the plan has gone wrong, and see [Plan](#plan) for what it drops. First comment every choice to keep.
-
 ## Implement and fix
 
 The implement round writes the change for an approved plan, with full access to a disposable runner. A fix round changes an open pull request for the feedback it has.
@@ -132,6 +98,8 @@ Every fix round's prompt also lists the pull request's earlier fix rounds, from 
 Besides `summary`, a fix result has `cause`: the cause of the failures the round addressed, with the evidence that shows it, such as trace, log or output lines, or an empty string. It also has `cause_outside`: whether that cause lies outside the code. Only an automatic round after failing checks uses `cause_outside` (see [Failing checks the base branch fixed](base-branch.md#failing-checks-the-base-branch-fixed)). The round's comment and commit message show a cause when there is one, and so does the next review's *Previous round* section.
 
 A fix round that a person's note started, such as `/nexkit fix Allow names up to 200 characters`, or that autopilot started to carry a writer's change on, also shows the plan's acceptance criteria and asks which of them the note adds, changes or drops. When the note changes any, the fix result lists the whole revised criteria in `acceptance_criteria`, each untouched criterion word for word. When it changes none, as "fix the typo in the error message" does, the list is empty or left out.
+
+When the branch already does what the note asks, the agent changes no files and returns the revised list with `already_done: true`. The round publishes no commit and revises the criteria as below.
 
 Failing checks and review findings are no change of requirements, so a round without a note, such as an automatic one, shows no criteria and revises none.
 
@@ -199,18 +167,3 @@ The reviewer first returns a `resolution` for each earlier finding (`resolved`, 
 After a fix round that merged the base branch, the diff since the reviewed commit leaves out the changes the merge brought from the base branch. It starts from git's own merge of the reviewed commit with the merged base commit.
 
 When this run's fix round merged the base branch and the merge had conflicts, the prompt also has a *Merge* section. It holds the conflicted files and what each side changed in them before the merge. The reviewer checks that both sides survived in each file. A dropped side is a blocking finding, unless a person's note asked for it. A merge without conflicts adds no *Merge* section.
-
-## A person's pull request
-
-NexKit reviews a person's pull request, but it never pushes to it or merges it. A change to `protected_paths`, such as a NexKit upgrade, is a person's pull request, and those are the changes that matter most to review. So `/nexkit review`, from someone with write access, also works on a pull request that NexKit did not open, from a branch of this repository.
-
-The run is the review round of a NexKit pull request, shown as `review (person)`. Its `verify` job runs `setup` and the checks on the head, as the configuration on the default branch says, without secrets. Then the `review` job reviews it. Both statuses are set on that head.
-
-- It pushes nothing, starts no fix or conflict round, and never merges, also with `merge.auto` on. A round whose review gave a verdict ends as `person_reviewed`, whatever the checks and the review found, and nobody is mentioned. The review says that a person makes any change. A review that gave none ends as on any pull request: it runs again after a transient error, after the waits of `retry.wait_minutes`, and otherwise `notify` hears of it.
-- The reviewer gets no plan. It judges the change against the pull request's title and description. It reviews `.github/`, `.nexkit/` and every other protected path like any other code, since a person wrote them. With no plan there are no acceptance criteria. NexKit drops any the reviewer still gives, so none blocks the review or waits for a person.
-- When the change touches `.nexkit/config.json`, `route` also reads that file at the head through the API, and loads it as `nexkit doctor` does, with NexKit's own code. Nothing of the head runs, and the checks still come from the default branch's configuration.
-
-  NexKit reads its configuration only from the default branch, so a file it refuses would stop every command once it merged, the one on the pull request that corrects it included. Such a file fails `nexkit/checks`, whose description and the round's comment name the error, whatever the checks and the review found, so the pull request cannot merge where the rules require that status. A file that loads changes nothing in the round. When GitHub does not answer, the status fails too, and says so.
-- The state comment keeps the review, so the next `/nexkit review` sees its findings.
-- `/nexkit fix` is refused there. A pull request that changes no file has nothing to review. A pull request from a fork runs nothing, since its checks would run code that nobody with write access pushed. Each reply says why.
-- Autopilot and `nexkit status` leave such a pull request out. Each review takes a new comment, so a new commit needs `/nexkit review` again. No sweep looks after a run lost on the way. Its comment says running, and both statuses stay `pending`, also where the rules require them, until a writer comments the command again.

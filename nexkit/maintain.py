@@ -39,6 +39,7 @@ from .state import (
     CONTINUED,
     FAILURE,
     MAX_PASSED,
+    NOTHING_DONE,
     PAUSED,
     RUNNING,
     SUCCESS,
@@ -1475,7 +1476,7 @@ def _unapprovable(gh, decision):
     texts stay here."""
     pr = decision["pr"]
     rounds = _rounds(gh, pr)
-    found = [(c, run) for c, run in rounds if run.get("outcome") != "up_to_date"]
+    found = [(c, run) for c, run in rounds if run.get("outcome") not in NOTHING_DONE]
     if not found:
         return f"#{pr} has no round to merge after the approval.", None, None
     comment, run = found[-1]

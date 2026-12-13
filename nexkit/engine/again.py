@@ -204,6 +204,9 @@ class Again:
         if result.get("notRun"):
             self.not_run(action)
             return
+        if result.get("noChangeAsked"):
+            self.no_change_asked(action)
+            return
         if stage == "fix" and result.get("upToDate"):
             self.up_to_date()
             return

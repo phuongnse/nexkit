@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run every agent stage against a real agent runtime on a tiny repository.
+"""Run every agent stage, and the change check, against a real agent runtime on a tiny repository.
 
 This is the check that a runtime version works with NexKit: it exercises the real CLI
 flags, event stream and structured results that unit tests replace with a fake. It costs
@@ -27,7 +27,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from nexkit import agent, protocol  # noqa: E402
+from nexkit import agent, change_check, protocol  # noqa: E402
 from nexkit.agent import action_for, run_action  # noqa: E402
 from nexkit.config import validate  # noqa: E402
 from nexkit.context import current_fix, for_prompt  # noqa: E402
@@ -222,6 +222,45 @@ def result_again(root, program):
         raise SystemExit(f"result again: the session did not go on where it stopped: {result}")
     counted("result again", result)
     conforms("result again", ran, "triage")
+
+
+def change_check_answers(root, program):
+    """The change check says that a question asks for no change, and that a request asks for one."""
+    cases = [
+        ("Thanks! Which Python versions did you run the tests on?", False),
+        ("Please also make add() accept an optional third number c, default 0, with a test.", True),
+    ]
+    for number, (text, want) in enumerate(cases, 1):
+        comment = {
+            "login": "olivia",
+            "link": "https://github.com/acme/app/pull/2#issuecomment-1",
+            "text": text,
+        }
+        check = {
+            "number": 1,
+            "stage": "fix",
+            "title": CONTEXT["title"],
+            "criteria": ["add(2, 3) returns 5"],
+            "comments": [comment],
+        }
+        out = root / f"change-check-{number}"
+        result = change_check.ask(check, CONFIG["cfg"], out, program=program)
+        keys = ("status", "output", "error", "tokens")
+        print(f"change check: {json.dumps({k: result.get(k) for k in keys})}", flush=True)
+        if result["status"] != "done":
+            raise SystemExit(f"change check: the check stopped: {result.get('error')}")
+        output = result["output"]
+        found = agent.problems(output, change_check.SCHEMA)
+        if found:
+            raise SystemExit(f"change check: the result does not fit its schema: {found}")
+        if output["asks_change"] != want or not output["reason"]:
+            raise SystemExit(f"change check: wanted asks_change {want} with a reason, got {output}")
+        counted("change check", result)
+        outcome = change_check.outcome(result)
+        if want and outcome is not None:
+            raise SystemExit(f"change check: a request ended the round: {outcome}")
+        if not want and (outcome or {}).get("status") != change_check.STATUS:
+            raise SystemExit(f"change check: a question did not end the round: {outcome}")
 
 
 def conforms(name, ran, stage):
@@ -424,6 +463,7 @@ def main():
 
         triage(root, args.program)
         result_again(root, args.program)
+        change_check_answers(root, args.program)
         plan = stage("plan", work, root / "plan", args.program)
         for field in ("changes", "acceptance_criteria", "implementation_notes"):
             if not plan["output"][field]:

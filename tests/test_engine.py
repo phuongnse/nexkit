@@ -402,6 +402,7 @@ class ProgramTest(unittest.TestCase):
         self.assertFalse(machine.DEFAULTS["splits"])
         self.assertIs(machine.DEFAULTS["reviseSplits"], False)
         self.assertNotIn("reviseSplits", machine.KEPT)
+        self.assertNotIn("parentEnd", machine.KEPT)
 
     def test_the_answers_and_split_policies_are_refused_outside_their_values(self):
         cases = [
@@ -1003,6 +1004,8 @@ class RequirementsTest(unittest.TestCase):
 
     def test_a_change_during_the_carrying_round_waits_for_one_more_round_after_it(self):
         item = Played(self.auto).to_ready().send(changed())
+        # The round has begun (`actionStarted`): the change after it is for the round after.
+        item.send({"kind": "actionStarted", "action": "runAgent"})
         item.send(changed())
         record = item.state["requirementsChanged"]
         self.assertEqual(sorted(record), ["carrying", "next", "since"])
@@ -1013,6 +1016,71 @@ class RequirementsTest(unittest.TestCase):
         self.assertEqual(item.state["requirementsChanged"], {"since": record["next"]})
         item.checks().finish("runAgent", "@agent:review")
         self.assertEqual(item.run("fix")["by"], "person")
+
+    def test_a_change_before_the_carrying_round_begins_makes_no_second_round(self):
+        # The round is issued, and its note is built when it begins, so it shows this change.
+        item = Played(self.auto).to_ready().send(changed())
+        record = dict(item.state["requirementsChanged"])
+        item.send(changed())
+        self.assertFalse(item.answer["changed"])
+        self.assertEqual(item.state["requirementsChanged"], record)
+        item.finish("runAgent", "@agent:fix").publish("v2")
+        self.assertNotIn("requirementsChanged", item.state)
+        item.checks().finish("runAgent", "@agent:review")
+        self.assertNotIn("runAgent", item.kinds())
+
+    def test_an_automatic_round_leaves_a_waiting_change_for_a_persons_round(self):
+        # Without automatic approval the change waits, and a conflict starts the engine's own
+        # round, whose note does not show it.
+        policies = {"accept": "autoWhenPassed", "conflicts": "resolve"}
+        item = Played(policies)
+        item.send({"kind": "created"}).send({"kind": "requested", "what": "go"})
+        item.finish("runAgent", "@agent:implement").publish("v1").checks().send(changed())
+        item.finish("runAgent", "@agent:review")
+        record = dict(item.state["requirementsChanged"])
+        conflict = {"kind": "changeObserved", "changeId": "308", "version": "v1"}
+        item.send({**conflict, "conflicts": True, "merged": False, "empty": False})
+        self.assertIsNone(item.run("fix").get("by"))
+        self.assertEqual(item.state["requirementsChanged"], record)
+        item.send({"kind": "actionStarted", "action": "runAgent"})
+        item.send(changed())
+        self.assertEqual(item.state["requirementsChanged"], record)
+        item.round("v2")
+        self.assertEqual(item.state["requirementsChanged"], record)
+        # A person's round carries the change, and it starts from the first change.
+        item.send({"kind": "changesRequested", "by": WRITER})
+        self.assertEqual(item.run("fix")["by"], "person")
+        self.assertEqual(item.state["requirementsChanged"], {**record, "carrying": True})
+        item.round("v3")
+        self.assertNotIn("requirementsChanged", item.state)
+
+    def test_an_automatic_round_does_not_clear_a_change_that_an_earlier_round_left_carrying(self):
+        policies = {"accept": "autoWhenPassed", "conflicts": "resolve"}
+        item = Played(policies)
+        item.send({"kind": "created"}).send({"kind": "requested", "what": "go"})
+        item.finish("runAgent", "@agent:implement").publish("v1").checks().send(changed())
+        item.finish("runAgent", "@agent:review")
+        # A person's round that stopped without a publish left the mark.
+        item.state["requirementsChanged"]["carrying"] = True
+        record = dict(item.state["requirementsChanged"])
+        conflict = {"kind": "changeObserved", "changeId": "308", "version": "v1"}
+        item.send({**conflict, "conflicts": True, "merged": False, "empty": False})
+        self.assertIsNone(item.run("fix").get("by"))
+        item.finish("runAgent", "@agent:fix").publish("v2")
+        # The round showed no change, so it carried none.
+        self.assertEqual(item.state["requirementsChanged"], record)
+
+    def test_a_persons_fix_request_and_retry_carry_the_change(self):
+        for short in ({"kind": "changesRequested"}, {"kind": "requested", "what": "fix"}):
+            with self.subTest(kind=short["kind"]):
+                policies = {"accept": "autoWhenPassed", "conflicts": "resolve"}
+                item = Played(policies)
+                item.send({"kind": "created"}).send({"kind": "requested", "what": "go"})
+                item.finish("runAgent", "@agent:implement").publish("v1").checks().send(changed())
+                item.finish("runAgent", "@agent:review")
+                item.send({**short, "by": WRITER})
+                self.assertEqual(item.run("fix")["by"], "person")
+                self.assertTrue(item.state["requirementsChanged"]["carrying"])
 
     def test_changes_during_a_hold_start_one_fix_round_when_it_ends(self):
         item = Played(self.auto).to_ready().send({"kind": "held"})
@@ -1060,8 +1128,8 @@ class RequirementsTest(unittest.TestCase):
         item.send({**approved, "by": WRITER})
         self.assertEqual(item.answer["actions"], [])
         self.assertEqual(item.state["state"], "ready")
-        # A fix request carries the change on, and the item then accepts as usual.
-        item.send({"kind": "changesRequested"})
+        # A person's fix request carries the change on, and the item then accepts as usual.
+        item.send({"kind": "changesRequested", "by": WRITER})
         item.run("fix")
         item.round("v2")
         self.assertEqual(item.kinds(), ["accept"])
@@ -1141,7 +1209,8 @@ class RequirementsTest(unittest.TestCase):
         self.assertEqual(item.state["state"], "failed")
         self.assertIn("since", item.state["requirementsChanged"])
         # The next round that starts carries it on.
-        item.send({"kind": "requested", "what": "retry"})
+        # A person's retry: the engine's own rounds show no change, so only a person's carries.
+        item.send({"kind": "requested", "what": "retry", "by": WRITER})
         self.assertEqual(item.state["requirementsChanged"].get("carrying"), True)
 
 

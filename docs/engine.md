@@ -72,10 +72,12 @@ of the protocol it speaks (see [versions](#versions)):
 
 All three read no network and no clock. Their only files are the engine's own package files: the
 prompt templates and the protocol's schemas, which each request is checked against. The time is a
-field of each event. They hold no secret and never see one. The policies of the host come with
-every call, as the host's configuration reads at that moment, and the state keeps the ones that a
-running round started with, but `lostWaits`, `budgets` and `agents`, which apply as the host gives
-them at each step.
+field of each event. They hold no secret and never see one.
+
+The policies of the host come with every call, as the host's configuration reads at that moment.
+The state keeps the policies that a running round started with, except `lostWaits`, `budgets` and
+`agents`, which apply as the host gives them at each step. A round never keeps `parentEnd` or
+`reviseSplits`, because only a split parent reads them and a parent is never in a round.
 
 The states of a work item are in [the states of a work item](engine-states.md), and the events
 and actions that move it between them are in [events and actions](engine-events.md). The runners,
@@ -140,9 +142,10 @@ How a host fetches a stage's inputs, and what `prompt` reads and answers, are in
   compare signatures.
 
   When a document would still pass the limit, the engine shortens texts that a person reads in full
-  where the host keeps them, each to the most that fits, in this order: the findings, the questions
-  and their options, the protected paths, the attention's text, and the names of repeated checks
-  past the 10 that a diagnosis round looks into, which only the host keeps for people.
+  where the host keeps them, each to the most that fits, in this order: the suggestions and then the
+  blocking findings, the questions and their options, the protected paths, the attention's text, and
+  the names of repeated checks past the 10 that a diagnosis round looks into, which only the host
+  keeps for people.
 
   Only then does it shorten the history: the last review's suggestions and then its blocking
   findings, the fix records' notes, summaries and causes and the note of the round under way, the
@@ -279,8 +282,12 @@ adapter's tests and the answers as what its adapter carries out.
 
   `tests/golden/state/v<N>/` holds a stored document for every state of each schema version, and a
   test steps each one with a `tick`: the engine must read it and answer at the current version.
-  Until the copy that the next bullets describe exists, the golden documents' test holds the rule,
-  and a change that keeps the version but breaks no golden is the review's to catch.
+
+  The copy of the last released minor version in `tests/golden/protocol/` holds `state.schema.json`
+  at an older state schema version. The freeze check (next bullets) compares `state.schema.json`
+  only when its state schema version did not go up, so it skips the state schema until the next
+  release replaces the copy. Until then, the golden documents' test holds the rule, and a change
+  that keeps the state schema version but breaks no golden is the review's to catch.
 - **Major and minor.** Every message carries the protocol's major version, `"protocol": 1`.
   The release of NexKit 7.0 freezes it as 1.0. From 1.0 on, each additive change raises the
   minor version, and every field it adds carries `"x-since": "1.<minor>"` in its schema; a new

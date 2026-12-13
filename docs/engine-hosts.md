@@ -11,7 +11,7 @@ A runner runs one agent session for one stage. Its contract is part of the proto
 - the agent, model and effort, which are the stage's values in the `agents` policy, each null when the host gives none. The agent's fallbacks stay the runner's: it runs them in turn within the one action;
 - the budget in tokens, time and model calls, a session id to ask the same session again, and for a fix round the checks it looks into first (`diagnose`).
 
-Its result gives the stage's result (`output`), the tokens (`tokens`), the seconds (`seconds`), a usage limit with its reset (`limit`), whether the stop was transient (`transient`), whether it timed out (`timedOut`), whether no result fit the schema (`noResult`), the error that stopped it (`error`), the session's id (`session`), whether an edit by someone without write access stopped it before its agent (`untrusted`), whether a fix round had nothing to do (`upToDate`), whether it never started (`notRun`, protocol 1.2), whether a fix run stopped in the runner's preparation (`setup`, protocol 1.5), and the version of the change it produced (`changeVersion`).
+Its result gives the stage's result (`output`), the tokens (`tokens`), the seconds (`seconds`), a usage limit with its reset (`limit`), a transient stop (`transient`), a time-out (`timedOut`), no result that fit (`noResult`), the error (`error`), the session's id (`session`) and the produced version (`changeVersion`). It also says whether an edit by someone without write access stopped it (`untrusted`), a fix round had nothing to do (`upToDate`), it never started (`notRun`, protocol 1.2), its comments ask for no change (`noChangeAsked`, protocol 1.7), or a fix run stopped in the runner's preparation (`setup`, protocol 1.5).
 
 A limit on what work costs belongs where its facts are:
 
@@ -22,7 +22,7 @@ A limit on what work costs belongs where its facts are:
 A runner is one of two kinds:
 
 - **An agent CLI in a workspace:** the agent works on files, and the host publishes them. This repository's is [one host's runner](github-host-runner.md#githubs-runner).
-- **A model with tools:** the agent works only through the tools the host offers for the stage, such as an MCP server. A host that keeps its users' keys implements it itself, so that a key never leaves the host.
+- **A model with tools:** the agent works only through the tools the host offers for the stage, such as an MCP server. A host that keeps its users' keys implements it itself, so that a key never leaves the host. Its agents usually cannot write tests, so such a host names what its review can see in the `workspace` input's `reviewSees` (protocol 1.8), and its plans ask for criteria the review can check from that, not for a test ([the prompt](engine-prompt.md#the-prompt)).
 
 The engine never sees a secret, and each runner gets only its own provider's. A usage limit belongs to an account or a key: the item waits for the reset, and the sweep starts no item on that account until then.
 
@@ -57,7 +57,7 @@ A host gives the engine its policies in its configuration. Each has a default, w
 | Answers (`answers`) | `never`, `recommended`; the engine answers only with `autoWhenClean` | `never` |
 | Review after failing checks (`reviewAfterFailingChecks`) | `always`, `onlyAfterPassing` | `onlyAfterPassing` |
 | Accept (`accept`) | `person`, `autoWhenPassed` | `autoWhenPassed` only when the application and the request allow it, else the person who sent it |
-| Fix rounds (`fixRounds`) | 0–10 | 3; a request for changes and a retry start the count again |
+| Fix rounds (`fixRounds`) | 0–10 | 3; the rounds a person requests or retries count nothing |
 | When fix rounds run out (`whenRoundsRunOut`) | `person`, `failed` | `person`: the draft is ready with its open findings |
 | Conflicts (`conflicts`, `conflictRounds`) | `person`, `resolve`, `redo`, by who accepted; the most rounds that resolve or redo, 1–10 | The agent's accept: `redo` on a new draft. A person's accept: the person asks to make it again |
 | Budgets (`budgets`) | Tokens, seconds and model calls per stage; tokens and seconds per item | Tokens and time per request, model calls per stage |
@@ -121,7 +121,7 @@ Each host maps its platform onto the engine's words. The table says what a host 
 [`tests/apphost.py`](../tests/apphost.py) is the example of an application host. It reaches the
 engine only over HTTP, stores each request's state in a row and carries out only pending actions.
 [`tests/test_apphost.py`](../tests/test_apphost.py) plays it against `nexkit-engine serve`. The host keeps
-a clock that sends `tick` when a wait's time comes, makes parts that start when created, and carries
-out every action kind, which a test checks. It also keeps each prompt it gets: the plan, implement, fix
-and review prompts of one request are kept as goldens in `tests/app-prompts/`, as
-[Testing](testing.md#which-check-covers-what) says.
+a clock that sends `tick` when a wait's time comes, makes parts that each start once every part they
+need has closed, and carries out every action kind, which a test checks. It also keeps each prompt
+it gets: the plan, implement, fix and review prompts of one request are kept as goldens in
+`tests/app-prompts/`, as [Testing](testing.md#which-check-covers-what) says.

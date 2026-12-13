@@ -54,7 +54,7 @@ A change of the title, the text or the plan comment (as `plan-edit`; with an ope
 
 A plain comment is sent as `commented`, with the role `writer` when its author can write now, `reader` when a collaborator cannot, and `outside` otherwise. With an open pull request, only a writer's comment changes the requirements, and it gets 👀.
 
-The text of each revision comes from GitHub's edit history. A run takes only the newest change of the title or text, and the re-plan's prompt lists each change under *Since the last plan*. An edit waits for the next run or the sweep: NexKit adds no `edited` trigger.
+The text of each revision comes from GitHub's edit history. A run takes only the newest change of the title or text, and the re-plan's prompt lists each change under *Since the last plan*. An edit of the title, the text or a comment waits for the next run or the sweep. The workflow's only `edited` trigger is a person's edit of a plan comment, for `merge.auto` ([Workflow file](workflow-file.md#workflow-file)).
 
 `nexkit route`, the first job of every run in the group, takes the events before the run's own work. It fails the run when every write loses, and the event stays for the next run.
 

@@ -1263,6 +1263,11 @@ class SweepTests(AutopilotCase):
         stopped it, with its record as the `report` job left it: a run that a person started, as
         `fields` do not say it is automatic. Returns its comment."""
         comment = self.run_comment(6, "review", status=status, round=2, trigger="review", **fields)
+        return self.rate_limited(comment, now, reset)
+
+    def rate_limited(self, comment, now, reset):
+        """End the run of `comment` without a report while a GitHub rate limit stopped it: its
+        agent job passed, its `report` job failed and left the record of the limit."""
         run = self.runs
         self.gh.runs[run] = {"status": "completed", "run_attempt": 1}
         started = iso(now - timedelta(minutes=1))
@@ -1283,6 +1288,61 @@ class SweepTests(AutopilotCase):
         self.gh.run_artifact_list[run] = [artifact]
         self.gh.zips[artifact["id"]] = data.getvalue()
         return comment
+
+    def waiting_plan(self, wake):
+        """Issue 5 as a plan run that stopped on a transient error left it: planning, with a wait
+        for a time that ends at `wake` and no pending run, and no counted loss."""
+        self.issue(5)
+        self.plan_started(5)
+        found = item_state.read(self.gh, 5)
+        stamp = iso(wake)
+        wait = {"id": "w1.1", "for": "time", "until": stamp, "on": None}
+        action = {"id": "a1.2", "next": None, "kind": "wait", "wait": "w1.1", "until": stamp}
+        doc = {**found[1], "pending": [action], "waits": [wait], "again": {"transient": 1}}
+        doc["revision"] += 1
+        self.assertTrue(item_state.write(self.gh, 5, doc, found))
+
+    def assert_plan_started(self, step):
+        self.assertEqual(step["state"], "start")
+        self.assertEqual((step["command"], step["target"]), ("plan", 5))
+        doc = item_state.read(self.gh, 5)[1]
+        self.assertEqual(doc["waits"], [])
+        self.assertEqual(
+            [a.get("stage") for a in doc["pending"] if a["kind"] == "runAgent"], ["plan"]
+        )
+
+    def test_a_plan_that_a_rate_limit_stopped_after_it_stored_a_wait_starts_when_it_ends(self):
+        # A reported case: the plan's agent ran, its report failed with a rate limit, and
+        # the state held a wait for a time but no pending run.
+        now = datetime.now(UTC)
+        wake = now + timedelta(minutes=4)
+        self.waiting_plan(wake)
+        comment = self.run_comment(5, "plan", status="running", autopilot=True)
+        self.rate_limited(comment, now, now + timedelta(minutes=30))
+        before = item_state.read(self.gh, 5)[1]
+        step = autopilot.assess(self.gh, self.cfg, self.gh.issues[5], {}, now=now, write=True)
+        self.assertEqual(step["state"], "active")
+        self.assertNotIn("person", step)
+        self.assertNotIn("refused", step["reason"])
+        self.assertIn(f"again after {wake:%H:%M} UTC", step["reason"])
+        self.assertEqual(item_state.read(self.gh, 5)[1], before)
+        step = autopilot.assess(
+            self.gh, self.cfg, self.gh.issues[5], {}, now=wake + timedelta(minutes=1), write=True
+        )
+        self.assert_plan_started(step)
+
+    def test_a_plan_run_already_marked_lost_with_a_stored_wait_starts_at_the_next_sweep(self):
+        # What the sweep before the fix left: the run shows as lost, and a person is asked.
+        now = datetime.now(UTC)
+        wake = now - timedelta(hours=1)
+        self.waiting_plan(wake)
+        reason = "The engine answers [] after a lost run, which it cannot do."
+        self.run_comment(
+            5, "plan", status="failure", outcome="lost", autopilot=True, attention=reason
+        )
+        self.gh.runs[self.runs] = {"status": "completed", "run_attempt": 1}
+        step = autopilot.assess(self.gh, self.cfg, self.gh.issues[5], {}, now=now, write=True)
+        self.assert_plan_started(step)
 
     def test_a_persons_review_that_a_rate_limit_stopped_pauses_as_theirs_and_mentions_no_one(self):
         self.issue(5)

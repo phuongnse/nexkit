@@ -523,6 +523,12 @@ class Pipeline:
             # Every job up to the review succeeded, as the round published and stored its pull
             # request, and then `report` failed: the run ended without a report.
             self.gh.jobs[run_id] = ended_jobs("agent", "publish", "verify", "review", "report")
+            if outcome.get("stored_wait"):
+                # An earlier job of the run stored a wait to run the stage again, after a
+                # transient error, before the report failed.
+                host.stage_transient(
+                    self.gh, self.cfg, decision, datetime.now(UTC), "Overloaded.", write=True
+                )
             if "rate_limit" in outcome:
                 self.rate_limited(run_id, outcome["rate_limit"])
             autopilot.after_unreported(self.gh, self.cfg, "nexkit.yml", "main", run_id)
@@ -3708,6 +3714,32 @@ class ScenarioTests(unittest.TestCase):
         # No record of a rate limit: a lost run, as it always was.
         for number in (5, 6):
             self.assertFalse([c for c in pipe.gh.run_comments(number) if c["run"].get("limited")])
+        pipe.check(quiet=True)
+
+    def test_a_plan_whose_report_failed_after_it_stored_a_wait_is_planned_again_with_no_person(
+        self,
+    ):
+        # The run stored a wait to run the plan again, and then its report failed with a rate
+        # limit: the state holds a wait but no pending run and no counted loss.
+        plans = itertools.count()
+
+        def script(pipe, inputs):
+            if inputs["command"] != "plan":
+                return done()
+            if next(plans) < 1:
+                return {
+                    "unreported": True,
+                    "stored_wait": True,
+                    "rate_limit": timedelta(minutes=30),
+                }
+            return plan()
+
+        pipe = Pipeline(self, config(), script)
+        pipe.issue(5)
+        self.assertEqual(pipe.play(), [("plan", 5), ("plan", 5), ("go", 5)])
+        self.assertEqual([outcome for *_, outcome in pipe.played[:2]], ["unreported", "planned"])
+        self.assertEqual(pipe.gh.issues[5]["state"], "closed")
+        self.assertFalse(pipe.gh.comments_matching(5, "a person is needed"))
         pipe.check(quiet=True)
 
     @staticmethod

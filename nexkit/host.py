@@ -5680,10 +5680,13 @@ def lost_again(
     from autopilot's record. A stored state that holds the command's pending action, a `runAgent`
     of its stage or `runChecks` for a review, gets `actionLost` at the time of the last start,
     as the engine measures a wait from the loss, and then the tick of its wait when that wait is
-    due already, both as one write. A stored state that counted
-    the loss already, with a `time` wait, gets only the tick of that
-    wait once it is due, and before then the step says when autopilot starts the command again
-    and nothing is sent. The run that the loss answers is the command's own, or the only run
+    due already, both as one write. A stored state with no pending run
+    of the command, a `time` or `usageLimit` wait and no attention that asks for a person, as
+    after a loss that it counted or a transient error or usage limit that it waited out, gets
+    only the tick of that wait once it is due, and before then the step says when autopilot
+    starts the command again and nothing is sent. Its tick has the id `lost-tick-<n>-<count>`
+    after a counted loss, and `lost-wait-tick-<n>-<until>` otherwise, since the engine takes an
+    id once. The run that the loss answers is the command's own, or the only run
     that the state holds. A review that a branch update started, whose update the state still
     holds as pending, since only that review stores its result, gets the update's result first,
     with the pull request's head now (`lost-updated-<pull>-<old head>`), so that the loss answers
@@ -5767,7 +5770,7 @@ def lost_again(
             )
     action = (pending["kind"], pending.get("stage")) if pending else None
     again = doc.get("again") or {}
-    wait = next((w for w in doc.get("waits") or [] if w["for"] == "time"), None)
+    wait = next((w for w in doc.get("waits") or [] if w["for"] in ("time", "usageLimit")), None)
     rest = (extra, person, label)
     updating = None
     if pending is None and pull is not None and stage == "review":
@@ -5867,12 +5870,24 @@ def lost_again(
 
         kind = "usageLimit" if limit else "time"
         kept = decide_all(gh, cfg, number, row, action=names, wait=kind, until=due, **options)
-    elif wait is not None and again.get("lost"):
-        tries = again["lost"] - 1
+    elif wait is not None and (again.get("lost") or not doc.get("attention")):
+        # A stored wait with no run to lose: the loss counted, or another step of the engine
+        # (a transient error, a usage limit) stored the wait that the lost run left behind.
+        counted = bool(again.get("lost"))
+        tries = again["lost"] - 1 if counted else 0
         if autopilot.parse_iso(wait["until"]) > now:
-            return _lost_waits(issue, shown, what, autopilot.parse_iso(wait["until"]), extra)
-        tick = _event("tick", number, usage.iso(now), f"lost-tick-{number}-{tries}", wait="w1.1")
-        kept = decide_all(gh, cfg, number, _hold_row(number, label, tick), wait="time", **options)
+            return _lost_waits(
+                issue, shown, what, autopilot.parse_iso(wait["until"]), extra, counted
+            )
+        # Without a counted loss the count gives no id the engine has not taken, so the wait's
+        # end names the tick.
+        name = f"lost-tick-{number}-{tries}"
+        if not counted:
+            name = f"lost-wait-tick-{number}-{wait['until']}"
+        tick = _event("tick", number, usage.iso(now), name, wait="w1.1")
+        kept = decide_all(
+            gh, cfg, number, _hold_row(number, label, tick), wait=wait["for"], **options
+        )
     else:
         # The stored state holds nothing to send: it carries out what it holds.
         actions = _held(doc)
@@ -5966,11 +5981,15 @@ def _limit_waits(issue, fields, person, shown, due, extra):
     return autopilot._step(issue, "active", reason, pause=pause, limited=True, **extra)
 
 
-def _lost_waits(issue, shown, what, due, extra):
+def _lost_waits(issue, shown, what, due, extra, counted=True):
     """The step of a lost command whose wait ends at `due`, which is after the sweep's time:
-    autopilot starts the command again then."""
+    autopilot starts the command again then. A wait that no counted loss made is one that the
+    engine stored earlier, so the reason does not blame GitHub's runs."""
     reason = (
         f"{what}; autopilot starts {shown} again after {due:%H:%M} UTC, since GitHub "
         "may not start runs for a while"
+        if counted
+        else f"{what}; autopilot starts {shown} again after {due:%H:%M} UTC, when the wait "
+        "that NexKit stored ends"
     )
     return autopilot._step(issue, "active", reason, **extra)

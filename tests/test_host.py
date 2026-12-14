@@ -8524,6 +8524,43 @@ class LostAgainTest(TestCase):
         doc = item_state.read(gh, 5)[1]
         self.assertEqual((doc["waits"], doc["again"]), ([], {"lost": 2}))
 
+    def test_a_stored_wait_that_no_counted_loss_made_starts_the_command_when_it_ends(self):
+        # A transient error or a usage limit stored the wait, and the run's report never came:
+        # the stored state holds the wait but no pending run and no counted loss.
+        until = self.NOW + timedelta(minutes=5)
+        stamp = until.strftime("%Y-%m-%dT%H:%M:%SZ")
+        for kind, again in (("time", {"transient": 1}), ("usageLimit", {})):
+            with self.subTest(wait=kind):
+                gh = self.github()
+                seed(gh, self.CFG, 5, now=self.NOW)
+                action = {"id": "a1.2", "next": None, "kind": "wait", "wait": "w1.1"}
+                restate(
+                    gh,
+                    5,
+                    state="planning",
+                    change=None,
+                    pending=[{**action, "until": stamp}],
+                    waits=[{"id": "w1.1", "for": kind, "until": stamp, "on": None}],
+                    again=again,
+                    attention=None,
+                )
+                before = item_state.read(gh, 5)[1]
+                early = self.lost("plan", 5, gh=gh, unstored=True, now=self.NOW, write=True)
+                found, sent = early
+                self.assertEqual((found["state"], sent), ("active", []))
+                self.assertIn(f"again after {until:%H:%M} UTC", found["reason"])
+                self.assertNotIn("GitHub", found["reason"])
+                self.assertEqual(item_state.read(gh, 5)[1], before)
+                late = until + timedelta(seconds=1)
+                found, sent = self.lost("plan", 5, gh=gh, unstored=True, now=late, write=True)
+                self.assertEqual((found["state"], found["command"]), ("start", "plan"))
+                self.assertEqual([event["kind"] for _, event, _ in sent], ["tick"])
+                self.assertEqual(sent[0][1]["id"], f"lost-wait-tick-5-{stamp}")
+                doc = item_state.read(gh, 5)[1]
+                self.assertEqual(doc["waits"], [])
+                [run] = [a for a in doc["pending"] if a["kind"] == "runAgent"]
+                self.assertEqual(run["stage"], "plan")
+
     def test_a_stored_outage_is_carried_out_and_nothing_is_sent(self):
         gh = self.github()
         self.stored(gh, "go", 4)

@@ -131,6 +131,7 @@ A command that autopilot started, or an automatic round, starts again as the sam
 - With autopilot off and `conflicts.auto_resolve` on, a sweep, the schedule or a push to the default branch ends such a comment too, when it is the latest round of a conflicting pull request. It then starts that pull request's conflict round.
 - A continued run, or a round that started the next one by itself, records the command it started. When that command's run has posted nothing after `autopilot.lost_after_minutes`, a sweep starts it once more. The issue waits for a person if that start does not run either.
 - A round whose comment records no command it started waits for a person after six hours.
+- A run whose stored state already holds a wait for a time, such as after a transient error or a usage limit, starts its command again when that wait ends, with no person, even when its report was lost. Before then the issue shows as active.
 - A run that GitHub's rate limit stopped is paused, not lost: see [Failure handling](failure-handling.md#failure-handling).
 
 ### People stay in charge

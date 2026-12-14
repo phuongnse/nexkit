@@ -1,5 +1,23 @@
 # Changelog
 
+## 7.3.2
+
+Two fixes for autopilot's issues that waited for a person they did not need, found while NexKit
+7.3.1 ran on other repositories. Both stuck states date from 7.0.0.
+
+- A run whose stored state already holds a wait for a time or a usage limit starts its command
+  again when that wait ends, even when its report was lost (#1611, #1614). Before, a plan run whose
+  `report` GitHub's API rate limit stopped left a `time` wait with no counted loss, and the
+  lost-run step ended in an error that asked a person to report a NexKit issue. An issue already
+  stuck this way starts its command again at the next sweep after the wait's time. See
+  [Runs that never end](docs/work-without-a-command.md#runs-that-never-end).
+- An issue whose blockers closed after its state was stored starts its first plan (#1612, #1613).
+  GitHub gives an issue no event when its blocker closes, so a part of a split stored while its
+  blockers were open kept waiting for them, and the first plan ended in an error that asked a
+  person to report a NexKit issue. The first plan now sends the close of each stored blocker that
+  no longer blocks the issue before its start, and an issue already stuck this way plans at the
+  next sweep. See [Store a decision](docs/github-host.md#store-a-decision).
+
 ## 7.3.1
 
 A fix for the merge of a split's parts, found while NexKit 7.3.0 ran on other repositories.

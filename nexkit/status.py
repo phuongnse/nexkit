@@ -13,6 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from . import autopilot
 from .config import DEFAULTS
+from .github import GitHubError
 from .maintain import is_retry
 from .report import READY
 from .route import issue_from_branch
@@ -33,6 +34,8 @@ from .state import (
 )
 
 MERGES = 5
+# Why a pull request waits as `split_waiting`, until `_split_waits_for` finds the issue above.
+SPLIT_WAIT = "its merge waits for the re-plan of a split issue above it"
 WORKERS = 8
 # The outcome of a pull request closed because its base branch already held its change.
 ON_BASE = "already_on_base"
@@ -163,8 +166,7 @@ def pull_item(pull, comments, cfg):
     if state == "retrying":
         item["retry_at"] = run["resume"].get("at")
     if state == "waiting" and meaningful.get("outcome") == autopilot.SPLIT_WAITING:
-        why = "its merge waits for the re-plan of a split issue above it"
-        item.update(waits_for=None, reason=why)
+        item.update(waits_for=None, reason=SPLIT_WAIT)
     elif state == "waiting":
         wait = meaningful.get("ci_wait") or {}
         item.update(waits_for=wait.get("bug"), reason=ci_wait_reason(wait))
@@ -192,6 +194,24 @@ def pull_item(pull, comments, cfg):
     if attention:
         item["attention"] = attention
     return item
+
+
+def _split_waits_for(gh, cfg, item):
+    """Names the open issue above whose re-plan the pull request `item` waits for, by the walk
+    that the merge makes (`autopilot.split_above`). With none moving, the next sweep merges it.
+    A read that fails leaves the reason in words, and without autopilot, which alone retries
+    a split wait, nothing is read."""
+    if not autopilot.takes(cfg) or item.get("issue") is None:
+        return
+    try:
+        above = autopilot.split_above(gh, cfg, gh.issue(item["issue"]))
+    except GitHubError:
+        return
+    if above is None:
+        item["reason"] = "nothing above it moves now, so the next autopilot sweep merges it"
+    else:
+        why = f"its merge waits until the re-plan of #{above} above it has ended"
+        item.update(waits_for=above, reason=why)
 
 
 def _workflow_state(gh, record):
@@ -298,6 +318,9 @@ def collect(gh, cfg=None, merges=MERGES, workers=WORKERS, progress=None, batch=T
         closed_comments = pool.map(lambda p: gh.comments(p["number"]), unmerged)
         closed_items = [closed_item(p, c) for p, c in zip(unmerged, closed_comments, strict=True)]
         say(f"read {len(candidates) + len(unmerged)} closed pull requests")
+    for item in pull_items:
+        if item["state"] == "waiting" and item.get("reason") == SPLIT_WAIT:
+            _split_waits_for(gh, cfg, item)
     issue_items = sorted((i for i in issue_items if i), key=lambda i: i["number"])
     pull_items.sort(key=lambda p: p["number"])
     needs = [
@@ -423,8 +446,10 @@ def render(data):
             detail += f", resumes after {item['resume_at']}"
         if item["state"] == "retrying" and item.get("retry_at"):
             detail += f", runs again after {item['retry_at']}"
-        if item["state"] == "waiting":
+        if item["state"] == "waiting" and isinstance(item.get("waits_for"), int):
             detail += f", waits for #{item['waits_for']}"
+        elif item["state"] == "waiting" and item.get("reason"):
+            detail += f", {item['reason']}"
         lines.append(
             _titled(
                 f"  #{item['number']:<5} {item['state']:<16} ",

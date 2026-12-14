@@ -30,7 +30,9 @@ Without autopilot, or while a label holds the issue, the round ends as `merge_re
 
 A part that autopilot filed does not merge while a split issue above it is being planned again or revised, or has a writer's change that no plan holds yet. This holds at any level, up to the issue that was split first, and only along parts that autopilot filed. A round that is already running finishes, and its checks and review are recorded as usual. Only its merge waits.
 
-The round ends as `split_waiting`, and its comment names the issue above that is moving. Nobody is mentioned. A sweep tries the merge again once nothing above is moving. The six hours that required checks may wait do not count here. A new commit on the branch gets `/nexkit review`, as for a merge that waits for checks.
+A closed issue above a part holds nothing, whatever a writer wrote on it after its plan, since autopilot never plans a closed issue again. The walk up ends at the first closed issue, and the issues above it are not looked at.
+
+The round ends as `split_waiting`, and its comment names the open issue above that is moving. Nobody is mentioned. `nexkit status` names the same issue. A sweep tries the merge again once nothing above is moving. The six hours that required checks may wait do not count here. A new commit on the branch gets `/nexkit review`, as for a merge that waits for checks.
 
 A part that the revised split did not change then merges with the checks and review it already has. A split made by hand, and a repository without autopilot, merge as before. When NexKit cannot read an issue above the part, it does not merge, and the round ends as `merge_refused`: comment `/nexkit review` on the pull request to try again.
 

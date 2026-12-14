@@ -519,6 +519,36 @@ class SplitGuardTests(ReportCase):
         self.gh.human_comment(4, "Please also rename the second part.")
         self.assertWaits(4)
 
+    def test_a_closed_split_issue_with_a_writers_comment_after_its_plan_holds_nothing(self):
+        self.planned(4)
+        self.gh.human_comment(4, "Superseded by another issue.")
+        self.gh.issues[4]["state"] = "closed"
+        outcome, _ = self.merge()
+        self.assertEqual((outcome, len(self.gh.merged)), ("merged", 1))
+
+    def test_a_closed_issue_two_levels_up_with_a_writers_comment_holds_nothing(self):
+        self.part(4, 3)
+        self.gh.add_issue(3, title="Top", state="closed")
+        self.planned(3)
+        self.gh.human_comment(3, "Superseded by another issue.")
+        outcome, _ = self.merge()
+        self.assertEqual((outcome, len(self.gh.merged)), ("merged", 1))
+
+    def test_an_open_middle_issue_with_a_writers_comment_still_holds_below_a_closed_top(self):
+        self.part(4, 3)
+        self.gh.add_issue(3, title="Top", state="closed")
+        self.planned(4)
+        self.gh.human_comment(4, "Please also rename the second part.")
+        self.assertWaits(4)
+
+    def test_the_walk_ends_at_a_closed_middle_issue(self):
+        self.part(4, 3)
+        self.gh.add_issue(3, title="Top")
+        self.gh.issues[4]["state"] = "closed"
+        self.replanned(3)
+        outcome, _ = self.merge()
+        self.assertEqual((outcome, len(self.gh.merged)), ("merged", 1))
+
     def test_a_plan_that_no_writer_changed_does_not_hold_the_merge(self):
         self.planned(4)
         outcome, _ = self.merge()

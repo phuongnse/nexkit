@@ -201,7 +201,7 @@ Each part is a sub-issue that takes the issue's milestone and labels, so it runs
 
 A writer's change to an issue that autopilot split plans it once more, and the parent's next step carries out the new plan's revision of its parts. [Answers and splits](work-without-a-command.md#answers-and-splits) says how.
 
-No open part merges while a split issue above it is moving: planned again, revised, or changed by a writer after its plan. A round that is already running finishes, and only its merge waits (`split_waiting`). Sweeps try the merge again once nothing above is moving, and the parts that the revised split did not change merge as before. See [Automatic merge](merges-and-waits.md#automatic-merge).
+No open part merges while an open split issue above it is moving: planned again, revised, or changed by a writer after its plan. A closed issue holds nothing, and the walk up ends there. A round that is already running finishes, and only its merge waits (`split_waiting`). Sweeps try the merge again once nothing above is moving, and the parts that the revised split did not change merge as before. See [Automatic merge](merges-and-waits.md#automatic-merge).
 
 A part that the revision rewrites follows the change as if the writer had edited it. Before `/nexkit go`, it is planned again, also when its plan waited for a person. With an open pull request, a fix round revises its criteria and carries the change on, and the pull request does not merge before then. A part that the revision leaves as it is starts nothing. [A revised split on GitHub](github-host-splits.md#a-changed-part-follows-the-change) says how the host sends it.
 

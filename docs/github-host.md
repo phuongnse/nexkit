@@ -102,6 +102,10 @@ The `publish` job after a round's push, the `report` after a stage, a round or a
 sends several events in a row, such as a hold and then the stop, stores one answer, the state after
 the last event, at the revision it read plus one.
 
+GitHub gives an issue no event when its blocker closes, so a state stored while a blocker was open
+keeps waiting for it. The first plan of an issue therefore sends the close of each stored blocker
+that no longer blocks it, named `blocker-<n>`, before its start, and stores both as one answer.
+
 ### Store a stopped `/nexkit go`'s result
 
 The `report` of a `/nexkit go` with no pull request that stopped as blocked, or failed on an error that was neither transient nor a time-out, stores its result for every issue, whether or not autopilot takes it and whether or not it has a plan (`host.go_stopped`). A blocked round then waits for answers from `/nexkit go <answers>` or `/nexkit plan <answers>`. A failed round waits in `failed` for `/nexkit plan`. A later sweep decides on that result (`after_go`) and sends nothing again.

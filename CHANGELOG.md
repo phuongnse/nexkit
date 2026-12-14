@@ -1,5 +1,17 @@
 # Changelog
 
+## 7.3.1
+
+A fix for the merge of a split's parts, found while NexKit 7.3.0 ran on other repositories.
+
+- A closed issue above a part of a split no longer holds the part's merge (#1606, #1607). Before,
+  the walk up the part's lineage stopped at an issue with a writer's comment after its plan even
+  when that issue was closed, so a ready pull request waited as `split_waiting` for a re-plan that
+  autopilot never starts. The walk now ends at the first closed issue, and a pull request already
+  waiting this way merges on the next sweep, with no new round. `nexkit status` names the open
+  issue above whose re-plan a split wait waits for, and no longer prints `waits for #None`. See
+  [Automatic merge](docs/merges-and-waits.md#automatic-merge).
+
 ## 7.3.0
 
 NexKit follows a writer's changes to an issue, to its plan and to their own comments. Before

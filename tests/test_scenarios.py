@@ -6089,6 +6089,26 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(played[2:], [("plan", 7), ("go", 7), ("plan", 5), ("go", 5)])
         self.assertTrue(all(pipe.gh.issues[n]["state"] == "closed" for n in (5, 7)))
 
+    def test_a_part_stored_while_its_blocker_was_open_plans_once_the_blocker_closed(self):
+        def script(pipe, inputs):
+            return plan() if inputs["command"] == "plan" else done()
+
+        pipe = Pipeline(self, config(), script)
+        pipe.issue(5)
+        pipe.issue(6)
+        pipe.gh.blockers[6] = [5]
+        # The part's first state is stored while `#5` is open, so it waits for it.
+        pipe.take_run(6)
+        stored = item_state.read(pipe.gh, 6)[1]
+        waits = [w["on"] for w in stored["waits"] if w["for"] == "blocker"]
+        self.assertEqual(waits, ["5"])
+        played = pipe.play()
+        self.assertLess(played.index(("go", 5)), played.index(("plan", 6)))
+        self.assertTrue(all(pipe.gh.issues[n]["state"] == "closed" for n in (5, 6)))
+        bodies = " ".join(c["body"] for c in pipe.gh.comments(6))
+        self.assertNotIn("Report a NexKit issue", bodies)
+        self.assertNotIn("The engine starts no plan", bodies)
+
     def test_a_go_that_ended_in_an_agent_error_plans_again_only_after_a_comment(self):
         def script():
             gos = itertools.count()

@@ -270,13 +270,14 @@ no state, the round is refused and waits for a person with that reason.
 
 It decides the start of the first plan of a new issue too (`first_plan`, called by
 `autopilot._first_plan`): it decides on the item's stored document (`decide`), or on the created
-state in memory when none is stored, and refuses with no configuration. It sends a `requested` start
-with no person, named `start-<n>-<revision>` after the stored revision so that a later start is
-never taken for a duplicate, and dispatches `/nexkit plan` only when the engine answers with a plan
-run. When the stored state still holds the plan run, because its report never reached the engine as
-after a plan that failed, the plan starts again, and the engine is not asked. The host's checks
-of a hold, trust, blockers and waves come first, so the engine is never asked for a held or
-blocked issue.
+state in memory when none is stored, and refuses with no configuration. It first sends
+`blockerClosed` for each stored blocker wait whose blocker no longer blocks the issue, since GitHub
+gives the issue no event when its blocker closes. It then sends a `requested` start with no
+person, named `start-<n>-<revision>` after the stored revision so that a later start is never taken
+for a duplicate, and dispatches `/nexkit plan` only when the engine answers with a plan run. When
+the stored state still holds the plan run, because its report never reached the engine as after a
+plan that failed, the plan starts again, and the engine is not asked. The host's checks of a hold,
+trust, blockers and waves come first, so the engine is never asked for a held or blocked issue.
 
 It decides what follows a writer's vouch after an untrusted edit stopped a round or a merge
 (`vouched`, called by `autopilot._vouched`): it decides on the item's stored state alone, which
@@ -1248,6 +1249,16 @@ def set_aside_state(gh, cfg, number, by, what):
     return store_created(gh, cfg, number)
 
 
+def blocking_ids(gh, cfg, issue):
+    """The numbers, as strings, of the open issues that block `issue` now: its open *blocked by*
+    issues and the lower waves of its milestone that it waits for, with no repeat and no cap."""
+    blocked = gh.blocked_by(issue["number"])
+    ids = [str(one["number"]) for one in blocked if one.get("state") == "open"]
+    waited = autopilot.waited_waves(gh, cfg, issue)
+    ids += [str(one) for one in ((waited[2] or []) if waited else [])]
+    return list(dict.fromkeys(ids))
+
+
 def created_state(gh, cfg, number, now=None):
     """The first state of work item `number` at revision 1, as the engine answers a `created`
     event, and a `held` event when a hold label is on an issue that autopilot takes. It reads
@@ -1284,10 +1295,7 @@ def created_state(gh, cfg, number, now=None):
         opened = gh.open_pulls(branch_for(number))
         if opened:
             fields["change"] = {"id": str(opened[0]["number"]), "version": opened[0]["head"]["sha"]}
-        ids = [str(one["number"]) for one in gh.blocked_by(number) if one.get("state") == "open"]
-        waited = autopilot.waited_waves(gh, cfg, issue)
-        ids += [str(one) for one in ((waited[2] or []) if waited else [])]
-        ids = list(dict.fromkeys(ids))[:BLOCKERS]
+        ids = blocking_ids(gh, cfg, issue)[:BLOCKERS]
         if ids:
             fields["blockers"] = ids
         if any(
@@ -2781,14 +2789,48 @@ def plan_waits_for(output, gh=None, cfg=None, number=None):
     return (answer["attention"] or {}).get("reason")
 
 
+def _lifted_blockers(gh, cfg, issue, doc):
+    """The `blockerClosed` events for each blocker wait of the stored state `doc` of `issue` whose
+    blocker no longer blocks it: it closed, its *blocked by* mark was removed, or it is no longer
+    a lower wave that the issue waits for. GitHub gives the issue no event when its blocker
+    closes, so a state stored while the blocker was open keeps waiting for it. Each is named
+    `blocker-<n>`, and none is sent when that name is among the recent events."""
+    waits = [w for w in doc.get("waits") or [] if w["for"] == "blocker"]
+    if not waits:
+        return []
+    blocking = set(blocking_ids(gh, cfg, issue))
+    marked = {str(one["number"]): one for one in gh.blocked_by(issue["number"])}
+    events, seen = [], set(doc["recentEvents"])
+    for wait in waits:
+        on = str(wait["on"])
+        name = f"blocker-{on}"
+        if on in blocking or name in seen:
+            continue
+        seen.add(name)
+        found = marked.get(on)
+        if found is None and on.isdigit():
+            try:
+                found = gh.issue(int(on))
+            except GitHubError:
+                found = None
+        done = bool(found) and found.get("state") == "closed"
+        done = done and found.get("state_reason") in (None, "completed")
+        fields = {"blocker": on, "completed": done}
+        events.append(_event("blockerClosed", issue["number"], None, name, **fields))
+    return events
+
+
 def first_plan(gh, cfg, issue, record, start, write=False):
     """The step that starts the first plan of `issue`, which has none yet, as the engine decides
     it on the item's stored state alone (`stored`, `decide`): autopilot's `requested` start of
     the plan, with no person behind it, named `start-<n>-<revision>` after the stored revision,
     so that a later start is never taken for a duplicate. When the stored state still holds the
     plan run (its report never reached the engine, as after a plan that failed), the plan starts
-    again, and the engine is not asked. Otherwise the plan runs only
-    when the engine answers with a plan run; `start` is the step's fields. `record` is
+    again, and the engine is not asked. Otherwise the host first sends `blockerClosed` for each
+    blocker wait of the stored state whose blocker no longer blocks the issue (`_lifted_blockers`),
+    since GitHub gives the issue no event when its blocker closes, and then the start, all stored
+    as one revision. The plan runs only when the engine answers with a plan run; `start` is the
+    step's fields. `record` is
     autopilot's record, which this decision no longer reads. With `write`, the engine's answer
     is stored (`decide`). Raises `Refused`, with no configuration or no state to decide on."""
     number = issue["number"]
@@ -2799,11 +2841,22 @@ def first_plan(gh, cfg, issue, record, start, write=False):
     if any(a["kind"] == "runAgent" and a.get("stage") == "plan" for a in doc["pending"]):
         # The plan run is the engine's own answer, which the stored state still holds.
         return view.step("start", "no plan yet", command="plan", **start)
-    name = f"start-{number}-{doc['revision']}"
-    fields = {"what": "start", "by": None, "note": "", "plan": None, "title": doc["title"]}
-    event = _event("requested", number, None, name, **fields)
-    _, actions = decide(gh, cfg, number, event, write=write)
-    if any(a["kind"] == "runAgent" and a["stage"] == "plan" for a in actions):
+
+    def rows(state):
+        name = f"start-{number}-{state['revision']}"
+        fields = {"what": "start", "by": None, "note": "", "plan": None, "title": state["title"]}
+        start = _event("requested", number, None, name, **fields)
+        return [*_lifted_blockers(gh, cfg, issue, state), start]
+
+    _, answers = decide_all(
+        gh,
+        cfg,
+        number,
+        rows,
+        until=lambda acts: any(a["kind"] == "runAgent" for a in acts),
+        write=write,
+    )
+    if any(a["kind"] == "runAgent" and a["stage"] == "plan" for _, acts in answers for a in acts):
         return view.step("start", "no plan yet", command="plan", **start)
     raise Unfit("The engine starts no plan for a new issue.")
 

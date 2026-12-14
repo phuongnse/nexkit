@@ -3104,6 +3104,66 @@ class FirstPlanTest(HostCase):
                 self.first_plan(issue)
         self.assertEqual(names, ["start-5-3"])
 
+    def stale_blocker(self, still_open):
+        """Issue 5 with its first state stored while issue 7 blocked it: it still waits for 7."""
+        issue = self.issue(5)
+        self.issue(7)
+        if still_open:
+            self.gh.blockers[5] = [7]
+        else:
+            self.gh.blockers[5] = []
+            self.gh.close_issue(7)
+        doc = seed(self.gh, self.cfg, 5)[1]
+        blocker = {"id": "w1.2", "for": "blocker", "until": None, "on": "7"}
+        restate(self.gh, 5, waits=[*doc["waits"], blocker])
+        return issue
+
+    def test_a_first_plan_ends_the_wait_for_a_blocker_that_closed_after_the_state_was_stored(self):
+        issue = self.stale_blocker(still_open=False)
+        before = item_state.read(self.gh, 5)[1]
+        sent = []
+
+        def answer(name, request):
+            if request["call"] == "step":
+                sent.append(request["event"])
+            return ANSWER(name, request)
+
+        with mock.patch.object(host.program, "call", side_effect=answer):
+            step = self.first_plan(issue, write=True)
+        self.assertEqual((step["state"], step["command"]), ("start", "plan"))
+        self.assertEqual([e["kind"] for e in sent], ["blockerClosed", "requested"])
+        self.assertEqual([e["id"] for e in sent], ["blocker-7", f"start-5-{before['revision']}"])
+        self.assertEqual((sent[0]["blocker"], sent[0]["completed"]), ("7", True))
+        stored = item_state.read(self.gh, 5)[1]
+        self.assertEqual(stored["revision"], before["revision"] + 1)
+        self.assertEqual([w for w in stored["waits"] if w["for"] == "blocker"], [])
+        self.assertEqual(runs_of(stored), ["plan"])
+
+    def test_a_first_plan_ends_the_wait_for_a_blocker_whose_mark_was_removed(self):
+        issue = self.stale_blocker(still_open=True)
+        self.gh.blockers[5] = []
+        step = self.first_plan(issue, write=True)
+        self.assertEqual((step["state"], step["command"]), ("start", "plan"))
+        stored = item_state.read(self.gh, 5)[1]
+        self.assertEqual([w for w in stored["waits"] if w["for"] == "blocker"], [])
+        self.assertEqual(runs_of(stored), ["plan"])
+
+    def test_a_first_plan_keeps_the_wait_for_a_blocker_that_still_blocks(self):
+        issue = self.stale_blocker(still_open=True)
+        before = item_state.read(self.gh, 5)[1]
+        kinds = []
+
+        def answer(name, request):
+            if request["call"] == "step":
+                kinds.append(request["event"]["kind"])
+            return ANSWER(name, request)
+
+        with mock.patch.object(host.program, "call", side_effect=answer):
+            with self.assertRaises(host.Refused):
+                self.first_plan(issue, write=True)
+        self.assertNotIn("blockerClosed", kinds)
+        self.assertEqual(item_state.read(self.gh, 5)[1], before)
+
     def test_a_first_plan_with_no_configuration_is_refused(self):
         issue = self.issue(5)
         with mock.patch.object(host.program, "call", wraps=ANSWER) as answer:

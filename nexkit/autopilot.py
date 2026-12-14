@@ -2871,18 +2871,19 @@ def _writer_changed(gh, number):
 
 
 def split_above(gh, cfg, issue):
-    """The number of the nearest issue above `issue` that is being planned again or revised
+    """The number of the nearest open issue above `issue` that is being planned again or revised
     (`host.split_moving`) or that a writer changed after its latest plan (`_writer_changed`),
     walking up only while each link is one of autopilot's parts; None when nothing moves, or
-    when autopilot is off, since only autopilot plans a split again and retries the merge.
-    Raises GitHubError."""
+    when autopilot is off, since only autopilot plans a split again and retries the merge. The
+    walk ends at the first closed issue, which holds nothing: autopilot never plans a closed
+    issue again. Raises GitHubError."""
     from .host import split_moving
 
     if not takes(cfg):
         return None
     child = issue
     for parent in lineage(gh, issue):
-        if not _part_of(child, parent["number"]):
+        if parent.get("state") != "open" or not _part_of(child, parent["number"]):
             return None
         number = parent["number"]
         if split_moving(gh, cfg, number) or _writer_changed(gh, number):

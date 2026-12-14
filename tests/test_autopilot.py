@@ -7402,6 +7402,16 @@ class StepDispatchTests(AutopilotCase):
         self.assertEqual(self.gh.merged, [(10, self.HEAD, "squash")])
         self.assertTrue(lines)
 
+    def test_a_split_waiting_merge_is_tried_once_the_issue_above_is_closed(self):
+        self.split_waiting()
+        self.assertEqual(self.pull_step()["state"], "waits")
+        # A writer closed the issue above after commenting on it: it is never planned again.
+        self.gh.issues[4]["state"] = "closed"
+        step = self.pull_step()
+        self.assertEqual(step["state"], "merge")
+        autopilot.carry_out(self.gh, self.cfg, step, "nexkit.yml", "main")
+        self.assertEqual(self.gh.merged, [(10, self.HEAD, "squash")])
+
     def test_a_split_waiting_merge_whose_branch_moved_gets_a_review(self):
         self.split_waiting()
         self.gh.comment(4, f"{PLAN_MARKER}\n## Plan\n\nAdd it, changed.")

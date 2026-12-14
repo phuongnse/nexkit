@@ -8,13 +8,14 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
-from nexkit import cli
+from nexkit import autopilot, cli
 from nexkit.config import CONFIG_PATH
+from nexkit.github import GitHubError
 from nexkit.report import READY
 from nexkit.state import PLAN_MARKER, profile_record, render_run
 from nexkit.status import collect, render
 from nexkit.usage import iso, shown
-from tests.support import APP, CLAUDE, FakeGitHub, make_config
+from tests.support import APP, BOT_LOGIN, CLAUDE, FakeGitHub, make_config
 
 
 class StatusTests(unittest.TestCase):
@@ -195,14 +196,51 @@ class StatusTests(unittest.TestCase):
             data = collect(self.gh, cfg, workers=1)
             self.assertEqual((data["pull_requests"], data["needs_person"]), ([], []))
 
-    def test_a_merge_that_waits_for_a_split_above_is_waiting_and_needs_nobody(self):
+    def split_wait(self):
+        """Pull request 8 waits as `split_waiting`. Its issue 9 is a part that autopilot filed of
+        issue 4, whose plan a writer changed."""
         self.gh.add_pull(8, 9)
+        self.gh.add_issue(9, title="Part", body="<!-- nexkit:part 4 -->\nDo it.", user=BOT_LOGIN)
+        self.gh.parents[9] = 4
+        self.gh.comment(4, f"{PLAN_MARKER}\n## Plan\n\nDo it.")
+        self.gh.human_comment(4, "Please change the plan.")
         self.round(8, 1, outcome="split_waiting")
+
+    def test_a_merge_that_waits_for_a_split_above_is_waiting_and_needs_nobody(self):
+        self.split_wait()
+        data = collect(self.gh, make_config(autopilot={"enabled": True}), workers=1)
+        [pull] = data["pull_requests"]
+        self.assertEqual((pull["state"], pull["waits_for"]), ("waiting", 4))
+        self.assertIn("re-plan of #4 above it", pull["reason"])
+        self.assertEqual(data["needs_person"], [])
+        self.assertIn("waits for #4", render(data))
+        self.assertNotIn("#None", render(data))
+
+    def test_a_split_wait_names_no_issue_once_the_issue_above_is_closed(self):
+        self.split_wait()
+        self.gh.issues[4]["state"] = "closed"
         data = collect(self.gh, make_config(autopilot={"enabled": True}), workers=1)
         [pull] = data["pull_requests"]
         self.assertEqual((pull["state"], pull["waits_for"]), ("waiting", None))
+        self.assertIn("next autopilot sweep merges it", pull["reason"])
+        self.assertIn("next autopilot sweep merges it", render(data))
+        self.assertNotIn("#None", render(data))
+
+    def test_a_split_wait_without_autopilot_keeps_its_reason_in_words(self):
+        self.split_wait()
+        data = collect(self.gh, make_config(), workers=1)
+        [pull] = data["pull_requests"]
+        self.assertEqual((pull["state"], pull["waits_for"]), ("waiting", None))
         self.assertIn("re-plan of a split issue above it", pull["reason"])
-        self.assertEqual(data["needs_person"], [])
+        self.assertNotIn("#None", render(data))
+
+    def test_a_split_wait_whose_issues_above_cannot_be_read_keeps_its_reason(self):
+        self.split_wait()
+        with mock.patch.object(autopilot, "split_above", side_effect=GitHubError(502, "down")):
+            data = collect(self.gh, make_config(autopilot={"enabled": True}), workers=1)
+        [pull] = data["pull_requests"]
+        self.assertEqual((pull["state"], pull["waits_for"]), ("waiting", None))
+        self.assertNotIn("#None", render(data))
 
     def test_lists_pull_requests_closed_because_the_base_branch_holds_their_change(self):
         for number, issue, outcome in ((30, 27, "already_on_base"), (32, 7, "needs_human")):

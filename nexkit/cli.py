@@ -974,6 +974,19 @@ def cmd_report(args):
     return 0
 
 
+def cmd_report_wait(args):
+    from .autopilot import wait_for_rate_limit
+
+    if wait_for_rate_limit():
+        _output(waited="true")
+        return 0
+    print(
+        "report failed and did not wait for a rate limit: a sweep handles any rate limit "
+        "it recorded."
+    )
+    return 1
+
+
 def cmd_maintain(args):
     from .github import GitHub
     from .maintain import calls_reset, maintain, wait_for_paused
@@ -1249,6 +1262,11 @@ def build_parser():
     p = sub.add_parser("report", help="(pipeline) Report results and schedule the next round")
     p.add_argument("--artifacts", required=True)
     p.set_defaults(func=cmd_report)
+
+    p = sub.add_parser(
+        "report-wait", help="(pipeline) Wait for the GitHub rate limit that stopped report"
+    )
+    p.set_defaults(func=cmd_report_wait)
 
     p = sub.add_parser("finish", help="(pipeline) Start a sweep after a run that did not report")
     p.set_defaults(func=cmd_finish)

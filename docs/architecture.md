@@ -148,6 +148,8 @@ commit. The facts that only this page holds:
 - `maintain` waits for paused commands with its read-only token and mints the App's token after the
   wait, so the token lasts for the work. It mints a second token, with `vulnerability-alerts: read`
   to read Dependabot alerts, only with `autopilot.dependabot` and only for an autopilot sweep.
+- `report` waits for GitHub's rate limit with no token and then mints a second App token with the same
+  permissions, so the token lasts for the rest of the round.
 - Jobs that run the agent's code restore caches but never save one, so nothing they produce
   reaches later runs.
 - `report`'s token holds `contents: write` in every run, and `report` never pushes with git. It

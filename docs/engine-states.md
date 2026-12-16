@@ -175,7 +175,8 @@ The usual path runs through `new`, `planning`, `awaitingApproval`, `working`, `c
 
   The run count carries through one round's stages and starts afresh when a request is taken or a
   plan, implement or fix run starts. A person's `plan`, or `go` for an implement run, replaces such
-  a wait, and the tick of the replaced wait changes nothing; so does a usage limit's wait.
+  a wait, and so does a `fix` or `review` request for a review run. The tick of the replaced
+  wait changes nothing; so does a usage limit's wait.
 - **A final item reopened** waits for a person, with attention, since its outcome was decided. One whose change went in or became empty starts again without it, with its rounds counted afresh.
 
 ### What sits beside the state

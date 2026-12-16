@@ -108,6 +108,14 @@ MUTANTS = {
 """,
         "new": "",
     },
+    # A review that waits to run again refuses a person's fix or review request, as the wait of a
+    # plan or implement run did not. The four conformance cases of a review's replaced wait and the
+    # walker see it.
+    "review-wait-not-replaced-by-a-request": {
+        "path": EVENTS,
+        "old": """ or self.waits_to_run_again(("reviewing",))""",
+        "new": "",
+    },
     # A go whose run has begun (`actionStarted`) stays, so a person's comment cannot cancel it.
     # The conformance suite and the walker see it.
     "comment-cancels-a-started-go": {
@@ -729,12 +737,8 @@ MUTANTS = {
     # it.
     "request-refused-on-a-ready-item": {
         "path": EVENTS,
-        "old": """        if self.state in states:
-            return True
-        busy =""",
-        "new": """        if self.state in states and self.state != "ready":
-            return True
-        busy =""",
+        "old": """        if self.state in states or self""",
+        "new": """        if self.state in states and self.state != "ready" or self""",
     },
     # A person's fix request is refused on a new item that has a change. The conformance suite
     # sees it, in the case

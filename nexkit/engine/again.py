@@ -69,12 +69,13 @@ class Again:
             self.move("failed")
             self.need("failed", "The agent ran out of time.")
 
-    def waits_to_run_again(self):
-        """Whether the item's plan or implement run waits to run again, after a transient stop or
-        a usage limit: a person's `plan` or `go` replaces that wait, so the run that waits starts
-        nothing once its time comes."""
+    def waits_to_run_again(self, states=("planning", "working")):
+        """Whether the item's run in `states` waits to run again, after a transient stop or a
+        usage limit: a person's `plan` or `go` replaces that wait of a plan or implement run, and
+        a `fix` or `review` request that of a review run, so the run that waits starts nothing
+        once its time comes."""
         return (
-            self.state in ("planning", "working")
+            self.state in states
             and any(wait["for"] in ("time", "usageLimit") for wait in self.s["waits"])
             and not any(action["kind"] == "runAgent" for action in self.s["pending"])
         )

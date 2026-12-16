@@ -69,7 +69,8 @@ INVARIANTS = {
     "diagnosis": "only an automatic fix round diagnoses, exactly the checks that failed the "
     "same way before and after the fix round before it",
     "usage-limit": "a usage limit waits for its reset, or for a person, counting nothing, and "
-    "the same run starts again at its tick, under a hold too",
+    "the same run starts again at its tick, under a hold too; a person's fix or review request "
+    "replaces the wait of a paused review",
     "retry": "a transient stop runs the same stage again after each wait of `retryWaits` in "
     "turn, counting nothing, and waits for a person after the last; the count of runs again "
     "starts afresh with a request and with a new plan, implement or fix run",
@@ -1617,6 +1618,20 @@ class Walker:
                 flag("usage-limit", "a usage limit with no reset is not for a person", info)
             if rounds["started"] != old["started"] or rounds["counted"] != old["counted"]:
                 flag("usage-limit", "a usage limit counted", info)
+        if event["kind"] == "requested" and event["what"] in ("fix", "review"):
+            paused = state["state"] == "reviewing" and state["change"]
+            paused = paused and any(w["for"] in ("time", "usageLimit") for w in state["waits"])
+            paused = paused and not any(a["kind"] == "runAgent" for a in state["pending"])
+            paused = paused and (event["what"] == "review" or state["itemKind"] != "reviewOnly")
+            if paused:
+                if not answer["changed"] or any(
+                    w["for"] in ("time", "usageLimit") for w in new["waits"]
+                ):
+                    flag(
+                        "usage-limit",
+                        "a fix or review request does not replace a paused review's wait",
+                        info,
+                    )
         limited = memory.get("limited")
         if limited and event["kind"] == "tick" and answer["changed"]:
             memory.pop("limited")

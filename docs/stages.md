@@ -134,16 +134,18 @@ One or two sentences: the main reason for the verdict.
 
 **Things to look at**         findings, blocking first, with file and line
 **Previous findings**         what happened to each earlier finding (later rounds)
-**Acceptance criteria**       ✅ met, ❌ unmet or ❔ unverifiable, and the covering test
-**Checklist**                 ✅ met, ❌ not met, ➖ not applicable or ⚖️ not met, a person decides, for each [review checklist](configuration.md#review-checklist) item
+**Acceptance criteria**       numbered; ✅ met, ❌ unmet or ❔ unverifiable, and the covering test
+**Checklist**                 numbered; ✅ met, ❌ not met, ➖ not applicable or ⚖️ not met, a person decides, for each [review checklist](configuration.md#review-checklist) item
 **Checks**: ✅ `test`
 
 <details><summary>Evidence</summary>
-file:line references and assertions for each criterion, checklist item and previous finding
+file:line references and assertions for each criterion (same numbers), checklist item (same numbers) and previous finding
 </details>
 ```
 
-A finding or a piece of evidence is shown whole. One past the [collapse limit of a quoted text](security.md#agent-output) goes in a collapsed block under its list item, so the list stays short to read.
+A finding and a piece of evidence are the review's own prose, shown whole and inert. A marker opening in them shows as `‹!--`. Every line after the first is indented under its list item, so a blank line or a list in the text stays inside the item. A blocking finding is never collapsed. A suggestion or a piece of evidence past the [collapse limit of a quoted text](security.md#agent-output) goes in `<details>` as prose, not in a fenced block.
+
+The finding for an unmet criterion or checklist item names it by its number and gives the evidence, such as `Checklist item 2 not met: <evidence>`, since the lists above hold its text. Under *Evidence*, a numbered list shows every item once one of its items has evidence, so the numbers match. The fix round gets the item's whole text.
 
 The reviewer judges the code against the same requests the implementing agent followed. Its prompt has the plan, the issue and the discussion from collaborators on the issue and the pull request. That includes the notes on `/nexkit` commands, such as `/nexkit go Keep the old endpoint`. It also gets the *Outside the plan* section of the pull request description: what the implementing agent did that the plan did not ask for, and why.
 

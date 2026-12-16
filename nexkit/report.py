@@ -359,13 +359,35 @@ def _collapsed(text):
     return len(text) > textutil.COLLAPSE_CHARS or len(text.splitlines()) > textutil.COLLAPSE_LINES
 
 
-def _long_item(head, text, tail=""):
-    """The list line `head: text tail` of a review. A text that `_collapsed` goes whole into
-    a collapsed block under the item, after `head tail:`, as inert text."""
-    text = text.strip()
-    if not _collapsed(text):
+def _long_item(head, text, tail="", collapse=True):
+    """The list item `head: text tail` of a review, as the review's own prose: the whole text,
+    inert (a marker opening shows as `‹!--`), with every line after the first indented under
+    the item, so a blank line or a list in it stays inside. A text that `_collapsed` goes in
+    `<details>` after `head tail:` when `collapse` is true. A text of several lines, or a
+    collapsed one, has `tail` right after `head`, since text after the last line could land
+    in a list or a block that ends the text."""
+    text = textutil.MARKER_OPENING.sub("‹!--", str(text or ""))
+    text = text.replace("\r\n", "\n").replace("\r", "\n").strip()
+    if not text:
+        return f"{head}{tail}"
+    pad = " " * (head.index(" ") + 1)
+    lines = text.split("\n")
+    rest = [pad + line if line.strip() else "" for line in lines[1:]]
+    if collapse and _collapsed(text):
+        body = [pad + line if line.strip() else "" for line in lines]
+        return "\n".join(
+            [
+                f"{head}{tail}:",
+                pad + textutil.details_summary(text),
+                "",
+                *body,
+                "",
+                pad + "</details>",
+            ]
+        )
+    if not rest:
         return f"{head}: {text}{tail}"
-    return f"{head}{tail}:" + textutil.shown(text, indent=2).rstrip()
+    return "\n".join([f"{head}{tail}: {lines[0]}", *rest])
 
 
 def _said(intro, text):
@@ -404,6 +426,32 @@ def _not_met(review, person=False):
     ]
 
 
+def _unmet_findings(review, numbered=False):
+    """The blocking findings for the criteria unmet and the checklist items not met of
+    `review`. Each body holds the item's whole text for a fix round, or with `numbered`
+    names the item by its number in the review and gives only its evidence."""
+    findings = []
+    for n, c in enumerate((review or {}).get("criteria") or [], 1):
+        if criterion_status(c) != "unmet":
+            continue
+        if numbered:
+            evidence = str(c.get("evidence") or "").strip()
+            body = f"Acceptance criterion {n} not met" + (f": {evidence}" if evidence else "")
+        else:
+            body = f"Acceptance criterion not met: {c['criterion']}. {c.get('evidence') or ''}"
+        findings.append({"severity": "blocking", "file": "", "line": 0, "body": body.strip()})
+    for n, c in enumerate((review or {}).get("checklist") or [], 1):
+        if c["answer"] != "not_met" or c.get("person"):
+            continue
+        if numbered:
+            evidence = str(c.get("evidence") or "").strip()
+            body = f"Checklist item {n} not met" + (f": {evidence}" if evidence else "")
+        else:
+            body = f"Checklist item not met: {c['item']}. {c.get('evidence') or ''}"
+        findings.append({"severity": "blocking", "file": "", "line": 0, "body": body.strip()})
+    return findings
+
+
 def apply_criteria(review):
     """The review NexKit acts on. Each unmet criterion and each checklist item not met is a
     blocking finding and requests changes, whatever verdict the reviewer returned. An item
@@ -431,13 +479,7 @@ def apply_criteria(review):
             review["verdict"] = "approve"
     if not unmet and not not_met:
         return review
-    findings = []
-    for c in unmet:
-        body = f"Acceptance criterion not met: {c['criterion']}. {c.get('evidence') or ''}"
-        findings.append({"severity": "blocking", "file": "", "line": 0, "body": body.strip()})
-    for c in not_met:
-        body = f"Checklist item not met: {c['item']}. {c.get('evidence') or ''}"
-        findings.append({"severity": "blocking", "file": "", "line": 0, "body": body.strip()})
+    findings = _unmet_findings(review)
     return {
         **review,
         "verdict": "request_changes",
@@ -512,10 +554,16 @@ def review_body(review, checks, person=False):
     given = review["output"]
     output = apply_criteria(given)
     approved = output["verdict"] == "approve"
+    own = [_placed(f) for f in given["findings"]] if isinstance(given.get("findings"), list) else []
+    shown_findings = [*own, *_unmet_findings(given, numbered=True)]
     findings = []
-    for item in sorted(output.get("findings") or [], key=lambda f: f["severity"] != "blocking"):
+    for item in sorted(shown_findings, key=lambda f: f["severity"] != "blocking"):
         mark = "🛑 Blocking" if item["severity"] == "blocking" else "💡 Suggestion"
-        findings.append(_long_item(f"- {mark}", item["body"], _location(item)))
+        findings.append(
+            _long_item(
+                f"- {mark}", item["body"], _location(item), collapse=item["severity"] != "blocking"
+            )
+        )
     previous, previous_evidence = [], []
     for item in output.get("previous_findings") or []:
         if item["resolution"] == "unresolved":
@@ -526,20 +574,28 @@ def review_body(review, checks, person=False):
         if item.get("evidence"):
             previous_evidence.append(_long_item(f"- {mark}: {item['finding']}", item["evidence"]))
     criteria, criteria_evidence = [], []
-    for item in output.get("criteria") or []:
+    for n, item in enumerate(output.get("criteria") or [], 1):
         mark = CRITERION_MARKS[criterion_status(item)]
         test = f"`{item['test']}`" if item.get("test") else "no test"
-        criteria.append(f"- {mark} {item['criterion']} ({test})")
-        if item.get("evidence"):
-            criteria_evidence.append(_long_item(f"- {mark} {item['criterion']}", item["evidence"]))
+        criteria.append(f"{n}. {mark} {item['criterion']} ({test})")
+        criteria_evidence.append(
+            _long_item(f"{n}. {mark} {item['criterion']}", item.get("evidence") or "")
+        )
     checklist, checklist_evidence = [], []
-    for item in output.get("checklist") or []:
+    for n, item in enumerate(output.get("checklist") or [], 1):
         mark = CHECKLIST_MARKS[item["answer"]]
         if item.get("person") and item["answer"] == "not_met":
             mark = PERSON_NOT_MET
-        checklist.append(f"- {mark}: {item['item']}")
-        if item.get("evidence"):
-            checklist_evidence.append(_long_item(f"- {mark}: {item['item']}", item["evidence"]))
+        checklist.append(f"{n}. {mark}: {item['item']}")
+        checklist_evidence.append(
+            _long_item(f"{n}. {mark}: {item['item']}", item.get("evidence") or "")
+        )
+    # GitHub numbers an ordered list from its first number, so a list under Evidence keeps
+    # every item once one has evidence.
+    if not any(i.get("evidence") for i in output.get("criteria") or []):
+        criteria_evidence = []
+    if not any(i.get("evidence") for i in output.get("checklist") or []):
+        checklist_evidence = []
 
     lines = [
         f"### NexKit review: {'approve' if approved else 'changes requested'}",

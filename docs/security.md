@@ -56,6 +56,10 @@ and never lets it decide what NexKit does next.
   goes in a fenced block whose fence is longer than any run of backticks in the text, collapsed in
   `<details>` past 1,000 characters or 15 lines. A marker opening shows as `‹!--`, so the quote
   opens no marker.
+- **Show a review's findings and evidence as inert prose.** They are the review's own text, not
+  quotes. They are shown whole, with each line indented under its list item and a marker opening
+  inert, and only a suggestion or evidence past those limits is collapsed, as
+  [the review comment](stages.md#review) says.
 - **Keep a mention to `notify`.** A comment that mentions `notify` leaves a fenced block as it is,
   puts every other login in a code span and turns `<!--` and `-->` into inert forms everywhere.
   A log line or a workflow command print holds a quoted text on one line, so no line of it starts a

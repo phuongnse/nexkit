@@ -3489,6 +3489,43 @@ class ScenarioTests(unittest.TestCase):
         self.assertNotIn("resume", replaced)
         self.assertEqual([c for c, _ in played].count("go"), 2, played)
 
+    def test_a_review_command_replaces_a_review_that_waits_to_run_again(self):
+        # The review leaves no result the first time, so the go waits to run again. A writer's
+        # `/nexkit review` on the pull request replaces that wait: the waiting run starts nothing.
+        reviews = itertools.count()
+
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                return plan()
+            found = done()
+            if inputs["command"] == "go" and next(reviews) < 1:
+                del found["review"]
+            return found
+
+        pipe = Pipeline(self, config(), script)
+        pipe.issue(5)
+        autopilot.request(pipe.gh, "nexkit.yml", "main")
+        while pipe.gh.dispatches[pipe.handled]["inputs"]["command"] != "resume":
+            pipe.drain_one()
+        self.assertEqual(pipe.played[-1], ("go", 5, "retry_waiting"))
+        waiting = pipe.gh.dispatches[pipe.handled]
+        pipe.handled += 1
+        review = {"command": "review", "number": "6", "note": "", "auto": ""}
+        pipe.dispatch("nexkit.yml", "main", review)
+        pipe.gh.dispatches[-1]["run_id"] = next(pipe.runs)
+        pipe.drain()
+        pipe.later(timedelta(minutes=15))
+        pipe.waited(waiting["inputs"])
+        pipe.drain()
+        played = [(c, o) for c, _, o in pipe.played]
+        expected = [("plan", "planned"), ("go", "retry_waiting"), ("review", "merged")]
+        self.assertEqual(played[:3], expected)
+        self.assertEqual(pipe.gh.issues[5]["state"], "closed")
+        replaced = pipe.gh.run_comments(5)[1]["run"]
+        self.assertEqual(replaced["status"], "continued")
+        self.assertNotIn("resume", replaced)
+        self.assertEqual([c for c, _ in played].count("go"), 1, played)
+
     def test_a_resume_is_started_by_a_step_in_the_items_queue_and_the_waiting_run_writes_nothing(
         self,
     ):

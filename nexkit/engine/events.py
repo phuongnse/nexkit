@@ -667,8 +667,9 @@ class Events:
     def takes_request(self, states):
         """Whether a person's fix or review request is taken: in `states`, or in `fixing`
         while no run is pending there, as when a fix round waits for a hold or the base
-        branch: nothing runs that the request would cancel."""
-        if self.state in states:
+        branch: nothing runs that the request would cancel. It is taken also in `reviewing`
+        while its review waits to run again after a usage limit or a transient stop."""
+        if self.state in states or self.waits_to_run_again(("reviewing",)):
             return True
         busy = ("runAgent", "publish", "replaceChange")
         return self.state == "fixing" and not any(a["kind"] in busy for a in self.s["pending"])

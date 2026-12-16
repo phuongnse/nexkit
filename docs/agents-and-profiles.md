@@ -54,7 +54,7 @@ The linked texts keep at most 80,000 characters, the first linked whole first. T
 
 ### Output of a failing check
 
-NexKit keeps the last 12,000 characters of each check's output, and before them the first 20 lines that report a failure (they contain `fail`, `error`, `✘` or `✗`, in any case, as for a [failure signature](failure-handling.md#failure-handling)). Each kept line is cut at 300 characters, so a failure that a long teardown follows is not lost.
+NexKit keeps the last 12,000 characters of each check's output, and before them the first 20 lines that report a failure (they contain `fail`, `error`, `✘` or `✗`, in any case, as for a [failure signature](failure-handling.md#failure-handling), and not a line that only counts zero of them, such as `0 Error(s)`). Each kept line is cut at 300 characters, so a failure that a long teardown follows is not lost.
 
 The fix prompt shows the last 6,000 characters of a failing check's output, and the review prompt the last 3,000, from the start of a line, so the summary that test runners print at the end is there. Before that end, each shows the failing lines kept from before the last 12,000 characters first: at most 20 in the fix prompt and 10 in the review prompt.
 

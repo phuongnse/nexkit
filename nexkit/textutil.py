@@ -22,6 +22,11 @@ OUTPUT_TAIL = 12_000
 SHARD = "NEXKIT_SHARD"
 # A line of a check's output that reports a failure, for `failure_signature`.
 FAILURE_LINE = re.compile(r"fail|error|✘|✗", re.IGNORECASE)
+# A count of zero before a failure word, such as MSBuild's `0 Error(s)`: it reports that
+# nothing failed, so `reports_failure` leaves it out before it looks for a failure word.
+ZERO_COUNT = re.compile(
+    r"(?<![\w.,])0\s+(?:error\(s\)|errors?|fail(?:ed|ures?|ing))(?![\w(])", re.IGNORECASE
+)
 # What a check's result and a prompt keep of the lines that report a failure before the end
 # of its output: this many, each at most this many characters.
 FAILURE_LINES = 20
@@ -142,13 +147,20 @@ def _fenced(text):
     return f"{fence(text)}\n{text}\n{fence(text)}"
 
 
+def reports_failure(line):
+    """Whether `line` reports a failure: it has a failure word (FAILURE_LINE) outside a
+    count of zero, so `0 Error(s)` does not report one, while `Build FAILED. 0 Error(s)`
+    and `10 errors` do."""
+    return bool(FAILURE_LINE.search(ZERO_COUNT.sub("", line)))
+
+
 def failing_lines(text):
-    """The lines of `text` that report a failure (FAILURE_LINE), stripped, each at most
-    FAILURE_LINE_WIDTH characters."""
+    """The lines of `text` that report a failure (`reports_failure`), stripped, each at
+    most FAILURE_LINE_WIDTH characters."""
     return [
         line if len(line) <= FAILURE_LINE_WIDTH else line[:FAILURE_LINE_WIDTH] + " […]"
         for line in (raw.strip() for raw in text.splitlines())
-        if FAILURE_LINE.search(line)
+        if reports_failure(line)
     ]
 
 

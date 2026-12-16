@@ -1066,6 +1066,53 @@ class PromptInputTests(unittest.TestCase):
                 with self.subTest(input=input_name, property=name):
                     self.assertIn(f"`{name}`", rows[input_name])
 
+    def test_a_check_that_timed_out_says_so_in_the_fix_and_the_review_prompt(self):
+        words = {"system_name": "NexKit"}
+        slow = {
+            "name": "integration-1",
+            "run": "scripts/integration.sh",
+            "passed": False,
+            "exit_code": 124,
+            "output": "Build succeeded.\n    0 Error(s)\n",
+            "timed_out_minutes": 30,
+        }
+        plain = {key: value for key, value in slow.items() if key != "timed_out_minutes"}
+        fixing = prompt.feedback([slow], words=words)
+        self.assertIn(
+            "It timed out: NexKit stopped it after its limit of 30 minutes (exit code 124).",
+            fixing,
+        )
+        self.assertNotIn("Exit code 124.", fixing)
+        # The summary line that counts no error is no failing line.
+        self.assertNotIn("Lines that report a failure", fixing)
+        self.assertIn("Exit code 124.", prompt.feedback([plain], words=words))
+        self.assertIn(
+            "FAILED: timed out after 30 minutes (exit 124)", prompt.check_results_text([slow])
+        )
+        self.assertIn("FAILED (exit 124)", prompt.check_results_text([plain]))
+
+    def test_the_prompt_call_takes_the_time_a_check_ran_out_of_time_at(self):
+        self.assertIn("timedOutMinutes", self.defs["check"]["properties"])
+        slow = {
+            "name": "e2e",
+            "run": "make e2e",
+            "passed": False,
+            "exitCode": 124,
+            "output": "0 Error(s)",
+            "timedOutMinutes": 30,
+        }
+        for stage, said in (
+            ("fix", "It timed out: Ledger stopped it after its limit of 30 minutes (exit code 124"),
+            ("review", "FAILED: timed out after 30 minutes (exit 124)"),
+        ):
+            inputs = self.needs(stage)
+            inputs["checks"] = {"results": [slow]}
+            text = engine.answer(self.request(stage, inputs))["text"]
+            self.assertIn(said, text)
+        inputs["checks"] = {"results": [{**slow, "timedOutMinutes": 0}]}
+        request = {**self.request("review", self.needs("review")), "inputs": inputs}
+        self.assertNotEqual(protocol.check(request, "calls/prompt.schema.json"), [])
+
     def fix_state(self, version="v", fixes=None, last=None, auto=None):
         """The state document of a change whose fix rounds, and last review if `last`, the
         prompt reads, and the round under way as one `auto` started if it is not None. It is

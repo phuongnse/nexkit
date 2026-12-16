@@ -66,9 +66,73 @@ class ChecksTests(unittest.TestCase):
         self.assertEqual((results[0]["name"], results[0]["exit_code"]), ("setup", 3))
 
     def test_timeout(self):
-        code, output, _ = checks._run("sleep 30", self.root, 1)
+        code, output, _, _ = checks._run("sleep 30", self.root, 1)
         self.assertEqual(code, 124)
         self.assertIn("stopped the command", output)
+
+    def test_a_check_that_runs_out_of_time_records_its_limit_and_no_error_line(self):
+        run = checks._run
+
+        def quick(command, cwd, seconds, env=None):
+            return run(command, cwd, 1, env)
+
+        cfg = make_config(
+            checks=[
+                {
+                    "name": "integration-1",
+                    "run": "echo 'Build succeeded.'; echo '    0 Error(s)'; sleep 30",
+                    "timeout_minutes": 30,
+                },
+                {"name": "own", "run": "exit 124", "timeout_minutes": 30},
+            ]
+        )
+        stdout = io.StringIO()
+        with mock.patch.object(checks, "_run", quick), contextlib.redirect_stdout(stdout):
+            slow, own = checks.run_checks(cfg, self.root)
+        self.assertEqual((slow["exit_code"], slow["timed_out_minutes"]), (124, 30))
+        self.assertIn("integration-1: timed out after 30 minutes (exit 124)", stdout.getvalue())
+        self.assertNotIn("failure_lines", slow)
+        self.assertEqual(checks.failing_lines(slow["output"]), [])
+        self.assertEqual(checks.recorded([slow])[0]["signature"], "timed out after 30 minutes")
+        self.assertEqual(
+            checks.failing_signatures([slow]), {"integration-1": "timed out after 30 minutes"}
+        )
+        # A command that exits with 124 by itself did not run out of NexKit's time.
+        self.assertEqual(own["exit_code"], 124)
+        self.assertNotIn("timed_out_minutes", own)
+        self.assertIn("own: failed (exit 124)", stdout.getvalue())
+        self.assertEqual(checks.failing_signatures([own]), {"own": ""})
+
+    def test_a_timed_out_result_keeps_only_a_positive_whole_limit_as_its_signature(self):
+        failed = {"name": "e2e", "passed": False, "output": "FAIL x"}
+        for minutes in (None, 0, -1, True, "30", 1.5):
+            result = {**failed, "timed_out_minutes": minutes}
+            self.assertEqual(checks.result_signature(result), "FAIL x", minutes)
+        self.assertEqual(
+            checks.result_signature({**failed, "timed_out_minutes": 5}),
+            "timed out after 5 minutes",
+        )
+
+    def test_a_setup_that_times_out_records_its_limit(self):
+        cfg = make_config(setup=["sleep 30"], checks=[])
+        run = checks._run
+
+        def quick(command, cwd, seconds, env=None):
+            return run(command, cwd, 1, env)
+
+        with mock.patch.object(checks, "_run", quick), contextlib.redirect_stdout(io.StringIO()):
+            result = checks.setup(cfg, self.root)
+        limit = cfg["limits"]["setup_timeout_minutes"]
+        self.assertEqual((result["exit_code"], result["timed_out_minutes"]), (124, limit))
+        by_itself = make_config(setup=["exit 124"], checks=[])
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertNotIn("timed_out_minutes", checks.setup(by_itself, self.root))
+
+    def test_the_round_comment_line_names_the_check_and_its_limit(self):
+        self.assertEqual(
+            checks.timed_out_line("integration-1", 30),
+            "`integration-1` timed out: NexKit stopped it after its limit of 30 minutes.",
+        )
 
     # Writes, then starts a process in its own session that holds stdout.
     LEAVES = "echo before; setsid sleep 30 & echo pid=$!"
@@ -98,7 +162,7 @@ class ChecksTests(unittest.TestCase):
         return True
 
     def test_a_timeout_returns_while_a_process_outside_the_group_holds_the_output(self):
-        (code, output, _), elapsed = self.timed(
+        (code, output, _, _), elapsed = self.timed(
             checks._run, f"{self.LEAVES}; sleep 60", self.root, 1
         )
         self.leftover(output)
@@ -123,7 +187,7 @@ class ChecksTests(unittest.TestCase):
 
     def test_a_command_ends_with_its_shell_and_leaves_what_it_started_running(self):
         for command, code in ((self.LEAVES, 0), ("sleep 30 & echo pid=$!; exit 3", 3)):
-            (found, output, _), elapsed = self.timed(checks._run, command, self.root, 60)
+            (found, output, _, _), elapsed = self.timed(checks._run, command, self.root, 60)
             pid = self.leftover(output)
             self.assertEqual(found, code)
             self.assertLess(elapsed, 10)
@@ -132,18 +196,18 @@ class ChecksTests(unittest.TestCase):
 
     def test_a_process_left_running_can_go_on_writing(self):
         ticks = "(while true; do echo tick; sleep 0.1; done) & echo pid=$!"
-        (code, output, _), _ = self.timed(checks._run, ticks, self.root, 60)
+        (code, output, _, _), _ = self.timed(checks._run, ticks, self.root, 60)
         pid = self.leftover(output)
         self.assertEqual(code, 0)
         time.sleep(1)  # NexKit still reads its pipe, so it gets no broken pipe
         self.assertTrue(self.alive(pid))
 
     def test_output_written_soon_after_the_shell_exits_is_kept(self):
-        code, output, _ = checks._run("(sleep 0.3; echo late) & echo now", self.root, 60)
+        code, output, _, _ = checks._run("(sleep 0.3; echo late) & echo now", self.root, 60)
         self.assertEqual((code, output), (0, "now\nlate\n"))
 
     def test_output_is_text_with_universal_newlines(self):
-        code, output, _ = checks._run("printf 'a\\r\\nb\\rc\\xff\\n'", self.root, 60)
+        code, output, _, _ = checks._run("printf 'a\\r\\nb\\rc\\xff\\n'", self.root, 60)
         self.assertEqual((code, output), (0, "a\nb\nc\ufffd\n"))
 
     def test_a_setup_that_leaves_a_service_running_passes_and_the_checks_see_it(self):
@@ -978,6 +1042,17 @@ class FailureSignatureTests(unittest.TestCase):
         words = "FAIL: added a bad face"
         self.assertEqual(checks.failure_signature(words), words)
 
+    def test_a_line_that_counts_zero_failures_is_no_failing_line(self):
+        for line in ("0 Error(s)", "    0 Error(s)", "0 errors", "Tests: 0 failed, 12 passed"):
+            self.assertFalse(engine_text.reports_failure(line), line)
+            self.assertEqual(engine_text.failing_lines(f"ok\n{line}\nok"), [])
+            self.assertEqual(checks.failure_signature(f"{line}\nBuild ended"), "Build ended")
+        for line in ("Build FAILED. 0 Error(s)", "10 errors", "2 failed", "FAIL 0 x", "20 errors"):
+            self.assertTrue(engine_text.reports_failure(line), line)
+            self.assertEqual(engine_text.failing_lines(line), [line])
+        msbuild = "Build FAILED.\n    0 Warning(s)\n    1 Error(s)\n"
+        self.assertEqual(engine_text.failing_lines(msbuild), ["Build FAILED.", "1 Error(s)"])
+
     def test_failure_words_in_any_case(self):
         for line in ("FAIL test_add", "AssertionError: -1 != 5", "2 tests failed", "npm error"):
             output = f"collected 3 items\n{line}\nsummary at 10:42\n"
@@ -1443,7 +1518,7 @@ class SetupTimeoutTests(unittest.TestCase):
     def test_setup_uses_the_configured_timeout(self):
         cfg = make_config(setup=["true"], limits={"setup_timeout_minutes": 7})
         with (
-            mock.patch.object(checks, "_run", return_value=(0, "", 0.1)) as run,
+            mock.patch.object(checks, "_run", return_value=(0, "", 0.1, False)) as run,
             contextlib.redirect_stdout(io.StringIO()),
         ):
             self.assertIsNone(checks.setup(cfg, "."))

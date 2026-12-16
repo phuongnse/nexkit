@@ -5907,6 +5907,27 @@ class DiagnosisTest(HostCase):
         self.assertNotIn("diagnose", found["false"])
 
 
+class TimedOutChecksTest(TestCase):
+    """The signature the host sends the engine for a check that NexKit stopped."""
+
+    def test_a_check_that_ran_out_of_time_has_that_as_its_signature_not_a_line_of_its_output(self):
+        slow = {
+            "name": "integration-1",
+            "passed": False,
+            "exit_code": 124,
+            "output": "Build succeeded.\n    0 Error(s)\n[NexKit stopped the command]",
+            "timed_out_minutes": 30,
+        }
+        by_itself = {key: value for key, value in slow.items() if key != "timed_out_minutes"}
+        found = {c["name"]: c["signature"] for c in host._checks([slow])}
+        self.assertEqual(found, {"integration-1": "timed out after 30 minutes"})
+        # A check that exits with 124 by itself is signed by its output, which names no error.
+        [other] = host._checks([by_itself])
+        self.assertEqual(other["signature"], "[NexKit stopped the command]")
+        # The same check in two rounds has the same signature, which the engine diagnoses.
+        self.assertEqual(host._checks([slow]), host._checks([{**slow, "seconds": 9}]))
+
+
 class RoundPublishedTest(HostCase):
     """The end of an implement or fix round reaches the stored state before its checks do
     (`host.round_published`), only while that state waits for the round's agent."""

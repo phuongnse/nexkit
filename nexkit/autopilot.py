@@ -29,6 +29,7 @@ import posixpath
 import re
 import string
 import sys
+import time
 import zipfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -53,6 +54,7 @@ from .route import (
     retry_kind,
     split_numbers,
 )
+from .runlog import write_summary
 from .state import (
     ACTIONS_BOT,
     BOT_LOGINS,
@@ -1832,6 +1834,40 @@ def record_rate_limit(error, root="."):
     folder.mkdir(parents=True, exist_ok=True)
     reset = iso(error.reset) if error.reset else None
     (folder / RATE_LIMIT_FILE).write_text(json.dumps({"reset": reset}) + "\n")
+
+
+def wait_for_rate_limit(root=".", now=datetime.now, sleep=time.sleep):
+    """Wait for the reset that `record_rate_limit` wrote in this job, when it is known and at
+    most `RATE_LIMIT_CAP` away, and delete the record. True when it waited. A missing or
+    unreadable record, a null reset or one past the cap leaves the record alone and returns
+    False. Makes no GitHub call: the job holds no token while it waits."""
+    path = Path(root) / RATE_LIMIT / RATE_LIMIT_FILE
+    try:
+        with open(path, "rb") as handle:
+            record = json.loads(handle.read(RATE_LIMIT_RECORD_SIZE + 1))
+    except (ValueError, OSError):
+        # UnicodeDecodeError and JSONDecodeError are ValueErrors.
+        return False
+    if not isinstance(record, dict) or not isinstance(record.get("reset"), str):
+        return False
+    reset = parse_iso(record["reset"])
+    if reset is None:
+        return False
+    delay = (reset - now(UTC)).total_seconds()
+    if delay > RATE_LIMIT_CAP.total_seconds():
+        return False
+    text = (
+        f"Waiting for GitHub's API rate limit to reset at {reset:%H:%M:%S} UTC, "
+        "then reporting again."
+    )
+    print(text, flush=True)
+    write_summary(f"### NexKit report: waiting\n\n{text}\n", Redactor())
+    sleep(max(0, delay) + 1)
+    try:
+        path.unlink()
+    except OSError:
+        pass
+    return True
 
 
 def _agent_ran(gh, run):

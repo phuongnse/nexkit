@@ -6216,6 +6216,101 @@ class RateLimitRecordTests(unittest.TestCase):
         self.assertEqual(autopilot._rate_limit(self.gh, self.run), (True, reset))
 
 
+class WaitForRateLimitTests(unittest.TestCase):
+    """`wait_for_rate_limit` waits in the `report` job for the reset that `report` recorded,
+    makes no GitHub call, and deletes the record it waited for."""
+
+    NOW = datetime(2026, 12, 6, 12, 0, tzinfo=UTC)
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.summary = self.root / "summary.md"
+        patcher = mock.patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": str(self.summary)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.slept = []
+
+    @property
+    def record(self):
+        return self.root / "nexkit-rate-limit" / "limit.json"
+
+    def write(self, reset):
+        error = GitHubError(403, "API rate limit exceeded", reset)
+        autopilot.record_rate_limit(error, self.root)
+
+    def wait(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            waited = autopilot.wait_for_rate_limit(
+                self.root, now=lambda tz: self.NOW, sleep=self.slept.append
+            )
+        return waited, out.getvalue()
+
+    def test_a_reset_within_the_cap_is_waited_for(self):
+        self.write(self.NOW + timedelta(minutes=30))
+        waited, printed = self.wait()
+        self.assertTrue(waited)
+        self.assertEqual(self.slept, [30 * 60 + 1])
+        self.assertFalse(self.record.exists())
+        for text in (printed, self.summary.read_text()):
+            self.assertIn("GitHub's API rate limit", text)
+            self.assertIn("12:30:00 UTC", text)
+
+    def test_a_reset_at_the_cap_is_waited_for(self):
+        self.write(self.NOW + autopilot.RATE_LIMIT_CAP)
+        self.assertTrue(self.wait()[0])
+        self.assertEqual(self.slept, [65 * 60 + 1])
+
+    def test_a_reset_in_the_past_waits_a_second(self):
+        self.write(self.NOW - timedelta(minutes=3))
+        self.assertTrue(self.wait()[0])
+        self.assertEqual(self.slept, [1])
+        self.assertFalse(self.record.exists())
+
+    def test_a_reset_past_the_cap_does_not_wait_and_keeps_the_record(self):
+        self.write(self.NOW + timedelta(minutes=70))
+        before = self.record.read_text()
+        self.assertEqual(self.wait(), (False, ""))
+        self.assertEqual(self.slept, [])
+        self.assertEqual(self.record.read_text(), before)
+        self.assertFalse(self.summary.exists())
+
+    def test_no_known_reset_does_not_wait_and_keeps_the_record(self):
+        self.write(None)
+        self.assertEqual(self.wait(), (False, ""))
+        self.assertEqual(self.slept, [])
+        self.assertTrue(self.record.exists())
+
+    def test_no_record_does_not_wait(self):
+        self.assertEqual(self.wait(), (False, ""))
+        self.assertEqual(self.slept, [])
+
+    def test_a_record_it_cannot_read_does_not_wait_and_is_kept(self):
+        self.record.parent.mkdir()
+        for data in (
+            b"not json",
+            b"\xff\xfe",
+            b"[]",
+            b'{"reset": 5}',
+            b'{"reset": "tomorrow"}',
+            b'{"reset": "2026-12-06T12:10:00Z", "pad": "' + b"x" * 5000 + b'"}',
+        ):
+            self.record.write_bytes(data)
+            self.assertFalse(self.wait()[0], data)
+            self.assertEqual(self.record.read_bytes(), data)
+        self.assertEqual(self.slept, [])
+
+    def test_it_makes_no_github_call(self):
+        self.write(self.NOW + timedelta(minutes=5))
+        with mock.patch("urllib.request.urlopen") as opened:
+            with mock.patch("nexkit.github.GitHub") as client:
+                self.assertTrue(self.wait()[0])
+        opened.assert_not_called()
+        client.assert_not_called()
+
+
 class TrustedWorkflowTests(unittest.TestCase):
     def setUp(self):
         self.gh = FakeGitHub()

@@ -13,7 +13,7 @@ from unittest import mock
 
 import nexkit
 import nexkit.config
-from nexkit import app, cli, host, item_state, maintain, route, scaffold
+from nexkit import app, autopilot, cli, host, item_state, maintain, route, scaffold
 from nexkit.github import GitHub, GitHubError
 from nexkit.globs import branch_matches
 from nexkit.runtimes import DECLARED_SECRETS, RUNTIMES, SECRET_SLOTS
@@ -2405,6 +2405,81 @@ class PipelineCommandTests(unittest.TestCase):
         self.assertEqual(kept.read_text(), "select failed ***\n")
         self.assertFalse(kept.is_relative_to(agent_repo.resolve()))
         self.assertNotIn("test-results", claude.call()["files"])
+
+
+class ReportWaitCommandTests(unittest.TestCase):
+    """`nexkit report-wait`, the step that waits for the rate limit that stopped `report`."""
+
+    NOW = datetime(2026, 12, 6, 12, 0, tzinfo=UTC)
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.output = self.root / "output.txt"
+        self.summary = self.root / "summary.md"
+        self.slept = []
+        real = autopilot.wait_for_rate_limit
+        for patcher in (
+            mock.patch.dict(
+                os.environ,
+                {"GITHUB_OUTPUT": str(self.output), "GITHUB_STEP_SUMMARY": str(self.summary)},
+            ),
+            mock.patch.object(
+                autopilot,
+                "wait_for_rate_limit",
+                lambda: real(now=lambda tz: self.NOW, sleep=self.slept.append),
+            ),
+            mock.patch.object(cli, "_gh", side_effect=AssertionError("no GitHub client")),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        cwd = os.getcwd()
+        os.chdir(self.root)
+        self.addCleanup(os.chdir, cwd)
+
+    def record(self, reset):
+        autopilot.record_rate_limit(GitHubError(403, "API rate limit exceeded", reset), ".")
+
+    def run_command(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = cli.main(["report-wait"])
+        return code, out.getvalue()
+
+    def test_it_is_a_pipeline_command(self):
+        parser = cli.build_parser()
+        action = next(a for a in parser._actions if a.dest == "command")
+        helps = {choice.dest: choice.help for choice in action._choices_actions}
+        self.assertTrue(helps["report-wait"].startswith("(pipeline)"))
+
+    def test_a_reset_within_the_cap_waits_and_reports_it(self):
+        self.record(self.NOW + timedelta(minutes=30))
+        code, printed = self.run_command()
+        self.assertEqual(code, 0)
+        self.assertEqual(self.slept, [30 * 60 + 1])
+        self.assertIn("GitHub's API rate limit", printed)
+        self.assertIn("12:30:00 UTC", printed)
+        self.assertIn("12:30:00 UTC", self.summary.read_text())
+        self.assertRegex(self.output.read_text(), r"waited<<(\w+)\ntrue\n\1\n")
+        self.assertFalse((self.root / "nexkit-rate-limit" / "limit.json").exists())
+
+    def test_a_reset_past_the_cap_fails_and_keeps_the_record(self):
+        self.record(self.NOW + timedelta(minutes=70))
+        code, printed = self.run_command()
+        self.assertEqual(code, 1)
+        self.assertIn("a sweep handles", printed)
+        self.assertEqual(self.slept, [])
+        self.assertFalse(self.output.exists())
+        self.assertTrue((self.root / "nexkit-rate-limit" / "limit.json").exists())
+
+    def test_no_reset_and_no_record_fail_without_waiting(self):
+        self.assertEqual(self.run_command()[0], 1)
+        self.record(None)
+        self.assertEqual(self.run_command()[0], 1)
+        self.assertEqual(self.slept, [])
+        self.assertFalse(self.output.exists())
+        self.assertTrue((self.root / "nexkit-rate-limit" / "limit.json").exists())
 
 
 class UsageLineTests(unittest.TestCase):

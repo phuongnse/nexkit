@@ -30,7 +30,7 @@ All state is on GitHub: in the comments and issue texts below, in the commit sta
 | Parent issue note | A note on a parent issue whose sub-issues are all closed. It says whether NexKit closed the parent or a person must decide. | `nexkit:parent-undecided`, `nexkit:parent-unfiled`, `nexkit:parent-closed` |
 | Kept branch note | A note on the issue of a branch that NexKit could not delete. The branch stays until a person deletes it. | `nexkit:branch-kept` |
 
-Three Actions artifacts hold more state, and each can expire: the `nexkit-rate-limit` artifact of a run whose `report` a GitHub rate limit stopped, which a sweep reads, the `nexkit-checks` artifact of the run that the pull request's state comment names, which a fix round reads for its result files, and, with `parallel_checks`, the `nexkit-checks-<group>` artifacts of a stopped round. A run that finds one expired leaves that detail out and carries on. Run comments only show runs.
+Three Actions artifacts hold more state, and each can expire: the `nexkit-rate-limit` artifact of a run whose `report` a GitHub rate limit stopped and that did not wait for the reset, which a sweep reads, the `nexkit-checks` artifact of the run that the pull request's state comment names, which a fix round reads for its result files, and, with `parallel_checks`, the `nexkit-checks-<group>` artifacts of a stopped round. A run that finds one expired leaves that detail out and carries on. Run comments only show runs.
 
 The pull request's state comment, edited in place, says how many automatic fix rounds were used. It holds a hidden JSON record of the latest feedback: the run that holds its checks' result files, and the checks that failed the same way before and after the last fix round.
 

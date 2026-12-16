@@ -69,7 +69,7 @@ A host gives the engine its policies in its configuration. Each has a default, w
 | Revised splits (`reviseSplits`) | Off or on: a writer's change to a split item that waits on its parts plans it again, with `splits` and `autoWhenClean` on, and the new plan adds, changes and drops its parts in one `createParts`, or waits for a person in `split` when it cannot ([Splits and time-outs](engine-splits.md#splits-and-time-outs)). A round's stored policies leave it out | Off |
 | After a failure (`afterFailure`) | `person`, `replan`: whether an item that failed because its round was blocked with nothing to answer, or because its implement round failed on an error, with no change, is planned again after a person's comment or the end of an item that blocks it | `person` |
 
-The engine decides which fix rounds count against `fixRounds`, as [States](engine-states.md#states) says.
+The engine decides which fix rounds count against `fixRounds`, as [Rounds and their count](engine-rounds.md#rounds-and-their-count) says.
 
 **Someone else may do a stage.** `created` says who does each stage: the engine's runners, a
 person, or an outside app that writes the plan and the change through the host. An item made

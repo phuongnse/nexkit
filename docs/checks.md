@@ -97,7 +97,7 @@ A check that splits its own work can run in as many shards as a command says whe
 
 NexKit compares the failing checks of a fix round with those of the checks before it, to find the ones that failed the same way. The next automatic fix round diagnoses those (see [Diagnosis rounds](failure-handling.md#diagnosis-rounds)).
 
-The comparison reads at most the first 300 failing results of the checks before the round, which 15 checks of 20 shards each reach. A check whose failing result comes after those is not compared, so it never makes the next automatic fix round a diagnosis round. NexKit keeps at most 150 checks that repeated, and a diagnosis round looks into the first ten of them. The [engine's state](engine-states.md#states) keeps these bounds.
+The comparison reads at most the first 300 failing results of the checks before the round, which 15 checks of 20 shards each reach. A check whose failing result comes after those is not compared, so it never makes the next automatic fix round a diagnosis round. NexKit keeps at most 150 checks that repeated, and a diagnosis round looks into the first ten of them. The [engine's state document](engine.md#the-state-document) keeps these bounds, and [Rounds and their count](engine-rounds.md#rounds-and-their-count) says how a diagnosis round uses them.
 
 ### Result files of failing checks
 

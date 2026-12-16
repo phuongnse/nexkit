@@ -1,5 +1,41 @@
 # Changelog
 
+## 7.4.0
+
+Fixes and one improvement for runs that stop at a usage limit, a time-out or GitHub's API rate
+limit, found while NexKit 7.3.2 ran on other repositories. Protocol 1.9 adds the time limit of a
+check that timed out.
+
+- A writer's `/nexkit review` or `/nexkit fix` on a pull request whose review is paused, at a
+  usage limit or after a transient error, ends the pause and starts that round at once (#1618,
+  #1620). Before, the engine refused it while the item was `reviewing`, though the docs promised
+  it, as they did for plan and fix pauses. See
+  [What the comment shows](docs/usage-limits.md#what-the-comment-shows).
+- A review that runs again after a usage limit or a transient stop runs its checks again, and the
+  engine decides the round on them, not on the checks of the paused round (#1621, #1624). Before,
+  a resumed review whose checks now passed and whose review approved still started a fix round
+  for the paused round's failure, which found nothing to fix and waited for a person. See
+  [Resuming after the reset](docs/usage-limits.md#resuming-after-the-reset).
+- A check that NexKit stopped at its time limit records `timed out after N minutes` as its
+  failure, and the fix prompt, the review prompt and the round's comment say so, with the limit
+  (#1622, #1623). A line that only counts zero failures, such as MSBuild's `0 Error(s)`, is no
+  longer a failure line. Before, a time-out took a line of its output as its cause, and a fix
+  round looked for a build error that did not exist. The prompt's check result carries
+  `timedOutMinutes` (protocol 1.9). See [Diagnosis rounds](docs/failure-handling.md#diagnosis-rounds).
+- A usage limit whose reset is further away than `usage_limit.wait_minutes` is waited for by a
+  chain of `resume` runs, each started by the one before, until no paused command is left (#1619,
+  #1626). Before, such a command waited for an hourly `schedule` run, which GitHub may delay by
+  hours or never start. Each `resume` run holds a runner while it waits, which private
+  repositories pay for; `usage_limit.wait_minutes: 0` keeps the schedule alone. See
+  [Resuming after the reset](docs/usage-limits.md#resuming-after-the-reset).
+- A `report` that GitHub's API rate limit stopped waits in its job for the reset, when the reset
+  is known and at most 65 minutes away, then mints a new App token and finishes the round with
+  the results it already has (#1627, #1629, #1630). The wait holds no token and makes no API
+  call, and the job's time limit is now 95 minutes. Before, the round's results were lost, its
+  comment kept showing it as running, and a later sweep ran the whole command again. A limit
+  with no known reset, or one further away, works as before. See
+  [Failure handling](docs/failure-handling.md#failure-handling).
+
 ## 7.3.2
 
 Two fixes for autopilot's issues that waited for a person they did not need, found while NexKit

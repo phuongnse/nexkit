@@ -1,0 +1,51 @@
+{
+  "policies": {},
+  "state": {
+    "example": "reviewing",
+    "set": {
+      "pending": [],
+      "hold": true
+    }
+  },
+  "steps": [
+    {
+      "event": {
+        "kind": "released"
+      },
+      "state": "checking",
+      "changed": true,
+      "actions": [
+        "runChecks"
+      ],
+      "expect": {
+        "hold": false,
+        "pending.-1.changeVersion": "5a54e2b"
+      }
+    },
+    {
+      "event": {
+        "kind": "actionFinished",
+        "action": "runChecks",
+        "result": {
+          "checks": [
+            {
+              "name": "test",
+              "passed": true,
+              "skipped": false,
+              "signature": null,
+              "knownBaseFailure": false
+            }
+          ]
+        }
+      },
+      "state": "reviewing",
+      "changed": true,
+      "actions": [
+        "runAgent"
+      ],
+      "expect": {
+        "pending.-1.stage": "review"
+      }
+    }
+  ]
+}

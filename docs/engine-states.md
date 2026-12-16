@@ -2,7 +2,7 @@
 
 This page is for people who change what happens next to a work item, or who add an event or an action. After reading it, they can find the state a step leads to and the rule that decides it.
 
-The calls, the state document and the sweep are in [the engine](engine.md). How a plan is split, and what happens to an item that runs out of time, are in [splits and time-outs](engine-splits.md#splits-and-time-outs). [Runners, policies and hosts](engine-hosts.md) say what a host brings. The events a host sends and the actions the engine asks for are in [events and actions](engine-events.md).
+The calls, the state document and the sweep are in [the engine](engine.md). How a plan is split, and what happens to an item that runs out of time, are in [splits and time-outs](engine-splits.md#splits-and-time-outs). How rounds count, and when a fix round waits, are in [rounds and their count](engine-rounds.md). [Runners, policies and hosts](engine-hosts.md) say what a host brings. The events a host sends and the actions the engine asks for are in [events and actions](engine-events.md).
 
 
 ## States
@@ -50,34 +50,6 @@ The usual path runs through `new`, `planning`, `awaitingApproval`, `working`, `c
     - A recommended option that changes the item's scope, such as a split, plans the item again, and that round is not answered again. With a change, a person decides (`replanRecommended`).
     - Otherwise the round runs again with the answers.
   - Under `autoWhenClean`, a person's comment on questions the engine could not answer, on an item with no change, plans it again, since the round stopped where the plan did not say what the comment says. The end of the blocking item does the same. A comment on questions asked again lets the engine answer them again.
-
-### Rounds and their count
-
-- **What follows checks and review.** The review runs after failing checks too, under `reviewAfterFailingChecks`. A review that requests changes, an `unmet` criterion or a failing check leads to a fix round. A blocking finding of an approving review does not. A fix round follows while `fixRounds` has one left. Then a person decides (`roundsUsedUp`): the item goes to `ready`, or to `failed` under `whenRoundsRunOut` `failed`.
-- **A fix round that waits** waits while every failing check fails as the base branch does, until
-  that failure ends (see *Wait*), and while a hold is on (see *Hold*). The checks' result names that
-  failure with its item.
-
-  A round that waited (`rounds.due`) runs only while `fixRounds`, as the host gives it then, has one
-  left, and otherwise a person decides (`roundsUsedUp`). While it waits, a person's push and review
-  request are checked, and a person's fix request runs that fix. The round that waited stops
-  waiting, and none of these counts, since the checks and review that follow decide the next round.
-- **A fix round that found the cause outside** left the change as it was, and is followed by no other. What still fails on that version is a person's (`roundsUsedUp`), until a person's request starts work on it again. A round that carried a change of requirements sets no such mark.
-- **Which rounds count.** Only an automatic fix round counts toward `fixRounds`: one the engine
-  issues, or a `fix` request with `automatic` true that the host sends with `by` null for NexKit's
-  own dispatch. Such a request counts and diagnoses like the engine's own round. A `fix` request
-  without `automatic` is a person's and counts nothing.
-
-  A round counts when its run is issued. A fix round
-  stopped before its review ends gives its count back, since its work was not judged. The engine
-  stops it when a conflict round takes over or a person pushes while its agent runs, and the host
-  may stop it (`stopped`). Once the round has published, a person's push keeps its count, since the
-  push's checks judge the change. A round whose agent stopped by itself keeps its count.
-- **Diagnosis rounds.** The checks keep a digest of each failing check's name and failure signature, at most 300 of them. When a check after a fix round fails with the signature it had before, the fix round did not find its cause, so the next automatic fix round looks into that cause first: its `runAgent` names those checks in `diagnose`, the first ten of them.
-  - Checks after no fix round, such as an implement round, a person's push or review request, keep only the checks that repeated and fail the same way again. A conflict round that resolves a conflict is a fix round, and its checks compare too. One that makes the change again has no earlier checks to compare.
-  - Only an automatic fix round diagnoses, and so does the same round run again after a wait. A person's fix round, a conflict round and a round the engine's answers run again name no check.
-  - A fix round that waits for the base branch's failure forgets what repeated. A round whose change conflicts at its publish runs no checks, so the next checks have nothing to compare.
-  - A diagnosis round that a hold keeps back diagnoses when it runs. The host's automatic fix request is not held back: it runs, counts and diagnoses under a hold.
 
 ### Changes and conflicts
 
@@ -165,17 +137,18 @@ The usual path runs through `new`, `planning`, `awaitingApproval`, `working`, `c
   and review again. Where no automatic fix round is left, a person decides (`roundsUsedUp`). A
   `trust` from anyone else, or on any other stop, changes nothing.
 - **Drop and stop.** From every state that is not final, `dropRequested` goes to `dropped`, and the engine cancels the step that runs. A host's `stopped` event goes to `failed`.
-- **A usage limit** waits for the reset its result gives. The same stage then runs again as the same round, counting nothing and diagnosing again if it did. A review asks for its checks again first, except after a lost run. A limit with no reset waits for a person in `failed`.
+- **A usage limit** waits for the reset its result gives. The same stage then runs again as the same round, counting nothing and diagnosing again if it did. A review then starts again under [the rule for a review that starts again](#stops-and-limits). A limit with no reset waits for a person in `failed`.
 - **The item's budget** (`budgets.item`) that runs out goes to `failed` and keeps its change. It is checked where an implement, fix or review run would start, and where such a run stops without a usable result. Its attention says whether tokens or time ran out. A fix round the stop prevents counts nothing.
 - **A transient error**, without a usage limit, runs the same stage again after each wait of
   `retryWaits` in turn, as the same round, which counts nothing and diagnoses again if it did. A
-  wait of 0 runs it in the same step. A review asks for its checks first too. After the last wait, the next transient stop goes to `failed` for a person, or to `roundFailed` for an implement round on an item with no change. A fix run's
+  wait of 0 runs it in the same step. A review then starts again under [the same rule](#stops-and-limits). After the last wait, the next transient stop goes to `failed` for a person, or to `roundFailed` for an implement round on an item with no change. A fix run's
   `setup` stop on a branch behind its base is updated first (*Changes and conflicts*).
 
   The run count carries through one round's stages and starts afresh when a request is taken or a
   plan, implement or fix run starts. A person's `plan`, or `go` for an implement run, replaces such
   a wait, and so does a `fix` or `review` request for a review run. The tick of the replaced
   wait changes nothing; so does a usage limit's wait.
+- **A review that starts again** asks for its round's checks first, whatever held it back: a usage limit, a transient error, a hold or any other wait. The checks run again, so the round is decided on them, not on the checks that ran before the wait. The exception is a review restarted after a lost run, which runs at once. A finished checks result clears the count of losses. Otherwise a review whose run is always lost would loop instead of reaching a person.
 - **A final item reopened** waits for a person, with attention, since its outcome was decided. One whose change went in or became empty starts again without it, with its rounds counted afresh.
 
 ### What sits beside the state
@@ -213,7 +186,8 @@ Three things sit beside the state:
 
   A hold does not stop a step that runs: a run paused at a usage limit, or after a transient stop,
   runs again at its tick. A due fix round, an accept, a conflict round and the start of lost work
-  wait for the hold to end, and then start again. The round the conflict policy would start waits
+  wait for the hold to end, and then start again. A review that starts again asks for its checks
+  first ([Stops and limits](#stops-and-limits)). The round the conflict policy would start waits
   too, whatever rounds are left, with nothing running: the policy applies, with its count, once the
   hold ends.
 
@@ -241,4 +215,5 @@ Three things sit beside the state:
   When the last wait or hold on a state whose work does not run ends, that work starts again as the
   same round, which counts nothing, except that a fix round waiting to be issued is counted then.
   Checks or an accept starting again follow the latest observation first. A request to start does
-  the same for a state that waits to start.
+  the same for a state that waits to start. A review whose wait or hold ends asks for its checks
+  first, as [Stops and limits](#stops-and-limits) says.

@@ -73,6 +73,19 @@ class RestartTest(unittest.TestCase):
             self.assertEqual(actions, [], fields)
             self.assertEqual(new["waits"], state["waits"], fields)
 
+    def test_a_released_review_asks_for_its_checks_first_unless_a_run_was_lost(self):
+        # A review that a hold held back starts again with its round's checks, as after a usage
+        # limit, unless a run of it was lost: then it runs at once
+        # (docs/engine-states.md#stops-and-limits).
+        held = example("reviewing", pending=[], waits=[], hold=True)
+        new, actions = step(held, {"kind": "released"})
+        self.assertEqual((new["state"], actions), ("checking", ["runChecks"]))
+        self.assertEqual(new["pending"][-1]["changeVersion"], "5a54e2b")
+        lost = example("reviewing", pending=[], waits=[], hold=True, again={"lost": 1})
+        new, actions = step(lost, {"kind": "released"})
+        self.assertEqual((new["state"], actions), ("reviewing", ["runAgent"]))
+        self.assertEqual(new["pending"][-1]["stage"], "review")
+
 
 def finished(state, output):
     return {"kind": "actionFinished", "action": "runAgent", "result": {**AGENT, "output": output}}

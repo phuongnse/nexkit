@@ -2458,7 +2458,9 @@ class ReportTests(ReportCase):
         body = self.gh.created_reviews[0]["body"]
         self.assertIn("### NexKit review: changes requested", body)
         self.assertIn("because an acceptance criterion is not met", body)
-        self.assertIn("- ❌ floats add (no test)", body)
+        self.assertIn("2. ❌ floats add (no test)", body)
+        self.assertIn("- 🛑 Blocking: Acceptance criterion 2 not met: No float test.", body)
+        self.assertNotIn("floats add. No float test", body)
 
     def test_an_unverifiable_criterion_leaves_the_merge_to_a_person(self):
         self.candidate(review=self.criterion("unverifiable", "passes five runs in a row"))
@@ -2479,7 +2481,7 @@ class ReportTests(ReportCase):
             "could not verify, then approve the pull request, which NexKit then merges", mention
         )
         body = self.gh.created_reviews[0]["body"]
-        self.assertIn("- ❔ passes five runs in a row (no test)", body)
+        self.assertIn("2. ❔ passes five runs in a row (no test)", body)
         self.assertEqual(self.gh.issues[5]["state"], "open")
 
     def test_an_unverifiable_criterion_without_auto_merge_is_listed(self):
@@ -2550,11 +2552,22 @@ class ReportTests(ReportCase):
         [body] = [review["body"] for review in self.gh.created_reviews]
         self.assertIn("### NexKit review: changes requested", body)
         self.assertIn("NexKit requests changes because a checklist item is not met.", body)
-        self.assertIn("🛑 Blocking: Checklist item not met: Rule 2. file:2", body)
-        self.assertIn("- ✅ met: Rule 1", body)
-        self.assertIn("- ❌ not met: Rule 2", body)
-        self.assertIn("- ➖ not applicable: Rule 3", body)
-        self.assertIn("- ❌ not met: Rule 2: file:2", body.split("<details>")[1])
+        self.assertIn("- 🛑 Blocking: Checklist item 2 not met: file:2", body.splitlines())
+        self.assertNotIn("Checklist item not met", body)
+        self.assertIn("1. ✅ met: Rule 1", body)
+        self.assertIn("2. ❌ not met: Rule 2", body)
+        self.assertIn("3. ➖ not applicable: Rule 3", body)
+        self.assertIn("2. ❌ not met: Rule 2: file:2", body.split("<details>")[1])
+        # The fix round keeps the item's text.
+        _, state = read_state(self.gh.comments(6))
+        self.assertEqual(
+            state["feedback"]["review"]["findings"][0]["body"],
+            "Checklist item not met: Rule 2. file:2",
+        )
+        # Without evidence the finding ends at "not met".
+        bare = self.checklist_review("met", "not_met")
+        bare["output"]["checklist"][1]["evidence"] = ""
+        self.assertIn("\n- 🛑 Blocking: Checklist item 2 not met\n", review_body(bare, []) + "\n")
 
     def test_an_item_a_person_decides_holds_the_merge_and_starts_no_fix_round(self):
         given = self.checklist_review("met", "not_met")
@@ -2579,7 +2592,7 @@ class ReportTests(ReportCase):
         self.assertIn("A person decides 1 checklist item", status["description"])
         [body] = [review["body"] for review in self.gh.created_reviews]
         self.assertIn("### NexKit review: approve", body)
-        self.assertIn("- ⚖️ not met, a person decides: Rule 2", body)
+        self.assertIn("2. ⚖️ not met, a person decides: Rule 2", body)
         self.assertNotIn("🛑", body)
 
     def test_an_item_a_person_decides_beside_a_blocking_finding_starts_a_fix_round(self):
@@ -2589,8 +2602,8 @@ class ReportTests(ReportCase):
         outcome = self.run_report(cfg=make_config(fix={"max_auto_rounds": 1}))
         self.assertEqual(outcome["outcome"], "auto_fix")
         [body] = [review["body"] for review in self.gh.created_reviews]
-        self.assertIn("🛑 Blocking: Checklist item not met: Rule 1. file:1", body)
-        self.assertNotIn("Checklist item not met: Rule 2", body)
+        self.assertIn("🛑 Blocking: Checklist item 1 not met: file:1", body)
+        self.assertNotIn("Checklist item 2 not met", body)
         applied = apply_criteria(given["output"])
         self.assertEqual((applied["verdict"], applied["decide"]), ("request_changes", ["Rule 2"]))
         # A blocking finding of the review's own keeps its verdict too.
@@ -3261,7 +3274,7 @@ class ReportTests(ReportCase):
         self.assertEqual(asked["question"], question.strip()[:1500] + "\n[truncated]")
         self.assertEqual(asked["options"][0], option.strip()[:500] + "\n[truncated]")
 
-    def test_a_long_review_finding_is_shown_whole_in_a_collapsed_block_under_its_item(self):
+    def test_a_long_blocking_finding_is_shown_whole_as_prose_under_its_item(self):
         body = "It breaks when the list is empty. " + "Check every branch. " * 250
         finding = {"severity": "blocking", "file": "a.py", "line": 3, "body": body}
         self.candidate(review=review_result("request_changes", [finding]))
@@ -3269,14 +3282,15 @@ class ReportTests(ReportCase):
         [review] = self.gh.created_reviews
         text = review["body"]
         self.assertGreater(len(body), 4000)
-        self.assertIn("- 🛑 Blocking (`a.py:3`):\n  <details><summary>1 line, ", text)
-        self.assertIn(f"\n  {body.strip()}\n", text)
+        self.assertIn(f"- 🛑 Blocking: {body.strip()} (`a.py:3`)\n", text)
+        self.assertNotIn("<details><summary>1 line", text)
+        self.assertNotIn("```", text)
         self.assertNotIn("[truncated]", text)
         # The state comment still reads back, with its own bound on the copy it keeps.
         _, state = read_state(self.gh.comments(6))
         self.assertEqual(state["last_review"]["verdict"], "request_changes")
 
-    def test_the_evidence_of_an_unmet_criterion_is_shown_whole_in_the_review(self):
+    def test_the_evidence_of_an_unmet_criterion_is_shown_whole_as_prose_in_the_review(self):
         evidence = "The test never calls the function. " + "See test_calc.py. " * 280
         result = review_result()
         result["output"]["criteria"] = [
@@ -3287,15 +3301,58 @@ class ReportTests(ReportCase):
         [review] = self.gh.created_reviews
         text = review["body"]
         self.assertGreater(len(evidence), 4000)
-        finding = "- 🛑 Blocking:\n  <details><summary>"
-        self.assertIn(finding, text)
-        # In the finding, and in the Evidence block under the criterion.
+        # The finding names the criterion by its number and holds the evidence whole, and the
+        # Evidence block holds it again under the criterion.
+        self.assertIn(f"- 🛑 Blocking: Acceptance criterion 1 not met: {evidence.strip()}\n", text)
         self.assertEqual(text.count(evidence.strip()), 2)
         self.assertIn("<details><summary>Evidence</summary>", text)
-        self.assertIn("- ❌ add works:\n  <details>", text)
+        self.assertIn("1. ❌ add works:\n   <details><summary>1 line, ", text)
+        self.assertNotIn("```", text)
         self.assertNotIn("[truncated]", text)
         _, state = read_state(self.gh.comments(6))
         self.assertEqual(state["last_review"]["verdict"], "request_changes")
+
+    def test_a_blocking_finding_is_never_collapsed_and_a_suggestion_goes_in_details(self):
+        long = "Check every branch. " * 75
+        self.assertEqual(len(long.strip()), 1499)
+        long = long.strip() + "!"
+        findings = [
+            {"severity": "blocking", "file": "a.py", "line": 3, "body": long},
+            {"severity": "suggestion", "file": "a.py", "line": 3, "body": long},
+        ]
+        body = review_body(review_result("request_changes", findings), [])
+        shown = body.split("**Acceptance criteria**")[0]
+        self.assertIn(f"- 🛑 Blocking: {long} (`a.py:3`)\n", shown)
+        self.assertIn(
+            f"- 💡 Suggestion (`a.py:3`):\n  <details><summary>1 line, 1,500 characters</summary>"
+            f"\n\n  {long}\n\n  </details>",
+            shown,
+        )
+        self.assertEqual(shown.count("<details>"), 1)
+        self.assertNotIn("```", body)
+
+    def test_a_numbered_evidence_list_keeps_every_item_once_one_has_evidence(self):
+        review = review_result()
+        review["output"]["checklist"] = [
+            {"item": "Rule 1", "answer": "met", "evidence": ""},
+            {"item": "Rule 2", "answer": "met", "evidence": "file:2"},
+        ]
+        body = review_body(review, [])
+        evidence = body.split("<details><summary>Evidence</summary>")[1]
+        self.assertIn("1. ✅ met: Rule 1\n2. ✅ met: Rule 2: file:2", evidence)
+
+    def test_a_finding_of_several_lines_is_indented_under_its_item_and_inert(self):
+        finding = {
+            "severity": "blocking",
+            "file": "a.py",
+            "line": 3,
+            "body": "First <!-- nexkit:state x -->\n\n- second",
+        }
+        body = review_body(review_result("request_changes", [finding]), [])
+        self.assertIn(
+            "- 🛑 Blocking (`a.py:3`): First ‹!-- nexkit:state x -->\n\n  - second\n", body
+        )
+        self.assertNotIn("<!-- nexkit:state", body)
 
     def test_a_long_agent_error_is_shown_whole_in_the_run_comment(self):
         error = "The agent failed. " + "It read the file again. " * 220
@@ -3631,12 +3688,12 @@ class ReportTests(ReportCase):
             "- 🛑 Blocking: Floats are cut. (`calc.py:2`)",
             "- 💡 Suggestion: Add a docstring. (`calc.py`)",
             "**Acceptance criteria**",
-            "- ✅ add works (`test_add`)",
-            "- ❌ floats add (no test)",
+            "1. ✅ add works (`test_add`)",
+            "2. ❌ floats add (no test)",
             "**Checks**: ✅ `test`",
             "<details><summary>Evidence</summary>",
-            "- ✅ add works: test_calc.py:5 asserts add(2, 3) == 5",
-            "- ❌ floats add: No float test.",
+            "1. ✅ add works: test_calc.py:5 asserts add(2, 3) == 5",
+            "2. ❌ floats add: No float test.",
             "</details>",
         ]
         positions = [body.index(text) for text in order]
@@ -3651,7 +3708,7 @@ class ReportTests(ReportCase):
         body = review_body(review, [])
         self.assertNotIn("Things to look at", body)
         self.assertNotIn("<details>", body)
-        self.assertIn("- ✅ add works (`test_add`)", body)
+        self.assertIn("1. ✅ add works (`test_add`)", body)
 
     def test_a_plan_at_the_usage_limit_pauses_with_its_resume_record(self):
         self.write("nexkit-agent", "result.json", LIMIT)

@@ -70,6 +70,13 @@ def _span(text):
     return f"{ticks}{pad}{text}{pad}{ticks}"
 
 
+def details_summary(text):
+    """The opening of the `<details>` that collapses `text`: `DETAILS_LINE` knows it again."""
+    lines = str(text).splitlines()
+    count = f"{len(lines):,} line{'s' if len(lines) != 1 else ''}"
+    return f"<details><summary>{count}, {len(str(text)):,} characters</summary>"
+
+
 def shown(text, indent=0):
     """Text that an agent, GitHub or a person wrote, shown whole in a comment, where it can
     mention nobody and close no comment. One line of at most SPAN_LIMIT characters goes in a
@@ -86,9 +93,7 @@ def shown(text, indent=0):
     lines = text.splitlines()
     block = [fence(text), *lines, fence(text)]
     if len(text) > COLLAPSE_CHARS or len(lines) > COLLAPSE_LINES:
-        count = f"{len(lines):,} line{'s' if len(lines) != 1 else ''}"
-        summary = f"<details><summary>{count}, {len(text):,} characters</summary>"
-        block = [summary, "", *block, "", "</details>"]
+        block = [details_summary(text), "", *block, "", "</details>"]
     pad = " " * indent
     # In a list item (`indent`) the block starts on the line after the item's marker, and a
     # blank line before it would end the item.

@@ -25,6 +25,7 @@ from nexkit.maintain import (
     resume_one,
     resume_paused,
     wait_for_paused,
+    waited_for,
 )
 from nexkit.report import report
 from nexkit.route import route
@@ -55,6 +56,7 @@ from nexkit.state import (
     run_kinds,
     run_marker,
 )
+from nexkit.usage import PAUSE_WINDOW
 from tests import support
 from tests.support import (
     BOT_LOGIN,
@@ -963,10 +965,16 @@ class PausedRunTests(unittest.TestCase):
         self.assertEqual(lines, ["Started a run that resumes paused commands as they come due."])
         self.assertEqual(self.gh.dispatches[-1]["inputs"], WAIT_INPUTS)
         self.assertEqual(self.gh.run_comments(5)[0]["run"]["status"], "paused")
-        # A resume beyond the wait is left to a later check.
+        # A resume beyond one wait is carried by the waiting runs too, at any distance.
         late = make_config(usage_limit={"wait_minutes": 60})
-        self.assertEqual(check_paused(self.gh, late, "nexkit.yml", "main", now), [])
-        self.assertEqual(len(self.gh.dispatches), 1)
+        lines = check_paused(self.gh, late, "nexkit.yml", "main", now)
+        self.assertEqual(lines, ["Started a run that resumes paused commands as they come due."])
+        self.assertEqual(self.gh.dispatches[-1]["inputs"], WAIT_INPUTS)
+        self.assertEqual(len(self.gh.dispatches), 2)
+        # Without a wait, a usage limit is left to the schedule, which sends nothing yet.
+        never = make_config(usage_limit={"wait_minutes": 0}, retry={"wait_minutes": [0]})
+        self.assertEqual(check_paused(self.gh, never, "nexkit.yml", "main", now), [])
+        self.assertEqual(len(self.gh.dispatches), 2)
 
     def test_the_waiting_run_waits_with_reads_until_a_command_comes_due(self):
         clock = [datetime(2026, 10, 11, 4, 15, tzinfo=UTC)]
@@ -1010,14 +1018,26 @@ class PausedRunTests(unittest.TestCase):
         later.assert_not_called()
         self.assertFalse(self.gh.dispatches)
 
-    def test_the_waiting_run_does_not_wait_for_what_comes_too_late(self):
-        now = datetime(2026, 10, 11, 0, 0, tzinfo=UTC)
-        sleep = mock.Mock()
+    def test_the_waiting_run_waits_to_its_deadline_for_what_comes_later(self):
+        clock = [datetime(2026, 10, 11, 0, 0, tzinfo=UTC)]
+        slept = []
+
+        def sleep(seconds):
+            slept.append(seconds)
+            clock[0] += timedelta(seconds=seconds)
+
         cfg = make_config(usage_limit={"wait_minutes": 60})
-        wait_for_paused(self.gh, cfg, now=lambda tz: now, sleep=sleep)  # nothing paused
-        self.paused(5, 1)  # due at 04:40
-        wait_for_paused(self.gh, cfg, now=lambda tz: now, sleep=sleep)
-        sleep.assert_not_called()
+        # Nothing is paused: there is nothing to wait for, and no next wait starts.
+        wait_for_paused(self.gh, cfg, now=lambda tz: clock[0], sleep=sleep)
+        self.assertEqual(slept, [])
+        self.assertEqual(resume_due(self.gh, cfg, "nexkit.yml", "main", clock[0]), [])
+        self.assertFalse(self.gh.dispatches)
+        # The only resume, at 04:40, is beyond its deadline: it waits until 01:00 and no longer.
+        self.paused(5, 1)
+        wait_for_paused(self.gh, cfg, now=lambda tz: clock[0], sleep=sleep)
+        self.assertEqual(slept, [600] * 6)
+        self.assertEqual(clock[0], datetime(2026, 10, 11, 1, 0, tzinfo=UTC))
+        self.assertFalse(self.gh.dispatches)
 
     def test_after_the_wait_it_resumes_what_is_due_and_starts_the_next_wait(self):
         self.paused(5, 1)  # due at 04:40
@@ -1034,10 +1054,36 @@ class PausedRunTests(unittest.TestCase):
         )
         self.assertEqual([d["inputs"]["command"] for d in self.gh.dispatches], ["step", "resume"])
 
-    def test_after_the_wait_a_later_resume_is_left_to_the_schedule(self):
+    def test_after_the_wait_a_later_resume_starts_the_next_wait(self):
         self.paused(5, 1)  # due at 04:40
         now = datetime(2026, 10, 11, 0, 0, tzinfo=UTC)
         cfg = make_config(usage_limit={"wait_minutes": 60})
+        lines = resume_due(self.gh, cfg, "nexkit.yml", "main", now)
+        self.assertEqual(lines, ["Started a run that waits for the next paused command."])
+        self.assertEqual([d["inputs"] for d in self.gh.dispatches], [WAIT_INPUTS])
+
+    def test_the_chain_of_waiting_runs_ends_with_the_last_paused_run(self):
+        now = datetime(2026, 10, 11, 0, 0, tzinfo=UTC)
+        cfg = make_config(usage_limit={"wait_minutes": 60})
+        comment = self.paused(5, 1)  # due at 04:40
+        # A resume is carried at any distance, but not beyond `PAUSE_WINDOW`, nor without a wait.
+        run = {"resume": {}}
+        far = now + PAUSE_WINDOW
+        self.assertTrue(waited_for(cfg, run, far, now))
+        self.assertFalse(waited_for(cfg, run, far + timedelta(seconds=1), now))
+        off = make_config(usage_limit={"wait_minutes": 0})
+        self.assertFalse(waited_for(off, run, now + timedelta(hours=1), now))
+        # The run was replaced: its comment is continued, so no wait starts.
+        replaced = {"url": "https://x/runs/1", "command": "plan", "status": "continued"}
+        self.gh.update_comment(comment["id"], render_run(replaced, "Continued."))
+        self.assertEqual(resume_due(self.gh, cfg, "nexkit.yml", "main", now), [])
+        self.assertFalse(self.gh.dispatches)
+
+    def test_the_chain_of_waiting_runs_ends_when_the_paused_run_is_out_of_the_window(self):
+        now = datetime(2026, 10, 11, 0, 0, tzinfo=UTC)
+        cfg = make_config(usage_limit={"wait_minutes": 60})
+        comment = self.paused(5, 1)  # due at 04:40
+        comment["updated_at"] = "2026-10-01T00:00:00Z"  # more than 8 days before `now`
         self.assertEqual(resume_due(self.gh, cfg, "nexkit.yml", "main", now), [])
         self.assertFalse(self.gh.dispatches)
 

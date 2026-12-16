@@ -3731,16 +3731,21 @@ class ReportTests(ReportCase):
             expected = ",".join(filter(None, (kinds, "resume", "retry:2")))
             self.assertEqual((resume["command"], resume["auto"]), ("review", expected))
 
-    def test_a_reset_beyond_the_wait_is_left_to_the_schedule(self):
-        for usage_limit, at in (({"wait_minutes": 0}, None), ({}, "2099-01-01T00:00:00Z")):
+    def test_a_far_reset_starts_the_waiting_run_unless_there_is_no_wait_or_it_is_too_far(self):
+        soon = (datetime.now(UTC) + timedelta(hours=8)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        cases = (
+            ({}, soon, [WAIT_INPUTS]),  # further than 330 minutes: the waiting runs carry it
+            ({"wait_minutes": 0}, soon, []),  # no wait: left to the hourly schedule
+            ({}, "2099-01-01T00:00:00Z", []),  # beyond PAUSE_WINDOW: waits for a person
+        )
+        for usage_limit, at, expected in cases:
             self.gh.dispatches.clear()
-            result = {**LIMIT, "resume_at": at or LIMIT["resume_at"]}
-            self.write("nexkit-agent", "result.json", result)
+            self.write("nexkit-agent", "result.json", {**LIMIT, "resume_at": at})
             d = decision("plan", comment_id=3)
             cfg = make_config(usage_limit=usage_limit)
-            outcome = self.run_report(d=d, cfg=cfg, published=False)
+            outcome = self.run_report(d=d, cfg=cfg, published=False, start=True)
             self.assertEqual(outcome["outcome"], "paused")
-            self.assertFalse(self.gh.dispatches, usage_limit)
+            self.assertEqual([d["inputs"] for d in self.gh.dispatches], expected, (usage_limit, at))
 
     def test_a_resumed_run_with_an_unknown_reset_does_not_resume_again(self):
         self.write("nexkit-agent", "result.json", {**LIMIT, "reset_known": False})

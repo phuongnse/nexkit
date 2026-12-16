@@ -7,7 +7,7 @@ import os
 import re
 import sys
 import time
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 
 from . import autopilot, progress, refusal, textutil
@@ -69,7 +69,7 @@ from .state import (
     with_ticks,
 )
 from .textutil import TEXT_LIMIT, split_text
-from .usage import iso, parse_iso, shown
+from .usage import PAUSE_WINDOW, iso, parse_iso, shown
 
 # The most comments that continue a review.
 REVIEW_COMMENTS = 20
@@ -3307,13 +3307,13 @@ def report(gh, decision, cfg, needs, artifacts, *, workflow_ref, default_branch)
 
 
 def wait_for_reset(gh, cfg, at, workflow_ref, default_branch, retry=False):
-    """Start the run that waits for a paused command's reset when it comes within
-    `usage_limit.wait_minutes`, or, with `retry`, for a command's run again after a
-    transient error, which comes within the longest wait of `retry.wait_minutes`. Later
-    resumes are left to the scheduled check."""
+    """Start the run that waits for a paused command's reset, however far away it is: the
+    waiting runs hand over to each other until then. Not when `usage_limit.wait_minutes` is 0,
+    or, with `retry`, the longest wait of `retry.wait_minutes`, which leave it to the
+    scheduled check, nor when the reset is beyond `PAUSE_WINDOW`."""
     when = parse_iso(at)
     wait = reach(cfg, retry)
-    if not when or not wait or when > datetime.now(UTC) + timedelta(minutes=wait):
+    if not when or not wait or when > datetime.now(UTC) + PAUSE_WINDOW:
         return
     try:
         start_waiting(gh, workflow_file(workflow_ref), default_branch)

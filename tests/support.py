@@ -595,6 +595,9 @@ class FakeGitHub:
         found = []
         for number, comments in self.issue_comments.items():
             for comment in comments:
+                # A comment without `updated_at`, as tests add them, counts as updated now.
+                if since and comment.get("updated_at", since) < since:
+                    continue
                 url = f"https://api.github.com/repos/{self.repository}/issues/{number}"
                 found.append({**comment, "issue_url": url})
         return found[::-1]

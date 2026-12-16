@@ -24,7 +24,8 @@
 #          approved pull request up to date with a clean merge, the approval carries over
 #          when the change is the same, and no agent runs
 # report   statuses, PR review, run and state comments, next automatic round; with
-#          merge.auto, the merge and the base branch's merge.after_workflows
+#          merge.auto, the merge and the base branch's merge.after_workflows; after a
+#          GitHub rate limit that stopped it, waits for the reset and reports again
 # maintain work that follows other events: closing a parent issue, resuming commands
 #          paused at the usage limit (waiting for their reset in a run of its own),
 #          starting rounds for conflicts with the base branch, stopping a round in its
@@ -423,7 +424,8 @@ jobs:
       always() && needs.route.result == 'success' &&
       !contains(fromJSON('["none","maintain"]'), needs.route.outputs.action)
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    # Report, a wait for a GitHub rate limit that stopped it, and report again.
+    timeout-minutes: 95
     permissions:
       contents: read
     steps:
@@ -469,10 +471,47 @@ jobs:
           permission-pull-requests: write
           permission-statuses: write
           permission-workflows: write # a merge may change workflow files
+      # A failure goes on to the wait, which fails the job when it does not wait.
       - name: Report
+        id: report
+        continue-on-error: true
+        timeout-minutes: 10
         run: ${{ steps.python.outputs.python-path }} kit/cli/nexkit report --artifacts artifacts
         env:
           GITHUB_TOKEN: ${{ steps.token.outputs.token }}
+          NEXKIT_DECISION: ${{ needs.route.outputs.decision }}
+          NEXKIT_CONFIG: ${{ needs.route.outputs.config }}
+          NEXKIT_SHARDS: ${{ needs.shards.outputs.shards }}
+          NEXKIT_NEEDS: ${{ toJSON(needs) }}
+          NEXKIT_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      # With no token and no GitHub API call: waits for the reset of a GitHub rate limit that
+      # stopped report, within autopilot.RATE_LIMIT_CAP, or fails the job.
+      - name: Wait for GitHub's rate limit
+        id: wait
+        if: steps.report.outcome == 'failure'
+        timeout-minutes: 70
+        run: ${{ steps.python.outputs.python-path }} kit/cli/nexkit report-wait
+      # After the wait, so the token lasts for the report: the first one may have expired.
+      - id: token_again
+        if: steps.wait.outputs.waited == 'true'
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ secrets[fromJSON(needs.route.outputs.config).github_app.app_id_secret] }}
+          private-key: ${{ secrets[fromJSON(needs.route.outputs.config).github_app.private_key_secret] }}
+          permission-actions: write # next automatic round and merge.after_workflows
+          permission-checks: read # the required checks that failed or still run when GitHub refuses a merge
+          permission-contents: write # merge with merge.auto; report never pushes or runs repository code
+          permission-issues: write
+          permission-pull-requests: write
+          permission-statuses: write
+          permission-workflows: write # a merge may change workflow files
+      - name: Report again
+        id: again
+        if: steps.wait.outputs.waited == 'true'
+        timeout-minutes: 10
+        run: ${{ steps.python.outputs.python-path }} kit/cli/nexkit report --artifacts artifacts
+        env:
+          GITHUB_TOKEN: ${{ steps.token_again.outputs.token }}
           NEXKIT_DECISION: ${{ needs.route.outputs.decision }}
           NEXKIT_CONFIG: ${{ needs.route.outputs.config }}
           NEXKIT_SHARDS: ${{ needs.shards.outputs.shards }}

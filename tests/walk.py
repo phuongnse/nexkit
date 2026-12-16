@@ -118,10 +118,12 @@ INVARIANTS = {
     "records the change that would plan, and a step issues at most one plan run",
     "start": "a `requested` start starts work only on an item that waits to start, with no hold "
     "and no blocker wait, and on a free `new` item it starts exactly one plan run",
-    "accept-conflict": "a merge refused for a conflict starts a conflict round only under "
-    "`resolve` with one left, in `fixing`, or makes the change again only under `redo` with one "
-    "left; otherwise, and for a conflict found only at the end (`needsPerson`), it needs a person, "
-    "in `ready` with `acceptRefused`",
+    "accept-conflict": "where the conflict policy acts on a version observed to conflict with no "
+    "hold, at a merge refused for a conflict or at checks that start again after a lost run or a "
+    "transient stop, it starts a conflict round only under `resolve` with one left, in `fixing`, "
+    "or makes the change again only under `redo` with one left, each counting one; otherwise, and "
+    "for a conflict found only at the end of a merge (`needsPerson`), it needs a person, in "
+    "`ready` with `acceptRefused`, counting none",
     "sweep": "a sweep answers every item once, starts within `maxParallel` except an awaited item "
     "(always started, flagged beyond the limit), none on a limited account, in the order of "
     "priority, group, wave and place, and each wait counts those running before it",
@@ -932,7 +934,18 @@ class Walker:
             waits = {**self.defaults, **eff}["retryWaits"]
             again = (state.get("again") or {}).get("transient", 0)
             after = (new.get("again") or {}).get("transient", 0)
-            self.retry_check(stopped, waits, again, after, state, new, event, actions, info)
+            self.retry_check(
+                stopped,
+                waits,
+                again,
+                after,
+                state,
+                new,
+                event,
+                actions,
+                info,
+                {**self.defaults, **eff},
+            )
             return
         if rounds.get("updates", 0) != old.get("updates", 0) + 1:
             flag("setup-update", "an update did not count one update", info)
@@ -964,8 +977,9 @@ class Walker:
         lost run, which only runs the review (`Again.run_again`)."""
         return stage == "review" and not (state.get("again") or {}).get("lost")
 
-    def retry_check(self, done, waits, again, after, state, new, event, actions, info):
-        """A transient stop with the `again`-th wait of `waits` used: what follows it."""
+    def retry_check(self, done, waits, again, after, state, new, event, actions, info, policies):
+        """A transient stop with the `again`-th wait of `waits` used: what follows it. `policies`
+        are the round's policies, which the conflict policy reads."""
         flag = self.flag
         old, rounds = state["rounds"], new["rounds"]
         if again >= len(waits):
@@ -978,7 +992,18 @@ class Walker:
         # A review that runs again at once asks for its checks first, unless its run was lost.
         asks = waits[again] == 0 and self.asks_checks(done["stage"], state)
         if asks and (new["observed"] or {}).get("conflicts"):
-            # The conflict policy acts on the checks that it would ask for.
+            # The conflict policy acts on the checks that it would ask for, unless the item is
+            # review-only: the engine never applies the policy to it.
+            if state["itemKind"] != "reviewOnly":
+                self.conflict_outcome(
+                    "a conflict at the checks that a review run again asks for",
+                    policies["conflicts"],
+                    policies["conflictRounds"],
+                    state,
+                    new,
+                    flag,
+                    info,
+                )
             return
         if new["state"] != state["state"] and not asks:
             flag("retry", "a transient stop moved the item", info)
@@ -1008,9 +1033,9 @@ class Walker:
         if not any(a["kind"] == "wait" for a in actions):
             flag("retry", "a transient stop asks for no tick", info)
 
-    def lost_check(self, gone, state, new, event, actions, given, info, memory):
+    def lost_check(self, gone, state, new, event, actions, given, info, memory, policies):
         """An agent run or checks lost with `lostWaits` as the host gives them now: what
-        follows it."""
+        follows it. `policies` are the round's policies, which the conflict policy reads."""
         flag = self.flag
         waits = given["lostWaits"]
         before, after = state.get("again") or {}, new.get("again") or {}
@@ -1034,7 +1059,27 @@ class Walker:
                 flag("lost", f"{why} lost run does not wait for a person", info)
             return
         if (new["observed"] or {}).get("conflicts"):
-            # The conflict policy acts on the checks that start again, as on any checks.
+            # The conflict policy acts on the checks that start again, as on any checks. `resume`
+            # calls `check` only for checks that start at once with nothing holding them back.
+            others = [a for a in state["pending"] if a["id"] != gone["id"]]
+            held = bool(state["hold"] or state["attention"])
+            held = held or any(w["for"] != "blocker" for w in state["waits"])
+            held = held or any(a["kind"] in self.tc.WORK and a["kind"] != "wait" for a in others)
+            if (
+                gone["kind"] == "runChecks"
+                and waits[count] == 0
+                and not held
+                and state["itemKind"] != "reviewOnly"
+            ):
+                self.conflict_outcome(
+                    "a conflict at lost checks that start again",
+                    policies["conflicts"],
+                    policies["conflictRounds"],
+                    state,
+                    new,
+                    flag,
+                    info,
+                )
             return
         if self.stopped_for_budget(state, new):
             # A spent item budget stops the run that would start again (`budget` checks it).
@@ -1580,7 +1625,18 @@ class Walker:
             if self.setup_stop(done, result, state, new, actions, eff, memory, info):
                 pass
             else:
-                self.retry_check(done, wanted, again, after, state, new, event, actions, info)
+                self.retry_check(
+                    done,
+                    wanted,
+                    again,
+                    after,
+                    state,
+                    new,
+                    event,
+                    actions,
+                    info,
+                    {**self.defaults, **eff},
+                )
                 if after and 0 < after <= len(wanted) and wanted[after - 1] > 0:
                     memory["limited"] = (done["stage"], done.get("diagnose"), new["state"])
         if done and done["kind"] == "updateChange" and state["state"] == "fixing":
@@ -1607,7 +1663,9 @@ class Walker:
         if event["kind"] == "actionLost" and answer["changed"]:
             gone = next((a for a in state["pending"] if a["id"] == event["action"]), None)
         if gone and gone["kind"] in ("runAgent", "runChecks"):
-            self.lost_check(gone, state, new, event, actions, given, info, memory)
+            self.lost_check(
+                gone, state, new, event, actions, given, info, memory, {**self.defaults, **eff}
+            )
         if done and done["kind"] in tc.WORK and done["kind"] != "wait":
             if {"lost", "once"} & set(new.get("again") or {}):
                 flag("lost", "the count of lost work stands after work finished", info)
@@ -1856,21 +1914,31 @@ class Walker:
         calm = calm and seen["version"] == state["change"]["version"] and not state["hold"]
         if not calm or event.get("changeVersion") != state["change"]["version"]:
             return
-        new = answer["state"]
-        if self.stopped_for_budget(state, new):
-            # A conflict round on a spent item budget fails the item (`budget` checks it).
+        policy = given["conflicts"] if kind == "conflict" else "person"
+        self.conflict_outcome(
+            "a conflict at the merge",
+            policy,
+            given["conflictRounds"],
+            state,
+            answer["state"],
+            flag,
+            info,
+        )
+
+    def conflict_outcome(self, what, policy, most, state, new, flag, info):
+        """The item after the conflict policy `policy` acted on a version observed to conflict,
+        with `most` conflict rounds (`conflictRounds`) allowed. A hold and a spent item budget
+        are left to `hold` and `budget`."""
+        if state["hold"] or self.stopped_for_budget(state, new):
             return
         attention = new["attention"] or {}
-        left = state["rounds"]["conflicts"] < given["conflictRounds"]
-        policy = given["conflicts"] if kind == "conflict" else "person"
-        want = {"resolve": "fixing", "redo": "working"}.get(policy) if left else None
-        want = want or "ready"
+        left = state["rounds"]["conflicts"] < most
+        want = ({"resolve": "fixing", "redo": "working"}.get(policy) if left else None) or "ready"
         grew = new["rounds"]["conflicts"] - state["rounds"]["conflicts"]
         if new["state"] != want or grew != (want != "ready"):
-            went = f"a conflict at the merge under {policy} went to {new['state']}"
-            flag("accept-conflict", went, info)
+            flag("accept-conflict", f"{what} under {policy} went to {new['state']}", info)
         elif want == "ready" and attention.get("reason") != "acceptRefused":
-            flag("accept-conflict", "a conflict at the merge left to a person says not why", info)
+            flag("accept-conflict", f"{what} left to a person says not why", info)
 
     def accept_behind(self, state, event, answer, done, given, flag, info):
         """The invariants of a merge that was refused as behind its base, and of the update

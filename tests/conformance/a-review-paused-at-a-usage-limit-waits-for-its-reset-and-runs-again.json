@@ -116,13 +116,14 @@
         "kind": "tick",
         "wait": "w6.1"
       },
-      "state": "reviewing",
+      "state": "checking",
       "changed": true,
       "actions": [
-        "runAgent"
+        "cancel",
+        "runChecks"
       ],
       "expect": {
-        "pending.-1.stage": "review",
+        "pending.-1.changeVersion": "v1",
         "rounds.started": 1
       }
     },
@@ -132,9 +133,34 @@
         "action": "wait",
         "result": {}
       },
+      "state": "checking",
+      "changed": false,
+      "actions": []
+    },
+    {
+      "event": {
+        "kind": "actionFinished",
+        "action": "runChecks",
+        "result": {
+          "checks": [
+            {
+              "name": "test",
+              "passed": true,
+              "skipped": false,
+              "signature": null,
+              "knownBaseFailure": false
+            }
+          ]
+        }
+      },
       "state": "reviewing",
       "changed": true,
-      "actions": []
+      "actions": [
+        "runAgent"
+      ],
+      "expect": {
+        "pending.-1.stage": "review"
+      }
     },
     {
       "event": {

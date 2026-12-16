@@ -3577,6 +3577,82 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(pipe.gh.run_comments(5)[1]["run"]["status"], "continued")
         self.assertEqual(pipe.gh.issues[5]["state"], "closed")
 
+    def paused_review_pipeline(self, resumed):
+        """An item whose first round fails its check and whose review pauses at the usage limit;
+        `resumed` is what the run that resumes it leaves, checks and review."""
+        runs = itertools.count()
+
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                return plan()
+            if next(runs) > 0:
+                return resumed()
+            at = autopilot.iso(datetime.now(UTC) + timedelta(minutes=30))
+            limit = "You've hit your session limit"
+            paused = {
+                "status": "paused",
+                "error": f"Claude hit the account's usage limit: {limit}",
+                "limit": limit,
+                "resume_at": at,
+                "reset_known": True,
+                "tokens": TOKENS,
+            }
+            return {**done(checks=False), "review": paused}
+
+        pipe = Pipeline(self, config(), script)
+        pipe.issue(5)
+        autopilot.request(pipe.gh, "nexkit.yml", "main")
+        while pipe.gh.dispatches[pipe.handled]["inputs"]["command"] != "resume":
+            pipe.drain_one()
+        stored = item_state.read(pipe.gh, 5)[1]
+        self.assertEqual(stored["state"], "reviewing")
+        self.assertEqual([w["for"] for w in stored["waits"]], ["usageLimit"])
+        # The paused round's checks failed, and a fix round has not started.
+        self.assertTrue(stored["rounds"]["signatures"])
+        self.assertEqual(stored["rounds"]["counted"], 0)
+        waiting = pipe.gh.dispatches[pipe.handled]
+        pipe.handled += 1
+        pipe.later(timedelta(minutes=31))
+        pipe.waited(waiting["inputs"])
+        return pipe
+
+    def test_a_review_that_resumes_decides_on_the_checks_it_ran_again(self):
+        # The resumed run ran every check again and they pass, as the review approves: the item
+        # goes on to its merge, and the failed checks of the paused round start no fix round.
+        pipe = self.paused_review_pipeline(done)
+        pipe.drain()
+        played = [(c, o) for c, _, o in pipe.played]
+        self.assertNotIn("fix", [c for c, _ in played], played)
+        self.assertEqual(pipe.gh.issues[5]["state"], "closed")
+        stored = item_state.read(pipe.gh, 5)[1]
+        self.assertEqual(stored["rounds"]["counted"], 0)
+        self.assertEqual(stored["rounds"]["signatures"], [])
+        self.assertFalse(pipe.gh.comments_matching(5, "automatic fix round"))
+        self.assertFalse(pipe.gh.comments_matching(5, "a person is needed"))
+
+    def test_a_review_that_resumes_starts_a_fix_round_for_the_failures_it_ran_again(self):
+        # The resumed run's check fails, another one than the paused round's: the automatic
+        # fix round works on the resumed run's failure.
+        def other():
+            found = done(checks=False)
+            found["checks"][0]["name"] = "lint"
+            found["checks"][0]["output"] = "SyntaxError: another failure"
+            return found
+
+        pipe = self.paused_review_pipeline(other)
+        before = item_state.read(pipe.gh, 5)[1]["rounds"]["signatures"]
+        # Play the resumed run, up to the dispatch of the automatic fix round that it starts.
+        while not any(d["inputs"]["command"] == "fix" for d in pipe.gh.dispatches[pipe.handled :]):
+            self.assertLess(pipe.handled, len(pipe.gh.dispatches), pipe.played)
+            pipe.drain_one()
+        self.assertNotIn("fix", [c for c, _, _ in pipe.played])
+        stored = item_state.read(pipe.gh, 5)[1]
+        self.assertEqual(stored["state"], "fixing")
+        self.assertEqual(stored["rounds"]["counted"], 1)
+        # What the fix round works on is the resumed run's failure, not the paused round's.
+        self.assertEqual(len(stored["rounds"]["signatures"]), 1)
+        self.assertNotEqual(stored["rounds"]["signatures"], before)
+
     def test_a_command_that_never_runs_starts_again_later_then_waits_naming_the_outage(self):
         def script(pipe, inputs):
             return "lost"

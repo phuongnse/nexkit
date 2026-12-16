@@ -5660,7 +5660,8 @@ class RoundEndTest(RoundCase):
         _, found = read_state(self.gh.comments(6))
         self.assertEqual(found["feedback"]["repeated"], ["test"])
         self.assertIn("run_id", found["feedback"])
-        # A review round's checks are no fix round's.
+        # A review round's checks are no fix round's, so they keep the checks that failed the
+        # same way before.
         event = {**comment_event(6, "/nexkit review"), "issue": {"number": 6, "pull_request": {}}}
         found = route(self.gh, "issue_comment", event, cfg=make_config())
         self.assertEqual(found["action"], "review")
@@ -5670,7 +5671,7 @@ class RoundEndTest(RoundCase):
         # The review round's end was decided: the failing checks started the next automatic fix.
         self.assertEqual(item_state.read(self.gh, 5)[1]["rounds"]["counted"], 2)
         _, found = read_state(self.gh.comments(6))
-        self.assertNotIn("repeated", found["feedback"])
+        self.assertEqual(found["feedback"]["repeated"], ["test"])
 
 
 class ManyChecksTest(RoundCase):
@@ -6589,21 +6590,36 @@ class RoundStoredStateTest(RoundCase):
         now = datetime.now(UTC)
         return self.ended(run, ("transient", "Overloaded"), now=now, **kw)[0]
 
-    def test_a_review_that_runs_again_sends_only_its_review_result(self):
+    def test_a_review_that_runs_again_sends_its_checks_before_its_review_result(self):
         self.assertEqual(self.stop(1), ("now", 1))
-        [review] = [a for a in self.read()["pending"] if a["kind"] == "runAgent"]
-        self.assertEqual(review["stage"], "review")
+        # The engine asks for the checks again before the review runs again.
+        [checks] = [a for a in self.read()["pending"] if a["kind"] == "runChecks"]
+        self.assertEqual(self.read()["state"], "checking")
         seen, spy = self.spied()
         with mock.patch.object(host, "step", spy):
             end, _ = self.ended(2, ("done", self.GOOD))
         self.assertEqual(end, "ready")
-        # The checks went before: the engine already took them, so only the review's result goes.
-        [(event, found)] = seen
-        self.assertEqual((event["kind"], event["action"]), ("actionFinished", review["id"]))
-        self.assertEqual(event["id"], f"round-review-6-{HEAD}-run-2-{review['id']}")
+        # The checks that the new run ran go first, then the review that the engine issued.
+        [(first, _), (second, found)] = seen
+        self.assertEqual((first["kind"], first["action"]), ("actionFinished", checks["id"]))
+        self.assertEqual(first["id"], f"checks-6-{HEAD}-run-2-{checks['id']}")
+        self.assertEqual(second["kind"], "actionFinished")
+        self.assertTrue(second["id"].startswith(f"round-review-6-{HEAD}-run-2-"))
         revision = self.read()["revision"]
         self.assertEqual(self.read(), {**found["state"], "revision": revision})
         self.assertEqual(self.read()["state"], "ready")
+
+    def test_a_transient_stop_of_a_review_with_no_wait_answers_run_checks(self):
+        # The engine's answer to the stop is `runChecks`, not a review `runAgent`, and the
+        # host reads it as the run again at once.
+        state = {"again": {"transient": 2}}
+        checks = [{"kind": "runChecks", "id": "a3"}]
+        self.assertEqual(host._transient_answer(state, checks, "review"), ("now", 2))
+        # Only a review is asked for its checks first.
+        with self.assertRaises(host.Refused):
+            host._transient_answer(state, checks, "fix")
+        with self.assertRaises(host.Refused):
+            host._transient_answer({"again": {}}, checks, "review")
 
     def test_the_review_result_of_a_state_that_waits_for_its_review_is_stored(self):
         self.stop(1)
@@ -6611,11 +6627,12 @@ class RoundStoredStateTest(RoundCase):
         seen, spy = self.spied()
         with mock.patch.object(host, "step", spy):
             self.ended(2, ("done", self.GOOD), write=False)
-        self.assertEqual(len(seen), 1)
+        # The preview decides the checks and the review in one row.
+        self.assertEqual(len(seen), 2)
         self.assertEqual(self.read()["revision"], before)
         with mock.patch.object(host, "step", spy):
             self.ended(2, ("done", self.GOOD))
-        self.assertEqual(self.read()["revision"], before + 1)
+        self.assertEqual(self.read()["revision"], before + 2)
 
     def test_the_runs_again_of_a_transient_review_are_the_stored_ones(self):
         # The round's command says seven runs again, and the stored state none.

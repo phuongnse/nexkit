@@ -24,7 +24,7 @@ When NexKit cannot read the reset time, it tries again after `usage_limit.retry_
 
 A run that GitHub's rate limit stopped resumes the same way, after its reset. The run also waits for a reset of the App's API calls that a sweep gave it, then starts a sweep ([Calls left](autopilot.md#calls-left-of-githubs-api)). A run that starts after that reset does neither.
 
-A review that stopped after its round published a commit resumes as `/nexkit review`, since the commit is already there. A resumed round shows `(resumed)` and does not count toward `fix.max_auto_rounds`. If it hits the limit again, it pauses again.
+A review that stopped after its round published a commit resumes as `/nexkit review`, since the commit is already there. That run runs the checks again, and the engine decides the round on them, not on the checks of the paused round: a change whose checks now pass and whose review approves goes on without a fix round. A resumed round shows `(resumed)` and does not count toward `fix.max_auto_rounds`. If it hits the limit again, it pauses again.
 
 ### What the comment shows
 

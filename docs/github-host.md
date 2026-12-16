@@ -145,7 +145,7 @@ The publish job of an implement or fix round stores its agent's result and then 
 GitHub shows a round's checks and its review separately, so each is stored as its own revision, and a round's end decides on the stored state alone:
 
 - With the round's checks pending, a hold goes first while the state is not held, then the checks' result and then the review's.
-- With the review's agent pending, as after a usage limit or a transient stop of the review, only the review's result goes.
+- With the checks pending again, as after a usage limit or a transient stop of the review, which the engine runs again as its checks first, the new run's checks and then the review's result go, and the round is decided on them. With the review's agent pending after a run that was lost, only the review's result goes.
 - With neither, the round waits for a person with that reason.
 
 The automatic fix rounds used, a transient review's runs again and the conflict rounds used are the stored counts.

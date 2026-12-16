@@ -67,12 +67,15 @@ INVARIANTS = {
     "due": "a round that waits to be issued (`due`) is in `fixing` with no run, and waits",
     "automatic": "`automatic` marks only a counted fix round that its review has not judged",
     "diagnosis": "only an automatic fix round diagnoses, exactly the checks that failed the "
-    "same way before and after the fix round before it",
+    "same way before and after the fix round before it, and checks that follow no fix round "
+    "keep those of them that fail the same way again",
     "usage-limit": "a usage limit waits for its reset, or for a person, counting nothing, and "
-    "the same run starts again at its tick, under a hold too; a person's fix or review request "
+    "the same run starts again at its tick, under a hold too, except a review, which asks for "
+    "its checks again on the same version first; a person's fix or review request "
     "replaces the wait of a paused review",
     "retry": "a transient stop runs the same stage again after each wait of `retryWaits` in "
-    "turn, counting nothing, and waits for a person after the last; the count of runs again "
+    "turn, counting nothing, and waits for a person after the last, and a review that runs "
+    "again at once asks for its checks first; the count of runs again "
     "starts afresh with a request and with a new plan, implement or fix run",
     "setup-update": "a fix run's `setup` stop asks for one update of the branch only on a version "
     "observed behind its base with no conflict, under a conflict policy but `person`, with no "
@@ -85,7 +88,7 @@ INVARIANTS = {
     "person's) and what is past the last wait wait for a person; a hold keeps the start "
     "back; the count starts afresh when work finishes; one that a limit stopped (its event "
     "carries the limit's reset) waits for the reset instead, counting no loss and no round, and "
-    "the same work starts at its tick",
+    "the same work starts at its tick, a review asking for its checks first",
     "not-run": "a run that the host reports as never started fails its item with `failed`, or for "
     "a fix whose last review passed goes where `ready` leads, and stays pending no longer",
     "no-change-asked": "a round whose host found that its comments ask for no change ends as if "
@@ -955,6 +958,12 @@ class Walker:
         elif mine[0].get("diagnose") != stopped.get("diagnose"):
             flag("setup-update", "the run again diagnoses otherwise", info)
 
+    @staticmethod
+    def asks_checks(stage, state):
+        """Whether a review that runs again asks for its checks first: not one restarted after a
+        lost run, which only runs the review (`Again.run_again`)."""
+        return stage == "review" and not (state.get("again") or {}).get("lost")
+
     def retry_check(self, done, waits, again, after, state, new, event, actions, info):
         """A transient stop with the `again`-th wait of `waits` used: what follows it."""
         flag = self.flag
@@ -966,12 +975,26 @@ class Walker:
             if new["state"] != "failed" or (new["attention"] or {}).get("reason") != reason:
                 flag("retry", "a transient stop after every wait is not for a person", info)
             return
-        if new["state"] != state["state"]:
+        # A review that runs again at once asks for its checks first, unless its run was lost.
+        asks = waits[again] == 0 and self.asks_checks(done["stage"], state)
+        if asks and (new["observed"] or {}).get("conflicts"):
+            # The conflict policy acts on the checks that it would ask for.
+            return
+        if new["state"] != state["state"] and not asks:
             flag("retry", "a transient stop moved the item", info)
         if after != again + 1:
             flag("retry", "a transient stop did not count one run again", info)
         if rounds["started"] != old["started"] or rounds["counted"] != old["counted"]:
             flag("retry", "a transient stop counted", info)
+        if asks:
+            checks = [a for a in actions if a["kind"] == "runChecks"]
+            if new["state"] != "checking" or len(checks) != 1:
+                flag("retry", "a wait of 0 does not ask a review for its checks again", info)
+            elif checks[0]["changeVersion"] != state["change"]["version"]:
+                flag("retry", "a wait of 0 asks for the checks of another version", info)
+            elif any(a["kind"] == "runAgent" for a in actions):
+                flag("retry", "a wait of 0 runs a review before its checks", info)
+            return
         if waits[again] == 0:
             runs = [a for a in actions if a["kind"] == "runAgent"]
             if not runs or runs[0]["stage"] != done["stage"]:
@@ -1496,10 +1519,12 @@ class Walker:
                     failing[found["name"]] = found["signature"] or found["name"]
             before = set(old.get("failing", []))
             after_fix = old.get("fixed") == state["change"]["version"]
+            # The checks of a fix round, and the others' checks that kept a repeated check.
+            kept = set(old.get("repeated") or [])
             want = [
                 name
                 for name, text in failing.items()
-                if after_fix and self.failure_key(name, text) in before
+                if self.failure_key(name, text) in before and (after_fix or name in kept)
             ]
             got = rounds.get("repeated") or []
             forgot = not got and "baseFailure" in waits
@@ -1637,7 +1662,19 @@ class Walker:
             memory.pop("limited")
             stage, diagnose, name = limited
             runs = [a for a in actions if a["kind"] == "runAgent"]
-            if new["state"] == name and not new["attention"]:
+            asks = self.asks_checks(stage, state)
+            checks = [a for a in actions if a["kind"] == "runChecks"]
+            if asks and new["state"] == "checking" and not new["attention"]:
+                # A review that runs again asks for its checks first, on the same version.
+                if len(checks) != 1 or checks[0]["changeVersion"] != state["change"]["version"]:
+                    flag("usage-limit", "the tick after a usage limit asks for no checks", info)
+                elif runs:
+                    flag("usage-limit", "the tick after a usage limit runs a review first", info)
+                if rounds["counted"] != old["counted"]:
+                    flag("usage-limit", "the run after a usage limit counted", info)
+            elif asks and new["state"] == name and not new["attention"]:
+                flag("usage-limit", "the tick after a usage limit runs a review first", info)
+            elif new["state"] == name and not new["attention"]:
                 if not runs or runs[0]["stage"] != stage:
                     flag("usage-limit", "the tick after a usage limit runs nothing again", info)
                 elif runs[0].get("diagnose") != diagnose:
@@ -1651,7 +1688,14 @@ class Walker:
             memory.pop("lostLimit")
             kind, stage, name, _ = lost_limit
             free = not (new["hold"] or new["attention"] or new["waits"] or budget_stop)
-            if answer["changed"] and new["state"] == name and free:
+            asks = kind == "runAgent" and self.asks_checks(stage, state)
+            if asks and answer["changed"] and new["state"] == "checking" and free:
+                # A review that runs again asks for its checks first.
+                if not any(a["kind"] == "runChecks" for a in actions):
+                    flag("lost", "the tick after a lost limited review asks for no checks", info)
+            elif asks and answer["changed"] and new["state"] == name and free:
+                flag("lost", "the tick after a lost limited review runs it first", info)
+            elif answer["changed"] and new["state"] == name and free:
                 starts = [a for a in actions if a["kind"] == kind and a.get("stage") == stage]
                 if not starts:
                     flag("lost", "the tick after a lost run with a limit runs nothing again", info)

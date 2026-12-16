@@ -121,6 +121,8 @@ Autopilot skips a person's approval of the plan, so the issue text drives an imp
 
 `max_parallel` limits how many issues autopilot works on at once. Its default is `null`.
 
+A paused run is carried by the [waiting runs](usage-limits.md#resuming-after-the-reset), however far away its reset is, even a weekly one. They hold a runner while they wait, which is billed on private repositories.
+
 - **`max_parallel`.** An issue counts while a run on it is running or paused, while its pull request is open and needs nobody, and while a command that autopilot started has not run yet. An issue that waits for a person does not count. A bug issue for a CI failure that pull requests wait for, and each of its parts, starts even at the limit, since only it ends their wait. With `null`, every ready issue starts at once.
 
 ### Calls left of GitHub's API

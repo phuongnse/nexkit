@@ -548,9 +548,10 @@ def is_retry(run):
 
 
 def reach(cfg, retry=False):
-    """How many minutes ahead a run that waits for paused commands waits for one: for a
-    usage limit, `usage_limit.wait_minutes`; for a run again after a transient error, the
-    longest wait of `retry.wait_minutes`, so none waits for the hourly schedule."""
+    """How many minutes one run that waits for paused commands waits at most: for a usage
+    limit, `usage_limit.wait_minutes`; for a run again after a transient error, the longest
+    wait of `retry.wait_minutes`. A resume that is further away is carried by the next
+    waiting run, and 0 leaves that kind to the hourly schedule."""
     if retry:
         return max(cfg["retry"]["wait_minutes"], default=0)
     return cfg["usage_limit"]["wait_minutes"]
@@ -587,12 +588,13 @@ def resume_paused(gh, workflow, ref, now=None, cfg=None):
     the item's concurrency group, starts the command (`resume_one`), so that every write of
     the item's state comes from that group; this run writes nothing. A resume whose step has
     not run yet may be sent again, and the step starts the command once. Returns (lines, the
-    earliest resume time still to come or None); with `cfg`, only one within its `reach`."""
+    earliest resume time still to come or None); with `cfg`, only one that a waiting run
+    waits for (`waited_for`), at any distance."""
     now = now or datetime.now(UTC)
     lines, upcoming = [], None
     for comment, number, run, at in paused_runs(gh, now, cfg):
         if at > now:
-            if not cfg or within_reach(cfg, run, at, now):
+            if not cfg or waited_for(cfg, run, at, now):
                 upcoming = min(upcoming or at, at)
             continue
         command = str(run["resume"].get("command") or "")
@@ -718,19 +720,21 @@ def calls_reset(text, cfg, now, past=False):
     return at if minutes and at <= now + timedelta(minutes=minutes) else None
 
 
-def within_reach(cfg, run, at, now):
-    """Whether a run that waits for paused commands waits for this one: it is due, or
-    comes due within its `reach`."""
-    minutes = reach(cfg, is_retry(run))
-    return at <= now or (bool(minutes) and at <= now + timedelta(minutes=minutes))
+def waited_for(cfg, run, at, now):
+    """Whether the runs that wait for paused commands carry this one: it is due, or its
+    kind has a wait (`reach`) and it comes due within `PAUSE_WINDOW`, however far away. One
+    run waits up to its `reach`, then starts the next."""
+    return at <= now or (bool(reach(cfg, is_retry(run))) and at <= now + PAUSE_WINDOW)
 
 
 def wait_for_paused(gh, cfg, now=datetime.now, sleep=time.sleep, calls=None):
     """Wait until a paused command comes due, or until `calls`, the time the App's GitHub API
     calls reset, for up to the longest `reach`. It only reads, with the job's own token: the
     App's token lasts an hour, and this can last hours, so the job mints that token after it.
-    Looks again every `POLL`, so a run that pauses meanwhile counts too. Returns at once when
-    nothing comes due within its reach, and `calls` is None or has passed.
+    Looks again every `POLL`, so a run that pauses meanwhile counts too. When the earliest
+    resume is further away than its deadline, it waits until the deadline, and the next
+    waiting run carries on. Returns at once when nothing is paused that a waiting run waits
+    for, and `calls` is None or has passed.
 
     A command that was already due when this run started does not count: the run that
     started this one sent its step, and that step may wait in the item's queue for hours.
@@ -743,23 +747,22 @@ def wait_for_paused(gh, cfg, now=datetime.now, sleep=time.sleep, calls=None):
             (
                 at
                 for _, _, run, at in paused_runs(gh, current, cfg)
-                if at > started and within_reach(cfg, run, at, current)
+                if at > started and waited_for(cfg, run, at, current)
             ),
             default=None,
         )
         if calls and calls > started:
             upcoming = min(upcoming or calls, calls)
-        if upcoming is None or upcoming <= current or upcoming > deadline:
+        if upcoming is None or upcoming <= current or current >= deadline:
             return
-        if current >= deadline:
-            return
-        sleep(max(0.0, min((upcoming - current).total_seconds(), POLL.total_seconds())))
+        until = min(upcoming, deadline)
+        sleep(max(0.0, min((until - current).total_seconds(), POLL.total_seconds())))
 
 
 def resume_due(gh, cfg, workflow, ref, now=None, calls=None):
-    """Send a step for what came due (`resume_paused`). When another resume comes within its
-    `reach`, this starts the next wait; one due later is left to a scheduled check, which
-    starts a wait when it comes within reach.
+    """Send a step for what came due (`resume_paused`). When another resume is still to come,
+    at any distance, this starts the next wait, so the waiting runs hand over to each other
+    until the last paused command is resumed, replaced or out of `PAUSE_WINDOW`.
 
     `calls` is the time the App's GitHub API calls reset, which a sweep gave the run. Once it
     has passed, this starts a sweep, which starts what the calls held back. While it is still
@@ -782,13 +785,13 @@ def resume_due(gh, cfg, workflow, ref, now=None, calls=None):
 
 
 def check_paused(gh, cfg, workflow, ref, now=None):
-    """The scheduled check. When a resume comes due within its `reach`, it starts the run
-    that waits for it, and every resume goes through that run, so two runs never start the
-    same command. Without any wait, no such run exists, and it sends the steps for what is due
-    itself."""
+    """The scheduled check, the safety net for a waiting run that GitHub never started. When
+    a resume is due or to come, at any distance (`waited_for`), it starts the run that waits
+    for it, and every resume goes through that run, so two runs never start the same command.
+    Without any wait, no such run exists, and it sends the steps for what is due itself."""
     now = now or datetime.now(UTC)
     found = paused_runs(gh, now, cfg)
-    if longest_reach(cfg) and any(within_reach(cfg, run, at, now) for _, _, run, at in found):
+    if longest_reach(cfg) and any(waited_for(cfg, run, at, now) for _, _, run, at in found):
         start_waiting(gh, workflow, ref)
         return ["Started a run that resumes paused commands as they come due."]
     return resume_paused(gh, workflow, ref, now, cfg)[0]

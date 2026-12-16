@@ -29,7 +29,13 @@ from unittest import mock
 from nexkit import agent, autopilot, change_check, cli, host, item_state, progress, state
 from nexkit.checks import check_matrix
 from nexkit.github import GitHubError
-from nexkit.maintain import maintain, paused_runs, start_conflict_round, within_reach
+from nexkit.maintain import (
+    longest_reach,
+    maintain,
+    paused_runs,
+    start_conflict_round,
+    waited_for,
+)
 from nexkit.publish import issue_closed, publish_plan, revise_plan, store_round
 from nexkit.report import report
 from nexkit.route import (
@@ -442,14 +448,15 @@ class Pipeline:
         due = [
             at
             for _, _, run, at in paused_runs(self.gh, now, self.cfg)
-            if within_reach(self.cfg, run, at, now)
+            if waited_for(self.cfg, run, at, now)
         ]
         calls = autopilot.parse_iso(decision.get("calls"))
         if calls:
             due.append(calls)
         if due and min(due) > now:
             before = self.elapsed
-            self.later(min(due) - now)
+            # It waits until the first comes due, or until its own deadline.
+            self.later(min(min(due), now + timedelta(minutes=longest_reach(self.cfg))) - now)
             if calls:
                 decision["calls"] = autopilot.iso(calls - (self.elapsed - before))
         before = len(self.gh.dispatches)
@@ -3525,6 +3532,79 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(replaced["status"], "continued")
         self.assertNotIn("resume", replaced)
         self.assertEqual([c for c, _ in played].count("go"), 1, played)
+
+    def test_waiting_runs_hand_over_to_each_other_until_a_far_reset_with_no_schedule(self):
+        # The reset is 8 hours away, further than a waiting run waits (330 minutes). The first
+        # waiting run waits to its deadline and starts the next, which waits for the reset and
+        # sends the step. Nothing else runs: no sweep, no schedule.
+        pauses = itertools.count()
+
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                return plan()
+            if inputs["command"] == "go" and next(pauses) < 1:
+                at = autopilot.iso(datetime.now(UTC) + timedelta(hours=8))
+                limit = "You've hit your weekly limit"
+                return {
+                    "agent": {
+                        "status": "paused",
+                        "error": f"Claude hit the account's usage limit: {limit}",
+                        "limit": limit,
+                        "resume_at": at,
+                        "reset_known": True,
+                    }
+                }
+            return done()
+
+        pipe = Pipeline(self, config(), script)
+        pipe.issue(5)
+        autopilot.request(pipe.gh, "nexkit.yml", "main")
+        pipe.drain()
+        self.assertEqual(pipe.waits, [["resume"], ["step"]])
+        self.assertEqual([c for c, _, _ in pipe.played].count("go"), 2, pipe.played)
+        self.assertEqual(pipe.gh.issues[5]["state"], "closed")
+        self.assertGreaterEqual(pipe.elapsed, timedelta(hours=8))
+        self.assertLess(pipe.elapsed, timedelta(hours=8, minutes=10))
+        pipe.check(quiet=True)
+
+    def test_a_new_command_ends_the_chain_of_waiting_runs_for_a_far_reset(self):
+        pauses = itertools.count()
+
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                return plan()
+            if inputs["command"] == "go" and next(pauses) < 1:
+                at = autopilot.iso(datetime.now(UTC) + timedelta(hours=8))
+                limit = "You've hit your weekly limit"
+                return {
+                    "agent": {
+                        "status": "paused",
+                        "error": f"Claude hit the account's usage limit: {limit}",
+                        "limit": limit,
+                        "resume_at": at,
+                        "reset_known": True,
+                    }
+                }
+            return done()
+
+        pipe = Pipeline(self, config(), script)
+        pipe.issue(5)
+        autopilot.request(pipe.gh, "nexkit.yml", "main")
+        while pipe.gh.dispatches[pipe.handled]["inputs"]["command"] != "resume":
+            pipe.drain_one()
+        waiting = pipe.gh.dispatches[pipe.handled]
+        pipe.handled += 1
+        # A person's command replaces the paused run while the first waiting run waits.
+        again = {"command": "go", "number": "5", "note": "", "auto": ""}
+        pipe.dispatch("nexkit.yml", "main", again)
+        pipe.gh.dispatches[-1]["run_id"] = next(pipe.runs)
+        pipe.drain()
+        pipe.waited(waiting["inputs"])
+        pipe.drain()
+        # That waiting run found nothing paused: it started no next one.
+        self.assertEqual(pipe.waits, [[]])
+        self.assertEqual(pipe.gh.issues[5]["state"], "closed")
+        self.assertEqual([c for c, _, _ in pipe.played].count("go"), 2, pipe.played)
 
     def test_a_resume_is_started_by_a_step_in_the_items_queue_and_the_waiting_run_writes_nothing(
         self,

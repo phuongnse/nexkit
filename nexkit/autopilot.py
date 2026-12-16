@@ -2103,7 +2103,7 @@ def pause_limited(gh, cfg, step, workflow, ref, now=None):
     which `step["pause"]` holds as a resume record: the sweep of the waiting run, or the hourly
     one, starts the command then as after a usage limit (`maintain.resume_one`). Its statuses
     stay pending. It counts as no lost run, and mentions no one. Starts the run that waits for
-    the reset when it is near."""
+    the reset, however far away it is, unless `usage_limit.wait_minutes` is 0."""
     # `maintain` imports this module.
     from .maintain import reach, start_waiting
 
@@ -2135,7 +2135,7 @@ def pause_limited(gh, cfg, step, workflow, ref, now=None):
         break
     at = parse_iso(pause["at"])
     minutes = reach(cfg)
-    if at and minutes and at <= now + timedelta(minutes=minutes):
+    if at and minutes and at <= now + PAUSE_WINDOW:
         try:
             start_waiting(gh, workflow, ref)
         except GitHubError as exc:

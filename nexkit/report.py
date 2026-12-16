@@ -17,6 +17,7 @@ from .checks import (
     setup_signature,
     skipped_line,
     skipped_names,
+    timed_out_line,
     with_skipped,
 )
 from .config import CONFIG_PATH, after_workflows
@@ -3966,6 +3967,14 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
     if checks is not None and skipped_names(skipped):
         lines = [skipped_line(name, since) for name, since in skipped_names(skipped).items()]
         message = "\n".join(lines) + f"\n\n{message}"
+    if checks is not None:
+        slow = [
+            timed_out_line(c.get("name"), c["timed_out_minutes"])
+            for c in checks
+            if isinstance(c, dict) and not c.get("passed") and c.get("timed_out_minutes")
+        ]
+        if slow:
+            message = "\n".join(slow) + f"\n\n{message}"
     carry_line = _carry_line(decision, decision["base"], carry)
     if carry_line:
         message = f"{carry_line}\n\n{message}"

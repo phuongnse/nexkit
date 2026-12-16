@@ -2724,6 +2724,27 @@ class ReportTests(ReportCase):
         self.run_report(decision("fix", pr=6, target=6, head=HEAD))
         self.assertNotIn("passed", self.gh.run_comments(6)[-1]["run"])
 
+    def test_the_comment_of_a_round_names_a_check_that_ran_out_of_time_and_its_limit(self):
+        cfg = make_config(checks=[{"name": "integration-1", "run": "make e2e"}])
+        slow = {
+            "name": "integration-1",
+            "run": "make e2e",
+            "exit_code": 124,
+            "passed": False,
+            "output": "    0 Error(s)\n[NexKit stopped the command after 1800 seconds]",
+            "timed_out_minutes": 30,
+        }
+        self.write("nexkit-checks", "checks.json", [slow])
+        self.write("nexkit-review", "result.json", review_result())
+        d = decision("review", pr=6, target=6, head=HEAD, auto=True, setup="0" * 16)
+        self.run_report(d=d, cfg=cfg, published=False, stored=True)
+        [row] = self.gh.run_comments(6)
+        self.assertIn(
+            "`integration-1` timed out: NexKit stopped it after its limit of 30 minutes.",
+            row["body"],
+        )
+        self.assertEqual(row["run"]["checks"], "failed")
+
     def test_a_check_that_route_skipped_passes_and_is_recorded_on_the_new_head(self):
         cfg = make_config(
             checks=[

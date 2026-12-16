@@ -27,7 +27,7 @@ from .runtimes import NAMES_VAR, secret_names
 from .state import COMMIT, check_fingerprint
 
 # What a prompt shows of a check is the engine's, as the prompts are.
-from .textutil import FAILURE_LINE, FAILURE_LINES, OUTPUT_TAIL, SHARD, failing_lines
+from .textutil import FAILURE_LINES, OUTPUT_TAIL, SHARD, failing_lines, reports_failure
 from .usage import parse_iso
 
 # How long NexKit still reads a command's output after its shell exited or was killed,
@@ -70,6 +70,8 @@ VOLATILE = (
     re.compile(r"\d+"),
 )
 SIGNATURE_LIMIT = 200
+# What a check's failure signature says when NexKit stopped it at its time limit.
+TIMED_OUT = "timed out after {minutes} minutes"
 # How many of its last non-blank lines of output tell one failed `setup` from another.
 SETUP_LINES = 20
 # What differs between two runs of the same `setup` failure. Unlike VOLATILE, the other
@@ -191,12 +193,15 @@ def check_commit(repo, check, heads):
 
 
 def _run(command, cwd, timeout_seconds, env=None):
-    """Run a Bash command in its own process group: (exit code, output, seconds). The
+    """Run a Bash command in its own process group: (exit code, output, seconds, timed out).
+    The
     command ends when its shell exits, with the shell's exit code. A process it leaves
     behind, such as a service that setup starts for the checks, keeps running; if it still
     holds the output STOP_GRACE_SECONDS later, NexKit keeps what was read and goes on
-    without it. At the time-out, NexKit kills the process group and returns 124."""
+    without it. At the time-out, NexKit kills the process group and returns 124, with
+    "timed out" true; a command that exits with 124 by itself is not timed out."""
     started = time.monotonic()
+    timed_out = False
     proc = subprocess.Popen(
         ["bash", "-o", "pipefail", "-c", command],
         cwd=cwd,
@@ -216,6 +221,7 @@ def _run(command, cwd, timeout_seconds, env=None):
         with contextlib.suppress(subprocess.TimeoutExpired):
             proc.wait(timeout=STOP_GRACE_SECONDS)
         code = None
+        timed_out = True
     held = not reader.ended(STOP_GRACE_SECONDS)
     output = reader.text()
     if code is None:
@@ -233,7 +239,7 @@ def _run(command, cwd, timeout_seconds, env=None):
             f"its output {STOP_GRACE_SECONDS} seconds later. NexKit stopped reading it and "
             "left that process running.]"
         )
-    return code, output, round(time.monotonic() - started, 1)
+    return code, output, round(time.monotonic() - started, 1), timed_out
 
 
 class _Output:
@@ -278,7 +284,7 @@ def setup(cfg, cwd, redact=str, commits=None):
     for command in cfg["setup"]:
         print(f"$ {command}", flush=True)
         timeout = cfg["limits"]["setup_timeout_minutes"] * 60
-        code, output, seconds = _run(command, cwd, timeout, env)
+        code, output, seconds, timed_out = _run(command, cwd, timeout, env)
         output = redact(output)
         print(output[-OUTPUT_TAIL:], flush=True)
         if code != 0:
@@ -289,20 +295,35 @@ def setup(cfg, cwd, redact=str, commits=None):
                 "passed": False,
                 "seconds": seconds,
                 **kept_output(output),
+                **(
+                    {"timed_out_minutes": cfg["limits"]["setup_timeout_minutes"]}
+                    if timed_out
+                    else {}
+                ),
             }
     return None
 
 
 def failure_signature(output):
     """What tells one failure of a check from another: the first line of its output that
-    reports a failure (FAIL, Error, failed, AssertionError, ✘), or else its last line,
+    reports a failure (FAIL, Error, failed, AssertionError, ✘, but not a count of zero such
+    as `0 Error(s)`), or else its last line,
     without ids, durations, numbers and runs of whitespace, which differ between runs, and
     cut to SIGNATURE_LIMIT characters."""
     lines = [line for line in (output or "").splitlines() if line.strip()]
-    line = next((x for x in lines if FAILURE_LINE.search(x)), lines[-1] if lines else "")
+    line = next((x for x in lines if reports_failure(x)), lines[-1] if lines else "")
     for pattern in VOLATILE:
         line = pattern.sub("", line)
     return " ".join(line.split())[:SIGNATURE_LIMIT]
+
+
+def result_signature(result):
+    """The failure signature of a failed `result`: that it timed out after its limit, when
+    NexKit stopped it there (`timed_out_minutes`), else that of its output."""
+    minutes = result.get("timed_out_minutes")
+    if isinstance(minutes, int) and not isinstance(minutes, bool) and minutes > 0:
+        return TIMED_OUT.format(minutes=minutes)
+    return failure_signature(result.get("output"))
 
 
 def setup_signature(failed):
@@ -330,7 +351,7 @@ def failing_signatures(results):
     the result recorded (`recorded`), since the state comment may keep less of its output,
     else that of its output."""
     return {
-        str(result.get("name")): result.get("signature") or failure_signature(result.get("output"))
+        str(result.get("name")): result.get("signature") or result_signature(result)
         for result in results or []
         if isinstance(result, dict) and not result.get("passed")
     }
@@ -355,7 +376,7 @@ def _recorded(result):
         return result
     if result.get("passed"):
         return {key: value for key, value in result.items() if key not in PASSED_LEFT_OUT}
-    return {**result, "signature": failure_signature(result.get("output"))}
+    return {**result, "signature": result_signature(result)}
 
 
 def test_name(title, file=""):
@@ -731,6 +752,11 @@ def skipped_line(name, since):
     return f"`{name}` skipped: no path it reads changed since `{since[:7]}`."
 
 
+def timed_out_line(name, minutes):
+    """What the round's comment says of a check that NexKit stopped at its time limit."""
+    return f"`{name}` timed out: NexKit stopped it after its limit of {minutes} minutes."
+
+
 def skipped_result(check, since):
     """The result of a check that `route` skipped: passed, as on the commit `since`."""
     return {
@@ -817,7 +843,9 @@ def run_checks(cfg, cwd, out_dir=None, commits=None, group="", heads=None, skipp
         own = {**env, CHECK_VERIFIED_SHA: sha} if sha else dict(env)
         if check.get("shard"):
             own[SHARD] = check["shard"]
-        code, output, seconds = _run(check["run"], cwd, check["timeout_minutes"] * 60, own)
+        code, output, seconds, timed_out = _run(
+            check["run"], cwd, check["timeout_minutes"] * 60, own
+        )
         print(output[-OUTPUT_TAIL:], flush=True)
         print("::endgroup::", flush=True)
         results.append(
@@ -829,9 +857,16 @@ def run_checks(cfg, cwd, out_dir=None, commits=None, group="", heads=None, skipp
                 "seconds": seconds,
                 **kept_output(output),
                 **({"shard": check["shard"]} if check.get("shard") else {}),
+                **({"timed_out_minutes": check["timeout_minutes"]} if timed_out else {}),
             }
         )
-        print(f"{check['name']}: {'passed' if code == 0 else f'failed (exit {code})'}")
+        if code == 0:
+            print(f"{check['name']}: passed")
+        elif timed_out:
+            minutes = check["timeout_minutes"]
+            print(f"{check['name']}: timed out after {minutes} minutes (exit {code})")
+        else:
+            print(f"{check['name']}: failed (exit {code})")
     if out_dir:
         Path(out_dir).mkdir(parents=True, exist_ok=True)
         redact = Redactor()
@@ -919,7 +954,7 @@ def count_shards(cfg, cwd, commits=None):
     for check in sharded(cfg):
         command = check["shards"]["count"]
         print(f"::group::count the shards of {check['name']}: {command}", flush=True)
-        code, output, _ = _run(command, cwd, COUNT_SECONDS, env)
+        code, output, _, _ = _run(command, cwd, COUNT_SECONDS, env)
         print(output[-OUTPUT_TAIL:], flush=True)
         print("::endgroup::", flush=True)
         number, why = read_count(check, code, output)

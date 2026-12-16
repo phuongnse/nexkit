@@ -24,7 +24,11 @@ A check is a command that decides whether a change is acceptable. The `checks` s
 - `run`: a Bash command run from the repository root with `pipefail`.
 - `timeout_minutes`: default 15, at most 360. Once a check takes more than half its limit, raise the limit or speed up the suite, before rounds start to stop on it.
 
-  A check or setup command ends when its shell exits, with the shell's exit code. A process it leaves running, such as a service that `setup` starts, keeps running. While such a process still holds the output, NexKit reads that output for at most 5 more seconds, then says so in the output. At the time-out, NexKit kills the process group and fails the command with exit code 124, keeping the output so far. A process that left the group, through `setsid`, `sudo` with a terminal or a daemon, is not killed.
+  A check or setup command ends when its shell exits, with the shell's exit code. A process it leaves running, such as a service that `setup` starts, keeps running. While such a process still holds the output, NexKit reads that output for at most 5 more seconds, then says so in the output. At the time-out, NexKit kills the process group and fails the command with exit code 124, keeping the output so far.
+
+  It records that the command timed out, with its limit (`timeout_minutes`, or `limits.setup_timeout_minutes` for `setup`), as its failure: the failure signature is `timed out after N minutes`, the prompts and the round's comment say so, and the output's lines play no part. A command that exits with 124 by itself is an ordinary failure.
+
+  A process that left the group, through `setsid`, `sudo` with a terminal or a daemon, is not killed.
 - `slow`: default `false`. See [Slow checks](#slow-checks).
 - `results`: files or folders, relative to the repository root, where the check writes its results, such as traces, screenshots, test reports and logs. Default `[]`, at most 20. See [Result files of failing checks](#result-files-of-failing-checks).
 - `group`: with `parallel_checks`, the job the check runs in, a short lowercase identifier. Checks with the same `group` share a job. Without one, a check has a job of its own. See [Parallel checks](#parallel-checks).

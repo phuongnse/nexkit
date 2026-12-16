@@ -410,9 +410,16 @@ def feedback(
                 functools.partial(shelf.store, key),
                 system=name,
             )
+            minutes = check.get("timed_out_minutes")
+            if minutes:
+                how = (
+                    f"It timed out: {name} stopped it after its limit of {minutes} minutes "
+                    f"(exit code {check.get('exit_code')})."
+                )
+            else:
+                how = f"Exit code {check.get('exit_code')}."
             parts.append(
-                f"### Failing check `{check['name']}` (`{shown_command(check)}`)\n\n"
-                f"Exit code {check.get('exit_code')}. {output}"
+                f"### Failing check `{check['name']}` (`{shown_command(check)}`)\n\n{how} {output}"
             )
     for item in required or []:
         parts.append(_required_text(item))
@@ -859,6 +866,11 @@ def check_results_text(results, shelf=None, words=None, length=None):
     lines = []
     for number, item in enumerate(results, 1):
         state = "passed" if item["passed"] else f"FAILED (exit {item.get('exit_code')})"
+        if not item["passed"] and item.get("timed_out_minutes"):
+            state = (
+                f"FAILED: timed out after {item['timed_out_minutes']} minutes "
+                f"(exit {item.get('exit_code')})"
+            )
         if item["passed"] and item.get("skipped"):
             # The system did not run it: no path it reads changed since it passed there.
             shown = short_version(item["skipped"], length)

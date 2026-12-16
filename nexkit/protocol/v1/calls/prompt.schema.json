@@ -372,6 +372,12 @@
         "skipped": {
           "$comment": "The version it passed on, when it did not run again.",
           "type": "string"
+        },
+        "timedOutMinutes": {
+          "$comment": "The time limit the host stopped the check at, when it ran out of time.",
+          "type": "integer",
+          "minimum": 1,
+          "x-since": "1.9"
         }
       },
       "required": [

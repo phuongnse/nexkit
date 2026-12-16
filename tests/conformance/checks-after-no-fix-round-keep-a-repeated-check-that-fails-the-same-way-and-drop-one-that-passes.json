@@ -71,6 +71,13 @@
               "skipped": false,
               "signature": "FAIL A",
               "knownBaseFailure": false
+            },
+            {
+              "name": "lint",
+              "passed": false,
+              "skipped": false,
+              "signature": "FAIL B",
+              "knownBaseFailure": false
             }
           ]
         }
@@ -146,6 +153,13 @@
               "skipped": false,
               "signature": "FAIL A",
               "knownBaseFailure": false
+            },
+            {
+              "name": "lint",
+              "passed": false,
+              "skipped": false,
+              "signature": "FAIL B",
+              "knownBaseFailure": false
             }
           ]
         }
@@ -170,7 +184,8 @@
       "expect": {
         "attention.reason": "roundsUsedUp",
         "rounds.repeated": [
-          "test"
+          "test",
+          "lint"
         ]
       }
     },
@@ -205,6 +220,13 @@
               "skipped": false,
               "signature": "FAIL A",
               "knownBaseFailure": false
+            },
+            {
+              "name": "lint",
+              "passed": true,
+              "skipped": false,
+              "signature": null,
+              "knownBaseFailure": false
             }
           ]
         }
@@ -217,6 +239,9 @@
       "expect": {
         "rounds.failing": [
           "9e6d8cb93a58"
+        ],
+        "rounds.repeated": [
+          "test"
         ]
       }
     },
@@ -233,9 +258,11 @@
       ],
       "expect": {
         "rounds.counted": 2,
-        "pending.-1.diagnose": []
+        "pending.-1.diagnose": [
+          "test"
+        ]
       },
-      "note": "The checks it follows were a review's, so it diagnoses nothing."
+      "note": "The checks it follows were a review's: the check that failed the same way again is kept, and the one that passed is not."
     }
   ]
 }

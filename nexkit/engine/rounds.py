@@ -353,14 +353,22 @@ class Rounds:
     def repeats(self, failing):
         """Keep the failing checks, each by the digest of its name and signature, and, for the
         checks of a fix round, which of them failed with the same signature before it: the
-        next automatic fix round diagnoses those first. A check that fails twice in one result
-        counts by its last failing result."""
+        next automatic fix round diagnoses those first. Checks that follow no fix round keep
+        the checks that were repeated and fail with the same signature again, as the checks of
+        a review that ran again do. A check that fails twice in one result counts by its last
+        failing result."""
         rounds = self.s["rounds"]
         before = set(rounds.pop("failing", []))
+        kept = set(rounds.get("repeated") or [])
         now = {check["name"]: check["signature"] or check["name"] for check in failing}
         now = {name: failure_key(name, text) for name, text in now.items()}
         after_fix = rounds.pop("fixed", None) == self.version
-        repeated = [clip(name, "check") for name, key in now.items() if after_fix and key in before]
+        clipped = {name: clip(name, "check") for name in now}
+        repeated = [
+            clipped[name]
+            for name, key in now.items()
+            if key in before and (after_fix or clipped[name] in kept)
+        ]
         # These checks judge afresh which failures repeated.
         rounds.pop("repeated", None)
         if now:

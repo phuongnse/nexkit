@@ -220,6 +220,28 @@ MUTANTS = {
         "old": """after_fix = rounds.pop("fixed", None) == self.version""",
         "new": """rounds.pop("fixed", None); after_fix = True""",
     },
+    # Checks that follow no fix round drop every repeated check, so a review that ran again and
+    # failed its checks diagnoses nothing. The conformance suite and the walker see it.
+    "checks-after-no-fix-round-drop-repeated-checks": {
+        "path": ROUNDS,
+        "old": """            if key in before and (after_fix or clipped[name] in kept)""",
+        "new": """            if key in before and after_fix""",
+    },
+    # A review that runs again runs its review at once, so the round is decided on the paused
+    # round's checks (`usage-limit`, `retry`, `lost`). The conformance suite and the walker see it.
+    "a-review-that-runs-again-skips-its-checks": {
+        "path": AGAIN_RULES,
+        "old": """        if stage == "review" and not self.s.get("again", {}).get("lost"):""",
+        "new": """        if False:""",
+    },
+    # A review restarted after a lost run asks for its checks again, which clear the count of
+    # losses, so a review whose run is always lost never reaches a person (`lost`). The
+    # conformance suite and the walker see it.
+    "a-lost-review-asks-for-its-checks-again": {
+        "path": AGAIN_RULES,
+        "old": """        if stage == "review" and not self.s.get("again", {}).get("lost"):""",
+        "new": """        if stage == "review":""",
+    },
     # Only an automatic fix round diagnoses what repeated; a person's and a conflict round do
     # not. The conformance suite and the walker see it.
     "every-fix-round-diagnoses": {

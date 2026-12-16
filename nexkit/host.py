@@ -264,9 +264,11 @@ head while they run, and a fix round's record of the head it changed and of chan
 in it. The `report` finds the round stored and sends nothing again, or stores it when the
 publish job could not. The checks and the review are then decided on the stored state alone,
 which says what goes next: with `runChecks` pending, a hold, then the checks' result, then the
-review's; with the review's agent pending, as after a usage limit or a transient stop of the
-review, only the review's result, since the engine took the checks already; with neither, or with
-no state, the round is refused and waits for a person with that reason.
+review's; with the review's agent pending, as after a lost run of it, only the review's result,
+since the engine took the checks already. A review that runs again after a usage limit or a
+transient stop has the checks pending again, since the engine asks for them first, so the checks
+that the new run ran are decided before its review. With neither, or with no state, the round is
+refused and waits for a person with that reason.
 
 It decides the start of the first plan of a new issue too (`first_plan`, called by
 `autopilot._first_plan`): it decides on the item's stored document (`decide`), or on the created
@@ -4096,9 +4098,11 @@ def round_ended(
     It decides on the stored state alone, and the stored state says which result goes next. With
     `runChecks` pending, as for a round whose report has just ended, `label`, the label that
     holds the pull request, goes first as a `held` event while the stored state is not held,
-    then the checks' result, then the review's. With the review's `runAgent` pending, as after a
-    usage limit or a transient stop of the review, which the engine took the checks of already,
-    only the review's result goes. A stored state with neither, or with no state to decide on,
+    then the checks' result, then the review's: a review that runs again after a usage limit or a
+    transient stop is in this case too, since the engine asks for its checks again first, and the
+    round is decided on the new run's checks. With the review's `runAgent` pending, as after a lost
+    run of it, which the engine took the checks of already, only the review's result goes. A stored
+    state with neither, or with no state to decide on,
     raises `Refused`, and nothing is stored. The two results are events that GitHub shows apart,
     and each is stored as its own revision (`decide`) by the `report` of the item's group, which
     passes `write`, since the ids that the engine gives hold the revision they were decided on.
@@ -5526,6 +5530,9 @@ def _transient_answer(state, actions, stage):
     kinds = {action["kind"]: action for action in actions}
     count = (state.get("again") or {}).get("transient")
     if (kinds.get("runAgent") or {}).get("stage") == stage and count:
+        return "now", count
+    # A review that runs again asks for its checks first (`Again.run_again`).
+    if stage == "review" and "runChecks" in kinds and count:
         return "now", count
     if "wait" in kinds and count:
         return "later", kinds["wait"]["until"], count

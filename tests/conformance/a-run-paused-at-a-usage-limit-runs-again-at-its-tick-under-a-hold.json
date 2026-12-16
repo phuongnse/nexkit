@@ -21,10 +21,10 @@
         "kind": "tick",
         "wait": "w7.1"
       },
-      "state": "reviewing",
+      "state": "checking",
       "changed": true,
       "actions": [
-        "runAgent"
+        "runChecks"
       ],
       "expect": {
         "waits": []
@@ -34,7 +34,7 @@
       "event": {
         "kind": "released"
       },
-      "state": "reviewing",
+      "state": "checking",
       "changed": true,
       "actions": []
     }

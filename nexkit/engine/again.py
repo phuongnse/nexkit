@@ -18,7 +18,14 @@ class Again:
 
     def run_again(self, stage):
         """Run `stage` again in the same round, so it counts nothing again. An automatic fix
-        round diagnoses again, as after a usage limit."""
+        round diagnoses again, as after a usage limit. A review that runs again asks for the
+        round's checks first, which the new run runs again, so the round is decided on them and
+        not on the paused round's. A review restarted after a lost run is the exception: a
+        finished checks result clears the count of losses, so a review whose run is always lost
+        would loop instead of reaching a person."""
+        if stage == "review" and not self.s.get("again", {}).get("lost"):
+            self.check()
+            return True
         automatic = stage == "fix" and bool(self.s["rounds"].get("automatic"))
         return self.run(stage, again=True, diagnose=automatic)
 

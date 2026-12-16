@@ -7,7 +7,7 @@ The calls, the state document and the sweep are in [the engine](engine.md). How 
 
 ## States
 
-This section covers the states, their rules, and what sits beside a state. An item is always in one state, which the state document names. It also has a **change** or none, so a re-plan, a question or a failure keeps the change that exists. Policy values and defaults are in [What a host decides](engine-hosts.md#what-a-host-decides).
+An item is always in one state, which the state document names. It also has a **change** or none, so a re-plan, a question or a failure keeps the change that exists. Policy values and defaults are in [What a host decides](engine-hosts.md#what-a-host-decides).
 
 The usual path runs through `new`, `planning`, `awaitingApproval`, `working`, `checking`, `reviewing`, `ready`, `accepting` and `accepted`. A failing check or review sends the item to `fixing` first. A second agent with no memory of the first reviews the change in `reviewing`.
 
@@ -35,7 +35,7 @@ The usual path runs through `new`, `planning`, `awaitingApproval`, `working`, `c
   - A plan that is too large is split, or waits for a person, as [Splits and time-outs](engine-splits.md#splits-and-time-outs) says.
   - Otherwise a plan with no change ends the item in `noChange`. One that needs paths only a person changes waits for that person. A clean plan is approved.
   - Questions wait for a person unless `answers` is `recommended` and every question has a recommended option. Then the engine answers and plans again, once in a row. If that plan asks again with no person acting since, a person decides (`askedAgain`). A recommended option that only closes the item is always a person's to pick. The engine's answers count only for the plan they started: a plan that ends without a result, such as one that fails, forgets them, and the next plan's questions are answered again.
-  - A person's comment on a plan that waits, on an item with no change, plans it again, since the plan did not hold what the comment says. So does an edit of the item's text by a `writer` or `decides` person, which acts as a comment does in every case below. An edit by a `reader` or `outside` person changes nothing.
+  - A person's comment on a plan that waits, on an item with no change, plans it again. So does an edit of the item's text by a `writer` or `decides` person, which acts as a comment does in every case below. An edit by a `reader` or `outside` person changes nothing.
   - A person's comment while a clean plan's change has not begun, on an item with no change, cancels that change and plans again. The cancelled round counts nothing. Once `actionStarted` reports the run began, a comment or an edit cancels nothing. The same holds for a comment on a bare request for a plan, on a change a person asked for, or on one that ran again after an error or a loss. A host that never reports the start plans again on such a comment until the run's result.
   - An edit of the item's text by a `writer` or `decides` person, unlike a comment, also cancels a go that a person asked for while its run has not begun, and plans again. The cancelled round counts nothing. A go that ran again after an error or a loss stays.
   - A change that comes during a plan round, or during an implement round that it did not cancel, on an item with no change, is recorded in the state's optional `waitingChange` with the time it came. A change is a writer's edit or a comment from anyone but `outside`. This holds whatever the approval policy, a hold or a usage limit. A later change keeps the first time.
@@ -74,7 +74,7 @@ The usual path runs through `new`, `planning`, `awaitingApproval`, `working`, `c
   may stop it (`stopped`). Once the round has published, a person's push keeps its count, since the
   push's checks judge the change. A round whose agent stopped by itself keeps its count.
 - **Diagnosis rounds.** The checks keep a digest of each failing check's name and failure signature, at most 300 of them. When a check after a fix round fails with the signature it had before, the fix round did not find its cause, so the next automatic fix round looks into that cause first: its `runAgent` names those checks in `diagnose`, the first ten of them.
-  - Checks after an implement round, a person's push or review request are no fix round's, so nothing repeats in them. A conflict round that resolves a conflict is a fix round, and its checks compare too. One that makes the change again starts a new change with no earlier checks to compare.
+  - Checks after no fix round, such as an implement round, a person's push or review request, keep only the checks that repeated and fail the same way again. A conflict round that resolves a conflict is a fix round, and its checks compare too. One that makes the change again has no earlier checks to compare.
   - Only an automatic fix round diagnoses, and so does the same round run again after a wait. A person's fix round, a conflict round and a round the engine's answers run again name no check.
   - A fix round that waits for the base branch's failure forgets what repeated. A round whose change conflicts at its publish runs no checks, so the next checks have nothing to compare.
   - A diagnosis round that a hold keeps back diagnoses when it runs. The host's automatic fix request is not held back: it runs, counts and diagnoses under a hold.
@@ -165,12 +165,11 @@ The usual path runs through `new`, `planning`, `awaitingApproval`, `working`, `c
   and review again. Where no automatic fix round is left, a person decides (`roundsUsedUp`). A
   `trust` from anyone else, or on any other stop, changes nothing.
 - **Drop and stop.** From every state that is not final, `dropRequested` goes to `dropped`, and the engine cancels the step that runs. A host's `stopped` event goes to `failed`.
-- **A usage limit** waits for the reset its result gives. The same stage then runs again as the same round, counting nothing and diagnosing again if it did. A limit with no reset waits for a person in `failed`.
+- **A usage limit** waits for the reset its result gives. The same stage then runs again as the same round, counting nothing and diagnosing again if it did. A review asks for its checks again first, except after a lost run. A limit with no reset waits for a person in `failed`.
 - **The item's budget** (`budgets.item`) that runs out goes to `failed` and keeps its change. It is checked where an implement, fix or review run would start, and where such a run stops without a usable result. Its attention says whether tokens or time ran out. A fix round the stop prevents counts nothing.
 - **A transient error**, without a usage limit, runs the same stage again after each wait of
   `retryWaits` in turn, as the same round, which counts nothing and diagnoses again if it did. A
-  wait of 0 runs it in the same step. After the last wait, the next transient stop goes to `failed`
-  for a person, or to `roundFailed` for an implement round on an item with no change. A fix run's
+  wait of 0 runs it in the same step. A review asks for its checks first too. After the last wait, the next transient stop goes to `failed` for a person, or to `roundFailed` for an implement round on an item with no change. A fix run's
   `setup` stop on a branch behind its base is updated first (*Changes and conflicts*).
 
   The run count carries through one round's stages and starts afresh when a request is taken or a
@@ -181,7 +180,7 @@ The usual path runs through `new`, `planning`, `awaitingApproval`, `working`, `c
 
 ### What sits beside the state
 
-Three things sit beside the state, never in place of it:
+Three things sit beside the state:
 
 - **Attention:** a person is needed, for the reason:
   - a plan waits for its approval (`approval`);

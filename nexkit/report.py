@@ -3642,7 +3642,7 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
         _restore_statuses(gh, decision["head"], state.get("feedback"), url)
     resume = None
     if review_paused:
-        # The commit is published and checked; only the review runs again after the reset.
+        # The commit is published; the run again after the reset runs the checks and the review.
         if action == "review":
             again = auto_input(decision, resume=True)
         else:

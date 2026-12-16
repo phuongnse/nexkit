@@ -124,6 +124,75 @@ class SampleTests(unittest.TestCase):
         self.assertIn("budget: a implement run starts on a spent budget", found["problems"])
 
 
+class ConflictOutcomeTests(unittest.TestCase):
+    """The walker's check of where the conflict policy leaves an item, on hand-made states."""
+
+    @staticmethod
+    def flagged(policy, most, state, new):
+        with walk.Walker() as walker:
+            walker.conflict_outcome("a conflict", policy, most, state, new, walker.flag, {})
+            return sorted(walker.problems)
+
+    @staticmethod
+    def states(before, after, conflicts=0, grew=0, reason=None, text=None, hold=False):
+        """An item before a step and after it, its conflict count going from `conflicts` to
+        `conflicts + grew`."""
+        attention = {"reason": reason, "text": text} if reason or text else None
+        old = {"state": before, "hold": hold, "attention": None, "rounds": {"conflicts": conflicts}}
+        new = {
+            "state": after,
+            "hold": hold,
+            "attention": attention,
+            "rounds": {"conflicts": conflicts + grew},
+        }
+        return old, new
+
+    def test_resolve_with_a_round_left_goes_to_fixing_with_one_more(self):
+        old, new = self.states("checking", "fixing", grew=1)
+        self.assertEqual(self.flagged("resolve", 1, old, new), [])
+
+    def test_resolve_with_a_round_left_that_goes_to_ready_is_flagged(self):
+        old, new = self.states("checking", "ready", reason="acceptRefused")
+        self.assertEqual(
+            self.flagged("resolve", 1, old, new),
+            ["accept-conflict: a conflict under resolve went to ready"],
+        )
+
+    def test_resolve_with_no_round_left_goes_to_ready_with_acceptrefused(self):
+        old, new = self.states("checking", "ready", conflicts=1, reason="acceptRefused")
+        self.assertEqual(self.flagged("resolve", 1, old, new), [])
+
+    def test_redo_with_a_round_left_goes_to_working_with_one_more(self):
+        old, new = self.states("checking", "working", grew=1)
+        self.assertEqual(self.flagged("redo", 1, old, new), [])
+
+    def test_redo_that_does_not_count_its_round_is_flagged(self):
+        old, new = self.states("checking", "working")
+        self.assertEqual(
+            self.flagged("redo", 1, old, new),
+            ["accept-conflict: a conflict under redo went to working"],
+        )
+
+    def test_person_goes_to_ready_with_acceptrefused_and_counts_none(self):
+        old, new = self.states("checking", "ready", reason="acceptRefused")
+        self.assertEqual(self.flagged("person", 1, old, new), [])
+
+    def test_person_that_leaves_ready_without_acceptrefused_is_flagged(self):
+        old, new = self.states("checking", "ready", reason="failed")
+        self.assertEqual(
+            self.flagged("person", 1, old, new),
+            ["accept-conflict: a conflict left to a person says not why"],
+        )
+
+    def test_a_hold_is_left_to_the_hold_invariant(self):
+        old, new = self.states("checking", "ready", hold=True)
+        self.assertEqual(self.flagged("resolve", 1, old, new), [])
+
+    def test_a_spent_item_budget_is_left_to_the_budget_invariant(self):
+        old, new = self.states("checking", "failed", text=walk.BUDGET_TEXTS[0])
+        self.assertEqual(self.flagged("resolve", 1, old, new), [])
+
+
 class InvariantsTests(unittest.TestCase):
     def test_each_invariant_the_walker_flags_is_in_invariants_and_each_is_flagged(self):
         flagged = flagged_invariants()

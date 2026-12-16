@@ -2893,7 +2893,7 @@ class WorkflowSafetyTests(unittest.TestCase):
         [step] = [
             s
             for s in self.jobs[name].split("\n      - ")
-            if "app-token@" in s and s.startswith("id: token")
+            if "app-token@" in s and s.startswith("id: token\n")
         ]
         return step
 
@@ -3085,16 +3085,84 @@ class WorkflowSafetyTests(unittest.TestCase):
 
     def test_report_uploads_the_record_of_a_rate_limit_only_when_it_failed(self):
         steps = self.jobs["report"].split("\n      - ")
-        names = [i for i, step in enumerate(steps) if "name: Report\n" in step]
         uploads = [i for i, step in enumerate(steps) if "actions/upload-artifact@" in step]
-        self.assertEqual(len(uploads), 1)
-        self.assertEqual(uploads, [names[0] + 1])
+        # Last, after the report that runs again: its record is the one a sweep reads.
+        self.assertEqual(uploads, [len(steps) - 1])
         upload = steps[uploads[0]]
         self.assertIn("\n        if: failure()", upload)
         self.assertIn("name: nexkit-rate-limit\n          path: nexkit-rate-limit\n", upload)
         self.assertIn("if-no-files-found: ignore", upload)
         self.assertIn("retention-days: 2", upload)
         self.assertNotIn("token", upload)
+
+    def _report_steps(self):
+        """The report job's steps without their comments, and {step id: step text} of those
+        that have an id."""
+        lines = [
+            line.split(" # ", 1)[0].rstrip()
+            for line in self.jobs["report"].splitlines()
+            if not line.lstrip().startswith("#")
+        ]
+        steps = "\n".join(lines).split("\n      - ")
+        found = {}
+        for step in steps:
+            named = re.search(r"^\s*id: (\w+)$", step, re.M)
+            if named:
+                found[named.group(1)] = step
+        return steps, found
+
+    def test_a_failed_report_goes_on_to_the_wait_for_a_rate_limit(self):
+        steps, found = self._report_steps()
+        report = found["report"]
+        self.assertIn("name: Report\n", report)
+        self.assertIn("\n        continue-on-error: true\n", report)
+        self.assertIn("\n        timeout-minutes: 10\n", report)
+        wait = found["wait"]
+        self.assertIn("name: Wait for GitHub's rate limit\n", wait)
+        self.assertIn("\n        if: steps.report.outcome == 'failure'\n", wait)
+        self.assertIn("kit/cli/nexkit report-wait", wait)
+        # It holds no token and no secret: it waits, and calls nothing.
+        for text in ("token", "secrets", "GITHUB_TOKEN", "env:"):
+            self.assertNotIn(text, wait)
+        order = [steps.index(found[name]) for name in ("token", "report", "wait")]
+        self.assertEqual(order, sorted(order))
+
+    def test_report_runs_again_after_the_wait_with_a_token_minted_after_it(self):
+        steps, found = self._report_steps()
+        waited = "\n        if: steps.wait.outputs.waited == 'true'\n"
+        again, token = found["again"], found["token_again"]
+        self.assertIn("name: Report again\n", again)
+        self.assertIn(waited, again)
+        self.assertIn(waited, token)
+        self.assertIn("\n        timeout-minutes: 10\n", again)
+        self.assertIn("GITHUB_TOKEN: ${{ steps.token_again.outputs.token }}", again)
+        self.assertNotIn("steps.token.outputs", again)
+        order = [steps.index(found[name]) for name in ("wait", "token_again", "again")]
+        self.assertEqual(order, sorted(order))
+
+        # The same command, environment and token as the first report, but the token.
+        def body(step, key):
+            return step.split(f"\n        {key}", 1)[1]
+
+        self.assertEqual(
+            body(again, "run:").replace("steps.token_again.", "steps.token."),
+            body(found["report"], "run:"),
+        )
+        self.assertEqual(body(token, "uses:"), body(found["token"], "uses:"))
+
+    def test_the_wait_outlasts_the_rate_limit_cap_and_the_job_holds_every_step(self):
+        from nexkit.autopilot import RATE_LIMIT_CAP
+
+        _, found = self._report_steps()
+
+        def minutes(step):
+            return int(re.search(r"^\s+timeout-minutes: (\d+)$", step, re.M).group(1))
+
+        cap = RATE_LIMIT_CAP.total_seconds() / 60
+        self.assertGreater(minutes(found["wait"]), cap)
+        job = int(re.search(r"^    timeout-minutes: (\d+)$", self.jobs["report"], re.M).group(1))
+        steps = sum(minutes(found[name]) for name in ("report", "wait", "again"))
+        self.assertGreaterEqual(job, steps)
 
     def test_report_downloads_only_artifacts_of_stages_that_ran(self):
         # A download of an artifact that cannot exist adds an error annotation to every run.

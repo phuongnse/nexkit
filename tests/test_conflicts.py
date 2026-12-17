@@ -776,6 +776,27 @@ class StoredConflictCountTest(unittest.TestCase):
         self.assertIn("so a person decides", line)
         self.assertNotIn("used up", line)
 
+    def test_a_github_error_while_the_count_is_read_starts_no_round_and_is_tried_again(self):
+        self.store(self.LIMIT)
+        errors = (
+            GitHubError(403, "API rate limit exceeded for installation ID 1"),
+            GitHubError(502, "Bad Gateway"),
+        )
+        for error in errors:
+            with self.subTest(status=error.status):
+                # The engine leaves no round, so only the read of the stored count is left.
+                with (
+                    mock.patch("nexkit.host.base_moved", return_value="none"),
+                    mock.patch.object(item_state, "find", side_effect=error),
+                ):
+                    lines = self.sweep()
+                self.assertEqual(len(lines), 1, lines)
+                self.assertTrue(
+                    lines[0].startswith("Could not check #6 for conflicts with `main`"), lines
+                )
+                self.assertNotIn("a person decides", lines[0])
+                self.assertEqual(rounds_started(self.gh), [])
+
     def test_a_round_and_an_update_need_the_engines_answer(self):
         with self.assertRaises(TypeError):
             start_conflict_round(self.gh, 6, "main", "nexkit.yml", "main", self.LIMIT)

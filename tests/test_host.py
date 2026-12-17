@@ -13,7 +13,6 @@ import inspect
 import io
 import json
 import os
-import re
 import subprocess
 import sys
 import tempfile
@@ -68,6 +67,7 @@ from tests.support import (
     plan_running,
     play_resume,
     profile_config,
+    shown,
     store_fields,
     store_pending,
 )
@@ -4783,13 +4783,6 @@ MERGED_AFTER_MERGE = (
 )
 FIX_AFTER_SAVE = (("comment", 1), ("dispatch", 0), ("comments", 12), ("comment", 2))
 KNOWN = {}
-
-
-def shown(body):
-    """A comment's text with the documents of its markers decoded, as the step that `nexkit status`
-    reads from a run comment is stored in one."""
-    found = re.findall(r"<!-- nexkit:\w+ ([A-Za-z0-9+/=]+) -->", body)
-    return "\n".join([body, *(base64.b64decode(m).decode(errors="replace") for m in found)])
 
 
 class ReportStoppedTest(RoundCase):

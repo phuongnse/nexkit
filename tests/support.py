@@ -7,6 +7,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -1375,3 +1376,10 @@ def with_other_runtime():
 TEAM = {"runtime": "claude-code", "provider": "anthropic", "api_key_secret": "TEAM_KEY"}
 # An agent on the test-only runtime.
 OTHER = {"runtime": "other", "provider": "anthropic", "api_key_secret": "OTHER_KEY"}
+
+
+def shown(body):
+    """A comment's text with the documents of its markers decoded, as the step that `nexkit status`
+    reads from a run comment is stored in one."""
+    found = re.findall(r"<!-- nexkit:\w+ ([A-Za-z0-9+/=]+) -->", body)
+    return "\n".join([body, *(base64.b64decode(m).decode(errors="replace") for m in found)])

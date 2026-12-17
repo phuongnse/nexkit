@@ -148,7 +148,7 @@ limit or on a transient error (`stage_limited`, `stage_transient`, called by `re
 a paused or waiting run starts at its time (`resumes`, called by `maintain.resume_one`), a hold
 on the issue included. All three decide on the stored state alone: the pending agent run that the
 stop's result answers, the `again.transient` count that the runs again are counted from, and the
-`usageLimit` or `time` wait that a resume's tick names. A hold goes first as `held` only when the
+limit or `time` wait that a resume's tick names. A hold goes first as `held` only when the
 stored state is not held already, as the engine ignores a second one. A transient stop of publish
 goes as a transient stop of the stage's agent. A reset stays the host's to give.
 
@@ -477,13 +477,13 @@ import os
 import re
 import time
 
-from . import autopilot, item_state, program, progress, protocol, textutil, usage
+from . import autopilot, item_state, pauses, program, progress, protocol, textutil, usage
 from . import config as configuration
 from .checks import failing_signatures
 from .github import TRUSTED_ASSOCIATIONS, GitHubError
 from .protocol.size import BLOCKERS, DIAGNOSES, LONGEST, MOST
 from .report import TOO_LARGE
-from .route import COMMENTED
+from .route import COMMENTED, resume_kind
 from .schema import filled
 from .state import (
     MAX_PARTS,
@@ -5680,15 +5680,16 @@ def _pull_item(gh, number):
 
 def resumes(gh, cfg, run, number, now, label=None, write=False):
     """Whether the engine runs again the command of the resume record of `run`, which `number`
-    paused at the usage limit or which waits to run again after a transient error, at `now`
+    paused at a limit or which waits to run again after a transient error, at `now`
     (`maintain.resume_one`): True to start it, which a hold on the issue, the `label`, does
     not stop. With `write`, which the `step` run of the item's group passes, the answer is
     stored and the wait is gone from the stored document (`decide_all`); the `resume` run
-    only previews it. It decides on the stored state alone: the tick names its `usageLimit` or
-    `time` wait, and `held` goes first only when the state is not held. A run paused on a
-    NexKit pull request of this repository (`number` is the pull request) is decided on the state of
-    its issue (`_pull_item`). Raises `Refused` with no `cfg`, before it reads anything, and for
-    a command that NexKit never writes."""
+    only previews it. It decides on the stored state alone: the tick names the wait that the
+    record's `for` names (`githubLimit`, `usageLimit`), or for a record with none, written before
+    records named their limit, its `usageLimit` or `time` wait, and `held` goes first only when
+    the state is not held. A run paused on a NexKit pull request of this repository (`number` is
+    the pull request) is decided on the state of its issue (`_pull_item`). Raises `Refused` with
+    no `cfg`, before it reads anything, and for a command that NexKit never writes."""
     if cfg is None:
         raise Unread("The configuration did not load, so there is no state to resume on.")
     resume = run["resume"]
@@ -5699,7 +5700,9 @@ def resumes(gh, cfg, run, number, now, label=None, write=False):
     target = str(resume.get("number") or number)
     retry = resume.get("retry")
     retry = retry if isinstance(retry, int) and not isinstance(retry, bool) else 0
-    kind = "time" if retry else "usageLimit"
+    # A record names its limit in `for`; one written before that did is a transient error's
+    # retry or the usage limit's.
+    kind = pauses.known(resume.get("for")) or ("time" if retry else "usageLimit")
     # A fix round and a review run on their pull request.
     pull = int(target) if stage in ("fix", "review") and target.isdigit() else None
     item = number
@@ -5804,9 +5807,9 @@ def lost_again(
     of its stage or `runChecks` for a review, gets `actionLost` at the time of the last start,
     as the engine measures a wait from the loss, and then the tick of its wait when that wait is
     due already, both as one write. A stored state with no pending run
-    of the command, a `time` or `usageLimit` wait and no attention that asks for a person, as
-    after a loss that it counted or a transient error or usage limit that it waited out, gets
-    only the tick of that wait once it is due, and before then the step says when autopilot
+    of the command, a `time` or limit wait (`pauses.PAUSES`) and no attention that asks for a
+    person, as after a loss that it counted or a transient error or limit that it waited out,
+    gets only the tick of that wait once it is due, and before then the step says when autopilot
     starts the command again and nothing is sent. Its tick has the id `lost-tick-<n>-<count>`
     after a counted loss, and `lost-wait-tick-<n>-<until>` otherwise, since the engine takes an
     id once. The run that the loss answers is the command's own, or the only run
@@ -5827,15 +5830,16 @@ def lost_again(
     `lost-tick-<n>-<count>`, so that the sweep's preview and the step run send the same ones.
 
     With `limit`, an aware time, a GitHub rate limit stopped the run's report and resets then
-    (`autopilot._rate_limit`). The `actionLost` then carries `limit`, so the engine waits for
-    the reset, counting no loss and keeping a person's command theirs, and its tick follows
+    (`autopilot._rate_limit`). The `actionLost` then carries `limit`, with `for` `githubLimit`, so
+    the engine stores a `githubLimit` wait until the reset, counting no loss and keeping a
+    person's command theirs, and its tick follows
     once that wait ends (`lost-limit-<n>-<reset>` and `lost-limit-tick-<n>-<reset>`: a limit
     leaves the count as it was, so the usual ids would match a later loss that the engine then
-    ignores). A wait still to come gives the step `pause`, which `autopilot.pause_limited`
-    shows as a paused run that resumes at the reset, and a wait that ended starts the command
-    at once. A person's `/nexkit go` that published its pull request goes on as a review as
-    well, since its start again is no longer left to them. A stored state with no pending run
-    to lose ignores `limit` and decides as above.
+    ignores). A wait still to come gives the step `pause`, built from the wait that the engine
+    stored (`until`, `for`), which `autopilot.pause_limited` shows as a paused run that resumes
+    at the reset, and a wait that ended starts the command at once. A person's `/nexkit go` that
+    published its pull request goes on as a review as well, since its start again is no longer
+    left to them. A stored state with no pending run to lose ignores `limit` and decides as above.
     The host gives the engine the waits of this loss (`lostWaits`): all of autopilot's, only the
     first for a start that may run only once more (the record's `once`), none for a person's
     command, so that both wait for a person. The agent's tokens are not sent."""
@@ -5893,7 +5897,7 @@ def lost_again(
             )
     action = (pending["kind"], pending.get("stage")) if pending else None
     again = doc.get("again") or {}
-    wait = next((w for w in doc.get("waits") or [] if w["for"] in ("time", "usageLimit")), None)
+    wait = next((w for w in doc.get("waits") or [] if w["for"] in ("time", *pauses.PAUSES)), None)
     rest = (extra, person, label)
     updating = None
     if pending is None and pull is not None and stage == "review":
@@ -5946,7 +5950,7 @@ def lost_again(
             if limit:
                 reset = usage.iso(limit)
                 lost_id, name = f"lost-limit-{number}-{reset}", f"lost-limit-tick-{number}-{reset}"
-                found_limit = {"limit": {"reset": reset}}
+                found_limit = {"limit": {"reset": reset, "for": "githubLimit"}}
             else:
                 lost_id, name = f"lost-{number}-{count}", f"lost-tick-{number}-{count}"
                 found_limit = {}
@@ -5991,7 +5995,7 @@ def lost_again(
                 a["kind"] == "wait" and autopilot.parse_iso(a["until"]) <= now for a in acts
             )
 
-        kind = "usageLimit" if limit else "time"
+        kind = "githubLimit" if limit else "time"
         kept = decide_all(gh, cfg, number, row, action=names, wait=kind, until=due, **options)
     elif wait is not None and (again.get("lost") or not doc.get("attention")):
         # A stored wait with no run to lose: the loss counted, or another step of the engine
@@ -6020,14 +6024,16 @@ def lost_again(
     state, answers = kept
     actions = [item for _, found_actions in answers for item in found_actions]
     late = [
-        autopilot.parse_iso(one["until"])
-        for one in actions
-        if one["kind"] == "wait" and autopilot.parse_iso(one["until"]) > now
+        one for one in actions if one["kind"] == "wait" and autopilot.parse_iso(one["until"]) > now
     ]
-    if late and limit:
-        return _limit_waits(issue, fields, person, shown, late[0], extra)
     if late:
-        return _lost_waits(issue, shown, what, late[0], extra)
+        # A wait with a row in the table of limits is shown as a paused run, from the wait that
+        # the engine stored: the host decides no pause itself.
+        stored_wait = next((w for w in state.get("waits") or [] if w["id"] == late[0]["wait"]), {})
+        key = pauses.known(stored_wait.get("for"))
+        if key:
+            return _limit_waits(issue, fields, person, shown, stored_wait, key, extra)
+        return _lost_waits(issue, shown, what, autopilot.parse_iso(late[0]["until"]), extra)
     if any(one["kind"] in ("runAgent", "runChecks") for one in actions):
         again = state.get("again") or {}
         # The record's `once` carries on to the start that the engine asked for, whatever the
@@ -6041,11 +6047,12 @@ def lost_again(
         reason = f"{what}, so autopilot starts {shown} {'again' if tries else 'once more'}"
         if limit:
             # A limit counts no loss, so it leaves the tries as they were.
-            reason = f"GitHub's rate limit stopped the run's report, so autopilot starts {shown}"
+            name = pauses.PAUSES["githubLimit"].name
+            reason = f"{name} stopped the run's report, so autopilot starts {shown}"
             extra = {**extra, "limited": True}
             if person:
-                # A person's command runs again as theirs, as after a usage limit.
-                fields = {**fields, "auto": "resume"}
+                # A person's command runs again as theirs, as after any limit wait.
+                fields = {**fields, "auto": resume_kind("githubLimit")}
         return autopilot._step(issue, "start", reason, **{**fields, "remember": remember}, **extra)
     return _lost_attention(issue, actions, tries, what, shown, record, *rest)
 
@@ -6084,10 +6091,12 @@ def _lost_attention(issue, actions, tries, what, shown, record, extra, person, l
     raise Unfit(f"The engine answers {sorted(kinds)} after a lost run, which it cannot do.")
 
 
-def _limit_waits(issue, fields, person, shown, due, extra):
-    """The step of a command that a GitHub rate limit stopped, whose wait ends at `due`, which is
-    after the sweep's time: its run shows as paused, with the record that resumes `fields`'
-    command then (`autopilot.pause_limited`). It is automatic unless `person`."""
+def _limit_waits(issue, fields, person, shown, wait, key, extra):
+    """The step of a command that a limit stopped, as the engine's stored `wait`, a `key` row of
+    `pauses.PAUSES` that ends after the sweep's time: its run shows as paused, with the record
+    that resumes `fields`' command at the wait's end (`autopilot.pause_limited`). It is
+    automatic unless `person`."""
+    due = autopilot.parse_iso(wait["until"])
     kinds = [k for k in str(fields.get("auto") or "").split(",") if k]
     kinds += [autopilot.AUTO] if not person and not kinds else []
     kinds += ["resume"]
@@ -6096,11 +6105,12 @@ def _limit_waits(issue, fields, person, shown, due, extra):
         "number": fields["target"],
         "note": fields.get("note") or "",
         "auto": ",".join(kinds),
-        "at": usage.iso(due),
-        "for": "githubLimit",
+        "at": wait["until"],
+        "for": key,
     }
     reason = (
-        f"GitHub's rate limit stopped the run's report; {shown} runs again after {due:%H:%M} UTC"
+        f"{pauses.PAUSES[key].name} stopped the run's report; {shown} runs again after "
+        f"{due:%H:%M} UTC"
     )
     return autopilot._step(issue, "active", reason, pause=pause, limited=True, **extra)
 

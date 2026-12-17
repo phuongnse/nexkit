@@ -1368,6 +1368,9 @@ class SweepTests(AutopilotCase):
                 "for": "githubLimit",
             },
         )
+        # The engine stored the wait of GitHub's limit, and the pause follows it.
+        [wait] = item_state.read(self.gh, 5)[1]["waits"]
+        self.assertEqual((wait["for"], wait["until"]), ("githubLimit", step["pause"]["at"]))
         before = len(self.gh.issue_comments[5]) + len(self.gh.issue_comments[6])
         self.assertEqual(autopilot.carry_out(self.gh, self.cfg, step, "nexkit.yml", "main"), [])
         # The comment shows the pause in place; nothing else is written.

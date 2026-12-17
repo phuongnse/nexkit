@@ -69,7 +69,7 @@ that a fix round waited for ends, its bug issue closed or the base passing again
 These decide on the stored state alone, and a hold that `take` released already is carried out
 from the stored pending action, with no second release.
 And it decides which rounds count: an automatic fix round that NexKit stopped gives its count
-back (`report._stop_round`, `maintain._give_back`), and required checks that fail at the merge
+back (`report._stop_round`), and required checks that fail at the merge
 start a counted fix round, wait for the base branch, or leave the rounds used up
 (`report._required_failed`).
 
@@ -302,10 +302,10 @@ engine answers. When the stored state already holds that name, because `take` st
 the item's group, the stored answer is carried out and the engine is not asked again: a pending
 `accept` merges (so does a hold on the accepting item, which `merge_approved` then says), and
 attention `accept` accepts the items, unless a change of requirements stands, which no approval
-ends (`requirements_uncarried` names the one that no fix round carries, where the approval's own
-run replies on the pull request). A hold, an implement round that still runs, a pull request
-with no round and a round whose outcome takes no approval stay the host's. An engine that refuses to
-answer leaves GitHub as it was.
+ends (the engine's `needPerson` names the one that no fix round carries with its cause
+`requirementsUncarried`, where the approval's own run replies on the pull request). A hold, an
+implement round that still runs, a pull request with no round and a round whose outcome takes no
+approval stay the host's. An engine that refuses to answer leaves GitHub as it was.
 
 It decides which of the issues that may start do, and in what order, too (`sweep`, called by
 `autopilot.preview`): the start steps without a pull request go to the engine's `sweep` call, with
@@ -1677,6 +1677,17 @@ def stored(gh, cfg, number, *, unread=False):
         return None, None
     except GitHubError as error:
         return refuse(error)
+
+
+def rounds_used(gh, cfg, issue):
+    """The automatic fix rounds that count for work item `issue`: its stored `rounds.counted`,
+    or 0 when the item has no state to read (`stored`) or the engine refuses it. It is the only
+    count there is: the pull request's state comment keeps none."""
+    try:
+        doc = stored(gh, cfg, issue)[1]
+    except Refused:
+        return 0
+    return _stored_count(doc, "counted")
 
 
 def _stored_count(state, key):
@@ -3982,11 +3993,11 @@ def _on_base(gh, cfg, item, observed, pull):
 # round starts, a fix round that carries a writer's change of requirements starts (`carry_on`),
 # the item waits for the base branch's failure to end, or a hold keeps it back; or a person
 # decides what still fails. A round that passes while a writer's change of requirements stands
-# and no fix round is pending to carry it ends as `carry_waits`: it is `ready` for the report, and
-# its text says that only a fix request or a review that requests changes carries the change on.
+# and no fix round carries it ends as `ready` too: the engine's `needPerson` has the cause
+# `requirementsUncarried`, which `round_ended` hands out as `seen["cause"]`, and says that only a
+# fix request or a review that requests changes carries the change on.
 ROUND_ENDS = (
     "ready",
-    "carry_waits",
     "merge",
     "held_merge",
     "auto_fix",
@@ -4085,8 +4096,10 @@ def after_round(
     and checked the same head again, `wait` what a fix round would wait for while the base
     branch has the same failure (`autopilot.ci_wait`), and `label` the label that holds the
     issue. `seen`, a dict, gets the checks that failed the same way before and after a fix round
-    as `repeated` (`round_ended`). With `write`, which only `report` passes, the answers are
-    stored (`round_ended`). Raises `Refused`."""
+    as `repeated`, and the automatic fix rounds used after the answer as `counted`, with the
+    `cause` of the engine's `needPerson` (`round_ended`).
+    With `write`, which only `report` passes, the answers are stored (`round_ended`). Raises
+    `Refused`."""
     end, repeated = round_ended(
         gh,
         cfg,
@@ -4099,6 +4112,7 @@ def after_round(
         wait,
         label,
         ran,
+        seen=seen,
         write=write,
     )
     if seen is not None:
@@ -4125,6 +4139,7 @@ def round_ended(
     label=None,
     ran=None,
     now=None,
+    seen=None,
     write=False,
 ):
     """What follows the checks and the review of the round of `decision` on the pull request
@@ -4158,8 +4173,10 @@ def round_ended(
     or a second end of the same round in one run, is not taken for a repeat. The automatic fix
     rounds used, the runs again of a transient review and the checks of the round before are the
     stored `rounds` and `again`: the round's command and the pull request's state comment count
-    for nothing here.
-    Raises `Refused`."""
+    for nothing here. `seen`, a dict, gets the automatic fix rounds used after the answer as
+    `counted`, which the round's comment shows, and the `cause` of the engine's `needPerson`, or
+    None: `requirementsUncarried` says that a change of requirements waits and only a fix request
+    or a review that requests changes carries it on, which no approval ends. Raises `Refused`."""
     number = decision["issue"]
     found = policies(cfg)
     kind, given = review
@@ -4249,6 +4266,9 @@ def round_ended(
             gh, cfg, number, reviewed(review_run[0]["id"]), action=named, **options
         )
     answer = {"state": state, "actions": actions}
+    if seen is not None:
+        seen["counted"] = state["rounds"]["counted"]
+        seen["cause"] = next((a.get("cause") for a in actions if a["kind"] == "needPerson"), None)
     if kind == "transient":
         return _transient_answer(state, actions, "review"), _repeated(answer)
     person = bool(decision.get("person"))
@@ -4349,19 +4369,6 @@ def _review_output(review):
     }
 
 
-def requirements_uncarried(state):
-    """Whether the state document `state` holds a writer's change of requirements that no fix
-    round is pending to carry on: only a person's `/nexkit fix` or a review that requests changes
-    carries it then, and no approval or tick ends it."""
-    return (
-        bool(state)
-        and "requirementsChanged" in state
-        and not any(
-            a["kind"] == "runAgent" and a.get("stage") == "fix" for a in state.get("pending") or []
-        )
-    )
-
-
 def _stored_questions(state):
     """The questions that the stored state waits for a person to answer: a round's, else the
     plan's."""
@@ -4459,7 +4466,7 @@ def _no_pull_words(attention):
 def _accept_words(attention, state, pull, base):
     if not pull:
         return _no_pull_words(attention)
-    if requirements_uncarried(state):
+    if attention.get("cause") == "requirementsUncarried":
         return report.CARRY_DO.format(pr=pull), report.CARRY_WHY
     return report.READY
 
@@ -4590,8 +4597,6 @@ def _round_end(answer, recheck):
     reason = (kinds.get("needPerson") or {}).get("reason")
     if reason == "roundsUsedUp":
         return "recheck_failed" if recheck else "needs_human"
-    if reason == "accept" and requirements_uncarried(state):
-        return "carry_waits"
     if reason in ("accept", "unverifiableCriterion", "personChecklistItem"):
         return "ready"
     raise Unfit(
@@ -4879,15 +4884,17 @@ def base_passes(gh, cfg, issue, pull, run, write=False):
     return _wait_end(state, actions or state["pending"])
 
 
-def required_failed(gh, cfg, issue, pr, wait, write=False):
+def required_failed(gh, cfg, issue, pr, wait, seen=None, write=False):
     """What follows required checks that failed at the merge of the NexKit pull request `pr`, as
     the engine decides it (`report._required_failed`): `auto_fix`, counted, `ci_waiting` while
     they fail as the base branch does, which `wait` names (`autopilot.ci_wait`), or `needs_human`
     when no automatic fix round is left. The result answers the `accept` that the item's stored
     state holds as pending, with its id and change version, and the automatic fix rounds used are
-    the stored ones. The host tries a merge only when no label holds the issue. `write` stores the
-    answer (`decide_all`). Raises `Refused`, also when the stored state holds no pending
-    `accept`, and then stores nothing."""
+    the stored ones; `seen`, a dict, gets them after the answer as `counted`. `wait` is looked up
+    whatever the count, since the engine decides whether the base branch's failure matters: it
+    ignores it when no fix round is left. The host tries a merge only when no label holds the
+    issue. `write` stores the answer (`decide_all`). Raises `Refused`, also when the stored state
+    holds no pending `accept`, and then stores nothing."""
 
     def row(state):
         pending = _pending_action(state, "accept")
@@ -4905,6 +4912,8 @@ def required_failed(gh, cfg, issue, pr, wait, write=False):
         return [_event("actionFinished", issue, None, f"required-{pr}-{pending['id']}", **fields)]
 
     state, answers = decide_all(gh, cfg, issue, row, pull=pr, write=write)
+    if seen is not None:
+        seen["counted"] = state["rounds"]["counted"]
     kinds = {action["kind"]: action for _, actions in answers for action in actions}
     if (kinds.get("runAgent") or {}).get("stage") == "fix":
         return "auto_fix"
@@ -5423,12 +5432,12 @@ def stopped_counts(gh, cfg, issue, pr, head, by_host, write=False):
     already on the base branch, or checks that the base branch's move stopped, gives its count
     back when the stored `rounds.automatic` marks it and the stored state still holds its pending
     fix run or checks (`machine.give_back`); a round whose agent stopped by itself keeps it
-    (`report._stop_round`, `maintain._give_back`). The count is the stored `rounds.counted`.
+    (`report._stop_round`). The count is the stored `rounds.counted`.
     The host's own stops, and what follows them, stay the host's, so the host reports one as
     `stopped`; no policy decides a stop. With `write`, which only a run of the item's group
-    passes, the answer is stored (`decide`); `maintain._give_back` runs in the push run's or the
-    sweep's group and never does: it only previews, and the run that the push run starts in the
-    item's group stores the give-back (`command`, `base_moved`). A round whose
+    passes, the answer is stored (`decide`). The push run's and the sweep's groups never store it:
+    the run that the push run starts in the item's group stores the give-back (`command`,
+    `base_moved`). A round whose
     agent stopped by itself and whose result `stop_carried_on` stored in this run, which the
     stored events seen show (`_run_event_id`), sends nothing more: the stored `rounds.counted`
     is the count, and a second result would overwrite the answer stored for the stop. Raises

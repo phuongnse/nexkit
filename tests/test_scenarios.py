@@ -61,7 +61,7 @@ from nexkit.state import (
 )
 from nexkit.status import collect
 from tests import support
-from tests.support import BOT_LOGIN, FIX_OUTPUT, FakeGitHub, make_config
+from tests.support import BOT_LOGIN, FIX_OUTPUT, FakeGitHub, counted, make_config
 from tests.test_host import round_stored, split_stored
 from tests.test_item_state import CREATED, HELD, RELEASED
 from tests.test_item_state import step as engine_step
@@ -464,6 +464,9 @@ class Pipeline:
         self.waits.append([d["inputs"]["command"] for d in self.gh.dispatches[before:]])
 
     def run(self, dispatch):
+        """The run of a dispatch, by the outcome that the script gives: `lost` (GitHub never
+        started it), `stall`, `stall_after_agent`, `cancelled` (a newer run in the item's group
+        cancelled it after its round comment), a result with `unreported`, or one that reports."""
         inputs, run_id = dispatch["inputs"], dispatch["run_id"]
         outcome = self.script(self, inputs)
         if outcome == "lost":
@@ -522,6 +525,12 @@ class Pipeline:
             autopilot.after_unreported(self.gh, self.cfg, "nexkit.yml", "main", run_id)
             self.gh.runs[run_id] = {"status": "completed", "conclusion": "failure"}
             self.played.append((inputs["command"], int(inputs["number"]), "unreported"))
+            return
+        if outcome == "cancelled":
+            # A newer run in the item's group cancelled it after it began: GitHub runs neither its
+            # `report` nor its `finish` job, so no sweep starts after it.
+            self.gh.runs[run_id] = {"status": "completed", "conclusion": "cancelled"}
+            self.played.append((inputs["command"], int(inputs["number"]), "cancelled"))
             return
         artifacts = Path(self.tmp.name) / str(run_id)
         needs = self.stages(decision, outcome, artifacts)
@@ -847,11 +856,23 @@ class Pipeline:
             self.budget(pull["number"])
 
     def budget(self, pull):
-        """`auto_fixes` counts the automatic fix rounds that ran, none that stopped outside
-        the agent's work or were the one more try, and stays within the limit."""
+        """The item's stored `rounds.counted` counts the automatic fix rounds that ran, none
+        that stopped outside the agent's work or were the one more try, and a round that paused
+        at the usage limit once with its resumed run, and stays within the limit."""
         comments = self.gh.comments(pull)
         _, state = read_state(comments)
-        if not state:
+        if not state or state.get("person"):
+            return
+        issue = state["issue"]
+        # The engine counts per issue, and the comments per pull request: an issue with a second
+        # pull request is checked on its latest one.
+        latest = max(
+            number
+            for number in self.gh.pulls
+            if (read_state(self.gh.comments(number))[1] or {}).get("issue") == issue
+        )
+        doc = item_state.read(self.gh, issue)[1]
+        if doc is None or latest != pull:
             return
         rounds = [run for _, run in run_comments(comments) if "round" in run]
         ran = [
@@ -861,6 +882,7 @@ class Pipeline:
             and "auto" in run["trigger"][5:-1].split(", ")
             and not run.get("conflicts")
             and not run.get("retry")
+            and not run.get("resumed")
             and run.get("outcome") not in UNCOUNTED
         ]
         waiting = sum(
@@ -871,12 +893,11 @@ class Pipeline:
             and d["inputs"]["number"] == str(pull)
         )
         limit = self.cfg["fix"]["max_auto_rounds"]
+        counted = doc["rounds"]["counted"]
         self.test.assertLessEqual(
-            state["auto_fixes"], limit, f"budget: #{pull} counts more rounds than {limit}"
+            counted, limit, f"budget: #{pull} counts more rounds than {limit}"
         )
-        self.test.assertEqual(
-            state["auto_fixes"], len(ran) + waiting, f"budget: #{pull}: {self.played}"
-        )
+        self.test.assertEqual(counted, len(ran) + waiting, f"budget: #{pull}: {self.played}")
 
 
 def routed(gh, cfg, event):
@@ -2259,7 +2280,7 @@ class ScenarioTests(unittest.TestCase):
     def carried_change(self, change):
         """A writer's change while pull request 6 of issue 5 is open, made by `change(pipe)`: the
         plan lists one criterion, the fix round that carries the change returns `revised`. Returns
-        (pipe, the fix runs' inputs, the played commands, the calls of `_count_round`, the stored
+        (pipe, the fix runs' inputs, the played commands, the calls of `_end_wait`, the stored
         `rounds.counted` before and after the change)."""
         revised = "A name has at most 200 characters."
         fixes = []
@@ -2286,10 +2307,10 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(item_state.read(pipe.gh, 5)[1]["state"], "ready")
         before = item_state.read(pipe.gh, 5)[1]["rounds"]["counted"]
         change(pipe)
-        with mock.patch.object(autopilot, "_count_round", wraps=autopilot._count_round) as counted:
+        with mock.patch.object(autopilot, "_end_wait", wraps=autopilot._end_wait) as ended:
             played = pipe.play()
         after = item_state.read(pipe.gh, 5)[1]["rounds"]["counted"]
-        return pipe, fixes, played, counted.call_args_list, (before, after)
+        return pipe, fixes, played, ended.call_args_list, (before, after)
 
     def test_a_writers_edit_of_the_issue_while_its_pull_request_is_open_revises_the_plan(self):
         def now():
@@ -2299,7 +2320,7 @@ class ScenarioTests(unittest.TestCase):
             pipe.gh.edit_issue(5, "Please add it.\nA name has at most 200 characters.", at=now())
 
         revised = "A name has at most 200 characters."
-        pipe, fixes, played, counted, (before, after) = self.carried_change(edit)
+        pipe, fixes, played, ended, (before, after) = self.carried_change(edit)
         self.assertEqual(played, [("plan", 5), ("go", 5), ("fix", 6)])
         [fix] = fixes
         self.assertEqual(fix["auto"], "autopilot,requirements")
@@ -2314,7 +2335,7 @@ class ScenarioTests(unittest.TestCase):
         self.assertIn(revised, support.prompt_texts(pipe.gh, review, "review")["plan"])
         # A person's round: no automatic round is used up or counted.
         self.assertEqual(before, after)
-        self.assertEqual(counted, [])
+        self.assertEqual(ended, [])
         self.assertEqual(item_state.read(pipe.gh, 5)[1]["state"], "ready")
         self.assertNotIn("requirementsChanged", item_state.read(pipe.gh, 5)[1])
 
@@ -2328,7 +2349,7 @@ class ScenarioTests(unittest.TestCase):
                 criterion="A name has at most 100 characters.",
             )
 
-        pipe, fixes, played, counted, (before, after) = self.carried_change(edit)
+        pipe, fixes, played, ended, (before, after) = self.carried_change(edit)
         self.assertEqual(played, [("plan", 5), ("go", 5), ("fix", 6)])
         [fix] = fixes
         self.assertEqual(fix["auto"], "autopilot,requirements")
@@ -2349,7 +2370,7 @@ class ScenarioTests(unittest.TestCase):
         [started] = pipe.gh.comments_matching(5, "NexKit autopilot started `/nexkit fix`")
         self.assertIn("`@olivia` edited the plan while pull request #6 is open", started["body"])
         self.assertEqual(pipe.gh.comments_matching(5, "a person is needed"), [])
-        self.assertEqual((before, after, counted), (before, before, []))
+        self.assertEqual((before, after, ended), (before, before, []))
         self.assertEqual(item_state.read(pipe.gh, 5)[1]["state"], "ready")
 
     def test_a_writers_comment_on_the_pull_request_carries_its_text_into_a_fix_round(self):
@@ -2361,7 +2382,7 @@ class ScenarioTests(unittest.TestCase):
             comments.append(pipe.gh.human_comment(6, text, login="olivia", at=at))
 
         revised = "A name has at most 200 characters."
-        pipe, fixes, played, counted, (before, after) = self.carried_change(comment)
+        pipe, fixes, played, ended, (before, after) = self.carried_change(comment)
         self.assertEqual(played, [("plan", 5), ("go", 5), ("fix", 6)])
         [fix] = fixes
         self.assertEqual(fix["auto"], "autopilot,requirements")
@@ -2370,7 +2391,7 @@ class ScenarioTests(unittest.TestCase):
         plan_comment = latest_plan(pipe.gh.comments(5))
         self.assertIn(f"- [ ] {revised}", plan_comment["body"])
         self.assertIn(f"`@olivia`'s [change]({comments[0]['html_url']})", plan_comment["body"])
-        self.assertEqual((before, after, counted), (before, before, []))
+        self.assertEqual((before, after, ended), (before, before, []))
         # NexKit marked the comment as taken.
         self.assertIn((comments[0]["id"], "eyes"), pipe.gh.reactions)
         # The run comment says who changed what, links it and says that the criteria are revised.
@@ -2647,8 +2668,8 @@ class ScenarioTests(unittest.TestCase):
             pipe.gh.edit_issue(5, "Please add it.\nAllow 200.", login=BOT_LOGIN, at=now())
 
         for change in (reader, app):
-            pipe, fixes, played, counted, _ = self.carried_change(change)
-            self.assertEqual((played, fixes, counted), ([("plan", 5), ("go", 5)], [], []))
+            pipe, fixes, played, ended, _ = self.carried_change(change)
+            self.assertEqual((played, fixes, ended), ([("plan", 5), ("go", 5)], [], []))
             self.assertNotIn("requirementsChanged", item_state.read(pipe.gh, 5)[1])
             self.assertEqual(pipe.gh.reactions, [])
 
@@ -2703,7 +2724,7 @@ class ScenarioTests(unittest.TestCase):
         self.assertIn(line, first["body"])
         bodies = [c["body"] for c in pipe.gh.comments(6)]
         self.assertTrue(all("Starting automatic fix round" not in body for body in bodies))
-        self.assertTrue(any("Automatic fix rounds used: 0." in body for body in bodies))
+        self.assertTrue(all("Automatic fix rounds used" not in body for body in bodies))
 
     def change_during_go_and_question_during_fix(self):
         """A writer's comment on issue 5 while the go round runs, whose review asks for changes,
@@ -2815,6 +2836,52 @@ class ScenarioTests(unittest.TestCase):
         self.assertIn("Why 300?", fixes[-1]["note"])
         self.assertNotIn("requirementsChanged", item_state.read(pipe.gh, 5)[1])
 
+    def test_an_approval_while_a_change_of_requirements_waits_gets_one_reply_and_merges_nothing(
+        self,
+    ):
+        """A writer's comment while the review round runs is a change of requirements that
+        no round carries, since approval is a person's. The round passes and the engine's `accept`
+        names the cause, so the round's comment gives the fix step. A writer's approval then gets
+        one reply that says why it starts nothing, and nothing merges."""
+
+        def now():
+            return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        def change(pipe, pull):
+            # Autopilot started the round, and no longer takes the item when it ends: approval
+            # is a person's, so no round carries the change on.
+            pipe.cfg["autopilot"]["enabled"] = False
+            pipe.gh.human_comment(6, "Allow 300 for admins.", login="olivia", at=now())
+            pipe.take_run(5)
+
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                return plan(acceptance_criteria=["A name has at most 100 characters."])
+            return {**done(), "meanwhile": change}
+
+        pipe = Pipeline(self, config(), script)
+        pipe.issue(5)
+        pipe.play()
+        doc = item_state.read(pipe.gh, 5)[1]
+        self.assertEqual((doc["state"], doc["attention"]["reason"]), ("ready", "accept"))
+        self.assertEqual(doc["attention"]["cause"], "requirementsUncarried")
+        [notice] = [a for a in doc["pending"] if a["kind"] == "needPerson"]
+        self.assertEqual(notice["cause"], "requirementsUncarried")
+        [round_comment] = pipe.gh.comments_matching(6, "the requirements changed since")
+        self.assertIn("`/nexkit fix <the change>`", round_comment["body"])
+        self.assertNotIn("approve the pull request", round_comment["body"])
+        before = len(pipe.gh.comments(6))
+        dispatched = len(pipe.gh.dispatches)
+        [line] = pipe.approve()
+        self.assertEqual(
+            line,
+            "#6: @olivia's approval starts nothing while the change waits for a fix; replied.",
+        )
+        replies = pipe.gh.comments(6)[before:]
+        self.assertEqual(len(replies), 1)
+        self.assertIn("`/nexkit fix <the change>`", replies[0]["body"])
+        self.assertEqual((pipe.gh.merged, len(pipe.gh.dispatches)), ([], dispatched))
+
     def test_a_round_no_change_came_after_does_not_say_the_requirements_changed_meanwhile(self):
         with mock.patch("nexkit.report._changed_during_round", return_value=False):
             pipe, played, _ = self.change_during_go_and_question_during_fix()
@@ -2900,7 +2967,7 @@ class ScenarioTests(unittest.TestCase):
         pipe.issue(5)
         self.assertEqual(pipe.play(), [("plan", 5), ("go", 5), ("fix", 6)])
         self.assertEqual(pipe.gh.issues[5]["state"], "closed")
-        self.assertEqual(read_state(pipe.gh.comments(6))[1]["auto_fixes"], 1)
+        self.assertEqual(counted(pipe.gh, 5), 1)
 
     def test_a_checklist_item_a_person_decides_waits_for_their_approval_then_merges(self):
         accepted = "The change adds no exception to a check and loosens none"
@@ -2930,7 +2997,7 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(pipe.played[-1][2], "ready")
         self.assertEqual(pipe.gh.issues[5]["state"], "open")
         self.assertEqual(pipe.gh.merged, [])
-        self.assertEqual(read_state(pipe.gh.comments(6))[1]["auto_fixes"], 1)
+        self.assertEqual(counted(pipe.gh, 5), 1)
         head = pipe.gh.pulls[6]["head"]["sha"]
         self.assertEqual(review_state(pipe.gh, head), "failure")
         [mention] = pipe.gh.comments_matching(6, "a person is needed")
@@ -2973,7 +3040,7 @@ class ScenarioTests(unittest.TestCase):
         pipe.issue(5)
         self.assertEqual(pipe.play(), [("plan", 5), ("go", 5)])
         self.assertEqual(pipe.played[-1][2], "ready")
-        self.assertEqual(read_state(pipe.gh.comments(6))[1]["auto_fixes"], 0)
+        self.assertEqual(counted(pipe.gh, 5), 0)
         self.assertEqual(len(pipe.gh.comments_matching(6, "a person is needed")), 1)
         needs = collect(pipe.gh, pipe.cfg, workers=1)["needs_person"]
         self.assertTrue(any("Only a person decides" in item["reason"] for item in needs), needs)
@@ -3076,7 +3143,7 @@ class ScenarioTests(unittest.TestCase):
         pipe.gh.issues[5]["labels"] = pipe.gh.issues[6]["labels"] = []
         self.assertEqual(pipe.play(), [("plan", 6), ("go", 6), ("plan", 5), ("fix", 7), ("go", 5)])
         self.assertTrue(all(pipe.gh.issues[n]["state"] == "closed" for n in (5, 6)))
-        self.assertEqual(read_state(pipe.gh.comments(7))[1]["auto_fixes"], 1)
+        self.assertEqual(counted(pipe.gh, 6), 1)
 
     def test_a_merge_waiting_for_a_code_owner_merges_after_the_approval(self):
         def script(pipe, inputs):
@@ -3771,6 +3838,50 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(len(stored["rounds"]["signatures"]), 1)
         self.assertNotEqual(stored["rounds"]["signatures"], before)
 
+    def test_a_fix_round_that_pauses_at_the_usage_limit_and_resumes_counts_once(self):
+        fixes = itertools.count()
+
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                return plan()
+            if inputs["command"] != "fix":
+                return done(checks=False) if inputs["command"] == "go" else done()
+            if next(fixes) > 0:
+                return done()
+            at = autopilot.iso(datetime.now(UTC) + timedelta(minutes=30))
+            limit = "You've hit your session limit"
+            return {
+                "agent": {
+                    "status": "paused",
+                    "error": f"Claude hit the account's usage limit: {limit}",
+                    "limit": limit,
+                    "resume_at": at,
+                    "reset_known": True,
+                    "tokens": TOKENS,
+                }
+            }
+
+        pipe = Pipeline(self, config(), script)
+        pipe.issue(5)
+        autopilot.request(pipe.gh, "nexkit.yml", "main")
+        while pipe.gh.dispatches[pipe.handled]["inputs"]["command"] != "resume":
+            pipe.drain_one()
+        # The round that paused counts once, and its pause counts no second round.
+        self.assertEqual(item_state.read(pipe.gh, 5)[1]["rounds"]["counted"], 1)
+        waiting = pipe.gh.dispatches[pipe.handled]
+        pipe.handled += 1
+        pipe.later(timedelta(minutes=31))
+        pipe.waited(waiting["inputs"])
+        pipe.drain()
+        self.assertEqual([c for c, _, _ in pipe.played].count("fix"), 2, pipe.played)
+        [resumed] = [r for r in pipe.gh.run_comments(6) if r["run"].get("resumed")]
+        self.assertEqual(resumed["run"]["trigger"], "fix (auto, resumed)")
+        # The resumed run keeps the one count of the round it carries on, and the pull request
+        # merges.
+        self.assertEqual(item_state.read(pipe.gh, 5)[1]["rounds"]["counted"], 1)
+        self.assertEqual(pipe.gh.issues[5]["state"], "closed")
+        pipe.check(quiet=True)
+
     def test_a_command_that_never_runs_starts_again_later_then_waits_naming_the_outage(self):
         def script(pipe, inputs):
             return "lost"
@@ -4251,7 +4362,7 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual([outcome for *_, outcome in pipe.played[1:]], ["merge_waiting", "merged"])
         rounds = [run for _, run in run_comments(pipe.gh.comments(6))]
         self.assertEqual(rounds[0]["outcome"], "auto_fix")
-        self.assertEqual(read_state(pipe.gh.comments(6))[1]["auto_fixes"], 1)
+        self.assertEqual(counted(pipe.gh, 5), 1)
         self.assertEqual(pipe.gh.issues[5]["state"], "closed")
         for number in (5, 6):
             self.assertFalse(pipe.gh.comments_matching(number, "a person is needed"))
@@ -4270,8 +4381,7 @@ class ScenarioTests(unittest.TestCase):
         # Someone else rewrites the pull request's state, so that it reads as fresh, and its
         # required check fails: merging or a fix round would follow from that state.
         [state_comment] = pipe.gh.comments_matching(6, "nexkit:state")
-        recorded = read_state(pipe.gh.comments(6))[1]
-        self.assertEqual(recorded["auto_fixes"], 0)
+        self.assertEqual(counted(pipe.gh, 5), 0)
         state_comment["body"] = state_comment["body"].replace(
             STATE_PREFIX, "Edited by hand.\n\n" + STATE_PREFIX
         )
@@ -4620,7 +4730,7 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual([o for *_, o in pipe.played[1:]], ["branch_updated", "auto_fix", "merged"])
         # The implement round's review and the fix round's; none for the update.
         self.assertEqual(pipe.reviews, 2)
-        self.assertEqual(read_state(pipe.gh.comments(6))[1]["auto_fixes"], 1)
+        self.assertEqual(counted(pipe.gh, 5), 1)
         for number in (5, 6):
             self.assertFalse(pipe.gh.comments_matching(number, "a person is needed"))
 
@@ -4679,7 +4789,7 @@ class ScenarioTests(unittest.TestCase):
         first, second = [run for _, run in run_comments(pipe.gh.comments(6)) if "round" in run]
         self.assertEqual((first["checks"], first["verdict"]), ("not run", "not run"))
         self.assertTrue(second["conflicts"])
-        self.assertEqual(read_state(pipe.gh.comments(6))[1]["auto_fixes"], 0)
+        self.assertEqual(counted(pipe.gh, 5), 0)
         for number in (5, 6):
             self.assertFalse(pipe.gh.comments_matching(number, "a person is needed"))
 
@@ -4744,11 +4854,53 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual({number for number, *_ in pipe.gh.merged}, set(pipe.gh.pulls))
         self.assertEqual(sorted(pipe.gh.cancelled), sorted(set(pipe.gh.cancelled)))
         # The automatic fix round that NexKit stopped gave its round back.
-        auto_fixes = [read_state(pipe.gh.comments(pull))[1]["auto_fixes"] for pull in pipe.gh.pulls]
-        self.assertEqual(auto_fixes, [0, 0, 0])
+        used = [
+            counted(pipe.gh, issue_from_branch(p["head"]["ref"])) for p in pipe.gh.pulls.values()
+        ]
+        self.assertEqual(used, [0, 0, 0])
         for number in (5, 6, 7):
             self.assertEqual(pipe.gh.issues[number]["state"], "closed")
             self.assertFalse(pipe.gh.comments_matching(number, "a person is needed"))
+
+    def test_the_number_of_an_automatic_fix_round_is_the_engine_s_count_after_a_stopped_round(self):
+        fixes = []
+
+        def moved(pipe, pull):
+            # Another pull request merges into `main` while the second fix round runs its checks.
+            tip = "e" * 40
+            pipe.gh.branches["main"] = tip
+            head = pipe.gh.pulls[pull]["head"]["sha"]
+            pipe.gh.compares[(tip, head)] = {"behind_by": 1}
+            pipe.gh.pulls[pull]["mergeable_state"] = "behind"
+            event = {"ref": "refs/heads/main", "repository": {"default_branch": "main"}}
+            decision = route(pipe.gh, "push", event)
+            maintain(pipe.gh, decision, pipe.cfg, workflow="nexkit.yml", ref="main")
+
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                return plan()
+            if inputs["command"] == "go":
+                return done(checks=False)
+            if inputs["command"] == "review":
+                # The update's review: the approval carries over, but the checks fail.
+                return {"checks": done(checks=False)["checks"]}
+            fixes.append(inputs)
+            if len(fixes) == 1:
+                return done(checks=False)
+            return {**done(), "checking": moved} if len(fixes) == 2 else done()
+
+        pipe = Pipeline(self, config(fix={"max_auto_rounds": 3}), script)
+        pipe.gh.strict = True
+        pipe.issue(5)
+        pipe.play()
+        outcomes = [outcome for *_, outcome in pipe.played[1:]]
+        self.assertEqual(outcomes, ["auto_fix", "auto_fix", "superseded", "auto_fix", "merged"])
+        # Each round's comment shows the engine's count after its answer: the stopped round gave
+        # its count back, so the round after it has the second number again.
+        bodies = " ".join(c["body"] for c in pipe.gh.comments(6))
+        said = re.findall(r"Starting automatic fix round (\d+) of 3", bodies)
+        self.assertEqual(said, ["1", "2", "2"])
+        self.assertEqual(counted(pipe.gh, 5), 2)
 
     def test_checks_that_passed_in_a_stopped_round_get_their_commit_in_the_next_round(self):
         unit, e2e = "scripts/unit.sh", "scripts/e2e.sh"
@@ -4962,7 +5114,7 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(pipe.gh.issues[5]["state_reason"], "completed")
         self.assertTrue(pipe.gh.comments_matching(5, f"brought by {'b' * 40}"))
         # The round ran no agent, so it gives its automatic round back.
-        self.assertEqual(read_state(pipe.gh.comments(6))[1]["auto_fixes"], 0)
+        self.assertEqual(counted(pipe.gh, 5), 0)
 
     def test_a_fix_round_with_a_cause_outside_the_code_checks_again_once(self):
         cause = "The registry returned 500 Internal Server Error during `docker compose up`."
@@ -4985,7 +5137,7 @@ class ScenarioTests(unittest.TestCase):
         pipe.issue(5)
         self.assertEqual(pipe.play(), [("plan", 5), ("go", 5), ("fix", 6)])
         self.assertEqual(pipe.gh.issues[5]["state"], "closed")
-        self.assertEqual(read_state(pipe.gh.comments(6))[1]["auto_fixes"], 1)
+        self.assertEqual(counted(pipe.gh, 5), 1)
         # When the checks still fail on the same commit, a person decides, and sees what
         # the agent found.
         pipe = Pipeline(self, config(), script(passes=False))
@@ -6690,7 +6842,7 @@ class ScenarioTests(unittest.TestCase):
             # Each waited, used no round while it did, then got one round that merged.
             self.assertEqual(outcomes[("go", number)], "ci_waiting")
             self.assertEqual(outcomes[("fix", pulls[number])], "merged")
-            self.assertEqual(read_state(pipe.gh.comments(pulls[number]))[1]["auto_fixes"], 1)
+            self.assertEqual(counted(pipe.gh, number), 1)
             triggers = [run["trigger"] for _, run in run_comments(pipe.gh.comments(pulls[number]))]
             self.assertEqual(triggers, ["implement (autopilot)", "fix (auto)"])
         self.assertLess(played.index(("fix", pulls[bug])), played.index(("fix", pulls[5])))
@@ -7623,7 +7775,7 @@ class UpToDateConflictRoundTest(unittest.TestCase):
         after = self.stored(pipe)
         self.assertEqual(after["state"], "ready")
         self.assertEqual(after["rounds"]["counted"], 1)
-        self.assertEqual(state.read_state(pipe.gh.comments(6))[1]["auto_fixes"], 1)
+        self.assertEqual(counted(pipe.gh, 5), 1)
         pipe.check(quiet=True)
 
     def test_a_conflict_round_that_github_starts_twice_counts_one_round(self):

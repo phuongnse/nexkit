@@ -7,6 +7,7 @@ import unittest
 from unittest import mock
 
 from nexkit import autopilot, host, item_state, refusal
+from nexkit.engine.common import REQUIREMENTS
 from nexkit.github import GitHubError
 from nexkit.maintain import maintain
 from nexkit.refusal import codeowners, explain, owners_of
@@ -23,6 +24,7 @@ OWNER_REFUSAL = GitHubError(
     'olivia.\\n\\n","documentation_url":"https://docs.github.com/rest"}',
 )
 TARGET = {"pr": 6, "base": "main"}
+CAUSE = "requirementsUncarried"
 
 
 class CodeOwnersTests(unittest.TestCase):
@@ -456,15 +458,22 @@ class ApprovedMergeTests(RoundCase):
 
     def uncarried(self, carrying=False):
         """The item as a writer's change of requirements after the review leaves it: ready, with
-        attention `accept`, and no fix round pending, or with the round that carries it."""
-        pending = [engine_run("fix", HEAD)] if carrying else []
+        attention `accept` and the engine's cause `requirementsUncarried`, which its pending
+        notice holds too, and no fix round pending, or with the round that carries it, which
+        leaves no cause."""
         change = {"since": "2026-12-17T03:16:08Z", "carrying": True}
+        if carrying:
+            pending, attention = [engine_run("fix", HEAD)], ACCEPT_ATTENTION
+        else:
+            attention = {**ACCEPT_ATTENTION, "text": REQUIREMENTS, "cause": CAUSE}
+            notice = {"id": "a9.1", "kind": "needPerson", "next": None, **attention}
+            pending = [notice]
         return restate(
             self.gh,
             5,
             state="ready",
             pending=pending,
-            attention=ACCEPT_ATTENTION,
+            attention=attention,
             requirementsChanged=change,
         )
 

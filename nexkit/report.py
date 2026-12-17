@@ -1171,7 +1171,7 @@ def needs_person(
     if outcome == "ready":
         if found.get("requirements"):
             # A change of requirements that no round carries: no approval ends it, and nothing
-            # here is left for one to accept (`host.requirements_uncarried`).
+            # here is left for one to accept (the engine's cause `requirementsUncarried`).
             return autopilot.person(CARRY_DO.format(pr=found["requirements"]), CARRY_WHY)
         if decide:
             accept = (
@@ -1634,38 +1634,38 @@ def _untrusted_stop(gh, cfg, decision, reason):
 def _stop_round(gh, cfg, decision, agent, outcome, message, reason=None, **fields):
     """Show a pull request round that published nothing, with the reason. An automatic
     fix round that NexKit stopped, for a reason outside the agent's work, gives its round
-    back, as the engine decides (`host.stopped_counts`). A round that found the base branch
+    back, as the engine decides (`host.stopped_counts`), when the item's stored
+    `rounds.counted` is above 0. A round that found the base branch
     merges cleanly (`up_to_date`) reports its end through `host.conflict_up_to_date` and keeps
     the count as it is, whatever its outcome became. It counts no conflict round either: the
     engine gives it back, and its row's `up_to_date` field stays when a merge attempt changed
     the outcome."""
     comments = gh.comments(decision["pr"])
-    state_id, state = read_state(comments)
-    read = json.loads(json.dumps(state))
+    state = read_state(comments)[1]
     _restore_statuses(gh, decision["head"], (state or {}).get("feedback"), run_url())
     # A round that waits to run again, or runs again at once, has not stopped: the engine decided
     # its transient stop (`host.stage_transient`), and its state holds the run that comes next.
     waiting = outcome in (autopilot.RETRY_WAITING, "retry")
     found_base = (agent or {}).get("status") in ("up_to_date", "no_change_asked")
-    if state and state.get("auto_fixes") and not waiting and not found_base:
-        from .host import Refused, stopped_counts
+    if not waiting and not found_base:
+        from .host import Refused, rounds_used, stopped_counts
 
-        try:
-            counted = stopped_counts(
-                gh,
-                cfg,
-                decision["issue"],
-                decision["pr"],
-                decision["head"],
-                outcome in UNCOUNTED,
-                write=True,
-            )
-        except Refused:
-            # The count stays as it is: a person reads the round's comment.
-            counted = state["auto_fixes"]
-        if counted != state["auto_fixes"]:
-            state["auto_fixes"] = counted
-            progress.save_state(gh, decision["pr"], state_id, state, read)
+        # With no round counted, a stop has nothing to give back, and sending it would move the
+        # item to `failed`.
+        if rounds_used(gh, cfg, decision["issue"]) > 0:
+            try:
+                stopped_counts(
+                    gh,
+                    cfg,
+                    decision["issue"],
+                    decision["pr"],
+                    decision["head"],
+                    outcome in UNCOUNTED,
+                    write=True,
+                )
+            except Refused:
+                # The count stays as it is: a person reads the round's comment.
+                pass
     comment_id, row = progress.find_round(comments, decision)
     status = run_status(outcome)
     row.update(status=status, head=decision["head"], tokens=_tokens(agent), outcome=outcome)
@@ -2767,15 +2767,15 @@ def _required_failed(gh, cfg, target, row, message, names, workflow, default_bra
     what = _failed_line(failed, head, bool(target.get("waiting")))
     limit = cfg["fix"]["max_auto_rounds"]
     decision = {"base": target["base"], "issue": target["issue"]}
-    # The base branch's failure matters only to a fix round that is left.
-    wait = None
-    if state["auto_fixes"] < limit:
-        wait = _ci_wait(gh, cfg, decision, autopilot.as_checks(failed), default_branch)
+    # Whether the base branch fails the same way is looked up whatever the count: the engine
+    # decides whether it matters, and ignores it when no fix round is left.
+    wait = _ci_wait(gh, cfg, decision, autopilot.as_checks(failed), default_branch)
     # What follows is the engine's (`host.required_failed`).
     from .host import Refused, refused_parts, required_failed
 
+    seen = {}
     try:
-        ends = required_failed(gh, cfg, target["issue"], pr, wait, write=True)
+        ends = required_failed(gh, cfg, target["issue"], pr, wait, seen, write=True)
     except Refused as error:
         save()
         target["found"] = {"refused": refused_parts(error, pr, at="merge")}
@@ -2796,9 +2796,8 @@ def _required_failed(gh, cfg, target, row, message, names, workflow, default_bra
         inputs = {"command": "fix", "number": str(pr), "note": "", "auto": "true"}
         gh.dispatch(workflow, default_branch, inputs)
         row["next"] = inputs
-    state["auto_fixes"] += 1
     save()
-    line = f"Starting automatic fix round {state['auto_fixes']} of {limit}."
+    line = f"Starting automatic fix round {seen['counted']} of {limit}."
     return "auto_fix", f"{message}\n\n{what} {line}"
 
 
@@ -3914,7 +3913,8 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
         except Refused as error:
             ends, refused = "needs_human", error
         state["feedback"] = _with_repeated(state["feedback"], seen.get("repeated"))
-        if ends in ("ready", "carry_waits", "merge", "held_merge"):
+        uncarried = ends == "ready" and seen.get("cause") == "requirementsUncarried"
+        if ends in ("ready", "merge", "held_merge"):
             outcome = "ready"
             approved = f"the AI review approved `{head[:7]}`"
             if carried:
@@ -3922,7 +3922,7 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
             message = (
                 f"✅ Checks passed and {approved}. This pull request is ready for a human decision."
             )
-        if ends == "carry_waits":
+        if uncarried:
             # The requirements changed after the review and no round carries the change on, so
             # nothing is left to accept by an approval: the fix round's review judges the
             # checklist items again on its commit.
@@ -3971,10 +3971,9 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
                 decision["issue"], label, "starts no automatic fix round", "starts the fix round"
             )
         elif ends == "auto_fix":
-            state["auto_fixes"] += 1
             outcome = "auto_fix"
             message = (
-                f"Starting automatic fix round {state['auto_fixes']} of "
+                f"Starting automatic fix round {seen['counted']} of "
                 f"{cfg['fix']['max_auto_rounds']} for the failing checks and blocking findings."
             )
         elif ends == "carry_on":

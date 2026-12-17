@@ -1187,7 +1187,6 @@ def stop_superseded(gh, pull, base, conflicting, strict, workflow, ref, max_roun
         started = failed
     else:
         run.update(status=SUCCESS, outcome=SUPERSEDED)
-    _give_back(gh, cfg, issue_from_branch(pull["head"]["ref"]), number, comments, run)
     text = f"{stopped} {started}"
     for sha in checked:
         for context in progress.STATUS_CONTEXTS:
@@ -1201,31 +1200,6 @@ def stop_superseded(gh, pull, base, conflicting, strict, workflow, ref, max_roun
             gh, where, comment["id"], render_run(issue_run, f"Pull request #{number}: {text}")
         )
     return f"#{number}: {text}"
-
-
-def _give_back(gh, cfg, issue, number, comments, run):
-    """An automatic fix round of the pull request `number` of `issue` whose checks NexKit
-    stopped gives its `fix.max_auto_rounds` back, as the engine decides (`host.stopped_counts`),
-    which only previews here: this runs in the push run's or the sweep's group, and only the
-    item's own group stores its state. The run that the push run starts in that group, the
-    conflict round or the review after the update, stores the give-back (`host.command`,
-    `host.base_moved`, on the stored `rounds.automatic`). Whether the round was an automatic one
-    that counts is the stored `rounds.automatic`, which the engine marks for a counted automatic
-    fix round (`state.counted_fix`); a conflict round, and a retried or resumed one, counts
-    toward no automatic fix round here."""
-    from .host import Refused, stopped_counts
-
-    state_id, state = read_state(comments)
-    if not (state and state.get("auto_fixes")):
-        return
-    read = json.loads(json.dumps(state))
-    try:
-        counted = stopped_counts(gh, cfg, issue, number, run.get("head"), True)
-    except Refused:
-        return
-    if counted != state["auto_fixes"]:
-        state["auto_fixes"] = counted
-        progress.save_state(gh, number, state_id, state, read)
 
 
 def resolve_conflicts(
@@ -1521,12 +1495,13 @@ def send_approval(gh, cfg, decision, workflow, ref):
     """The run of a writer's approval of a NexKit pull request, in its own group
     `approved-N`: it writes no state, and on GitHub only a `step` dispatch for the pull
     request's issue, so the merge runs in the issue's queue behind the rounds and commands
-    already there (`merge_approved`), or, when a change of requirements stands that no fix round
-    carries (`host.requirements_uncarried`) and the approval starts nothing, one reply on the
-    pull request that says why and what carries the change on (`_uncarried_reply`). It sends the
-    step only when the engine answers that the approval merges or accepts (`host.approved`) and the
-    read-only checks of `merge_approved` pass, since GitHub keeps one waiting run for the
-    queue and a needless step could replace a command that waits. Returns lines for the log."""
+    already there (`merge_approved`), or, when the engine names a change of requirements that no
+    fix round carries (its cause `requirementsUncarried`) and the approval starts nothing, one
+    reply on the pull request that says why and what carries the change on (`_uncarried_reply`).
+    It sends the step only when the engine answers that the approval merges or accepts
+    (`host.approved`) and the read-only checks of `merge_approved` pass, since GitHub keeps one
+    waiting run for the queue and a needless step could replace a command that waits. Returns
+    lines for the log."""
     line, _, run = _unapprovable(gh, decision)
     if line:
         return [line]
@@ -1549,8 +1524,10 @@ def send_approval(gh, cfg, decision, workflow, ref):
 
 def _uncarried_reply(gh, cfg, decision):
     """The log line of the one reply that `decision`'s approval gets on its pull request when the
-    item's stored state holds a change of requirements that no fix round carries, since the
-    approval starts nothing then and would look dropped; None, with nothing written, otherwise.
+    engine's `needPerson` notice in the item's stored state names a change of requirements that no
+    fix round carries as its cause (`requirementsUncarried`), since the approval starts nothing
+    then and would look dropped; None, with nothing written, otherwise. The host decides nothing
+    here: the notice is the engine's own answer, which stays pending while attention says it.
     It reads the stored state and writes no state, so it is no second writer of the item. The
     text holds only the approver's login in a code span, so it mentions no one again, a short
     commit id and fixed text."""
@@ -1562,7 +1539,10 @@ def _uncarried_reply(gh, cfg, decision):
         doc = host.stored(gh, cfg, issue)[1]
     except host.Refused:
         return None
-    if not host.requirements_uncarried(doc):
+    notices = (doc or {}).get("pending") or []
+    if not any(
+        a["kind"] == "needPerson" and a.get("cause") == "requirementsUncarried" for a in notices
+    ):
         return None
     # Only what GitHub allows in a login and a commit id gets into the text.
     actor = decision.get("actor") or ""

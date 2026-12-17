@@ -114,9 +114,7 @@ A round keeps the policies it started with. `take` and a person's command start 
 
 ### Carry out a plan's result
 
-The plan's `report` sends the plan's result once for every plan of an issue that autopilot takes and
-stores the answer. `plan_waits_for` reads the stored state alone, stores nothing and refuses without
-GitHub, a configuration or an item.
+The plan's `report` sends the plan's result once for every item with a stored state, under the item's own policies, and stores the answer. The mention to a person and autopilot's carry-on both come from that one answer. The mention words the reason of its `needPerson`: a plan that is too large, finds no change, needs protected paths or asks questions, or a plan that autopilot's engine stops, in the words of autopilot's own wait. A clean plan waits for a writer's `/nexkit go` and mentions nobody.
 
 The sweep and the step run (`after_plan`) carry out the stored outbox after a plan: they send the
 engine only the plan's result, while the stored state still waits for that plan run and has seen

@@ -60,6 +60,8 @@ from .state import (
     passed_checks,
     passed_lines,
     plan_comments,
+    plan_record,
+    planned_parts,
     protected_of,
     questions,
     read_state,
@@ -1147,6 +1149,7 @@ def needs_person(
     decide=(),
     evidence=None,
     found=None,
+    answer=None,
     gh=None,
     number=None,
 ):
@@ -1160,11 +1163,11 @@ def needs_person(
     `go` (the run is a `/nexkit go` with no pull request, which leaves the item to a new plan),
     `error`, `failing` (the names of checks that still fail), `findings` (the review's
     blocking findings), `refused` (`refusal.explain` for a refused merge) and
-    `timed_out`. For a plan, `gh` and the item's `number` let the engine decide on the item's
-    stored document, which it only reads."""
+    `timed_out`. For a plan, `answer` holds the engine's actions after the plan's result
+    (`host.plan_finished`), whose `needPerson` this words, and None when it refused it."""
     found = found or {}
     if outcome == "planned":
-        return _planned(plan or {}, gh, cfg, number)
+        return _planned(plan or {}, answer, cfg)
     if outcome in ("merge_waiting", autopilot.SPLIT_WAITING):
         # Only a round whose issue autopilot's sweeps look at waits like this.
         return None
@@ -1285,28 +1288,38 @@ def needs_person(
     return autopilot.person(do, why)
 
 
-def _planned(plan, gh=None, cfg=None, number=None):
-    """Why a person is needed after the plan `plan`, without automatic approval: what the
-    engine waits for, in the GitHub host's own words (`host.plan_waits_for`). A clean plan waits for
-    the `/nexkit go` of whoever asked for it, and mentions nobody."""
-    from .host import Refused, plan_waits_for, refused_reason
+def _planned(plan, actions, cfg):
+    """Why a person is needed after the plan `plan`, in the GitHub host's own words: the reason of
+    the `needPerson` that the engine answered with when it took the plan's result (`actions`, from
+    `host.plan_finished`), under the item's own policies. No `needPerson` means the engine carries
+    on, and a clean plan that waits for the `/nexkit go` of whoever asked for it mentions nobody.
+    `actions` None, when the engine refused the result, gives the refusal's reason."""
+    from .host import SPLIT_WAITS, Unfit, refused_reason, split_wait
 
-    try:
-        reason = plan_waits_for(plan, gh, cfg, number)
-    except Refused as error:
-        return refused_reason(error)
-    if reason == "approval" and plan.get("too_large"):
-        return TOO_LARGE
-    if reason == "approval" and filled(plan.get("no_change")):
-        return NO_CHANGE_PLAN
+    if actions is None:
+        return refused_reason(Unfit("The engine did not take the plan's result."))
+    found = [action["reason"] for action in actions if action["kind"] == "needPerson"]
+    if not found:
+        return None
+    reason = found[0]
+    if reason == "approval":
+        if plan.get("too_large"):
+            return TOO_LARGE
+        return NO_CHANGE_PLAN if filled(plan.get("no_change")) else None
     if reason == "handMadeChange":
         return autopilot.protected_reason(protected_of(plan))
-    if reason != "question":
-        return None
-    why = "the plan asks for decisions that are the owner's to make"
-    if questions(plan["questions"]):
-        why = _listed(why, _question_lines(plan["questions"]), "the plan comment")
-    return autopilot.person("answer the plan's questions with `/nexkit plan <answers>`", why)
+    if reason == "askedAgain":
+        return autopilot.REPEATED
+    if reason in ("question", "closeRecommended"):
+        why = "the plan asks for decisions that are the owner's to make"
+        if questions(plan.get("questions")):
+            why = _listed(why, _question_lines(plan["questions"]), "the plan comment")
+        return autopilot.person("answer the plan's questions with `/nexkit plan <answers>`", why)
+    if reason in SPLIT_WAITS:
+        parts = planned_parts({}, plan_record(plan))
+        limits = cfg["autopilot"]
+        return split_wait(reason, parts, limits["max_parts"], limits["max_depth"])
+    return refused_reason(Unfit(f"The engine waits for a person for {reason!r} after a plan."))
 
 
 def notify(gh, cfg, number, reason):
@@ -3640,13 +3653,26 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
             return _no_change(gh, cfg, decision, agent)
         if action == "plan":
             plan = publish.get("comment")
-            output = agent.get("output")
-            reason = needs_person("planned", cfg, plan=output, gh=gh, number=decision["issue"])
+            output = agent.get("output") or {}
             summary = f"[Plan]({plan}) posted." if plan else ""
-            # The plan's result goes to the engine once for every plan of an issue that autopilot
-            # takes, and its answer is stored, whether or not the plan needs a person.
-            carried = autopilot.carries_on(gh, cfg, decision, "planned", agent, ran=agent_ran)
-            if reason and carried:
+            # The plan's result goes to the engine once, for every item with a stored state, under
+            # the item's own policies, and its answer is stored whether or not the plan needs a
+            # person. The mention and autopilot's carry-on both read that one answer.
+            from . import host
+
+            try:
+                actions = host.plan_finished(
+                    gh, cfg, decision["issue"], output, agent_ran, write=True
+                )
+            except host.Refused as error:
+                actions = None
+                reason = host.refused_reason(error)
+            else:
+                reason = needs_person("planned", cfg, plan=output, answer=actions)
+            carried = autopilot.carries_on(
+                gh, cfg, decision, "planned", agent, ran=agent_ran, planned=actions
+            )
+            if carried:
                 reason = None
                 summary += " NexKit autopilot carries on from here."
             if shortened:

@@ -1568,9 +1568,13 @@ def mention_texts():
         f"`{outcome}`": (do, why[:1].upper() + why[1:])
         for outcome, (do, why) in report.NEEDS_PERSON.items()
     }
-    # What the engine says a plan with questions waits for, which needs an item's stored state.
-    with mock.patch.object(host, "plan_waits_for", return_value="question"):
-        asked = report.needs_person("planned", cfg, plan={"questions": ["Which?"]})
+    # What the engine says a plan with questions waits for: the reason of its `needPerson`.
+    asked = report.needs_person(
+        "planned",
+        cfg,
+        plan={"questions": ["Which?"]},
+        answer=[{"kind": "needPerson", "reason": "question"}],
+    )
     # A blocked round on a pull request whose recommended option needs a new plan.
     replanned = report.needs_person(
         "agent_blocked",

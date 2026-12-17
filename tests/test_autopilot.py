@@ -2098,9 +2098,18 @@ class AnswerAndSplitCase(AutopilotCase):
 
     def carries_on_plan(self, decision, agent):
         """`autopilot.carries_on` after the plan posted last, in the run that its comment links,
-        as `report` runs in that run: the answer is stored under that run's id."""
+        as `report` runs in that run: the plan's result is sent once and the answer is stored under
+        that run's id, and `carries_on` reads that answer."""
         with mock.patch.dict(os.environ, {"GITHUB_RUN_ID": str(self.runs)}):
-            return autopilot.carries_on(self.gh, self.cfg, decision, "planned", agent)
+            try:
+                actions = host.plan_finished(
+                    self.gh, self.cfg, decision["issue"], agent["output"], write=True
+                )
+            except host.Refused:
+                actions = None
+            return autopilot.carries_on(
+                self.gh, self.cfg, decision, "planned", agent, planned=actions
+            )
 
     def unstored_plan(self, number, **output):
         """A plan run and its comment that no engine answer stores yet: the test's `plan_running`
@@ -2146,6 +2155,13 @@ class AnswerAndSplitCase(AutopilotCase):
             ),
         ]
         store_steps(self.gh, cfg, issue, results)
+
+    def reported_once(self, cfg, output):
+        """`report_plan` with the engine's step requests that it sent."""
+        with mock.patch.object(host.program, "call", wraps=host.program.call) as call:
+            result = self.report_plan(cfg, output)
+        steps = [c.args[1] for c in call.call_args_list if c.args[1]["call"] == "step"]
+        return result, steps
 
 
 class AnswerTests(AnswerAndSplitCase):
@@ -2478,7 +2494,8 @@ class AnswerTests(AnswerAndSplitCase):
         again = {**QUESTION, "question": "Which host?", "options": ["a", "b"]}
         self.run_comment(5, "plan", status="running")  # as `route` posts it
         result = self.report_plan(cfg, plan_output(questions=[again]))
-        self.assertTrue(result["attention"].startswith("answer the plan's questions with "))
+        # The engine stops the plan as `askedAgain`, in the words that autopilot's wait gives.
+        self.assertEqual(result["attention"], autopilot.REPEATED)
         self.assertTrue(self.gh.comments_matching(5, "@olivia a person is needed"))
         self.sweep(cfg)
         self.assertEqual(self.started(), [("plan", 5)])
@@ -2530,6 +2547,46 @@ class AnswerTests(AnswerAndSplitCase):
         self.gh.issues[5]["milestone"] = None
         self.report_plan(cfg, plan_output(questions=[QUESTION]))
         self.assertTrue(self.gh.comments_matching(5, "@olivia a person is needed"))
+
+    def test_a_plan_under_autopilot_asks_the_engine_once_and_the_answer_serves_both(self):
+        cfg = make_config(autopilot={"enabled": True, "answer": "recommended"}, notify=["olivia"])
+        self.issue(5)
+        plan_running(self.gh, cfg, 5)
+        result, steps = self.reported_once(cfg, plan_output(questions=[QUESTION]))
+        self.assertEqual([step["event"]["kind"] for step in steps], ["actionFinished"])
+        self.assertTrue(steps[0]["policies"])
+        self.assertIsNone(result["attention"])
+        self.assertIn("NexKit autopilot carries on from here.", result["summary"])
+        self.assertFalse(self.gh.comments_matching(5, "@olivia"))
+        # Without a recommended option the engine's one answer waits, and the mention words its
+        # reason.
+        plan_running(self.gh, cfg, 5)
+        result, steps = self.reported_once(
+            cfg, plan_output(questions=[{**QUESTION, "recommended": 0}])
+        )
+        self.assertEqual([step["event"]["kind"] for step in steps], ["actionFinished"])
+        self.assertEqual(item_state.read(self.gh, 5)[1]["attention"]["reason"], "question")
+        self.assertTrue(result["attention"].startswith("answer the plan's questions with "))
+        self.assertNotIn("carries on", result["summary"])
+        self.assertEqual(len(self.gh.comments_matching(5, "@olivia a person is needed")), 1)
+
+
+class AskedAgainTests(AnswerAndSplitCase):
+    def test_the_mention_of_questions_asked_again_words_it_as_autopilot_does(self):
+        cfg = make_config(autopilot={"enabled": True, "answer": "recommended"}, notify=["olivia"])
+        self.issue(5)
+        self.posted_plan(5, questions=[QUESTION])
+        self.sweep(cfg)
+        again = {**QUESTION, "question": "Which host?", "options": ["a", "b"]}
+        self.run_comment(5, "plan", status="running")
+        with mock.patch.object(host.program, "call", wraps=host.program.call) as call:
+            result = self.report_plan(cfg, plan_output(questions=[again]))
+        steps = [c.args[1] for c in call.call_args_list if c.args[1]["call"] == "step"]
+        self.assertEqual(len(steps), 1)
+        self.assertEqual(item_state.read(self.gh, 5)[1]["attention"]["reason"], "askedAgain")
+        step = {s["number"]: s for s in autopilot.preview(self.gh, cfg)[1]}[5]
+        self.assertEqual((step["state"], step["reason"]), ("waits", autopilot.REPEATED))
+        self.assertEqual(result["attention"], step["reason"])
 
 
 class SplitTests(AnswerAndSplitCase):
@@ -2932,6 +2989,22 @@ class SplitTests(AnswerAndSplitCase):
                 ),
                 step["reason"],
             )
+
+    def test_the_mention_of_a_plan_the_engine_stops_words_it_as_autopilot_does(self):
+        cfg = make_config(
+            autopilot={"enabled": True, "answer": "recommended", "max_depth": 1}, notify=["olivia"]
+        )
+        # A plan that is too large, for a part that autopilot splits no further.
+        self.issue(4)
+        self.part(5, 4)
+        plan_running(self.gh, cfg, 5)
+        result, steps = self.reported_once(cfg, plan_output(too_large=True, split=self.PARTS))
+        self.assertEqual(len(steps), 1)
+        self.assertEqual(item_state.read(self.gh, 5)[1]["attention"]["reason"], "splitDepth")
+        step = {s["number"]: s for s in autopilot.preview(self.gh, cfg)[1]}[5]
+        self.assertEqual(step["state"], "waits")
+        self.assertEqual(result["attention"], step["reason"])
+        self.assertIn("autopilot splits no further", result["attention"])
 
     def test_a_plan_whose_record_kept_ten_of_its_parts_is_not_filed_cut(self):
         self.issue(5)

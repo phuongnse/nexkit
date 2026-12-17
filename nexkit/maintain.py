@@ -1546,6 +1546,9 @@ def _uncarried_reply(gh, cfg, decision):
         doc = host.stored(gh, cfg, issue)[1]
     except host.Refused:
         return None
+    except GitHubError as error:
+        print(f"::warning::Could not read the stored state of #{issue} for a reply: {error}")
+        return None
     notices = (doc or {}).get("pending") or []
     if not any(
         a["kind"] == "needPerson" and a.get("cause") == "requirementsUncarried" for a in notices

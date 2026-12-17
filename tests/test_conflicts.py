@@ -750,6 +750,15 @@ class StoredConflictCountTest(unittest.TestCase):
         self.assertIn("automatic conflict rounds are used up", line)
         self.assertEqual(self.push(), [])
 
+    def test_a_github_error_while_the_state_is_read_is_no_wait_for_a_person(self):
+        from tests.support import Stopping
+
+        error = GitHubError(403, "API rate limit exceeded for installation ID 1")
+        stopping = Stopping(self.gh, ("comments", 0), error)
+        with self.assertRaises(GitHubError) as raised:
+            autopilot._conflict_wait(stopping, self.cfg, 5, 6)
+        self.assertIs(raised.exception, error)
+
     def test_a_state_that_cannot_be_read_gets_no_conflict_round_and_no_count(self):
         self.corrupt()
         self.assertIsNone(self.pull_item().get("attention"))

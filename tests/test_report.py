@@ -454,6 +454,23 @@ class MergeGuardTests(ReportCase):
         self.assertEqual((run["stage"], run["by"]), ("fix", "person"))
         self.assertIsNone(needs_person(outcome, self.cfg, found={"pull": True}))
 
+    def test_a_github_error_while_the_state_is_read_before_the_merge_fails_the_report(self):
+        from nexkit import report as reports
+
+        for error in (
+            GitHubError(403, "API rate limit exceeded for installation ID 1"),
+            GitHubError(502, "Bad Gateway"),
+        ):
+            with self.subTest(status=error.status):
+                with (
+                    mock.patch.object(host, "take"),
+                    mock.patch.object(host, "stored", side_effect=error),
+                ):
+                    with self.assertRaises(GitHubError) as raised:
+                        reports._requirements_guard(self.gh, self.cfg, self.target, "text")
+                self.assertIs(raised.exception, error)
+        self.assertEqual(self.gh.merged, [])
+
     def test_a_pull_request_with_no_change_of_requirements_still_merges(self):
         # A comment of someone who cannot write changes no requirements.
         at = (datetime.now(UTC) + timedelta(minutes=1)).strftime("%Y-%m-%dT%H:%M:%SZ")

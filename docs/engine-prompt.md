@@ -46,7 +46,7 @@ For the call's signature and its purity, see [The engine](engine.md#the-engine).
   The words sit outside the `<untrusted>` tags, as the host's own text, so a host builds them only
   from its own fixed text and ids, never from what people wrote. The engine breaks `item` and
   `changeKind` at their last space where a template breaks a line inside them, so a host's prompts
-  keep the line breaks they had. [A host's own page](github-host.md#policies-and-settings) gives its
+  keep the line breaks they had. [A host's own page](github-host-policies.md#policies-and-settings) gives its
   words.
 - **What only a person changes.** The `workspace` input's `protected` is a list of the host's own
   text, one string for each thing an agent may not change, such as a path or a record. The plan
@@ -113,7 +113,7 @@ For the call's signature and its purity, see [The engine](engine.md#the-engine).
   the missing field, as in `request.inputs.workspace.text.location is missing`. The texts sit
   outside the `<untrusted>` tags, as the host's own text, so a host builds them only from its own
   fixed text, never from what people wrote. [A host's own
-  page](github-host.md#policies-and-settings) gives its texts.
+  page](github-host-policies.md#policies-and-settings) gives its texts.
 
   The engine does not read a version: the prompts show it whole, or its first `versionLength`
   characters when the `workspace` gives that optional number (7 for a commit), and a host whose

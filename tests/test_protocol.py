@@ -34,6 +34,7 @@ PAGES = [
         "engine-events.md",
         "engine-hosts.md",
         "github-host.md",
+        "github-host-policies.md",
         "github-host-words.md",
     )
 ]

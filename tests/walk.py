@@ -1600,6 +1600,17 @@ class Walker:
                 flag("counts", "an upToDate conflict round did not give its round back", info)
         elif rounds["conflicts"] < old["conflicts"] and event["kind"] != "reopened":
             flag("counts", "the conflict count went down without an upToDate conflict round", info)
+        # An automatic fix round that ends as `upToDate` never ran its agent: it gives its
+        # fix-round count back, as one that never started does.
+        if (
+            done
+            and done["kind"] == "runAgent"
+            and done["stage"] == "fix"
+            and result.get("upToDate")
+            and old.get("automatic")
+            and rounds["counted"] != max(old["counted"] - 1, 0)
+        ):
+            flag("give-back", "an upToDate automatic fix round kept its count", info)
         # a run that never started: a fix goes where `ready` leads, and any other stage fails
         if done and done["kind"] == "runAgent" and result.get("notRun"):
             if done["stage"] == "fix":

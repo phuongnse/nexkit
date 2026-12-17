@@ -216,7 +216,7 @@ class Again:
             self.no_change_asked(action)
             return
         if stage == "fix" and result.get("upToDate"):
-            self.up_to_date()
+            self.up_to_date(action)
             return
         if result.get("untrusted"):
             # The host stopped the run before its agent started, because someone without write

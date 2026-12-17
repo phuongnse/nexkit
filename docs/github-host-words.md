@@ -1,6 +1,6 @@
 # The engine's words on GitHub
 
-This page is for people who change `nexkit/host.py` or read what the engine's words mean on GitHub. After reading it, you know which GitHub object each word of the engine stands for, such as a work item, a change and a state. [The GitHub host](github-host.md) holds the policies and the events.
+This page is for people who change `nexkit/host.py` or read what the engine's words mean on GitHub. After reading it, you know which GitHub object each word of the engine stands for, such as a work item, a change and a state. [The GitHub host](github-host.md) holds the events, and [its policies and settings](github-host-policies.md) hold the policies.
 
 ## The engine's words on GitHub
 

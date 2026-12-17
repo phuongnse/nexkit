@@ -4673,11 +4673,6 @@ class AfterRoundTest(RoundCase):
 
 # The causes that today's `report` has when GitHub stops it and `report-wait` runs it again in the
 # same run, each as the reason a listed position fails. No issue holds one yet.
-FIX_COUNTED_TWICE = (
-    "`report._report` adds 1 to the pull request's `auto_fixes` and saves its state before it "
-    "stores the round and dispatches the fix round, so a second try counts the round again and "
-    "dispatches it again when the first try had dispatched it"
-)
 STATE_READ_AS_MISSING = (
     "a rate limit or a server error that stops the read of the item's state while `report` decides "
     "reads as a state that does not fit, because `host.stored` gives no state without `unread`, "
@@ -4723,18 +4718,16 @@ KNOWN = {
     },
     **{
         (scenario, status, *at): not_filed(REVIEW_POSTED_TWICE)
-        for scenario, positions in (("merged", MERGED_AFTER_REVIEW), ("fix", FIX_AFTER_REVIEW))
+        for scenario, positions in (
+            ("merged", MERGED_AFTER_REVIEW),
+            ("fix", (*FIX_AFTER_REVIEW, *FIX_AFTER_SAVE)),
+        )
         for at in positions
         for status in (403, 502)
     },
     **{
         ("merged", status, *at): not_filed(REVIEW_POSTED_TWICE)
         for at in MERGED_AFTER_MERGE
-        for status in (403, 502)
-    },
-    **{
-        ("fix", status, *at): not_filed(FIX_COUNTED_TWICE, REVIEW_POSTED_TWICE)
-        for at in FIX_AFTER_SAVE
         for status in (403, 502)
     },
 }
@@ -4863,6 +4856,20 @@ class ReportStoppedTest(RoundCase):
                     "differs from the round that was never stopped",
                 )
                 self.assertFalse(found["bug"], "a comment tells people to report a NexKit bug")
+
+    def test_a_fix_round_is_counted_and_started_once_after_the_state_was_saved(self):
+        """`reviews` is left out until a report run again posts its review once; the test above
+        compares it for every position that `KNOWN` does not list."""
+        for code in self.ERRORS:
+            for at in FIX_AFTER_SAVE:
+                with self.subTest(code=code, at=at):
+                    found = self.sweep()[("fix", code, *at)]
+                    self.assertTrue(found["stopped"])
+                    started = [
+                        d for d in found["replay"]["dispatches"] if d["inputs"]["command"] == "fix"
+                    ]
+                    self.assertEqual(len(started), 1)
+                    self.assertEqual([f for f in found["differs"] if f != "reviews"], [])
 
     def test_a_report_stopped_after_its_merge_ends_merged(self):
         # What still differs from the round that was never stopped is its reviews, since a second

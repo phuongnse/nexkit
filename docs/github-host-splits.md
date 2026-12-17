@@ -1,6 +1,6 @@
 # A revised split on GitHub
 
-This page is for people who change how the GitHub host carries out a revised split. After reading it, you know what the host edits, files, closes and leaves alone when the engine revises a split, and what it tells the engine afterwards. [The GitHub host](github-host.md) holds its policies, and [Splits of a work item](engine-splits.md) holds the engine's rules.
+This page is for people who change how the GitHub host carries out a revised split. After reading it, you know what the host edits, files, closes and leaves alone when the engine revises a split, and what it tells the engine afterwards. [The GitHub host's policies](github-host-policies.md) hold its settings, and [Splits of a work item](engine-splits.md) holds the engine's rules.
 
 ## Carry out a revision
 

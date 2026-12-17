@@ -1,6 +1,6 @@
 # GitHub's runner and what it observes
 
-This page is for people who change the agent job or what the GitHub host sends the engine from GitHub. After reading it, you know how GitHub runs a stage's agent and which facts only GitHub shows. [The GitHub host](github-host.md) holds its words, policies and settings, and how an item's runs take and store events.
+This page is for people who change the agent job or what the GitHub host sends the engine from GitHub. After reading it, you know how GitHub runs a stage's agent and which facts only GitHub shows. [The GitHub host](github-host.md) holds how an item's runs take and store events, and [its policies and settings](github-host-policies.md) hold what it decides.
 
 ## GitHub's runner
 

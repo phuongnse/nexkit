@@ -699,7 +699,7 @@ def policies(cfg, profile=None, taken=None):
 
 def parent_policies(cfg):
     """`policies` with `parentEnd`, which only a split parent's decision reads: `whenPartAccepted`
-    with `close_parent_issues`, else `person` (docs/github-host.md#policies-and-settings)."""
+    with `close_parent_issues`, else `person` (docs/github-host-policies.md)."""
     end = "whenPartAccepted" if cfg["close_parent_issues"] else "person"
     return {**policies(cfg), "parentEnd": end}
 

@@ -1,38 +1,6 @@
 # The GitHub host
 
-This page is for people who change `nexkit/host.py` or a job of the GitHub host. After reading it, you know how GitHub carries out the engine's work: its policies and settings, and how an item's runs take and store events. [The engine's words on GitHub](github-host-words.md), [GitHub's runner](github-host-runner.md) and [Runners, policies and hosts](engine-hosts.md) hold the rest.
-
-## Policies and settings
-
-The GitHub host sets each policy and its own settings as follows. The first column names each one, as [What a host decides](engine-hosts.md#what-a-host-decides) does.
-
-| Setting | GitHub |
-| --- | --- |
-| Plan approval (`planApproval`) | `person`; `autoWhenClean` on an issue that autopilot takes |
-| Answers (`answers`) | `never`; `recommended` with `autopilot.answer` |
-| Review after failing checks (`reviewAfterFailingChecks`) | `always`: one fix round takes the failures and the findings |
-| Accept (`accept`) | `person`; `autoWhenPassed` with `merge.auto` |
-| Fix rounds (`fixRounds`) | `fix.max_auto_rounds`: rounds a person asked for, resumed, retried and stopped rounds do not count |
-| When fix rounds run out (`whenRoundsRunOut`) | `person` |
-| Conflicts (`conflicts`, `conflictRounds`) | `person`; `resolve` with `conflicts.auto_resolve`, at most `conflicts.max_rounds` |
-| Budgets (`budgets`) | Each stage's `stages.*.timeout_minutes` as its seconds |
-| Retries (`retryWaits`) | `retry.wait_minutes` |
-| Lost work (`lostWaits`) | None; on an issue that autopilot takes, the waits of `autopilot.AGAIN`, given at each loss: only the first for a start that may run only once more, none for a person's command, since the GitHub host never sends `startAgain` |
-| Agents (`agents`) | `agent`, `model`, `effort` and `stages`, with the profile triage chose; plan null when there are profiles |
-| Splits (`splits`, `splitParts`, `splitDepth`) | Off; on for an issue that autopilot takes, at most `autopilot.max_parts` parts and `autopilot.max_depth` levels. The `prompt` call's policies carry `splitParts` for every stage, which the plan prompt names |
-| A parent's end (`parentEnd`) | `whenPartAccepted` with `close_parent_issues`, else `person`: the engine's default differs from GitHub's, where `close_parent_issues` is off by default |
-| Revised splits (`reviseSplits`) | On for an item that autopilot takes, so a writer's change to an issue that autopilot split plans it again and [revises its split](github-host-splits.md). Off for a split made by hand with `/nexkit split`, which has no part that NexKit may rewrite |
-| After a failure (`afterFailure`) | `person`; `replan` on an issue that autopilot takes |
-| Start | On a request, and by the sweep with autopilot |
-| Checklist (`checklist`) | `review.checklist` |
-| No-change findings (`noChange`) | A commit on the default branch that already fixed it, and a failure of CI from outside the repository that a newer run passed since |
-| Evidence and required checks | The text of its CI runs (`the CI runs`, the folder the agent job downloaded them to, and no GitHub access in the session), a *Since* text that says whether a newer run of the workflow passed on the default branch, "GitHub refused the merge" with the sentence on branch protection, and the note on result files of `RESULTS_LIMIT_TEXT` (`nexkit/context.py`). It builds them from fixed text, numbers and the runner's own folder, never from what anyone wrote. |
-| Words (`words`) | `prompt_words` in `nexkit/agent.py`: the issue's and the pull request's numbers, as in "GitHub issue #5" and "pull request #6", with fixed text for the rest, such as `/nexkit go` for the approval command. It never builds a word from what anyone wrote. The values are `item` "GitHub issue #5", `itemHeading` "Issue #5", `itemKind` "issue", `itemKinds` "issues", `change` "pull request #6", `changeKind` "pull request", `source` "on GitHub", `readers` "on GitHub", `approve` "`/nexkit go`", `fixRound` "`/nexkit fix`", `commands` "`/nexkit` commands", `systemName` "NexKit", `idMark` "#" and `projectKind` "repository". |
-| Workspace text (`workspace.text`) | `WORKSPACE_TEXT` in `nexkit/agent.py`, all fixed strings, never built from what anyone wrote: where the agent works, what runs the checks, a protected path, a version and its base, what each side of a conflict changed, a location's form (`locationForm`: the file and line, such as `nexkit/report.py:262`, the file alone when the finding is not about one line, or an empty string when it is about no file) and the rule to remove git's conflict markers (`conflictRule`). It sends `workspace.versionLength` 7, so its prompts show a commit as 7 characters. It sends no `workspace.reviewSees`, so its agents write tests. The values are `location` "working in a checkout of the repository", `reviewLocation` "The repository is checked out at the candidate commit.", `candidate` "the candidate commit", `instructions` "(CLAUDE.md or AGENTS.md)", `saving` "Do not commit, push or create branches. NexKit commits your working-tree changes.", `leftovers` "Leave no temporary files, logs or build output in the working tree.", `summaryUse` "the commit message", `checksOn` "run by NexKit on this exact commit", `diffHeading` "Diff against", `pipeline` "CI configuration", `pipelineFiles` "workflows", `pipelineFile` "a workflow", `protectedExample` "`.github/workflows/ci.yml`", `protectedKind` "path", `protectedKinds` "paths", `personChange` "on this branch", `fixLocation` "working in a checkout of", `earlierWork` "The branch already contains earlier work.", `mergeRule` "Do not merge the base branch or any other branch yourself. NexKit merges the base branch when the round needs it, and publishes nothing after a merge of another commit.", `versionKind` "commit", `baseKind` "base branch", `mergeInto` "into the branch, without committing it", `lastMerged` "this branch last merged it", `mergeUndo` "do not run `git merge --abort`, `git commit` or `git reset`.", `sideHistory` "`git log --merge -p -- <file>` shows the commits that each side made to a file.", `sideNote` "A commit message on one side is not an answer.", `conflictRule` "Remove every conflict marker (`<<<<<<<`, `=======`, `>>>>>>>`). A file that one side deleted and the other side changed has no markers: keep it or delete it.", `otherVersions` "Any later commits were pushed without a NexKit fix round.", `workspaceName` "this checkout" and `locationForm` "the file and line, such as `nexkit/report.py:262`, the file alone when it is not about one line, or an empty string when it is about no file". |
-| What only a person changes (`workspace.protected`, `protected` in a result) | `protected_paths` of the configuration, sent as `protected`. It keeps only the paths that the configuration protects in a result's list, reads `protected` or `protected_paths` from result files and stored comments, and writes `protected_paths` in its comments' and markers' records |
-| `maxParallel` and `priority` | `autopilot.max_parallel` and `autopilot.priority` |
-| Usage limits (`limit`, `limited`) | `limit` and its `reset` follow `usage_limit.*`, and the reset is null when `usage_limit.resume` is off. `limited` is always empty, since a usage limit pauses only the run that met it. |
-| Item budget (`budgets.item`) | None |
+This page is for people who change `nexkit/host.py` or a job of the GitHub host. After reading it, you know how GitHub carries out the engine's work: how an item's runs take and store events. [The GitHub host's policies and settings](github-host-policies.md), [The engine's words on GitHub](github-host-words.md), [GitHub's runner](github-host-runner.md) and [Runners, policies and hosts](engine-hosts.md) hold the rest.
 
 ## Take and store events one at a time
 
@@ -101,11 +69,11 @@ a wait for a hold or the base branch, and which rounds count).
 
 The `publish` job after a round's push, the `report` after a stage, a round or at a merge, the
 `step` run, the approval's merge and the `step` that starts a due resume write them. A decision that
-sends several events in a row, such as a hold and the stop, stores one answer, the state after
+sends several events in a row, such as a hold and then the stop, stores one answer, the state after
 the last event, at the revision it read plus one.
 
 GitHub gives an issue no event when its blocker closes, so a state stored while a blocker was open
-keeps waiting for it. An issue's first plan therefore sends the close of each stored blocker
+keeps waiting for it. The first plan of an issue therefore sends the close of each stored blocker
 that no longer blocks it, named `blocker-<n>`, before its start, and stores both as one answer.
 
 ### Store a stopped `/nexkit go`'s result
@@ -132,7 +100,7 @@ The step run takes the events, stores that round and starts it as `/nexkit fix` 
 
 A change that comes after it began, and that `report` takes before the round's end, gets one round after it (`carry_on`) with no approval asked, and one that came before is in its note. An automatic round carries no change: when one waits, its comment says that a change it did not carry starts a fix round next.
 
-`report._split_guard` asks `autopilot.split_above` for the nearest issue above the part that is being planned again or revised (`split_moving`) or that a writer changed after its plan (`_writer_changed`). It walks up only while each link is a part that autopilot filed, and only with autopilot on. It stops at the first closed issue. When it names one, the round ends as `split_waiting`, with that issue's number in its comment. The merge is not made and the engine is told nothing: the pending `accept` stays, and the merge answers it later.
+Next, `report._split_guard` asks `autopilot.split_above` for the nearest issue above the part that is being planned again or revised (`split_moving`) or that a writer changed after its plan (`_writer_changed`). It walks up only while each link is a part that autopilot filed, and only with autopilot on. It stops at the first closed issue, which holds nothing. When it names one, the round ends as `split_waiting`, with that issue's number in its comment. The merge is not made and the engine is told nothing: the pending `accept` stays, and the merge answers it later.
 
 An issue above that cannot be read ends the round as `merge_refused`, with `/nexkit review` as its step. The sweep's step for a `split_waiting` round (`autopilot._split_wait_step`) waits for another issue while one above moves, and takes no place within `max_parallel`. Otherwise it gives a merge step, whatever the age of the round.
 
@@ -143,10 +111,12 @@ The publish job of an implement or fix round stores its agent's result and then 
 GitHub shows a round's checks and its review separately, so each is stored as its own revision, and a round's end decides on the stored state alone:
 
 - With the round's checks pending, a hold goes first while the state is not held, then the checks' result and then the review's.
-- With the checks pending again, as after a usage limit or a transient stop of the review, which the engine runs again as its checks first, the new run's checks and the review's result go, and the round is decided on them. With the review's agent pending after a run that was lost, only the review's result goes.
+- With the checks pending again, as after a usage limit or a transient stop of the review, which the engine runs again as its checks first, the new run's checks and then the review's result go, and the round is decided on them. With the review's agent pending after a run that was lost, only the review's result goes.
 - With neither, the round waits for a person with that reason. The exception is a `report` run again in the same run, as after GitHub's rate limit stopped it, whose review result is already stored: it sends nothing and carries out the answer that the stored state holds.
 
-The automatic fix rounds used, a transient review's runs again and the conflict rounds used are stored counts, and the pull request's state comment keeps none. The round's comment shows "Starting automatic fix round X of `fix.max_auto_rounds`", with X the stored `rounds.counted` after the engine's answer. A stopped round gives its count back, so the next shows the same number. A `report` run again shows the same X and starts the round once, as it dispatches it last.
+The automatic fix rounds used, a transient review's runs again and the conflict rounds used are the stored counts. The pull request's state comment keeps no count. The round's comment shows "Starting automatic fix round X of `fix.max_auto_rounds`", with X the stored `rounds.counted` after the engine's answer. A round that the host stopped gives its count back, so the next round shows the same number.
+
+A `report` run again in the same run shows the same X and starts the round once, because it dispatches the round after every other write that can stop it.
 
 ### Count a conflict round and a branch update
 
@@ -233,7 +203,7 @@ each decision.
 
 ### Write the state comment
 
-The state comment's write checks the revision too, as a backstop to the item's concurrency group. The host writes a state only as the next revision of the one its caller read, and reads the comment again by its id before it edits it, writing nothing when the revision moved. GitHub has no compare-and-set, so a write by anyone else between that read and the edit is overwritten: the check narrows the race and does not close it.
+The state comment's write checks the revision too, as a backstop to the item's concurrency group. The host writes a state only as the next revision of the one its caller read, and reads the comment again by its id just before it edits it, making no write when the stored revision moved. GitHub has no compare-and-set, so a write by anyone else between that read and the edit is still overwritten: the check narrows the race and does not close it.
 
 A write that loses reads the state again and handles the event again, after a short random wait, a few times. When every try lost, the outcome depends on the write:
 

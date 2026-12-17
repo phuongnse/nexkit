@@ -70,7 +70,7 @@ a wait for a hold or the base branch, and which rounds count).
 The `publish` job after a round's push, the `report` after a stage, a round or at a merge, the
 `step` run, the approval's merge and the `step` that starts a due resume write them. A decision that
 sends several events in a row, such as a hold and then the stop, stores one answer, the state after
-the last event, at the revision it read plus one.
+the last event, at the revision it read plus one. So does every answer the host stores, one that `take` stores included, however many events it holds.
 
 GitHub gives an issue no event when its blocker closes, so a state stored while a blocker was open
 keeps waiting for it. The first plan of an issue therefore sends the close of each stored blocker
@@ -113,6 +113,7 @@ GitHub shows a round's checks and its review separately, so each is stored as it
 - With the round's checks pending, a hold goes first while the state is not held, then the checks' result and then the review's.
 - With the checks pending again, as after a usage limit or a transient stop of the review, which the engine runs again as its checks first, the new run's checks and then the review's result go, and the round is decided on them. With the review's agent pending after a run that was lost, only the review's result goes.
 - With neither, the round waits for a person with that reason. The exception is a `report` run again in the same run, as after GitHub's rate limit stopped it, whose review result is stored: it sends nothing and carries out the stored answer. After NexKit's merge went through, that ends the round `merged` and starts no `merge.after_workflows` run again.
+- A GitHub error while the round's end reads the item's state fails the `report`, as at any other GitHub call, and only a state that cannot be read or does not fit waits for a person.
 
 A `report` run again in the same run posts the round's review on the pull request once. Each review of NexKit's App starts with a hidden line that names its workflow run (`nexkit:review-run`). Before it posts, `report` reads the pull request's reviews and posts nothing when the App already posted one on the same head with this run's line and exactly the same text. A review by anyone else, one of another run and one that someone edited do not count. When GitHub stops that read, `report` fails like at any other GitHub call, and its second try reads again.
 
@@ -179,7 +180,7 @@ A command that the engine does not take on the stored state, such as `/nexkit pl
 pull request is ready or a round runs on it, or `/nexkit fix` on an item with no change, gets the
 reply that `route` writes.
 
-A `/nexkit review` on a pull request whose head is not the version of the stored change is sent after an observation of that head, in the same write. The engine checks a new version as soon as it observes one, so the checks that it starts are on the head that the run checks, and the run's result is for the version that the stored action names. A `/nexkit fix` and a *Request changes* review are sent without one, because their results follow the head that the round publishes.
+A `/nexkit review` on a pull request whose head is not the version of the stored change is sent after an observation of that head, and both are stored as one revision, the one read plus one. The engine checks a new version as soon as it observes one, so the checks that it starts are on the head that the run checks, and the run's result is for the version that the stored action names. A `/nexkit fix` and a *Request changes* review are sent without one, because their results follow the head that the round publishes.
 
 A host check refuses a command on a closed issue or pull request before the engine is asked ("The issue is closed", "The pull request is closed"). A state comment stays after an item closes, and `take` only moves the cursor past it, so no command changes a closed item's stored state.
 

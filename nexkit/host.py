@@ -438,14 +438,15 @@ which the stored events seen show. In a conflict, the hold label goes first as a
 while the stored state is not held, and the conflict follows.
 
 A row of events, such as a hold and then the stop, or a round's result and then a comment, is one
-write: the state after the last event, at the revision read plus one, since `item_state.write` takes
-only the next revision, and a tick of a resume names the wait of the document it is decided on
-(`wait_id`). A run in the item's group stores the answer (`write`: the `report` after a stage, a
-round or at a merge, the `step` run, the approval's merge, and the `step` that starts a due resume,
-`maintain.resume_one`), only on top of an existing state comment, at the next revision, with
-`item_state.apply`: a write that lost reads the state again, waits and decides again, and when every
-try lost, the run warns and carries out the answer anyway, which the next decision stores again. A
-run outside that group only previews: the sweep, `nexkit status`, the push run, the hourly schedule
+write: the state after the last event, at the revision read plus one. So is every answer that
+`item_state.apply` stores, `take`'s included, however many events it holds. A tick of a resume names
+the wait of the document it is decided on (`wait_id`). A run in the item's group stores the answer
+(`write`: the `report` after a stage, a round or at a merge, the `step` run, the approval's merge,
+and the `step` that starts a due resume, `maintain.resume_one`), only on top of an existing state
+comment, at the next revision, with `item_state.apply`: a write that lost reads the state again,
+waits and decides again, and when every try lost, the run warns and carries out the answer anyway,
+which the next decision stores again. A run outside that group only previews: the sweep,
+`nexkit status`, the push run, the hourly schedule
 and another item's merge, which decide `base_moved` and `stopped_counts` in groups of their own,
 and the `resume` run, which only sends the `step`. `diagnosis` reads the
 `diagnose` list of the fix run that the engine answered, or the repeated checks that the round's
@@ -474,6 +475,7 @@ a cancel or a rerun that none comes before.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import time
@@ -1378,7 +1380,8 @@ def take(gh, cfg, number, tries=item_state.TRIES, sleep=time.sleep, changes_only
     so that an old remark is never answered on a state that moved on. A writer's `/nexkit review`
     on a pull request whose head is not the stored change's version is sent after an observation
     of that head (`_moved_head`), in the same write, so that the checks the engine starts are on
-    the head that the run checks. A work item with no
+    the head that the run checks. The observation and the request are stored as one revision, the
+    one read plus one (`item_state.apply`). A work item with no
     state comment has nothing to take: `store_created` stores its first state before.
 
     Raises `item_state.Moved` when every try to store an answer lost to other writes: the run
@@ -1678,12 +1681,13 @@ def stored(gh, cfg, number, *, unread=False):
     document that cannot be read or that the schema refuses, or GitHub cannot be read. Nothing
     is stored. With `unread`, a GitHub error raises `Unread` instead of giving (None, None), so
     that a caller who decides on the state can tell GitHub's refusal from a state that does not
-    fit. Raises `Refused` when someone other than the App changed the comment, which a
-    writer's `/nexkit plan` or `/nexkit go` sets aside first (`set_aside_state`)."""
+    fit; the `Unread`'s `__cause__` is that `GitHubError`. Raises `Refused` when someone other
+    than the App changed the comment, which a writer's `/nexkit plan` or `/nexkit go` sets aside
+    first (`set_aside_state`)."""
 
     def refuse(error):
         if unread:
-            raise Unread(f"GitHub could not be read for #{number}: {error}") from None
+            raise Unread(f"GitHub could not be read for #{number}: {error}") from error
         return None, None
 
     try:
@@ -1761,8 +1765,8 @@ def decide_all(
     while the state is read raises `Unread` (`stored` with `unread`).
 
     The state is the one after the last event, at the revision that was read plus one when
-    anything changed, since `item_state.write` takes only the next revision: the row is stored
-    as a single write. See
+    anything changed (`item_state.one_revision`, the rule of every answer that `item_state.apply`
+    stores): the row is stored as a single write. See
     `decide` for `write`. With `with_changed` the result is (state, answers, changed). Raises
     `Refused`."""
     if cfg is None:
@@ -1774,7 +1778,7 @@ def decide_all(
         if state is None:
             raise Unfit("The item has no state to decide on.")
         rows = events(state) if callable(events) else events
-        revision, answers, changed = state["revision"], [], False
+        read, answers, changed = state, [], False
         for index, event in enumerate(rows):
             sent = event
             names = action(rows) if callable(action) else action
@@ -1789,7 +1793,7 @@ def decide_all(
             if until is not None and until(found["actions"]):
                 break
         if changed:
-            state = {**state, "revision": revision + 1}
+            state = item_state.one_revision(read, state)
         last[:] = [(state, answers, changed)]
         return state, answers, changed
 
@@ -4133,6 +4137,20 @@ def after_round(
 REVIEW_ENDS = ("person_reviewed", "paused", "review_failed")
 
 
+@contextlib.contextmanager
+def _failing_on_github():
+    """Turns an `Unread` that a GitHub error caused back into that `GitHubError`: `report` must
+    fail on it, so that `nexkit report` records a rate limit and `report-wait` runs it again,
+    and the sweep handles a server error as a lost run. Any other `Unread` goes on."""
+    try:
+        yield
+    except Unread as unread:
+        if isinstance(unread.__cause__, GitHubError):
+            raise unread.__cause__ from None
+        raise
+
+
+@_failing_on_github()
 def round_ended(
     gh,
     cfg,
@@ -4186,12 +4204,14 @@ def round_ended(
     for nothing here. `seen`, a dict, gets the automatic fix rounds used after the answer as
     `counted`, which the round's comment shows, and the `cause` of the engine's `needPerson`, or
     None: `requirementsUncarried` says that a change of requirements waits and only a fix request
-    or a review that requests changes carries it on, which no approval ends. Raises `Refused`."""
+    or a review that requests changes carries it on, which no approval ends. A GitHub error while
+    any state is read raises that `GitHubError`, not `Refused`, so that `report` fails on it
+    (`_failing_on_github`); only a state that cannot be read or does not fit raises `Refused`."""
     number = decision["issue"]
     found = policies(cfg)
     kind, given = review
     options = {"pull": pr, "found_policies": found, "write": write}
-    comment, doc = stored(gh, cfg, number)
+    comment, doc = stored(gh, cfg, number, unread=True)
     if doc is None:
         raise Unfit("The item has no state to decide on.")
     run = _run_event_id()
@@ -5672,7 +5692,7 @@ def _pull_item(gh, number):
             return number, None
         head = gh.pull(number).get("head") or {}
     except GitHubError as error:
-        raise Unread(f"GitHub could not be read for #{number}: {error}") from None
+        raise Unread(f"GitHub could not be read for #{number}: {error}") from error
     issue = issue_from_branch(head.get("ref"))
     if issue is not None and (head.get("repo") or {}).get("full_name") == gh.repository:
         return issue, number

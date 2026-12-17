@@ -16,6 +16,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import types
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -1778,6 +1779,28 @@ class TakeTest(TestCase):
             source_id=asked["id"],
         )
         self.assertEqual(later, "answered")
+
+    def test_an_observation_and_a_review_request_are_stored_as_one_revision(self):
+        # Each event that changes the state moves the engine's revision. Only a failed item
+        # keeps the new head for the request that takes it on, so only there do both change it:
+        # the answer is two past the revision read, and is stored at the revision read plus one.
+        for state in ("failed", "ready", "reviewing", "fixing", "checking", "working"):
+            with self.subTest(state=state):
+                self.setUp()
+                new = self.moved_head(state=state)
+                before = self.state()["revision"]
+                asked = self.gh.human_comment(6, "/nexkit review", at=LATER)
+                taken = host.take(self.gh, self.CFG, 42, tries=1)
+                stored = self.state()
+                self.assertEqual(len(taken), 1)
+                self.assertEqual(stored["revision"], before + 1)
+                self.assertEqual(stored["change"]["version"], new)
+                seen = stored["recentEvents"]
+                self.assertIn(f"comment-{asked['id']}-moved", seen)
+                if state == "failed":
+                    self.assertIn(f"comment-{asked['id']}", seen)
+                    checks = [a for a in stored["pending"] if a["kind"] == "runChecks"]
+                    self.assertEqual([a["changeVersion"] for a in checks], [new])
 
     def test_a_review_command_on_the_head_the_state_has_sees_no_observation(self):
         self.moved_head()
@@ -4671,16 +4694,6 @@ class AfterRoundTest(RoundCase):
         self.assertEqual(self.gh.dispatches, [])
 
 
-# The causes that today's `report` has when GitHub stops it and `report-wait` runs it again in the
-# same run, each as the reason a listed position fails. No issue holds one yet.
-STATE_READ_AS_MISSING = (
-    "a rate limit or a server error that stops the read of the item's state while `report` decides "
-    "reads as a state that does not fit, because `host.stored` gives no state without `unread`, "
-    "so the engine refuses it and the report ends `needs_human` with the step to report a NexKit "
-    "bug, without raising, so that `report-wait` never runs it again"
-)
-
-
 def not_filed(*causes):
     return "not filed yet: " + "; and ".join(causes)
 
@@ -4697,11 +4710,7 @@ MERGED_AFTER_MERGE = (
     ("comment", 3),
 )
 FIX_AFTER_SAVE = (("comment", 1), ("dispatch", 0), ("comments", 12), ("comment", 2))
-KNOWN = {
-    (scenario, status, "comments", 5): not_filed(STATE_READ_AS_MISSING)
-    for scenario in ("merged", "fix")
-    for status in (403, 502)
-}
+KNOWN = {}
 
 
 def shown(body):
@@ -4815,6 +4824,42 @@ class ReportStoppedTest(RoundCase):
         self.assertEqual(fix["outcome"]["outcome"], "auto_fix")
         [dispatch] = fix["dispatches"]
         self.assertEqual(dispatch["inputs"]["command"], "fix")
+
+    def test_a_report_whose_state_read_the_rate_limit_stops_fails_and_leaves_its_record(self):
+        # The state read of the round's end is the fifth `comments` call of a clean round.
+        self.assertGreater(self.play("merged")["calls"].count("comments"), 5)
+        reset = datetime(2026, 12, 6, 13, 0, 7, tzinfo=UTC)
+        error = GitHubError(403, "API rate limit exceeded for installation ID 1", reset=reset)
+        cfg, checks_pass = self.SCENARIOS["merged"]
+        self.gh = FakeGitHub()
+        self.gh.add_issue(5)
+        self.gh.add_pull(6, 5, head_sha=HEAD)
+        self.candidate(checks_pass=checks_pass)
+        self.store_round(cfg=cfg)
+        before = item_state.read(self.gh, 5)[1]["revision"]
+        published = {"published": True, "pr": 6, "head": HEAD}
+        needs = {"publish": {"outputs": {"result": json.dumps(published)}}}
+        env = {
+            "NEXKIT_NEEDS": json.dumps(needs),
+            "NEXKIT_DEFAULT_BRANCH": "main",
+            "GITHUB_WORKFLOW_REF": WORKFLOW,
+            "GITHUB_RUN_ID": "4242",
+        }
+        stopping = support.Stopping(self.gh, ("comments", 5), error)
+        with tempfile.TemporaryDirectory() as work, contextlib.chdir(work):
+            with (
+                mock.patch.dict(os.environ, env),
+                mock.patch.object(cli, "_gh", return_value=stopping),
+                mock.patch.object(cli, "_decision", return_value=decision()),
+                mock.patch.object(cli, "_config", return_value=cfg),
+                contextlib.redirect_stdout(io.StringIO()),
+                self.assertRaises(GitHubError) as raised,
+            ):
+                cli.main(["report", "--artifacts", str(self.artifacts)])
+            record = json.loads((Path(work) / "nexkit-rate-limit" / "limit.json").read_text())
+        self.assertIs(raised.exception, error)
+        self.assertEqual(record, {"reset": "2026-12-06T13:00:07Z"})
+        self.assertEqual(item_state.read(self.gh, 5)[1]["revision"], before)
 
     def test_a_report_stopped_at_any_call_ends_as_one_never_stopped(self):
         for key, found in self.sweep().items():
@@ -7156,6 +7201,31 @@ class RoundStoredStateTest(RoundCase):
         self.assertIn("refused", outcome["attention"])
         self.assertIn("waits for neither the round's checks nor its review", outcome["attention"])
         self.assertEqual(self.read()["revision"], doc["revision"])
+
+    def test_a_github_error_while_the_state_is_read_is_raised_and_stores_nothing(self):
+        before = self.read()["revision"]
+        for error in (GitHubError(403, "API rate limit exceeded"), GitHubError(502, "Bad Gateway")):
+            with self.subTest(status=error.status):
+                with (
+                    mock.patch.object(item_state, "read", side_effect=error),
+                    self.assertRaises(GitHubError) as raised,
+                ):
+                    self.ended(1, ("done", self.GOOD))
+                self.assertIs(raised.exception, error)
+                self.assertEqual(self.read()["revision"], before)
+
+    def test_a_state_comment_the_schema_refuses_still_ends_the_report_for_a_person(self):
+        doc = {"schemaVersion": 7, "revision": 3, "item": "5", "newField": 1}
+        data = base64.b64encode(json.dumps(doc).encode()).decode()
+        [comment] = [c for c in self.gh.issue_comments[5] if item_state.PREFIX in c["body"]]
+        comment["body"] = f"### NexKit state\n\n{item_state.PREFIX}{data} -->"
+        # The round is stored already, and the report reads the state that the schema refuses.
+        self.candidate()
+        d = decision("review", pr=6, target=6, head=HEAD)
+        outcome = self.run_report(d=d, published=False)
+        self.assertEqual(outcome["outcome"], "needs_human")
+        self.assertIn(host.UNFIT_DO, outcome["attention"])
+        self.assertEqual(self.gh.dispatches, [])
 
     def test_a_hold_goes_first_only_while_the_stored_state_is_not_held(self):
         seen, spy = self.spied()

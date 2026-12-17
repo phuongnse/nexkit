@@ -1125,7 +1125,22 @@ def _edit_event(number, change):
     )
 
 
-def _taken_event(gh, number, pull, comments, holds, one, taken=lambda: True, changes=()):
+def go_plan(doc, plan, current=None):
+    """The name that a `/nexkit go` gives the plan it approves: the ref of the plan that the stored
+    state `doc` holds (`plan.text.ref`, which the engine names a plan by: the id of the plan run's
+    action), when the plan comment `plan` that the person saw is the item's latest (`current`,
+    which is `plan` when not given). A go for an older plan comment, or for an item that stores no
+    plan, names the comment, which the engine takes for another plan and does not approve. None
+    when the person saw no plan."""
+    if not plan:
+        return None
+    stored = (((doc or {}).get("plan") or {}).get("text") or {}).get("ref")
+    if stored and (current or plan)["id"] == plan["id"]:
+        return str(stored)
+    return str(plan["id"])
+
+
+def _taken_event(gh, number, pull, comments, holds, one, taken=lambda: True, changes=(), doc=None):
     """The event that the source `one` gives work item `number`, or None for a source that
     gives none: a comment of a bot, a review that is not a writer's approval or request for
     changes, any other event of an issue. `pull` is the item's change, `comments` the item's
@@ -1138,7 +1153,8 @@ def _taken_event(gh, number, pull, comments, holds, one, taken=lambda: True, cha
     `renamed` issue event gives a `textChanged` event, and a `comment-edit` source a `commented`
     event, only when one names it, so an edit by someone who cannot write, by a bot, that changes
     only formatting or that is not its comment's author's gives none. What each event does is the
-    engine's to decide."""
+    engine's to decide. `doc` is the item's stored state, which gives the plan that a go names
+    (`go_plan`)."""
     raw, name, at = one.raw, one.name, one.at
     user = raw.get("user") or {}
     login = user.get("login") or ""
@@ -1177,8 +1193,7 @@ def _taken_event(gh, number, pull, comments, holds, one, taken=lambda: True, cha
         if command == "go":
             # The plan the person saw: the latest one posted before their command.
             before = [other for other in comments if other["id"] < raw["id"]]
-            found = latest_plan(before)
-            plan = str(found["id"]) if found else None
+            plan = go_plan(doc, latest_plan(before), latest_plan(comments))
         fields = {"what": command, "by": _person(login, "writer"), "note": note, "plan": plan}
         return _event("requested", number, at, name, **fields)
     text = {"name": "comment", "ref": str(raw["id"])}
@@ -1435,7 +1450,7 @@ def _untaken(gh, cfg, number, comment, doc, comments):
     for one in sources:
         if one in changed and one.cursor != newest:
             continue
-        event = _taken_event(gh, number, pull, comments, holds, one, takes_it, changes)
+        event = _taken_event(gh, number, pull, comments, holds, one, takes_it, changes, doc)
         if event is not None and protocol.check(event, "event.schema.json", "event"):
             event = None
         if event is not None:
@@ -3734,7 +3749,7 @@ def command(
             "what": what,
             "by": person,
             "note": note,
-            "plan": str(plan["id"]) if plan and what == "go" else None,
+            "plan": go_plan(stored(gh, cfg, item)[1], plan) if plan and what == "go" else None,
         }
         request = _event("requested", item, None, name, **found)
     pull = int(change["id"]) if change else None

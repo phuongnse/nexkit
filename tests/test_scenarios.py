@@ -65,7 +65,6 @@ from tests.support import BOT_LOGIN, FIX_OUTPUT, FakeGitHub, counted, make_confi
 from tests.test_host import round_stored, split_stored
 from tests.test_item_state import CREATED, HELD, RELEASED
 from tests.test_item_state import step as engine_step
-from tests.test_route import named_by_comment
 
 WORKFLOW = "acme/app/.github/workflows/nexkit.yml@refs/heads/main"
 # The jobs of a run in each stage, as GitHub lists them while it runs there.
@@ -2000,9 +1999,6 @@ class ScenarioTests(unittest.TestCase):
             state = item_state.read(pipe.gh, 5)[1]
             self.assertEqual(state["state"], "awaitingApproval")
             self.assertIn(named, state["recentEvents"])
-            # A go names its plan by the plan comment's id, as the stored plan does here.
-            [posted] = pipe.gh.comments_matching(5, "nexkit:plan")
-            named_by_comment(pipe.gh, 5, posted)
             # A writer's go, after the plan comment.
             later = (datetime.now(UTC) + timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
             went = pipe.gh.human_comment(5, "/nexkit go", "olivia", at=later)

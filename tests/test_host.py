@@ -3386,6 +3386,27 @@ def opened(gh, pull, head=HEAD):
     )
 
 
+class GoPlanTest(TestCase):
+    """The name that a `/nexkit go` gives the plan it approves (`host.go_plan`)."""
+
+    DOC = {"plan": {"text": {"name": "plan", "ref": "a2.1"}}}
+
+    def test_the_plan_the_person_saw_is_named_by_the_stored_plan(self):
+        plan = {"id": 1004}
+        self.assertEqual(host.go_plan(self.DOC, plan), "a2.1")
+        self.assertEqual(host.go_plan(self.DOC, plan, plan), "a2.1")
+
+    def test_an_older_plan_comment_is_named_by_the_comment_so_the_engine_refuses_it(self):
+        self.assertEqual(host.go_plan(self.DOC, {"id": 1004}, {"id": 1010}), "1004")
+
+    def test_an_item_with_no_stored_plan_names_the_comment(self):
+        self.assertEqual(host.go_plan({"plan": None}, {"id": 1004}), "1004")
+        self.assertEqual(host.go_plan(None, {"id": 1004}), "1004")
+
+    def test_a_person_who_saw_no_plan_names_none(self):
+        self.assertIsNone(host.go_plan(self.DOC, None))
+
+
 class ClosingCommandTest(HostCase):
     def setUp(self):
         super().setUp()

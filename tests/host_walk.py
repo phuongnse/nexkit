@@ -94,7 +94,7 @@ NOT_FILED_LOST_ROUND = (
 )
 # The walks of seed 1657 below 200 that break a rule in today's host, grouped by their cause.
 # `--walk W --seed 1657 --show` plays one of them again.
-LOST_STARTS = (7, 10, 16, 19, 43, 52, 54, 59, 67, 86, 105, 109, 119, 122, 134, 136, 148, 179, 199)
+LOST_STARTS = (7, 16, 43, 52, 54, 59, 67, 86, 105, 109, 119, 122, 134, 136, 148, 179, 199)
 LOST_ROUNDS = (1, 81, 100, 124, 130, 152, 183)
 KNOWN = {
     ("crash", 1657, 79): REVIEW_AFTER_PUSH,

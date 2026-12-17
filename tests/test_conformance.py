@@ -5,6 +5,7 @@ or an example of `nexkit/protocol/v1/examples/state/` with fields set), and even
 each with the state, the `changed` flag and the kinds of actions it must give, or the error it
 must be refused with. A step may also name fields of the state to `expect`, by dotted path, the
 fields, by dotted path, that must be `absent`, and `policies` that the host sends from that step on.
+It may name the `reason` that the answer gives and the kind of action it gives as `waitFor`.
 Events name only what a case needs; the runner fills in the rest, each with an id of its own
 unless the case gives one. A `note` is for people.
 
@@ -14,9 +15,11 @@ action of the answer is pending, whole, an action leaves `pending` only with its
 cancel or its loss, a notice stays pending only while attention says it, and a fix round waits
 to be issued (`rounds.due`) only in `fixing`. A state keeps a round's questions only while they
 wait: in `awaitingApproval`, with attention naming them. It also checks NexKit's rule: each item
-that is not final has a work action pending, a wait, a hold or attention. Across the cases, every
-transition of the page's table is played, none that the page does not name for the case's
-policies is, and a drop is played from every state that is not final.
+that is not final has a work action pending, a wait, a hold or attention. An answer carries a
+`reason` only to a request, a request for changes or a conflict observation, and a `waitFor` only
+with `running` or `notStarted`, equal to one of the pending actions of its state. Across the
+cases, every transition of the page's table is played, none that the page does not name for the
+case's policies is, and a drop is played from every state that is not final.
 """
 
 import copy
@@ -274,11 +277,13 @@ def _relative(name, ref):
 
 def required():
     """Everything the cases must play, read from the protocol's schemas: each policy value,
-    each event kind and each action kind."""
+    each event kind, each action kind and each reason code."""
     shapes = policy_shapes(protocol.load("policies.schema.json")["properties"])
     values = set().union(*(need for need, _ in shapes.values()))
     values |= {("event", kind) for kind in kinds("event.schema.json")}
-    return values | {("action", kind) for kind in kinds("action.schema.json")}
+    values |= {("action", kind) for kind in kinds("action.schema.json")}
+    codes = protocol.load("calls/step.answer.schema.json")["properties"]["reason"]["enum"]
+    return values | {("reason", code) for code in codes}
 
 
 def played(request, answer):
@@ -292,7 +297,10 @@ def played(request, answer):
         if name in shapes:
             values |= shapes[name][1](value)
     values.add(("event", request["event"]["kind"]))
-    return values | {("action", action["kind"]) for action in answer["actions"]}
+    values |= {("action", action["kind"]) for action in answer["actions"]}
+    if "reason" in answer:
+        values.add(("reason", answer["reason"]))
+    return values
 
 
 def run_program(request):
@@ -365,6 +373,7 @@ class ConformanceTest(unittest.TestCase):
                 self.assertEqual(new, state, where)
                 self.assertEqual(answer["actions"], [], where)
             self.assertEqual(new["state"], step["state"], where)
+            self.check_reason(step, event, answer, where)
             if "actions" in step:
                 self.assertEqual([a["kind"] for a in answer["actions"]], step["actions"], where)
             for path_, value in step.get("expect", {}).items():
@@ -398,6 +407,25 @@ class ConformanceTest(unittest.TestCase):
                 seen.add(pair)
             if event["kind"] == "dropRequested" and answer["changed"]:
                 dropped.add(state["state"])
+
+    def check_reason(self, step, event, answer, where):
+        """A `reason` comes only with a request, a request for changes or a conflict
+        observation, and a `waitFor` only with `running` or `notStarted`, as one of the pending
+        actions of the answer's state. A step that names them is checked."""
+        has_reason = event["kind"] in ("requested", "changesRequested") or (
+            event["kind"] == "changeObserved" and event["conflicts"]
+        )
+        if not has_reason:
+            self.assertNotIn("reason", answer, f"{where}: a reason on another event")
+        if "waitFor" in answer:
+            self.assertIn(answer.get("reason"), ("running", "notStarted"), where)
+            self.assertIn(answer["waitFor"], answer["state"]["pending"], where)
+        elif answer.get("reason") in ("running", "notStarted"):
+            self.fail(f"{where}: {answer['reason']} names no action to wait for")
+        if "reason" in step:
+            self.assertEqual(answer.get("reason"), step["reason"], where)
+        if "waitFor" in step:
+            self.assertEqual((answer.get("waitFor") or {}).get("kind"), step["waitFor"], where)
 
     def check_outbox(self, open_, event, answer, where):
         """The pending actions after `answer`: each action it gives is pending, whole, and
@@ -469,6 +497,17 @@ class ConformanceTest(unittest.TestCase):
         self.assertIn(("policy", "reviewAfterFailingChecks", "onlyAfterPassing"), missing)
         self.assertNotIn(("policy", "reviewAfterFailingChecks", "always"), missing)
 
+    def test_a_reason_no_case_plays_is_found(self):
+        # Leave out every answer that gives `otherPlan`: the check names it.
+        covered = set()
+        for path in cases():
+            for _, step, request, text in play(json.loads(path.read_text())):
+                if "error" not in step and json.loads(text).get("reason") != "otherPlan":
+                    covered |= played(request, json.loads(text))
+        missing = required() - covered
+        self.assertIn(("reason", "otherPlan"), missing)
+        self.assertNotIn(("reason", "ended"), missing)
+
     def test_what_the_schemas_require(self):
         values = required()
         for value in (
@@ -480,6 +519,7 @@ class ConformanceTest(unittest.TestCase):
             ("policy", "retryWaits", "empty"),
             ("policy", "splits", True),
             ("policy", "fixRounds", "above minimum"),
+            ("reason", "conflictRoundsUsed"),
         ):
             self.assertIn(value, values)
 

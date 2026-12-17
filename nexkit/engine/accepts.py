@@ -260,6 +260,17 @@ class Accepts:
             and self.conflict_round_left()
         )
 
+    def conflict_why(self):
+        """Why a conflict observation starts no round, for the step's answer: a hold keeps it
+        back unless the policy is `person`, which starts none; else the rounds are used up.
+        None when none of them applies. It is worked out here, not recorded in
+        `on_conflict_found`, which many observations never reach."""
+        if self.p["conflicts"] == "person":
+            return "conflictsToPerson"
+        if self.s["hold"]:
+            return "held"
+        return None if self.conflict_round_left() else "conflictRoundsUsed"
+
     def conflict_round_left(self):
         """Whether `conflictRounds` allows another round that makes the change again or resolves
         its conflict (docs/engine-states.md#states)."""
@@ -363,7 +374,8 @@ class Accepts:
             self.check()
 
     def on_conflict_found(self):
-        # A conflict round is the engine's own work.
+        # A conflict round is the engine's own work. When none starts, `conflict_why` tells why
+        # for the step's answer.
         self.by = None
         policy, rounds = self.p["conflicts"], self.s["rounds"]
         if self.s["hold"] and policy != "person":

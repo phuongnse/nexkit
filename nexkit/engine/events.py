@@ -111,6 +111,7 @@ class Events:
 
     def on_changesRequested(self, event):
         if self.state != "ready" or not self.s["change"] or self.review_only:
+            self.why = None if self.s["change"] else "changeMissing"
             return False
         self.s["rounds"].pop("recheck", None)
         self.by = "person"
@@ -562,11 +563,13 @@ class Events:
             # Only an item that waits to start starts, and a hold or a blocker keeps it
             # waiting. One that waits in a later state, as a host's first state document may
             # leave a round that a hold kept back, starts that state's work again.
+            self.why = "blocked" if self.waiting("start") and self.waiting("blocker") else None
             if self.review_only or not self.waiting("start") or self.waiting("blocker"):
                 return False
             if state == "new" and not self.s["hold"]:
                 self.start_plan()
             elif state in FINAL or state == "new" or self.held_back(ignore=("start",)):
+                self.why = "held" if self.s["hold"] else None
                 return False
             else:
                 self.s["waits"] = [wait for wait in self.s["waits"] if wait["for"] != "start"]
@@ -575,23 +578,27 @@ class Events:
             if self.review_only or not (
                 state in ("new", "awaitingApproval", "failed") or self.waits_to_run_again()
             ):
+                self.why = "openChange" if change and not self.review_only else None
                 return False
             self.start_plan()
         elif what == "go":
             plan = (self.s["plan"] or {}).get("text", {}).get("ref")
             again = state == "working" and self.waits_to_run_again()
             if self.review_only or not (state in ("new", "awaitingApproval") or again):
+                self.why = "openChange" if change and not self.review_only else None
                 return False
             # The plan of a round that waits is approved already: a go replaces the wait whatever
             # plan it names.
             if event["plan"] != plan and not again:
                 # A go approves the plan it names: one for another plan arrives late.
+                self.why = "otherPlan"
                 return False
             if self.s["plan"]:
                 self.s["plan"]["approved"] = True
             self.start_change()
         elif what == "fix":
             if self.review_only or not change or not self.takes_request(("new", "ready", "failed")):
+                self.why = None if change else "changeMissing"
                 return False
             # A round of its own, with the policies given now. An automatic round before it
             # was judged already, or it is a round that waits, whose count stands too.
@@ -607,6 +614,7 @@ class Events:
                 self.run("fix", by=event["by"], note=event["note"])
         elif what == "review":
             if not change or not self.takes_request(("new", "ready", "failed")):
+                self.why = None if change else "changeMissing"
                 return False
             self.s["rounds"].pop("automatic", None)
             # Its checks, and a conflict found before them, follow the policies given now. It

@@ -48,6 +48,9 @@ class Plumbing:
         self.moment = None
         # "person" while the work that the step starts is a person's, or its round's rest.
         self.by = None
+        # The code that a refusal point records for a request that starts nothing, which
+        # `machine.step` answers as the reason, as docs/engine-events.md says.
+        self.why = None
 
     @property
     def state(self):

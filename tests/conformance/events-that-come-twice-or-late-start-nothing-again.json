@@ -67,7 +67,8 @@
       },
       "state": "awaitingApproval",
       "changed": false,
-      "actions": []
+      "actions": [],
+      "reason": "duplicate"
     },
     {
       "event": {

@@ -112,7 +112,8 @@ AFTER_END = ("reopened", "actionFinished", "actionLost")
 
 
 def step(state, event, policies, check):
-    """The new state and actions after `event`, and whether anything changed. `check(value,
+    """The new state and actions after `event`, whether anything changed, and why a request or
+    a conflict observation started nothing: None, or `{reason, waitFor?}` (`_why`). `check(value,
     name, where)` tells how `value` breaks the protocol's schema `name`."""
     # The time is read once, before any rule runs: a time in another form is refused the same
     # way in every state.
@@ -146,7 +147,7 @@ def step(state, event, policies, check):
         # catches up (docs/engine-states.md#states).
         changed = work.reconcile() or changed
     if not changed:
-        return before, [], False
+        return before, [], False, _why(work, before, event, [])
     if work.review_only:
         _never_writes(work.actions)
     work.s["revision"] += 1
@@ -158,7 +159,38 @@ def step(state, event, policies, check):
     found = check(work.s, "state.schema.json", "state")
     if found:
         raise EngineError(f"The answer would break the state's schema: {'; '.join(found[:3])}")
-    return work.s, work.actions, True
+    return work.s, work.actions, True, _why(work, before, event, work.actions)
+
+
+def _why(work, before, event, actions):
+    """Why `event` started no agent run or checks, or no conflict round, for the step's answer
+    (docs/engine-events.md#why-the-engine-starts-nothing): None for any event that has no
+    reason, or that started what it asked for. The codes that describe the item come first, then
+    the run that is pending, then the cause that a refusal point recorded."""
+    kind = event["kind"]
+    conflict = kind == "changeObserved" and event["conflicts"]
+    if kind not in ("requested", "changesRequested") and not conflict:
+        return None
+    given = {action["kind"] for action in actions}
+    if given & ({"runAgent", "replaceChange"} if conflict else {"runAgent", "runChecks"}):
+        return None
+    if before is not None and event["id"] in before["recentEvents"]:
+        return {"reason": "duplicate"}
+    if work.final():
+        return {"reason": "ended"}
+    if work.review_only and (
+        conflict or kind == "changesRequested" or event["what"] not in ("review", "retry")
+    ):
+        return {"reason": "reviewOnly"}
+    if conflict and work.conflict_why():
+        return {"reason": work.conflict_why()}
+    run = next((a for a in work.s["pending"] if a["kind"] in ("runAgent", "runChecks")), None)
+    if run:
+        return {
+            "reason": "running" if run.get("started") else "notStarted",
+            "waitFor": copy.deepcopy(run),
+        }
+    return {"reason": work.why or "wrongState"}
 
 
 def _never_writes(actions):

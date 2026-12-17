@@ -108,7 +108,8 @@
       "expect": {
         "rounds.counted": 1,
         "pending.-1.stage": "fix"
-      }
+      },
+      "reason": "notStarted"
     }
   ]
 }

@@ -1123,6 +1123,25 @@ def _question_lines(items):
     return lines
 
 
+def _take_changes(gh, cfg, issue):
+    """Take the writers' comments and edits of work item `issue` that arrived while the round
+    ran (`host.take` with `changes_only`), so that the engine decides the round's end with a
+    change of requirements that the host already knows about. A command, a review or a label
+    change stays at its source for its own run. A take that fails only warns: the round ends
+    as it would without it."""
+    from . import host, item_state
+
+    try:
+        taken = host.take(gh, cfg, issue, changes_only=True)
+    except (host.Refused, item_state.StateError, item_state.Moved, GitHubError) as exc:
+        print(
+            f"::warning::Could not take the events of #{issue} before the round's end: "
+            f"{autopilot.logged(exc)}"
+        )
+        return
+    print(f"Took {len(taken)} event(s) of #{issue} before the round's end.")
+
+
 def _taken(gh, cfg, number):
     """Whether autopilot takes issue `number` (`host.item_taken`)."""
     from .host import item_taken
@@ -3812,6 +3831,9 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
         except Refused as error:
             why = autopilot.logged(error)
             print(f"::warning::The state of #{decision['issue']} does not hold the round: {why}")
+
+    if not person and decision.get("issue"):
+        _take_changes(gh, cfg, decision["issue"])
 
     def ended(given, now=None):
         """What the engine answers to this round's checks and a review that is not a

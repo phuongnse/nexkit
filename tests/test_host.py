@@ -1849,6 +1849,34 @@ class TakeTest(TestCase):
         self.assertEqual((stored["agent"], stored["model"]), (expected["agent"], "opus"))
         self.assertNotEqual(stored["model"], agent.action_for("implement", cfg)["model"])
 
+    def test_in_its_changes_only_mode_it_stores_a_writers_comment_and_stops_at_a_command(self):
+        restate(self.gh, 42, state="ready", pending=[])
+        remark = self.gh.human_comment(6, "Allow 300.", login="alice", at=LATER)
+        asked = self.gh.human_comment(6, "/nexkit review", login="alice", at="2026-01-02T00:00:01Z")
+        after = self.gh.human_comment(6, "And 400.", login="alice", at="2026-01-02T00:00:02Z")
+        [(event, _)] = host.take(self.gh, self.CFG, 42, changes_only=True)
+        self.assertEqual((event["kind"], event["id"]), ("commented", f"comment-{remark['id']}"))
+        self.assertIn("requirementsChanged", self.state())
+        self.assertEqual(self.cursor(), (LATER, f"comment-{remark['id']}"))
+        self.assertIn((remark["id"], "eyes"), self.gh.reactions)
+        self.assertEqual([r for r in self.gh.reactions if r[0] in (asked["id"], after["id"])], [])
+        # The command and the comment after it are still at their source for the run that follows.
+        taken = host.take(self.gh, self.CFG, 42)
+        self.assertEqual(
+            [e["id"] for e, _ in taken][:1], [f"comment-{asked['id']}"], [e["id"] for e, _ in taken]
+        )
+        self.assertEqual(self.cursor(), ("2026-01-02T00:00:02Z", f"comment-{after['id']}"))
+
+    def test_in_its_changes_only_mode_it_takes_nothing_while_the_state_holds_questions(self):
+        items = [{**ASKED, "replans": []}]
+        asked = {"ref": "a1", "stage": "fix", "items": items, "noChange": False}
+        restate(self.gh, 42, questions=asked)
+        remark = self.gh.human_comment(6, "Allow 300.", login="alice", at=LATER)
+        with mock.patch.object(host, "step", side_effect=AssertionError("answered")):
+            self.assertEqual(host.take(self.gh, self.CFG, 42, changes_only=True), [])
+        self.assertIsNone(self.cursor())
+        self.assertNotIn((remark["id"], "eyes"), self.gh.reactions)
+
     def test_taking_again_after_the_events_were_taken_changes_nothing(self):
         self.gh.human_comment(42, "/nexkit plan", at=LATER)
         self.gh.human_comment(42, "Thanks", login="bob", at=LATER)
@@ -4624,27 +4652,29 @@ def not_filed(*causes):
 
 # The positions of the `merged` round, as (method, n), after the review was posted, and of the
 # `fix` round. A stop that comes later than the merge, or than the save of the pull request's
-# state, fails for that cause as well.
+# state, fails for that cause as well. The take of the writers' changes before the round's end
+# (`report._take_changes`) reads three comment lists, calls 2 to 4, so the later ones count
+# from 5, and a stop inside it only warns.
 MERGED_AFTER_REVIEW = (
-    ("comments", 4),
+    ("comments", 7),
     ("issue_comment", 0),
     ("update_comment", 0),
-    ("comments", 6),
+    ("comments", 9),
     ("issue_comment", 1),
     ("update_comment", 1),
 )
 MERGED_AFTER_MERGE = (
-    ("comments", 17),
+    ("comments", 20),
     ("comment", 1),
     ("comment", 2),
-    ("comments", 19),
+    ("comments", 22),
     ("comment", 3),
 )
-FIX_AFTER_REVIEW = (*MERGED_AFTER_REVIEW, ("comments", 7), ("comment", 0))
-FIX_AFTER_SAVE = (("comment", 1), ("dispatch", 0), ("comments", 9), ("comment", 2))
+FIX_AFTER_REVIEW = (*MERGED_AFTER_REVIEW, ("comments", 10), ("comment", 0))
+FIX_AFTER_SAVE = (("comment", 1), ("dispatch", 0), ("comments", 12), ("comment", 2))
 KNOWN = {
     **{
-        (scenario, status, "comments", 2): not_filed(STATE_READ_AS_MISSING)
+        (scenario, status, "comments", 5): not_filed(STATE_READ_AS_MISSING)
         for scenario in ("merged", "fix")
         for status in (403, 502)
     },

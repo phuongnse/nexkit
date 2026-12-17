@@ -1664,12 +1664,10 @@ def stored(gh, cfg, number):
         return None, None
 
 
-def _stored_count(state, kept, key):
-    """The stored `rounds[key]` of `state`, or the count `kept` that the caller gives when no state
-    can be read (no configuration, or a read that failed), which is the only count left then."""
-    if state is not None:
-        return int((state.get("rounds") or {}).get(key) or 0)
-    return max(int(kept or 0), 0)
+def _stored_count(state, key):
+    """The stored `rounds[key]` of `state`, or 0 when no state can be read (no configuration,
+    or a read that failed): nothing is counted from comments."""
+    return int(((state or {}).get("rounds") or {}).get(key) or 0)
 
 
 def wait_id(doc, kind):
@@ -5203,12 +5201,12 @@ def stopped_counts(gh, cfg, issue, pr, head, by_host, write=False):
     if write and not by_host:
         doc = stored(gh, cfg, issue)[1] if cfg is not None else None
         if doc is not None and _run_event_id() in doc["recentEvents"]:
-            return _stored_count(doc, 0, "counted")
+            return _stored_count(doc, "counted")
         pending = (doc or {}).get("pending") or []
         if doc is not None and not any(
             a["kind"] == "runAgent" and a.get("stage") == "fix" for a in pending
         ):
-            return _stored_count(doc, 0, "counted")
+            return _stored_count(doc, "counted")
     if by_host:
         text = "The host stopped the round before its review."
         event = _event("stopped", issue, None, f"stop-{pr}-{version}", outcome="other", text=text)

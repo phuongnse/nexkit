@@ -1024,6 +1024,9 @@ class WaitCases(test_autopilot.AnswerAndSplitCase):
         for number in range(rounds):
             row = {"round": number + 9, "trigger": "fix (auto, conflicts)", "url": f"c{number}"}
             pipe.gh.comment(6, render_run({**row, "status": "success", "conflicts": True}))
+        # The count is the stored one: the engine's, which the round comments do not decide.
+        stored = item_state.read(pipe.gh, 5)[1]["rounds"]
+        test_host.restate(pipe.gh, 5, rounds={**stored, "conflicts": rounds})
         pipe.gh.pulls[6]["mergeable"] = False
         return autopilot._assess(pipe.gh, pipe.cfg, pipe.gh.issue(5), {5: 6}, where=self.where())
 

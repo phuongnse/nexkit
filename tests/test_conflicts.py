@@ -737,7 +737,6 @@ class StoredConflictCountTest(unittest.TestCase):
 
     def test_the_stored_count_at_the_limit_is_used_up_for_every_reader(self):
         self.store(self.LIMIT)
-        self.assertIn("used up", self.pull_item()["attention"])
         self.assertIn("used up", autopilot._conflict_wait(self.gh, self.cfg, 5, 6))
         [step] = [s for s in autopilot.preview(self.gh, self.cfg)[1] if s["number"] == 5]
         self.assertIn("automatic conflict rounds are used up", step["reason"])

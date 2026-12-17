@@ -203,7 +203,7 @@ class MergeRuleTests(OutcomeCase):
                 with self.subTest(site=site, option=number):
                     stop = self.refused(site)
                     self.assertTrue(patterns[site].match(stop.reply), stop.reply)
-                    self.assertIn(stop.reply, self.listed(stop), "the reason is not listed")
+                    self.assertIn(6, self.listed(stop), "the item is not listed")
                     self.assertEqual(self.merged(), [])
                     if callable(option):
                         option(self, stop)
@@ -212,7 +212,7 @@ class MergeRuleTests(OutcomeCase):
                         self.assertEqual(set(option) - set(named), set(), stop.reply)
                         self.follow(stop, option)
                     self.assertEqual(self.merged(), [(6, HEAD)], "the pull request did not merge")
-                    self.assertNotIn(stop.reply, self.listed(stop), "the reason is still listed")
+                    self.assertNotIn(6, self.listed(stop), "the item is still listed")
 
     def test_each_pair_of_the_code_has_a_case_and_each_case_a_pair(self):
         self.assertEqual(len(reasons.pairs()), 12)

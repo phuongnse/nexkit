@@ -154,7 +154,7 @@ The automatic fix rounds used, a transient review's runs again and the conflict 
 
 A conflict round that the push run, the schedule or another item's merge dispatches is counted by its own run in the item's group, which sends the conflict through the engine, stores one more conflict round used and the pending fix round, and starts the round only when the engine answers one.
 
-The host counts conflict rounds and branch updates only from the stored `rounds`, never from round comments. When an item's state cannot be read, the sweep, the push run and autopilot start no conflict round, say that a person decides and claim no count, and `nexkit status` does not call the rounds used up.
+The host counts conflict rounds and branch updates only from the stored `rounds`, never from round comments. When an item's state cannot be read, the sweep, the push run and autopilot start no conflict round, say that a person decides and claim no count, and `nexkit status` lists no reason from the engine for it.
 
 A conflict round whose agent job found that git already merges the base branch cleanly, and that GitHub did not report a conflict, sends the pending fix run's result with `upToDate`, named by the pull request, its head and the run, and stores the engine's answer (`host.conflict_up_to_date`). It counts no automatic fix round: the stored `rounds.counted` and the pull request's `auto_fixes` stay as they were. The engine gives the conflict round back, so the stored `rounds.conflicts` goes back by one.
 

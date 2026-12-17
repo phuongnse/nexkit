@@ -3269,7 +3269,8 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(len(pipe.gh.comments_matching(5, "a person is needed")), 1)
         reason = autopilot.person(*autopilot.REOPENED)
         needs = collect(pipe.gh, pipe.cfg, workers=1)["needs_person"]
-        self.assertEqual(needs, [{"number": 6, "kind": "pull_request", "reason": reason}])
+        # Autopilot's wait names the reopening, on the issue: the stored state names no reason.
+        self.assertEqual(needs, [{"number": 5, "kind": "issue", "reason": reason}])
 
     def test_a_held_merge_merges_once_the_label_is_removed(self):
         def script(pipe, inputs):

@@ -152,9 +152,7 @@ ALLOWED = {
     "state.empty_state": (1, COUNT),
     "state.next_round": (1, COUNT),
     "state.render_state": (1, SHOWN),
-    "status.collect": (2, REASON),
-    "status.issue_item": (2, REASON),
-    "status.pull_item": (2, both(COUNT, REASON)),
+    "status.collect": (1, REASON),
 }
 
 

@@ -30,7 +30,7 @@ from tests import reasons
 from tests.support import store_fields
 from tests.test_reasons_engine_merge import CASES as ENGINE_CASES
 from tests.test_reasons_merge_rules import CASES as RULE_CASES
-from tests.test_reasons_outcomes import OutcomeCase, Stop, config, config_off
+from tests.test_reasons_outcomes import UNLISTED, OutcomeCase, Stop, config, config_off
 from tests.test_report import HEAD, decision
 
 PULL = 6
@@ -363,6 +363,7 @@ class MergeWaitTests(MergeWaitCase):
         self.fresh()
         stop = getattr(self, LOCAL[name][0])()
         self.assertTrue(stop.reply, name)
+        stop.name = name
         return stop
 
     def test_each_case_names_the_step_of_its_site(self):
@@ -372,8 +373,12 @@ class MergeWaitTests(MergeWaitCase):
                 self.assertTrue(stop.reply.startswith(step), stop.reply)
                 self.assertIn(WHY[name], stop.reply)
                 shown = status.collect(self.gh, stop.cfg, workers=1)["needs_person"]
-                listed = self.listed(stop) + [item["reason"] for item in shown]
-                self.assertIn(stop.reply, listed, "the reason is not listed")
+                # Status lists the item for the reason that its stored state names, in its own
+                # words, or autopilot's section words it as the mention does.
+                words = [item["reason"] for item in shown]
+                if name not in UNLISTED:
+                    listed = (stop.pull or 5) in self.listed(stop) or stop.reply in words
+                    self.assertTrue(listed, "the item is not listed")
                 if pair:
                     self.assertTrue(reasons.pairs(modules=("report",))[pair].match(stop.reply))
 

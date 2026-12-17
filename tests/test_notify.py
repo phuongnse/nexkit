@@ -4,6 +4,7 @@ import json
 import os
 import unittest
 
+from nexkit import host, item_state
 from nexkit import report as report_module
 from nexkit.autopilot import mention_text, person
 from nexkit.config import ConfigError, validate
@@ -351,15 +352,17 @@ class MentionTests(RoundCase):
             self.assertIn(f"- `{c['item'].strip()}`: `{c['evidence'].strip()}`", text)
         self.assertNotIn("more", text)
         self.assertNotIn("…", text)
-        # `nexkit status --json` gives the reason the mention gives.
         [row] = self.gh.run_comments(6)
-        reason = row["run"]["attention"]
-        self.assertEqual(text, f"@owner a person is needed: {reason}")
+        self.assertEqual(text, f"@owner a person is needed: {row['run']['attention']}")
+        # `nexkit status --json` lists the pull request with the words of its stored reason,
+        # which point to the round's comment for the items and their evidence.
+        stored = item_state.read(self.gh, 5)[1]
+        reason = host.attention_words(stored["attention"], stored, pull=6, base="main")
         data = json.loads(to_json(collect(self.gh, cfg, workers=1)))
         self.assertIn({"number": 6, "kind": "pull_request", "reason": reason}, data["needs_person"])
-        # Its text form puts each item on a line of its own.
-        shown = render(collect(self.gh, cfg, workers=1))
-        self.assertIn(f"\n         - `{review['output']['checklist'][1]['item'].strip()}`", shown)
+        self.assertEqual(stored["attention"]["reason"], "personChecklistItem")
+        self.assertIn("in the round's comment on #6", reason)
+        self.assertIn(reason.split("\n")[0], render(collect(self.gh, cfg, workers=1)))
 
     def test_a_carried_approval_keeps_the_evidence_of_each_item(self):
         review = self.person_review("Rule A")

@@ -11,11 +11,10 @@ import json
 import textwrap
 from concurrent.futures import ThreadPoolExecutor
 
-from . import autopilot, item_state
+from . import autopilot, host, item_state
 from .config import DEFAULTS
 from .github import GitHubError
 from .maintain import is_retry
-from .report import READY
 from .route import issue_from_branch
 from .snapshot import Snapshot
 from .state import (
@@ -68,8 +67,6 @@ def issue_item(issue, comments, open_pulls):
     item.update(link=_link(comment), run=run.get("url"), command=run.get("command"))
     status, command = run.get("status"), run.get("command")
     handed_on = number in open_pulls and autopilot.in_pull_request(run)
-    if run.get("attention") and not handed_on and status != CONTINUED:
-        item["attention"] = run["attention"]
     if handed_on:
         # `/nexkit go` paused on its pull request's review, or waits to run it again, or
         # carries on there: the pull request's own item says what it needs.
@@ -80,18 +77,15 @@ def issue_item(issue, comments, open_pulls):
     elif is_retry(run):
         # Its command runs again after a transient error, once its wait has passed.
         item.update(state="retrying", retry_at=run["resume"].get("at"))
-        item.pop("attention", None)
     elif status == PAUSED:
         item["state"] = "paused"
         item["resume_at"] = (run.get("resume") or {}).get("at")
     elif status != SUCCESS:
         item["state"] = "failed"
-        item.setdefault("attention", autopilot.failed_reason(command))
     elif command == "plan":
         item.update(state="planned", link=(item.get("plan") or {}).get("url") or item["link"])
     elif number in open_pulls:
         item.update(state="in_pull_request", pull=open_pulls[number])
-        item.pop("attention", None)  # the pull request's own item says what it needs
     else:
         item["state"] = "implemented"
     return item
@@ -135,10 +129,9 @@ def pull_state(run, conflicting):
     return "failing"
 
 
-def pull_item(pull, comments, cfg, stored=None):
-    """The status of an open NexKit pull request. `stored` is the state document of its
-    issue, whose `rounds.conflicts` says whether the automatic conflict rounds are used up;
-    without one, nothing is counted as used."""
+def pull_item(pull, comments):
+    """The status of an open NexKit pull request. What it needs from a person is not here: it
+    comes from the stored state (`collect`)."""
     number = pull["number"]
     rounds = [(c, run) for c, run in _runs(comments) if "round" in run]
     mergeable = pull.get("mergeable")
@@ -171,32 +164,6 @@ def pull_item(pull, comments, cfg, stored=None):
     elif state == "waiting":
         wait = meaningful.get("ci_wait") or {}
         item.update(waits_for=wait.get("bug"), reason=ci_wait_reason(wait))
-    attention = (meaningful if run.get("status") == SUCCESS else run).get("attention")
-    used = (
-        int(((stored or {}).get("rounds") or {}).get("conflicts") or 0)
-        >= cfg["conflicts"]["max_rounds"]
-    )
-    base = pull["base"]["ref"]
-    fix = "comment `/nexkit fix` on it, with any rule the conflict needs"
-    if state == "conflicting" and not cfg["conflicts"]["auto_resolve"]:
-        why = "with `conflicts.auto_resolve` off, NexKit starts no round to resolve conflicts"
-        attention = autopilot.person(fix, f"it conflicts with `{base}`, and {why}")
-    elif state == "conflicting" and used:
-        why = f"it conflicts with `{base}`, and its automatic conflict rounds are used up"
-        attention = autopilot.person(fix, why)
-    elif state in ("running", "retrying", "conflicting"):
-        attention = None
-    elif meaningful.get("outcome") == autopilot.PULL_CLOSED and run.get("status") == SUCCESS:
-        attention = autopilot.person(*autopilot.REOPENED)
-    elif not attention and state in ("failed", "blocked"):
-        attention = autopilot.person(
-            "read the last round's comment for why, then post its command again",
-            "the last round failed",
-        )
-    elif not attention and state == "ready" and not cfg["merge"]["auto"]:
-        attention = READY
-    if attention:
-        item["attention"] = attention
     return item
 
 
@@ -287,6 +254,15 @@ def _stored_state(gh, pull):
         return None
 
 
+def _issue_state(comments):
+    """The state document among `comments` of an issue, or None when it has none or someone
+    but the App changed it."""
+    try:
+        return item_state.find(comments)[1]
+    except (item_state.Edited, item_state.StateError):
+        return None
+
+
 def collect(gh, cfg=None, merges=MERGES, workers=WORKERS, progress=None, batch=True):
     """Everything `nexkit status` shows, as a JSON-serialisable dict. It reads GitHub once
     through a `Snapshot`, the open issues and pull requests in batches, saying how far it
@@ -316,16 +292,22 @@ def collect(gh, cfg=None, merges=MERGES, workers=WORKERS, progress=None, batch=T
         ]
         open_pulls = {issue_from_branch(p["head"]["ref"]): p["number"] for p in pulls}
         # Pull details hold `mergeable`; GitHub may still be working it out (null).
-        details = pool.map(lambda p: {**p, **gh.pull(p["number"])}, pulls)
+        details = list(pool.map(lambda p: {**p, **gh.pull(p["number"])}, pulls))
         pull_comments = pool.map(lambda p: gh.comments(p["number"]), pulls)
-        issue_comments = pool.map(lambda i: gh.comments(i["number"]), issues)
-        pull_states = pool.map(lambda p: _stored_state(gh, p), pulls)
-        pull_items = [
-            pull_item(p, c, cfg, stored=s)
-            for p, c, s in zip(details, pull_comments, pull_states, strict=True)
-        ]
+        issue_comments = list(pool.map(lambda i: gh.comments(i["number"]), issues))
+        pull_states = list(pool.map(lambda p: _stored_state(gh, p), pulls))
+        pull_items = [pull_item(p, c) for p, c in zip(details, pull_comments, strict=True)]
         issue_items = [
             issue_item(i, c, open_pulls) for i, c in zip(issues, issue_comments, strict=True)
+        ]
+        # The state document of each item that waits where a person acts: a pull request's
+        # issue on the pull request, any other issue on itself.
+        documents = [
+            (("pull_request", p["number"]), d, p) for p, d in zip(details, pull_states, strict=True)
+        ] + [
+            (("issue", i["number"]), _issue_state(c), None)
+            for i, c in zip(issues, issue_comments, strict=True)
+            if i["number"] not in open_pulls
         ]
         candidates = closed[: merges * 2]
         if isinstance(gh, Snapshot):
@@ -343,11 +325,28 @@ def collect(gh, cfg=None, merges=MERGES, workers=WORKERS, progress=None, batch=T
             _split_waits_for(gh, cfg, item)
     issue_items = sorted((i for i in issue_items if i), key=lambda i: i["number"])
     pull_items.sort(key=lambda p: p["number"])
+    words = {}
+    for key, doc, pull in documents:
+        if doc is None:
+            continue
+        # The reason the engine stored, or that of a pending action that waits for a person.
+        attention = doc.get("attention") or next(
+            (a for a in doc.get("pending") or [] if a.get("kind") == "needPerson"), None
+        )
+        if attention:
+            base = pull["base"]["ref"] if pull else None
+            words[key] = host.attention_words(
+                attention, doc, pull=pull and pull["number"], base=base
+            )
+    for kind, items in (("issue", issue_items), ("pull_request", pull_items)):
+        for item in items:
+            if (kind, item["number"]) in words:
+                item["attention"] = words[kind, item["number"]]
     needs = [
-        {"number": item["number"], "kind": kind, "reason": item["attention"]}
-        for kind, items in (("issue", issue_items), ("pull_request", pull_items))
-        for item in items
-        if item.get("attention")
+        {"number": number, "kind": kind, "reason": reason}
+        for (kind, number), reason in sorted(
+            words.items(), key=lambda w: (w[0][0] != "issue", w[0][1])
+        )
     ]
     data = {
         "repository": gh.repository,

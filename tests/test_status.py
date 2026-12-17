@@ -8,14 +8,14 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
-from nexkit import autopilot, cli
+from nexkit import autopilot, cli, host, item_state, protocol
 from nexkit.config import CONFIG_PATH
 from nexkit.github import GitHubError
 from nexkit.report import READY
 from nexkit.state import PLAN_MARKER, profile_record, render_run
 from nexkit.status import collect, render
 from nexkit.usage import iso, shown
-from tests.support import APP, BOT_LOGIN, CLAUDE, FakeGitHub, make_config
+from tests.support import APP, BOT_LOGIN, CLAUDE, FakeGitHub, make_config, store_fields
 
 
 class StatusTests(unittest.TestCase):
@@ -38,6 +38,17 @@ class StatusTests(unittest.TestCase):
             "status": status,
         }
         self.gh.comment(number, render_run({**row, **run}))
+
+    def stored(self, number, attention=None, **fields):
+        """Store the state of issue `number` as the engine leaves it, with `attention` and
+        `fields` over the first state."""
+        doc = host.created_state(self.gh, make_config(), number)
+        stored = {**doc, **fields, "attention": attention}
+        self.assertTrue(item_state.write(self.gh, number, stored, (None, None)))
+        return stored
+
+    def stored_doc(self, number):
+        return item_state.read(self.gh, number)[1]
 
     def merged(self, number, issue, at, by="nexkit-acme[bot]"):
         self.gh.add_pull(number, issue, state="closed")
@@ -62,6 +73,12 @@ class StatusTests(unittest.TestCase):
         self.round(
             6, 1, outcome="ready", attention="the pull request is ready for a human decision"
         )
+        # What waits for a person comes from the stored states alone.
+        ask = {"reason": "question", "text": "The plan has questions.", "ref": None}
+        self.stored(2, ask, state="awaitingApproval")
+        crashed = {"reason": "failed", "text": "The run stopped on an error.", "ref": None}
+        self.stored(4, crashed, state="failed")
+        self.stored(5, {"reason": "accept", "text": "The change passed.", "ref": None})
         self.gh.add_pull(8, 9)
         self.gh.pulls[8]["mergeable"] = False
         self.round(8, 1, outcome="needs_human", attention="checks or review still need attention")
@@ -119,27 +136,24 @@ class StatusTests(unittest.TestCase):
             [(20, [{"workflow": "ci.yml", "url": None, "state": "success"}]), (24, [])],
         )
         self.assertEqual(
-            [(n["number"], n["reason"]) for n in data["needs_person"]],
+            [(n["number"], n["kind"], n["reason"]) for n in data["needs_person"]],
             [
-                (2, "the plan has questions"),
-                (4, "the run stopped on an error"),
-                (6, "the pull request is ready for a human decision"),
-                (
-                    8,
-                    "comment `/nexkit fix` on it, with any rule the conflict needs. It conflicts "
-                    "with `main`, and with `conflicts.auto_resolve` off, NexKit starts no round "
-                    "to resolve conflicts",
-                ),
-                (14, READY),
-                (16, READY),
+                (2, "issue", autopilot.QUESTIONS_REASON),
+                (4, "issue", host.attention_words(crashed, self.stored_doc(4))),
+                (6, "pull_request", READY),
             ],
         )
+        # A pull request whose round comment says something and whose state says nothing is
+        # not listed, and the entry of an issue with a pull request goes on the pull request.
+        self.assertEqual(pulls[6]["attention"], READY)
+        self.assertNotIn("attention", pulls[14])
+        self.assertNotIn("attention", issues[5])
         text = render(data)
         self.assertIn("#2     planned          Issue 2 (profile hard)", text)
         self.assertIn("#10    running", text)
         self.assertIn("round 2 (fix)", text)
         self.assertIn("[ci.yml: success]", text)
-        self.assertTrue(text.rstrip().endswith(f"#16    {READY}"))
+        self.assertTrue(text.rstrip().endswith(f"#6     {READY}"))
 
     def test_a_command_that_waits_to_run_again_after_a_transient_error_needs_nobody(self):
         at = iso(datetime.now(UTC) + timedelta(minutes=30))
@@ -179,7 +193,7 @@ class StatusTests(unittest.TestCase):
         self.assertEqual(data["pull_requests"][0]["state"], "conflicting")
         self.assertEqual(data["needs_person"], [])
 
-    def test_a_pull_request_whose_issue_closed_waits_for_a_person_to_merge_it(self):
+    def test_a_pull_request_whose_issue_closed_lists_no_reason_of_its_round(self):
         self.gh.add_pull(8, 9)
         reason = (
             "the issue closed before NexKit merged its pull request; merge or close it yourself"
@@ -187,14 +201,94 @@ class StatusTests(unittest.TestCase):
         self.round(8, 1, outcome="merge_issue_closed", attention=reason)
         data = collect(self.gh, make_config(merge={"auto": True}), workers=1)
         self.assertEqual(data["pull_requests"][0]["state"], "ready")
-        self.assertEqual(
-            data["needs_person"], [{"number": 8, "kind": "pull_request", "reason": reason}]
-        )
+        # The round's own text is no reason: only the stored state names one.
+        self.assertEqual(data["needs_person"], [])
         # Release 6.3.0 gave this outcome to a pull request a person merged first.
         self.merged(8, 9, "2026-11-07T07:45:41Z", by="olivia")
         for cfg in (make_config(merge={"auto": True}), make_config(autopilot={"enabled": True})):
             data = collect(self.gh, cfg, workers=1)
             self.assertEqual((data["pull_requests"], data["needs_person"]), ([], []))
+
+    def test_every_reason_of_the_engine_is_listed_with_its_words(self):
+        reasons = protocol.load("common.schema.json")["$defs"]["attentionReason"]["enum"]
+        self.assertEqual(set(host.ATTENTION_WORDS), set(reasons))
+        for number, reason in enumerate(reasons, 100):
+            with self.subTest(reason=reason):
+                self.gh.add_issue(number, title=f"Issue {number}")
+                self.command(number, "plan", "success", outcome="planned")
+                attention = {"reason": reason, "text": "The engine's text.", "ref": None}
+                doc = self.stored(number, attention)
+                data = collect(self.gh, make_config(), workers=1)
+                [need] = [n for n in data["needs_person"] if n["number"] == number]
+                self.assertEqual(need["kind"], "issue")
+                self.assertEqual(need["reason"], host.attention_words(attention, doc))
+                self.assertTrue(need["reason"].strip())
+                self.assertNotIn("@", need["reason"])
+
+    def test_a_pending_action_for_a_person_is_listed_with_its_reasons_words(self):
+        self.command(3, "plan", "success", outcome="planned")
+        asked = {"id": "a1", "next": None, "kind": "needPerson", "reason": "askedAgain"}
+        self.stored(3, None, pending=[{**asked, "text": "Asked again.", "ref": None}])
+        data = collect(self.gh, make_config(), workers=1)
+        self.assertEqual(
+            data["needs_person"], [{"number": 3, "kind": "issue", "reason": autopilot.REPEATED}]
+        )
+
+    def test_a_conflicting_pull_request_with_no_stored_reason_needs_nobody(self):
+        self.gh.add_issue(9, title="Issue 9")
+        self.gh.add_pull(8, 9)
+        self.gh.pulls[8]["mergeable"] = False
+        self.round(8, 1, outcome="needs_human", attention="checks or review still need attention")
+        self.round(8, 2, status="failure", outcome="agent_error", attention="it crashed")
+        self.stored(9, None, state="ready")
+        for auto_resolve in (True, False):
+            with self.subTest(auto_resolve=auto_resolve):
+                cfg = make_config(conflicts={"auto_resolve": auto_resolve})
+                data = collect(self.gh, cfg, workers=1)
+                self.assertEqual(data["pull_requests"][0]["conflicting"], True)
+                self.assertEqual(data["needs_person"], [])
+                self.assertNotIn("attention", data["pull_requests"][0])
+
+    def test_a_round_comments_attention_with_no_stored_reason_lists_nothing(self):
+        self.command(4, "go", "failure", outcome="agent_error", attention="the run crashed")
+        self.gh.add_pull(6, 5)
+        self.round(6, 1, outcome="ready", attention="a human decides")
+        self.stored(5, None, state="ready")
+        data = collect(self.gh, make_config(), workers=1)
+        self.assertEqual({i["number"]: i["state"] for i in data["issues"]}[4], "failed")
+        self.assertEqual(data["needs_person"], [])
+
+    def test_a_refused_merge_of_a_conflicting_change_gives_the_conflict_step(self):
+        self.gh.add_pull(6, 5)
+        self.gh.pulls[6]["mergeable"] = False
+        self.round(6, 1, outcome="ready")
+        seen = {"changeId": "6", "version": "a" * 40, "conflicts": True, "merged": False}
+        seen["empty"] = False
+        refused = {"reason": "acceptRefused", "text": "The accept was refused.", "ref": None}
+        self.stored(5, refused, state="ready", observed=seen)
+        data = collect(self.gh, make_config(), workers=1)
+        [need] = data["needs_person"]
+        self.assertEqual((need["number"], need["kind"]), (6, "pull_request"))
+        self.assertTrue(
+            need["reason"].startswith(
+                "comment `/nexkit fix` on pull request #6, with any rule the conflict needs. "
+                "It conflicts with `main`, and NexKit starts no more rounds"
+            ),
+            need["reason"],
+        )
+        # With no conflict, a refusal gives the step for a refused merge and the engine's text.
+        self.stored_doc(5)
+        store_fields(self.gh, 5, observed={**seen, "conflicts": False})
+        data = collect(self.gh, make_config(), workers=1)
+        self.assertIn("merge the pull request yourself", data["needs_person"][0]["reason"])
+        self.assertIn("`The accept was refused.`", data["needs_person"][0]["reason"])
+
+    def test_an_issue_with_no_state_comment_gets_no_entry_from_the_engine(self):
+        self.command(4, "go", "failure", outcome="agent_error", attention="the run crashed")
+        self.gh.add_pull(6, 5)
+        self.round(6, 1, outcome="needs_human", attention="checks or review still fail")
+        data = collect(self.gh, make_config(), workers=1)
+        self.assertEqual(data["needs_person"], [])
 
     def split_wait(self):
         """Pull request 8 waits as `split_waiting`. Its issue 9 is a part that autopilot filed of

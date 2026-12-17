@@ -419,10 +419,8 @@ class OutcomeCase(ReportCase):
         needs = {"publish": {"outputs": {"result": json.dumps(posted)}}}
         outcome = self.needing(needs, decision("plan"), cfg)
         self.without_pull()
-        # `report` sends a plan's result to the engine only for an item that autopilot takes. Here
-        # the engine has taken it, as it has for such an item whose plan still waits for a person,
-        # so that a writer's command decides on the plan and not on the plan run that is pending.
-        host.plan_carried_on(self.gh, cfg, self.gh.issue(5), decision("plan"), plan, write=True)
+        # `report` has sent the plan's result to the engine, so that a writer's command decides
+        # on the plan and not on the plan run that is pending.
         return Stop(outcome, decision("plan"), cfg)
 
     def plan_no_change(self):

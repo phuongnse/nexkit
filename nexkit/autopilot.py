@@ -3191,17 +3191,19 @@ def _issue_outcome(gh, cfg, issue, where, found, last, plan, record, start, comm
     return _after_plan(gh, cfg, issue, plan, last, record, start, comments, write=write)
 
 
-def carries_on(gh, cfg, decision, outcome, agent, ran=None):
+def carries_on(gh, cfg, decision, outcome, agent, ran=None, planned=None):
     """Whether autopilot takes over after a run that would otherwise need a person, so
     `report` mentions nobody: it answers a plan's or a blocked round's questions, splits a
     plan that is too large or plans it again for its parts, or asks for a split after the
-    agent ran out of time."""
+    agent ran out of time. After a plan, `planned` holds the engine's actions after the plan's
+    result, which `report` sent once (`host.plan_finished`), or None when the engine refused
+    it: nothing is sent here."""
     if not takes(cfg):
         return False
     agent = agent or {}
     output = agent.get("output") or {}
     if outcome == "planned":
-        return _plan_carried_on(gh, cfg, decision, output, ran)
+        return _plan_carried_on(gh, cfg, decision, output, planned)
     if outcome == "agent_blocked" and decision["action"] == "implement":
         return _round_carried_on(gh, cfg, decision, agent, ran)
     if outcome == "agent_blocked" and decision["action"] == "fix":
@@ -3261,18 +3263,15 @@ def _stop_carried_on(gh, cfg, decision, agent, ran=None):
         return False
 
 
-def _plan_carried_on(gh, cfg, decision, output, ran=None):
-    """Whether autopilot carries on after a plan, as the engine decides what follows it
-    (`host.plan_carried_on`). One whose next step the engine refuses to decide needs a
-    person."""
-    from .host import Refused, plan_carried_on
+def _plan_carried_on(gh, cfg, decision, output, planned):
+    """Whether autopilot carries on after a plan, as the engine's answer after it decides
+    (`host.plan_carries_on`), which `report` stored once. One whose next step the engine refused
+    to decide (`planned` None) needs a person. Sends nothing."""
+    from .host import plan_carries_on
 
     try:
-        issue = gh.issue(decision["issue"])
-        return taken(gh, cfg, issue) and plan_carried_on(
-            gh, cfg, issue, decision, output, ran, write=True
-        )
-    except (GitHubError, Refused):
+        return taken(gh, cfg, gh.issue(decision["issue"])) and plan_carries_on(output, planned)
+    except GitHubError:
         return False
 
 

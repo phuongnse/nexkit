@@ -1988,6 +1988,37 @@ class ScenarioTests(unittest.TestCase):
         starts = [e for e in events if e.get("kind") == "requested" and e.get("what") == "go"]
         self.assertEqual(starts, [])
 
+    def test_a_plan_without_autopilot_reaches_the_engine_once_and_a_writers_go_starts_the_round(
+        self,
+    ):
+        def script(pipe, inputs):
+            return plan() if inputs["command"] == "plan" else done()
+
+        pipe = Pipeline(self, config(autopilot={"enabled": False}), script)
+        pipe.issue(5)
+        pipe.take_run(5)
+        with mock.patch.object(host.program, "call", wraps=host.program.call) as answer:
+            asked = pipe.gh.human_comment(5, "/nexkit plan", "olivia", at="2026-01-02T00:00:01Z")
+            event = {"action": "created", "issue": {"number": 5}, "comment": asked}
+            decision, _ = self.routed(pipe.gh, pipe.cfg, event)
+            self.assertEqual(decision["action"], "plan")
+            pipe.carry_out(decision)
+            named = host._run_event_id()
+            # The plan's report sent the result once, and the item moved on from `planning`.
+            state = item_state.read(pipe.gh, 5)[1]
+            self.assertEqual(state["state"], "awaitingApproval")
+            self.assertIn(named, state["recentEvents"])
+            # A writer's go, after the plan comment.
+            later = (datetime.now(UTC) + timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            went = pipe.gh.human_comment(5, "/nexkit go", "olivia", at=later)
+            event = {"action": "created", "issue": {"number": 5}, "comment": went}
+            decision, _ = self.routed(pipe.gh, pipe.cfg, event)
+            self.assertEqual(decision["action"], "implement", decision)
+        events = [call.args[1].get("event") or {} for call in answer.call_args_list]
+        results = [e for e in events if e.get("kind") == "actionFinished" and e["id"] == named]
+        self.assertEqual(len(results), 1)
+        self.assertEqual(item_state.read(pipe.gh, 5)[1]["state"], "working")
+
     def test_an_untrusted_edit_that_stops_a_merge_is_stored_as_ready_for_a_person(self):
         def at(days):
             return (datetime.now(UTC) + timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")

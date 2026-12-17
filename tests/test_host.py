@@ -37,7 +37,7 @@ from nexkit import config as configuration
 from nexkit import report as reports
 from nexkit.github import GitHubError
 from nexkit.protocol.size import MOST
-from nexkit.report import NO_CHANGE_PLAN, TOO_LARGE, needs_person, report
+from nexkit.report import NO_CHANGE_PLAN, TOO_LARGE, report
 from nexkit.route import route
 from nexkit.state import (
     PLAN_MARKER,
@@ -482,6 +482,18 @@ def asked_step(answer):
     `sweep` request, which the engine gets beside them, has no event."""
     requests = [call.args[1] for call in answer.call_args_list]
     return [request for request in requests if request["call"] == "step"]
+
+
+def carries_on_after_plan(gh, cfg, number, output):
+    """`autopilot.carries_on` after a plan, as `report` runs it: the plan's result is sent once and
+    stored (`host.plan_finished`), and `carries_on` reads that one answer. None of it when the
+    engine refuses the result."""
+    decision = {"issue": number, "pr": None, "action": "plan"}
+    try:
+        actions = host.plan_finished(gh, cfg, number, output, write=True)
+    except host.Refused:
+        actions = None
+    return autopilot.carries_on(gh, cfg, decision, "planned", {"output": output}, planned=actions)
 
 
 def comment_event(number, body, login="alice"):
@@ -1412,11 +1424,9 @@ class EventIdTest(HostCase):
         self.run_comment(5, "plan", status="running", url=url)
         cfg = pilot(answer="recommended")
         plan_running(self.gh, cfg, 5)
-        decision = {"issue": 5, "pr": None, "action": "plan"}
-        agent = {"output": {"questions": [ASKED]}}
         with mock.patch.dict(os.environ, {"GITHUB_RUN_ID": "123"}):
             with mock.patch.object(host.program, "call", wraps=ANSWER) as answer:
-                autopilot.carries_on(self.gh, cfg, decision, "planned", agent)
+                carries_on_after_plan(self.gh, cfg, 5, {"questions": [ASKED]})
         [reported] = [request["event"]["id"] for request in asked_step(answer)]
         self.plan(5, {"questions": [ASKED]}, url=url)
         # The sweep plays the same plan's result on the planning state again, which the report
@@ -2143,8 +2153,7 @@ class RefusedTest(HostCase):
             item = (request.get("event") or {}).get("item")
             return refused if item == "5" else ANSWER(name, request)
 
-        decision = {"issue": 5, "pr": None, "action": "plan"}
-        agent = {"output": {"questions": [ASKED]}}
+        output = {"questions": [ASKED]}
         cfg = pilot(answer="recommended")
 
         def restart():
@@ -2157,12 +2166,12 @@ class RefusedTest(HostCase):
         self.run_comment(5, "plan", status="running")
         restart()
         plan_running(self.gh, cfg, 5)
-        self.assertTrue(autopilot.carries_on(self.gh, cfg, decision, "planned", agent))
+        self.assertTrue(carries_on_after_plan(self.gh, cfg, 5, output))
         self.plan(5)
         restart()
         plan_running(self.gh, cfg, 5)
         with mock.patch.object(host.program, "call", side_effect=answer):
-            self.assertFalse(autopilot.carries_on(self.gh, cfg, decision, "planned", agent))
+            self.assertFalse(carries_on_after_plan(self.gh, cfg, 5, output))
             step = self.step(5)
             self.assertEqual(step["state"], "waits")
             self.assertTrue(step["person"])
@@ -2323,10 +2332,13 @@ class DecideTest(HostCase):
     def decision(self):
         return {"issue": 5, "pr": None, "action": "plan"}
 
+    def finished(self, output=None, **options):
+        """The engine's actions after the plan's result (`host.plan_finished`)."""
+        return host.plan_finished(self.gh, self.cfg, 5, output or {"questions": [ASKED]}, **options)
+
     def carried_on(self, **options):
-        return host.plan_carried_on(
-            self.gh, self.cfg, self.gh.issues[5], self.decision(), {"questions": [ASKED]}, **options
-        )
+        output = {"questions": [ASKED]}
+        return host.plan_carries_on(output, self.finished(output, **options))
 
     def test_after_plan_stores_the_engine_s_answer_at_the_next_revision(self):
         seen, spy = self.spied()
@@ -2341,7 +2353,7 @@ class DecideTest(HostCase):
         [plan] = [a for a in sent["pending"] if a["kind"] == "runAgent" and a["stage"] == "plan"]
         self.assertEqual(event["action"], plan["id"])
 
-    def test_plan_carried_on_stores_the_engine_s_answer_at_the_next_revision(self):
+    def test_plan_finished_stores_the_engine_s_answer_at_the_next_revision(self):
         seen, spy = self.spied()
         with mock.patch.object(host, "step", spy):
             self.assertTrue(self.carried_on(write=True))
@@ -2641,62 +2653,60 @@ class DecideTest(HostCase):
                 self.after_plan(**options)
         with self.assertRaises(host.Refused):
             self.carried_on(write=True)
-        with self.assertRaises(host.Refused):
-            host.plan_waits_for({}, self.gh, self.cfg, 5)
 
-    def test_what_a_plan_waits_for_is_read_on_the_stored_state_and_never_stored(self):
-        output = {"questions": [ASKED]}
-        before = copy.deepcopy(self.gh.comments(5))
+    def test_a_plan_s_result_is_sent_under_the_item_s_own_policies_and_stored(self):
+        before = self.read()[1]
         with mock.patch.object(host.program, "call", wraps=ANSWER) as answer:
-            waits = host.plan_waits_for(output, self.gh, self.cfg, 5)
-        self.assertEqual(waits, "question")
+            actions = self.finished(write=True)
         [request] = asked_step(answer)
-        self.assertEqual(request["state"], self.read()[1])
-        self.assertEqual(request["policies"], {})
-        self.assertEqual(request["event"]["action"], request["state"]["pending"][0]["id"])
-        self.assertEqual(self.gh.comments(5), before)
+        self.assertEqual(request["state"], before)
+        self.assertEqual(request["policies"], host.policies(self.cfg, taken=True))
+        self.assertTrue(request["policies"])
+        self.assertEqual(request["event"]["action"], before["pending"][0]["id"])
+        # Under autopilot the engine answers the plan's recommended question and plans again.
+        runs = [(a["kind"], a.get("stage")) for a in actions if a["kind"] == "runAgent"]
+        self.assertEqual(runs, [("runAgent", "plan")])
+        self.assertEqual(self.read()[1]["revision"], before["revision"] + 1)
 
-    def test_what_a_plan_waits_for_refuses_without_github_a_configuration_or_an_item(self):
-        output = {"questions": [ASKED]}
-        for given in ((None, self.cfg, 5), (self.gh, None, 5), (self.gh, self.cfg, None), ()):
-            with mock.patch.object(host.program, "call", wraps=ANSWER) as answer:
-                with self.assertRaises(host.Refused):
-                    host.plan_waits_for(output, *given)
-            answer.assert_not_called()
+    def test_a_plan_s_result_for_an_item_autopilot_does_not_take_gets_a_person_s_policies(self):
+        cfg = make_config(autopilot={"enabled": False})
+        with mock.patch.object(host.program, "call", wraps=ANSWER) as answer:
+            actions = host.plan_finished(self.gh, cfg, 5, {"questions": [ASKED]}, write=True)
+        [request] = asked_step(answer)
+        self.assertEqual(request["policies"]["planApproval"], "person")
+        self.assertEqual(request["policies"], host.policies(cfg, taken=False))
+        self.assertEqual([a["reason"] for a in actions if a["kind"] == "needPerson"], ["question"])
+        self.assertNotEqual(self.read()[1]["state"], "planning")
 
-    def test_what_a_plan_waits_for_refuses_when_no_plan_run_waits_for_the_result(self):
+    def test_a_plan_s_result_is_refused_when_no_plan_run_waits_for_it(self):
         restate(self.gh, 5, state="working", pending=[])
         with self.assertRaises(host.Refused):
-            host.plan_waits_for({"questions": [ASKED]}, self.gh, self.cfg, 5)
+            self.finished()
 
-    def test_plan_carried_on_refuses_without_a_configuration_and_asks_no_engine(self):
+    def test_plan_finished_refuses_without_a_configuration_and_asks_no_engine(self):
         with mock.patch.object(host.program, "call", wraps=ANSWER) as answer:
             with self.assertRaises(host.Refused):
-                host.plan_carried_on(
-                    self.gh, None, self.gh.issues[5], self.decision(), {"questions": [ASKED]}
-                )
+                host.plan_finished(self.gh, None, 5, {"questions": [ASKED]})
         answer.assert_not_called()
 
     def test_a_plan_that_no_run_waits_for_does_not_carry_on_unless_it_finds_no_change(self):
         restate(self.gh, 5, state="working", pending=[])
         with self.assertRaises(host.Refused):
             self.carried_on(write=True)
+        # The report passes None for the actions of a result that the engine refused.
         output = {"questions": [], "no_change": "Nothing to do."}
-        issue = self.gh.issues[5]
-        self.assertTrue(
-            host.plan_carried_on(self.gh, self.cfg, issue, self.decision(), output, write=True)
-        )
+        self.assertTrue(host.plan_carries_on(output, None))
+        self.assertFalse(host.plan_carries_on({"questions": [ASKED]}, None))
 
     def test_a_clean_plan_is_sent_once_and_leaves_the_implement_run_in_the_outbox(self):
         output = plan_output()
         with mock.patch.object(host.program, "call", wraps=ANSWER) as answer:
             result = self.report_plan(self.cfg, output)
         self.assertIsNone(result["attention"])
-        # The preview of what the plan waits for is a what-if under its own event, and stores
-        # nothing: the plan run's id names the one result the engine gets.
+        # The plan run's id names the one result the engine gets: nothing is previewed first.
         found = asked_step(answer)
-        self.assertEqual([r["event"]["id"] for r in found], ["plan", f"run-{100 + self.runs - 1}"])
-        request = found[-1]
+        self.assertEqual([r["event"]["id"] for r in found], [f"run-{100 + self.runs - 1}"])
+        [request] = found
         self.assertEqual(request["state"]["revision"], 1)
         state = self.read()[1]
         self.assertEqual((state["revision"], state["state"]), (2, "working"))
@@ -3323,9 +3333,7 @@ class VouchedTest(HostCase):
 
 class CarriesOnTest(HostCase):
     def carries_on(self, number, output, cfg):
-        decision = {"issue": number, "pr": None, "action": "plan"}
-        agent = {"output": output}
-        return autopilot.carries_on(self.gh, cfg, decision, "planned", agent)
+        return carries_on_after_plan(self.gh, cfg, number, output)
 
     def test_answers_need_a_person_when_asked_again_or_when_one_only_closes(self):
         cfg = pilot(answer="recommended")
@@ -3376,6 +3384,27 @@ def opened(gh, pull, head=HEAD):
         outcome="ready",
         verdict="approve",
     )
+
+
+class GoPlanTest(TestCase):
+    """The name that a `/nexkit go` gives the plan it approves (`host.go_plan`)."""
+
+    DOC = {"plan": {"text": {"name": "plan", "ref": "a2.1"}}}
+
+    def test_the_plan_the_person_saw_is_named_by_the_stored_plan(self):
+        plan = {"id": 1004}
+        self.assertEqual(host.go_plan(self.DOC, plan), "a2.1")
+        self.assertEqual(host.go_plan(self.DOC, plan, plan), "a2.1")
+
+    def test_an_older_plan_comment_is_named_by_the_comment_so_the_engine_refuses_it(self):
+        self.assertEqual(host.go_plan(self.DOC, {"id": 1004}, {"id": 1010}), "1004")
+
+    def test_an_item_with_no_stored_plan_names_the_comment(self):
+        self.assertEqual(host.go_plan({"plan": None}, {"id": 1004}), "1004")
+        self.assertEqual(host.go_plan(None, {"id": 1004}), "1004")
+
+    def test_a_person_who_saw_no_plan_names_none(self):
+        self.assertIsNone(host.go_plan(self.DOC, None))
 
 
 class ClosingCommandTest(HostCase):
@@ -4303,39 +4332,86 @@ class RoundClosingCommandTest(HostCase):
         self.assertIn("Pull request #6 is already open for this issue", decision["reason"])
 
 
-class PlanWaitsForTest(HostCase):
+class PlanMentionTest(HostCase):
+    """The mention after a plan's report words the reason of the `needPerson` that the engine
+    answers with when `report` sends the plan's result once, for an item that autopilot does not
+    take."""
+
     def setUp(self):
         super().setUp()
+        self.cfg = make_config(autopilot={"enabled": False}, notify=["olivia"])
         self.issue(5)
+
+    def reported(self, plan, cfg=None):
+        """`report` after a plan run with `plan` on the item's plan run that is pending, with the
+        engine's step requests, and the revision of the state before and after."""
+        cfg = cfg or self.cfg
+        plan_running(self.gh, cfg, 5)
+        before = self.read()[1]["revision"]
+        with mock.patch.object(host.program, "call", wraps=ANSWER) as answer:
+            result = self.report_plan(cfg, plan)
+        return result, asked_step(answer), (before, self.read()[1]["revision"])
+
+    def read(self):
+        return item_state.read(self.gh, 5)
+
+    def mentions(self):
+        return self.gh.comments_matching(5, "@olivia a person is needed")
+
+    def test_a_plan_s_result_is_sent_once_and_its_answer_stored_before_any_mention(self):
+        result, requests, (before, after) = self.reported({"questions": [ASKED], "too_large": True})
+        [request] = requests
+        self.assertEqual(request["event"]["kind"], "actionFinished")
+        self.assertEqual(request["policies"], host.policies(self.cfg, taken=False))
+        self.assertTrue(request["policies"])
+        self.assertEqual(after, before + 1)
+        self.assertEqual(result["attention"], TOO_LARGE)
+        self.assertEqual(self.read()[1]["attention"]["reason"], "approval")
+        self.assertEqual(len(self.mentions()), 1)
+
+    def test_the_mention_words_what_the_engine_waits_for(self):
+        cases = [
+            ({"questions": [], "too_large": True, "split": []}, TOO_LARGE),
+            ({"questions": [], "no_change": "The base branch has it."}, NO_CHANGE_PLAN),
+            (
+                {"questions": [ASKED], "protected_paths": ["a.yml"]},
+                autopilot.protected_reason(["a.yml"]),
+            ),
+        ]
+        for plan, expected in cases:
+            with self.subTest(plan=plan):
+                result, requests, (before, after) = self.reported(plan)
+                self.assertEqual(len(requests), 1)
+                self.assertEqual(after, before + 1)
+                self.assertEqual(result["attention"], expected)
+        result, requests, _ = self.reported({"questions": [ASKED]})
+        self.assertEqual(len(requests), 1)
+        self.assertTrue(result["attention"].startswith("answer the plan's questions with "))
+        self.assertIn("1. `Keep the cache?`", result["attention"])
+        self.assertEqual(self.read()[1]["attention"]["reason"], "question")
+
+    def test_a_clean_plan_mentions_nobody_and_waits_for_a_go(self):
+        result, requests, (before, after) = self.reported({"questions": []})
+        self.assertIsNone(result["attention"])
+        self.assertEqual((len(requests), after), (1, before + 1))
+        self.assertEqual(self.mentions(), [])
+        self.assertEqual(self.read()[1]["state"], "awaitingApproval")
+
+    def test_a_plan_whose_questions_are_all_blank_is_a_plan_with_no_questions(self):
+        result, requests, _ = self.reported({"questions": [{"question": ""}]})
+        self.assertIsNone(result["attention"])
+        self.assertEqual(len(requests), 1)
+        self.assertEqual(self.mentions(), [])
+
+    def test_a_plan_that_no_plan_run_waits_for_is_mentioned_with_the_refusal(self):
         plan_running(self.gh, self.cfg, 5)
+        restate(self.gh, 5, state="working", pending=[])
+        result = self.report_plan(self.cfg, {"questions": [ASKED]})
+        self.assertIn("The item has no pending runAgent to answer", result["attention"])
 
-    def waits(self, plan):
-        return needs_person("planned", self.cfg, plan=plan, gh=self.gh, number=5)
-
-    def test_a_plan_without_autopilot_waits_for_what_the_engine_names(self):
-        with mock.patch.object(host.program, "call", wraps=ANSWER) as answer:
-            reason = self.waits({"questions": [ASKED], "too_large": True})
-        self.assertEqual(reason, TOO_LARGE)
-        [call] = answer.call_args_list
-        self.assertEqual(call.args[1]["policies"], {})
-        found = {"questions": [ASKED], "protected_paths": ["a.yml"]}
-        self.assertEqual(self.waits(found), autopilot.protected_reason(["a.yml"]))
-        with mock.patch.object(host, "plan_waits_for", return_value="approval"):
-            self.assertIsNone(self.waits({"questions": [ASKED]}))
-
-    def test_a_plan_that_finds_no_change_or_asks_blank_questions_names_a_person_s_step(self):
-        found = {"questions": [], "no_change": "The base branch has it."}
-        self.assertEqual(self.waits(found), NO_CHANGE_PLAN)
-        # A question with no text still asks for answers: the reason names
-        # `/nexkit plan <answers>`.
-        reason = self.waits({"questions": [{"question": ""}]})
-        self.assertIn("/nexkit plan <answers>", reason)
-
-    def test_a_plan_asked_without_github_or_a_configuration_needs_a_person_with_the_reason(self):
-        with mock.patch.object(host.program, "call", wraps=ANSWER) as answer:
-            reason = needs_person("planned", self.cfg, plan={"questions": []})
-        answer.assert_not_called()
-        self.assertIn(host.NO_CONFIG, reason)
+    def test_a_plan_the_engine_refused_is_worded_as_a_refusal(self):
+        reason = reports._planned({"questions": []}, None, self.cfg)
+        self.assertIn("did not take the plan's result", reason)
 
 
 class AfterRoundTest(RoundCase):

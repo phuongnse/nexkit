@@ -1259,7 +1259,10 @@ def set_aside_state(gh, cfg, number, by, what):
         return False
     else:
         target, stored = comment, doc
-        changed = _newest_changed_plan(gh.comments(number), comment) if what == "go" else None
+        try:
+            changed = _newest_changed_plan(gh.comments(number), comment) if what == "go" else None
+        except GitHubError:
+            return False
         kind = "plan comment"
         if doc is None or changed is None:
             return False
@@ -1643,25 +1646,37 @@ def _pending_action(state, kind):
     raise Unfit(f"The item has no pending {kind} to answer.")
 
 
-def stored(gh, cfg, number):
+def stored(gh, cfg, number, *, unread=False):
     """(comment, document) of work item `number`: its state comment and the document stored
     in it, or (None, document) with the first state that `created_state` builds in memory when
     it has none, and (None, None) when the engine refuses that state, the comment holds a
     document that cannot be read or that the schema refuses, or GitHub cannot be read. Nothing
-    is stored. Raises `Refused` when someone other than the App changed the comment, which a
+    is stored. With `unread`, a GitHub error raises `Unread` instead of giving (None, None), so
+    that a caller who decides on the state can tell GitHub's refusal from a state that does not
+    fit. Raises `Refused` when someone other than the App changed the comment, which a
     writer's `/nexkit plan` or `/nexkit go` sets aside first (`set_aside_state`)."""
+
+    def refuse(error):
+        if unread:
+            raise Unread(f"GitHub could not be read for #{number}: {error}") from None
+        return None, None
+
     try:
         comment, doc = item_state.read(gh, number)
     except item_state.Edited as edited:
         raise _edited(edited) from None
-    except (item_state.StateError, GitHubError):
+    except item_state.StateError:
         return None, None
+    except GitHubError as error:
+        return refuse(error)
     if doc is not None:
         return comment, doc
     try:
         return None, created_state(gh, cfg, number)
-    except (item_state.StateError, ValueError, GitHubError, Refused):
+    except (item_state.StateError, ValueError, Refused):
         return None, None
+    except GitHubError as error:
+        return refuse(error)
 
 
 def _stored_count(state, key):
@@ -1706,7 +1721,8 @@ def decide_all(
     the state that the one before it gave, and the row stops after the event whose actions satisfy
     `until`, when given. `found_policies` default to the configuration's. With no `cfg` it raises
     `Refused` and reads nothing, since the created state and the policies need a configuration, and
-    with a configuration but no state that can be read it raises `Refused` too.
+    with a configuration but no state that can be read or fit it raises `Unfit`. A GitHub error
+    while the state is read raises `Unread` (`stored` with `unread`).
 
     The state is the one after the last event, at the revision that was read plus one when
     anything changed, since `item_state.write` takes only the next revision: the row is stored
@@ -1744,7 +1760,7 @@ def decide_all(
     def given():
         return last[0] if with_changed else last[0][:2]
 
-    comment, doc = stored(gh, cfg, number)
+    comment, doc = stored(gh, cfg, number, unread=True)
     if not write or comment is None:
         answer(doc)
         return given()

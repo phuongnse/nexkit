@@ -1,3 +1,4 @@
+import base64
 import json
 import unittest
 from datetime import UTC, datetime, timedelta
@@ -1840,6 +1841,35 @@ class EngineStartsTests(unittest.TestCase):
                 self.assertEqual(found["action"], "none")
                 self.assertIn("starts nothing for", found["reason"])
                 self.assertNotIn(route_module._GENERIC, found)
+
+    def test_a_rate_limit_that_stops_the_read_of_a_persons_pull_request_says_to_review_again(self):
+        # GitHub refused the read of the stored state, so the engine was not asked.
+        limit = GitHubError(403, "API rate limit exceeded for installation ID 1")
+        self.gh.comments_errors[10] = limit
+        found = self.comment(10, "/nexkit review", on_pull=True)
+        self.assertEqual((found["action"], found["reply_to"]), ("none", 10))
+        self.assertTrue(found["reason"].startswith(host.UNREAD_PULL_DO.format(pull=10)), found)
+        self.assertNotIn(host.UNFIT_DO, found["reason"])
+        self.assertIn("API rate limit exceeded", found["reason"])
+
+    def test_a_rate_limit_that_stops_the_read_of_an_issue_says_to_comment_again(self):
+        self.gh.comments_errors[7] = GitHubError(403, "API rate limit exceeded for installation")
+        for command in ("plan", "go"):
+            with self.subTest(command):
+                found = self.comment(7, f"/nexkit {command}")
+                self.assertEqual((found["action"], found["reply_to"]), ("none", 7))
+                self.assertTrue(found["reason"].startswith(host.UNREAD_DO), found)
+                self.assertNotIn(host.UNFIT_DO, found["reason"])
+
+    def test_a_state_the_schema_refuses_still_says_to_report_a_nexkit_issue(self):
+        doc = {"schemaVersion": 5, "revision": 3, "item": "7", "newField": 1}
+        data = base64.b64encode(json.dumps(doc).encode()).decode()
+        self.gh.comment(7, f"### NexKit state\n\n{item_state.PREFIX}{data} -->")
+        for command in ("plan", "go"):
+            with self.subTest(command):
+                found = self.comment(7, f"/nexkit {command}")
+                self.assertEqual(found["action"], "none")
+                self.assertTrue(found["reason"].startswith(host.UNFIT_DO), found)
 
     def test_the_engine_is_asked_what_the_person_asked(self):
         asked = []

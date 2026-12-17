@@ -937,10 +937,20 @@ class FakeGitHub:
     def create_review(self, number, commit_id, body):
         id_ = self._id()
         self.created_reviews.append({"id": id_, "pr": number, "commit_id": commit_id, "body": body})
-        return {
-            "id": id_,
-            "html_url": f"https://github.com/{self.repository}/pull/{number}#pullrequestreview-{id_}",
-        }
+        url = f"https://github.com/{self.repository}/pull/{number}#pullrequestreview-{id_}"
+        # GitHub lists the App's own review too.
+        self.pr_reviews[number].append(
+            {
+                "id": id_,
+                "user": {"login": BOT_LOGIN, "type": "Bot"},
+                "commit_id": commit_id,
+                "body": body,
+                "state": "COMMENTED",
+                "submitted_at": "2026-01-01T00:00:00Z",
+                "html_url": url,
+            }
+        )
+        return {"id": id_, "html_url": url}
 
     def merge(self, number, sha, method="squash"):
         if isinstance(self.merge_error, list):

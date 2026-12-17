@@ -49,6 +49,7 @@ from .state import (
     SUCCESS,
     TROUBLESHOOTING,
     UNCOUNTED,
+    by_bot,
     clip,
     confirmed_criteria,
     conflict_names,
@@ -667,13 +668,24 @@ def review_part_body(url, part, parts, chunk):
     return f"**Review, part {part} of {parts}.** Continued from [the review]({url}).\n\n{chunk}"
 
 
-def review_comments(body):
+# The hidden first line of a review of NexKit's App: it names the workflow run that posted
+# the review, so a `report` run again in the same run finds it (`post_review`).
+REVIEW_RUN_PREFIX = "<!-- nexkit:review-run "
+
+
+def review_run_marker(run_id):
+    """The hidden line that starts a review posted by the run `run_id`."""
+    return f"{REVIEW_RUN_PREFIX}{run_id} -->\n"
+
+
+def review_comments(body, lead=""):
     """(the start of the review, the texts of the comments that continue it): `body` as one
     review when it fits `TEXT_LIMIT`, else its start, a line that says it continues and,
-    in as few comments as it takes, the rest, with no text cut. The continuation is a
-    comment of NexKit's App, where agent text must open no marker (`inert_markers`)."""
-    if len(body) <= TEXT_LIMIT:
-        return body, []
+    in as few comments as it takes, the rest, with no text cut. The start begins with
+    `lead`, which counts in the limit. The continuation is a comment of NexKit's App,
+    where agent text must open no marker (`inert_markers`); `lead` is added after that."""
+    if len(lead) + len(body) <= TEXT_LIMIT:
+        return lead + body, []
     text = inert_markers(body)
     # The header of a further comment, as long as it can be.
     link = "https://github.com/" + "x" * 281
@@ -681,18 +693,39 @@ def review_comments(body):
     while count <= REVIEW_COMMENTS:
         end = f"\n\n{review_continues(count - 1)}"
         later = TEXT_LIMIT - len(review_part_body(link, count, count, ""))
-        chunks = split_text(text, later, TEXT_LIMIT - len(end))
+        chunks = split_text(text, later, TEXT_LIMIT - len(end) - len(lead))
         if len(chunks) == count:
-            return chunks[0] + end, chunks[1:]
+            return lead + chunks[0] + end, chunks[1:]
         count = max(count + 1, len(chunks))
     raise ValueError(f"The review would need more than {REVIEW_COMMENTS} comments.")
+
+
+def _posted(gh, pr, head, first):
+    """Whether NexKit's App already posted `first` as a review of `pr` at `head`. Only its
+    whole text counts, so a review that anyone edited or copied never does."""
+    return any(
+        by_bot(review)
+        and review.get("commit_id") == head
+        and (review.get("body") or "").replace("\r\n", "\n") == first
+        for review in gh.reviews(pr)
+    )
 
 
 def post_review(gh, pr, head, body):
     """Post `body` as a review of `pr` at `head`. A review longer than GitHub keeps in one
     is posted as its start, and the rest follows in comments on the pull request. A
-    comment that cannot be posted stops the rest and warns: the round still ends."""
-    first, chunks = review_comments(body)
+    comment that cannot be posted stops the rest and warns: the round still ends.
+
+    The review starts with a hidden line that names the run (`GITHUB_RUN_ID`). A review that
+    the App already posted at `head` with that same text, from a `report` that GitHub
+    stopped before it ended, is not posted again. A `GitHubError` from reading the reviews
+    propagates: posting without looking could post the review twice."""
+    run_id = os.environ.get("GITHUB_RUN_ID", "")
+    lead = review_run_marker(run_id) if run_id.isdigit() else ""
+    first, chunks = review_comments(body, lead)
+    if lead and _posted(gh, pr, head, first):
+        print(f"The review of this run is already on #{pr}.")
+        return
     review = gh.create_review(pr, head, first) or {}
     if not chunks:
         return

@@ -401,7 +401,8 @@ class Pipeline:
         `step` into the issue's queue. Returns the lines of that run."""
         pull = self.gh.pulls[6]
         review = {
-            "id": 9000 + len(self.gh.pr_reviews[6]),
+            # Numbered by the approvals alone: the App's own reviews are listed too.
+            "id": 9000 + sum(1 for r in self.gh.pr_reviews[6] if r["id"] >= 9000),
             "state": "APPROVED",
             "user": {"login": login},
             "commit_id": commit or pull["head"]["sha"],

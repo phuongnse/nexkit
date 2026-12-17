@@ -10,7 +10,7 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import autopilot, pauses, progress, refusal, textutil
+from . import autopilot, dispatches, pauses, progress, refusal, textutil
 from .checks import (
     failing_signatures,
     recorded,
@@ -1454,7 +1454,7 @@ def _retry(gh, decision, command, number, workflow_ref, default_branch, answer):
     if until:
         return {**inputs, "at": until, "retry": count}
     try:
-        gh.dispatch(workflow_file(workflow_ref), default_branch, inputs)
+        dispatches.send(gh, workflow_file(workflow_ref), default_branch, inputs, dispatches.ROUND)
     except GitHubError as exc:
         print(f"warning: could not start the command again: {exc}", file=sys.stderr)
         return None
@@ -1751,7 +1751,9 @@ def _start_review(gh, decision, fields, message, found, workflow_ref, default_br
     head = str(decision["head"])
     inputs = {"command": "review", "number": str(decision["pr"]), "note": "", "auto": "true"}
     try:
-        gh.dispatch(workflow_file(workflow_ref), default_branch, inputs)
+        dispatches.send(
+            gh, workflow_file(workflow_ref), default_branch, inputs, dispatches.UPDATE_REVIEW
+        )
     except GitHubError as error:
         message += f"\n\nNexKit could not start a review: {error}"
         why = (
@@ -2930,7 +2932,7 @@ def _required_failed(gh, cfg, target, row, message, names, workflow, default_bra
         return autopilot.CI_WAITING, f"{message}\n\n{what} {autopilot.ci_wait_message(wait)}"
     if reporting is None:
         inputs = {"command": "fix", "number": str(pr), "note": "", "auto": "true"}
-        gh.dispatch(workflow, default_branch, inputs)
+        dispatches.send(gh, workflow, default_branch, inputs, dispatches.ROUND)
         row["next"] = inputs
     save()
     line = f"Starting automatic fix round {seen['counted']} of {limit}."
@@ -2973,7 +2975,7 @@ def _head_moved(gh, cfg, target, row, message, workflow, default_branch):
     if end == "review":
         inputs = {"command": "review", "number": str(pr), "note": "", "auto": "true"}
         try:
-            gh.dispatch(workflow, default_branch, inputs)
+            dispatches.send(gh, workflow, default_branch, inputs, dispatches.UPDATE_REVIEW)
         except GitHubError as error:
             unread = str(error)
         else:
@@ -3496,7 +3498,7 @@ def report(gh, decision, cfg, needs, artifacts, *, workflow_ref, default_branch)
     if start:
         # The last write that can stop the report: a report run again in the same run starts the
         # round once.
-        gh.dispatch(workflow_file(workflow_ref), default_branch, start)
+        dispatches.send(gh, workflow_file(workflow_ref), default_branch, start, dispatches.ROUND)
     retry = result["outcome"] == autopilot.RETRY_WAITING
     wait_for_reset(gh, cfg, result.get("resume_at"), workflow_ref, default_branch, retry=retry)
     notify(

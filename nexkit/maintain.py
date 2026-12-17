@@ -17,7 +17,7 @@ import time
 import zipfile
 from datetime import UTC, datetime, timedelta
 
-from . import autopilot, pauses, progress
+from . import autopilot, dispatches, pauses, progress
 from .autopilot import in_repository
 from .config import DEFAULTS, setting
 from .github import GitHubError
@@ -654,7 +654,7 @@ def _resume(gh, cfg, comment, number, run, now, workflow, ref):
     if not _engine_resumes(gh, cfg, run, number, now, comment, lines, inputs):
         return lines
     try:
-        started = gh.dispatch(workflow, ref, inputs, run_details=True) or {}
+        started = dispatches.send(gh, workflow, ref, inputs, dispatches.RESUME)
     except GitHubError as exc:
         # The record stays, so the next resume or scheduled run tries again.
         lines.append(f"Could not resume /nexkit {inputs['command']} on #{number}: {exc}")
@@ -662,7 +662,7 @@ def _resume(gh, cfg, comment, number, run, now, workflow, ref):
     del run["resume"]
     # The run that continues it, which a sweep starts once more when it never starts.
     run.update(status=CONTINUED, next=inputs)
-    link = f"[a new run]({started['html_url']})" if started.get("html_url") else "a new run"
+    link = f"[a new run]({started['url']})" if started.get("url") else "a new run"
     target = "" if inputs["number"] == str(number) else f" on #{inputs['number']}"
     if resume.get("retry"):
         note = (
@@ -705,9 +705,10 @@ def start_waiting(gh, workflow, ref, calls=None):
     `calls`, the time the App's GitHub API calls reset, it also waits for that time and then
     starts a sweep: its note carries the time, so nothing is kept outside the run."""
     if calls is None:
-        gh.dispatch(workflow, ref, WAIT_INPUTS)
+        dispatches.send(gh, workflow, ref, WAIT_INPUTS, dispatches.WAITING)
     else:
-        gh.dispatch(workflow, ref, {**WAIT_INPUTS, "note": CALLS.format(iso(calls))})
+        inputs = {**WAIT_INPUTS, "note": CALLS.format(iso(calls))}
+        dispatches.send(gh, workflow, ref, inputs, dispatches.WAITING)
 
 
 def calls_reset(text, cfg, now, past=False):
@@ -960,7 +961,7 @@ def start_conflict_round(
         )
     inputs = {"command": "fix", "number": str(number), "note": conflict_note(base)}
     inputs["auto"] = "conflicts"
-    gh.dispatch(workflow, ref, inputs)
+    dispatches.send(gh, workflow, ref, inputs, dispatches.CONFLICTS)
     if ending:
         row.update(conflicts_started=sha, next=inputs)
     elif comment.get("id"):
@@ -990,7 +991,7 @@ def update_branch(gh, target, row, limit, workflow, ref, *, left, before_review=
             time.sleep(UPDATE_WAIT)
         # The review carries an earlier approval over when the change is the same.
         inputs = {"command": "review", "number": str(pr), "note": "", "auto": "true,carry"}
-        gh.dispatch(workflow, ref, inputs)
+        dispatches.send(gh, workflow, ref, inputs, dispatches.UPDATE_REVIEW)
     except GitHubError as error:
         return f"NexKit could not update the branch: {error}"
     row.update(updated_branch=True, next=inputs)
@@ -1808,7 +1809,9 @@ def maintain(gh, decision, cfg, *, workflow="", ref="", alerts=None):
                 )
             except GitHubError as exc:  # StateMoved is one
                 print(f"warning: could not store the refusal: {exc}", file=sys.stderr)
-        return autopilot.request_safely(gh, cfg, workflow, ref, after=decision["after"])
+        return autopilot.request_safely(
+            gh, cfg, workflow, ref, after=decision["after"], sent_as=dispatches.REFUSED_SWEEP
+        )
     if task == "conflicts":
         return resolve_conflicts(
             gh,

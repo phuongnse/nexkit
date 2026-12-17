@@ -62,6 +62,15 @@ class WritesWithNoAnswer(unittest.TestCase):
         source = "def bad(gh):\n    gh.dispatch('w', 'main', {})\n"
         self.assertEqual(found(mod=source), ["mod.bad"])
 
+    def test_a_send_through_the_dispatch_sender_with_no_engine_call_is_reported(self):
+        source = (
+            "from . import dispatches\n"
+            "def bad(gh):\n    dispatches.send(gh, 'w', 'main', {}, dispatches.SWEEP)\n"
+        )
+        modules = {**real_sources(), "mod": source}
+        self.assertEqual(unanswered_writes(modules), ["mod.bad"])
+        self.assertNotIn("dispatches.send", NAMED)
+
     def test_a_merge_with_no_engine_call_is_reported(self):
         source = "def bad(gh, pr, head):\n    return gh.merge(pr, head)\n"
         self.assertEqual(found(mod=source), ["mod.bad"])

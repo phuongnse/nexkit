@@ -204,6 +204,10 @@ defines the writes, and fails on a write with no engine call before it. `NAMED` 
 answer an earlier job took from the engine. The docstring of `nexkit/host.py` holds the detail of
 each decision.
 
+Every dispatch of NexKit's own workflow goes through `nexkit/dispatches.py`, which asks GitHub for
+the run it started and records it. `tests/test_dispatches.py` fails on a `.dispatch(` call in
+`nexkit/` that bypasses it, unless the sender's `OUTSIDE` list names the function with a reason.
+
 ### Write the state comment
 
 The state comment's write checks the revision too, as a backstop to the item's concurrency group. The host writes a state only as the next revision of the one its caller read, and reads the comment again by its id just before it edits it, making no write when the stored revision moved. GitHub has no compare-and-set, so a write by anyone else between that read and the edit is still overwritten: the check narrows the race and does not close it.

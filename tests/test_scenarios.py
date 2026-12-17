@@ -870,8 +870,13 @@ class Pipeline:
             and d["inputs"]["auto"] == "true"
             and d["inputs"]["number"] == str(pull)
         )
-        self.test.assertLessEqual(state["auto_fixes"], self.cfg["fix"]["max_auto_rounds"])
-        self.test.assertEqual(state["auto_fixes"], len(ran) + waiting, f"#{pull}: {self.played}")
+        limit = self.cfg["fix"]["max_auto_rounds"]
+        self.test.assertLessEqual(
+            state["auto_fixes"], limit, f"budget: #{pull} counts more rounds than {limit}"
+        )
+        self.test.assertEqual(
+            state["auto_fixes"], len(ran) + waiting, f"budget: #{pull}: {self.played}"
+        )
 
 
 def routed(gh, cfg, event):

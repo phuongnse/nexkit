@@ -72,19 +72,21 @@ class Accepts:
     def requirements_wait(self):
         """Keep the accept back while a change of requirements stands: a fix round that carries
         it starts when it may (`carry_requirements`), and otherwise the item waits in `ready`
-        for a person's fix request, with attention `accept`. Whether a change of requirements
-        stands, which is whether the accept is kept back."""
+        for a person's fix request, with attention `accept` and the cause
+        `requirementsUncarried`, which tells a host that no approval ends the wait. Whether a
+        change of requirements stands, which is whether the accept is kept back."""
         if "requirementsChanged" not in self.s:
             return False
         if self.carry_requirements():
             return True
         attention = self.s["attention"] or {}
-        if self.state != "ready" or (attention.get("reason"), attention.get("text")) != (
-            "accept",
-            REQUIREMENTS,
-        ):
+        if self.state != "ready" or (
+            attention.get("reason"),
+            attention.get("text"),
+            attention.get("cause"),
+        ) != ("accept", REQUIREMENTS, "requirementsUncarried"):
             self.move("ready")
-            self.need("accept", REQUIREMENTS)
+            self.need("accept", REQUIREMENTS, cause="requirementsUncarried")
         return True
 
     def conflicted(self):

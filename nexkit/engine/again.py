@@ -95,7 +95,12 @@ class Again:
         self.s["pending"].remove(action)
         self.spend(event)
         attention = self.s["attention"] or {}
-        told = (attention.get("reason"), attention.get("text"), attention.get("ref"))
+        told = (
+            attention.get("reason"),
+            attention.get("text"),
+            attention.get("ref"),
+            attention.get("cause"),
+        )
         # The engine's own states never reach this: `need` and `move` cancel or withdraw a
         # notice whenever attention changes. It guards a state that a host wrote, such as its first
         # state document (docs/engine.md#the-state-document), so that a stale notice is not sent
@@ -104,6 +109,7 @@ class Again:
             action["reason"],
             action["text"],
             action["ref"],
+            action.get("cause"),
         ):
             # What the person was to be told no longer stands.
             return True

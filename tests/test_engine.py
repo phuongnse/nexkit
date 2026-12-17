@@ -297,12 +297,12 @@ class ProgramTest(unittest.TestCase):
         }
         stepped = engine.answer({**request(event=tick), "call": "step", "state": old})
         self.assertNotIn("error", stepped)
-        self.assertEqual(stepped["state"]["schemaVersion"], 4)
+        self.assertEqual(stepped["state"]["schemaVersion"], 5)
         self.assertEqual(old["schemaVersion"], 1)
         asked = json.loads((EXAMPLES / "calls" / "prompt.json").read_text())
         with mock.patch.object(engine.prompt, "answer", return_value={}) as answer:
             engine.answer({**asked, "state": old})
-        self.assertEqual(answer.call_args.args[0]["state"], {**old, "schemaVersion": 4})
+        self.assertEqual(answer.call_args.args[0]["state"], {**old, "schemaVersion": 5})
 
     def test_a_broken_state_of_version_1_is_refused_by_step_and_prompt(self):
         gold = Path(__file__).parent / "golden" / "state" / "v1"

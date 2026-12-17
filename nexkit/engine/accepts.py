@@ -265,14 +265,15 @@ class Accepts:
         its conflict (docs/engine-states.md#states)."""
         return self.s["rounds"]["conflicts"] < self.p["conflictRounds"]
 
-    def up_to_date(self):
+    def up_to_date(self, action):
         """End a fix round whose host found that the change merges cleanly into its base: it
         had nothing to do. Clear the conflict observed on this version and the round's record,
-        and count no fix round. A conflict round, which the record shows (the engine started
-        it, no diagnosis, no automatic fix round, under `resolve`), also gives back the conflict
-        round it was counted as. Go to `ready` when the last review was of this version, did not
-        request changes and left no criterion unmet and no check failing, otherwise to the
-        checks of this version."""
+        and count no fix round: an automatic fix round gives its count back, as `not_run` does,
+        and a person's fix round never took one. A conflict round, which the record shows (the
+        engine started it, no diagnosis, no automatic fix round, under `resolve`), also gives
+        back the conflict round it was counted as. Go to `ready` when the last review was of
+        this version, did not request changes and left no criterion unmet and no check failing,
+        otherwise to the checks of this version."""
         rounds, observed = self.s["rounds"], self.s["observed"]
         if observed and observed["version"] == self.version:
             observed["conflicts"] = False
@@ -285,6 +286,9 @@ class Accepts:
         ):
             # The round found nothing to merge before any agent ran: it was no conflict round.
             rounds["conflicts"] = max(rounds["conflicts"] - 1, 0)
+        # Before any `move`, which drops `automatic` and keeps the count: the round never ran
+        # its agent.
+        self.give_back(action)
         rounds.pop("fixRound", None)
         if self.review_passed():
             self.ready()

@@ -275,6 +275,16 @@ MUTANTS = {
         "new": """            pass
 """,
     },
+    # An automatic fix round that ends as `upToDate` gives its count back. The conformance suite
+    # and the walker see it.
+    "up-to-date-keeps-the-count": {
+        "path": ACCEPTS,
+        "old": """        self.give_back(action)
+        rounds.pop("fixRound", None)
+""",
+        "new": """        rounds.pop("fixRound", None)
+""",
+    },
     # A conflict round starts only while fewer than `conflictRounds` have run. The conformance
     # suite and the walker see it.
     "conflict-rounds-plus-one": {

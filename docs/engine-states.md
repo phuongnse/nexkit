@@ -63,7 +63,7 @@ The usual path runs through `new`, `planning`, `awaitingApproval`, `working`, `c
   its attention. A person is told of a conflict on a version once, and the item stays in `ready` for
   them even if the conflict clears without a push.
 - **Conflict rounds count.** A round that resolves a conflict is no automatic fix round, though one whose change conflicts at its publish keeps its count. A conflict round counts toward `conflictRounds` alone, and gives that count back when it ends as `upToDate`. When no round is left, a conflict goes to a person in `ready`.
-- **A fix round with nothing to do.** A fix round whose host found, before the agent ran, that the change merges cleanly into its base (`upToDate`) ends with nothing to do. It clears the conflict observed on the version and counts no fix round. A conflict round also gives back its conflict round, but a person's fix round keeps it. The item goes to `ready` when the last review was of this version, did not request changes, left no criterion unmet and saw no failing check. Otherwise it goes to its checks on the same version.
+- **A fix round with nothing to do.** A fix round whose host found, before the agent ran, that the change merges cleanly into its base (`upToDate`) ends with nothing to do. It clears the conflict observed on the version and counts no fix round, so an automatic round gives its count back. A conflict round also gives back its conflict round, but a person's fix round keeps it. The item goes to `ready` when the last review was of this version, did not request changes, left no criterion unmet and saw no failing check. Otherwise it goes to its checks.
 - **An agent run that never started (protocol 1.2).** A result with `notRun` says the host found that a run never started and that no run will carry it out. `notRun` is read before every other field of the result.
   - The engine undoes the round: `rounds.started` goes back by one, a fix round's record is dropped and an automatic fix round gives its count back. A conflict round keeps its count in `rounds.conflicts`.
   - A fix run goes to `ready` when it would for a fix round with nothing to do, and the accept, the conflict policy or a person's decision follows as usual.
@@ -87,8 +87,9 @@ The usual path runs through `new`, `planning`, `awaitingApproval`, `working`, `c
   pushed, once observed behind, is updated when it would be checked.
 - **A fix that stops in `setup`** (protocol 1.5), before its agent, is a transient stop that gets an
   update first. The engine answers `updateChange` when the version is observed `behind` with no
-  conflict, the conflict policy is not `person`, no hold is on, an update is left and no run again
-  is used yet.
+  conflict, the conflict policy is not `person`, no hold is on, an update is left, a run again is
+  left (`retryWaits` is not empty) and no run again is used yet. With no run again left, the stop
+  fails the item as any transient stop does.
 
   A new version counts one update and one run again and the fix runs again, as the person's when it
   was theirs. A later version goes to `checking`. A refusal counts no update and gets the first

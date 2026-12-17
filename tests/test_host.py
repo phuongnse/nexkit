@@ -2177,6 +2177,78 @@ class StoreCreatedTest(TestCase):
         self.assertEqual(self.states(), [])
 
 
+class StoredReadTest(TestCase):
+    """A GitHub error while the stored state is read reaches the caller, never as no state
+    (docs/failure-handling.md): `host.stored` raises it from the state comment's read and from
+    `created_state`'s reads, and only a document that cannot be read or fit gives no state."""
+
+    CFG = make_config(autopilot={"enabled": True})
+    ERRORS = (
+        GitHubError(403, "API rate limit exceeded for installation ID 1"),
+        GitHubError(502, "Bad Gateway"),
+    )
+
+    def setUp(self):
+        self.gh = FakeGitHub()
+        self.gh.add_issue(42)
+
+    def test_a_github_error_from_the_state_comment_read_reaches_the_caller(self):
+        self.assertTrue(host.store_created(self.gh, self.CFG, 42))
+        for error in self.ERRORS:
+            with self.subTest(status=error.status):
+                stopping = support.Stopping(self.gh, ("comments", 0), error)
+                with self.assertRaises(GitHubError) as raised:
+                    host.stored(stopping, self.CFG, 42)
+                self.assertIs(raised.exception, error)
+
+    def test_a_github_error_from_the_created_states_reads_reaches_the_caller(self):
+        for at in (("issue", 0), ("comments", 1)):
+            for error in self.ERRORS:
+                with self.subTest(at=at, status=error.status):
+                    stopping = support.Stopping(self.gh, at, error)
+                    with self.assertRaises(GitHubError) as raised:
+                        host.stored(stopping, self.CFG, 42)
+                    self.assertIs(raised.exception, error)
+                    self.assertEqual(stopping.calls[-1], at[0])
+
+    def test_a_github_error_is_unread_for_a_caller_whose_answer_goes_to_route(self):
+        for error in self.ERRORS:
+            with self.subTest(status=error.status):
+                stopping = support.Stopping(self.gh, ("comments", 0), error)
+                with self.assertRaises(host.Unread) as raised:
+                    host.stored_or_unread(stopping, self.CFG, 42)
+                self.assertIs(raised.exception.__cause__, error)
+                self.assertIn("GitHub could not be read for #42", str(raised.exception))
+
+    def test_a_state_the_schema_refuses_still_reads_as_no_state(self):
+        old = copy.deepcopy(host.created_state(self.gh, self.CFG, 42))
+        old["used"]["usd"] = 2.37
+        data = base64.b64encode(json.dumps(old).encode()).decode()
+        self.gh.comment(42, f"### NexKit state\n\n{item_state.PREFIX}{data} -->")
+        with self.assertRaises(item_state.StateError):
+            item_state.read(self.gh, 42)
+        self.assertEqual(host.stored(self.gh, self.CFG, 42), (None, None))
+
+    def test_a_state_that_cannot_be_decoded_still_reads_as_no_state(self):
+        data = base64.b64encode(b"not a state document").decode()
+        self.gh.comment(42, f"### NexKit state\n\n{item_state.PREFIX}{data} -->")
+        self.assertEqual(host.stored(self.gh, self.CFG, 42), (None, None))
+
+    def test_a_conflict_log_line_and_a_refusal_reply_name_github_not_a_bug(self):
+        error = self.ERRORS[0]
+        stopping = support.Stopping(self.gh, ("comments", 0), error)
+        line = host.conflict_refusal(stopping, self.CFG, 42, 43, "main")
+        self.assertIn("could not read its stored state", line)
+        self.assertNotIn("used up", line)
+        for pull in (None, 43):
+            with self.subTest(pull=pull):
+                stopping = support.Stopping(self.gh, ("comments", 0), error)
+                reply = host.command_refusal(stopping, self.CFG, 42, "plan", pull)
+                self.assertIn("GitHub could not be read for #42", reply)
+                self.assertIn("rate limit", reply)
+                self.assertNotIn(host.UNFIT_DO, reply)
+
+
 class RefusedTest(HostCase):
     def setUp(self):
         super().setUp()

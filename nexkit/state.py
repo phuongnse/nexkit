@@ -1422,15 +1422,22 @@ def agents_text(entries):
 
 
 def empty_state(issue):
-    return {"version": 2, "issue": issue, "auto_fixes": 0, "feedback": None}
+    return {"version": 2, "issue": issue, "feedback": None}
 
 
 def read_state(comments):
     """Return (comment_id, state) for the PR's NexKit state comment, or (None, None).
 
     Pull requests from v1.1.0 have a state comment with a rounds table. It is read like
-    any other, but `progress.save_state` leaves it unchanged and posts a new one."""
-    return _find(comments, STATE_PATTERN)
+    any other, but `progress.save_state` leaves it unchanged and posts a new one.
+
+    An old comment may hold its own count of automatic fix rounds. It is dropped here, so no
+    reader uses it and no write carries it on: the count is the item state's
+    `rounds.counted`."""
+    found, state = _find(comments, STATE_PATTERN)
+    if isinstance(state, dict):
+        state.pop("auto_fixes", None)
+    return found, state
 
 
 def approved_head(comments):
@@ -1464,7 +1471,7 @@ def render_state(state):
     lines = [
         "### NexKit",
         "",
-        f"Working on #{state['issue']}. Automatic fix rounds used: {state['auto_fixes']}. "
+        f"Working on #{state['issue']}. "
         "Each round has its own NexKit comment with a link to its run.",
     ]
     wait = state.get("ci_wait")

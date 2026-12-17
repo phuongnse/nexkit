@@ -105,10 +105,6 @@ NOT_FILED_LOST_ROUND = (
     "not filed yet: a fix round that GitHub never ran still counts in the host's budget, while "
     "`budget` counts only the rounds that ran or published"
 )
-NOT_FILED_RESUMED_ROUND = (
-    "not filed yet: a fix round that pauses at the usage limit and resumes counts once in the "
-    "host, but `budget` counts its resumed run as another round; a person decides which is right"
-)
 NOT_FILED_STARTED_RUN = (
     "not filed yet: a run that has ended still holds its agent run as started, so a reply says to "
     "wait for that run to end, and no run is left to end, so the command is refused again"
@@ -125,8 +121,7 @@ NOT_FILED_SWEEP_WAIT = (
 # are the sample that `tests/host_walk.py --walks 200` plays. `--walk W --seed 1657 --show` plays
 # one of them again.
 LOST_STARTS = (7, 16, 43, 52, 54, 59, 67, 86, 105, 109, 119, 122, 134, 136, 148, 179, 181, 182, 199)
-LOST_ROUNDS = (1, 81, 100, 124, 130, 183, 194)
-RESUMED_ROUNDS = (50, 152, 193)
+LOST_ROUNDS = (1, 81, 100, 124, 130, 152, 183, 194)
 STARTED_RUNS = (2, 29, 35, 74, 111)
 GO_PLANS = (10, 17, 39, 75, 88, 121, 131, 139, 146, 173)
 SWEEP_WAITS = (14, 48, 51, 189)
@@ -135,7 +130,6 @@ KNOWN = {
     **{("stuck", 1657, w): NOT_FILED_LOST_START for w in LOST_STARTS},
     ("stuck", 1657, 145): NOT_FILED_LOST_RESUME,
     **{("budget", 1657, w): NOT_FILED_LOST_ROUND for w in LOST_ROUNDS},
-    **{("budget", 1657, w): NOT_FILED_RESUMED_ROUND for w in RESUMED_ROUNDS},
     **{("step", 1657, w): NOT_FILED_STARTED_RUN for w in STARTED_RUNS},
     **{("step", 1657, w): NOT_FILED_GO_PLAN for w in GO_PLANS},
     **{("step", 1657, w): NOT_FILED_SWEEP_WAIT for w in SWEEP_WAITS},

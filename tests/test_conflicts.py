@@ -29,6 +29,7 @@ from nexkit.route import route, skip_unaffected
 from nexkit.state import (
     approved_head,
     check_fingerprint,
+    empty_state,
     read_state,
     render_run,
     render_state,
@@ -43,6 +44,7 @@ from tests.support import (
     SUB,
     FakeGitHub,
     GitRepos,
+    counted,
     git,
     make_config,
     play_sweep,
@@ -333,7 +335,7 @@ class SupersededTests(unittest.TestCase):
         self.gh = FakeGitHub()
         self.gh.add_issue(5)
         self.gh.add_pull(6, 5, head_sha=CHECKED)
-        self.gh.comment(6, render_state({"version": 2, "issue": 5, "auto_fixes": 1}))
+        self.gh.comment(6, render_state({"version": 2, "issue": 5}))
         first = {"round": 1, "trigger": "implement", "status": "success", "outcome": "auto_fix"}
         self.gh.comment(6, render_run({**first, "url": "https://x/runs/1", "head": "a" * 40}))
         self.fix = {
@@ -417,8 +419,11 @@ class SupersededTests(unittest.TestCase):
         self.assertTrue(run["updated_branch"])
         self.assertIn("want pull requests up to date, and `ddddddd` lacks it", row["body"])
         self.assertIn("started `/nexkit review` on the new commit", row["body"])
-        # Not a round a person cancelled, nor one of the automatic fix rounds.
-        self.assertEqual(read_state(self.gh.comments(6))[1]["auto_fixes"], 0)
+        # Not a round a person cancelled, nor one of the automatic fix rounds. This run stores
+        # nothing of the count: the run that the stop started in the item's group stores the
+        # give-back, and the pull request's state comment holds none.
+        self.assertEqual(read_state(self.gh.comments(6))[1], {"version": 2, "issue": 5})
+        self.assertEqual(counted(self.gh, 5), 1)
         stopped = {(s["sha"], s["state"]) for s in self.gh.statuses}
         self.assertEqual(stopped, {(CHECKED, "error"), ("a" * 40, "error")})
         # Once: the next look finds no round in its checks.
@@ -1106,8 +1111,7 @@ class UpToDateTests(unittest.TestCase):
 
 class ConflictReportTests(RoundCase):
     def test_a_round_whose_change_is_already_on_base_closes_and_gives_its_round_back(self):
-        state = {"version": 2, "issue": 5, "auto_fixes": 1, "feedback": None}
-        self.gh.comment(6, render_state(state))
+        self.gh.comment(6, render_state(empty_state(5)))
         found = {
             "stage": "fix",
             "status": "already_on_base",
@@ -1118,6 +1122,9 @@ class ConflictReportTests(RoundCase):
         }
         self.write("nexkit-agent", "result.json", found)
         d = decision("fix", pr=6, target=6, head=HEAD, auto=True)
+        # The engine counts the automatic round on its way.
+        self.store_round(d, None, HEAD, False)
+        store_fields(self.gh, 5, rounds={"counted": 1})
         outcome = self.run_report(d=d, stored=True)
         self.assertEqual(outcome["outcome"], "already_on_base")
         self.assertEqual(self.gh.pulls[6]["state"], "closed")
@@ -1131,7 +1138,7 @@ class ConflictReportTests(RoundCase):
         self.assertIn(
             f"already holds the change of this pull request, brought by {'b' * 40}", row["body"]
         )
-        self.assertEqual(read_state(self.gh.comments(6))[1]["auto_fixes"], 0)
+        self.assertEqual(counted(self.gh, 5), 0)
 
     def up_to_date(self, cfg, review="same", **rounds):
         """A conflict round on pull request 6 whose agent job found nothing to do, reported
@@ -1216,12 +1223,9 @@ class ConflictReportTests(RoundCase):
         self.assertEqual(self.gh.merged, [])
 
     def test_an_up_to_date_round_keeps_the_count_of_automatic_fix_rounds(self):
-        state = {"version": 2, "issue": 5, "auto_fixes": 1, "feedback": None}
-        self.gh.comment(6, render_state(state))
         cfg = make_config(merge={"auto": False})
         self.up_to_date(cfg, counted=1)
-        self.assertEqual(read_state(self.gh.comments(6))[1]["auto_fixes"], 1)
-        self.assertEqual(item_state.read(self.gh, 5)[1]["rounds"]["counted"], 1)
+        self.assertEqual(counted(self.gh, 5), 1)
         self.assertEqual(item_state.read(self.gh, 5)[1]["state"], "ready")
 
     def test_a_merge_refused_for_a_conflict_starts_a_conflict_round(self):
@@ -1739,7 +1743,7 @@ class MergeRefusalTests(RoundCase):
         )
         # The round counts toward `fix.max_auto_rounds`, and its feedback names the check.
         state = read_state(self.gh.comments(6))[1]
-        self.assertEqual(state["auto_fixes"], 1)
+        self.assertEqual(counted(self.gh, 5), 1)
         required = {
             "name": "e2e",
             "url": "https://job/77",
@@ -1758,7 +1762,6 @@ class MergeRefusalTests(RoundCase):
 
     def test_a_required_check_that_failed_before_the_first_merge_gets_a_fix_round(self):
         # CI failed before NexKit's review ended: the round's own merge is refused.
-        from nexkit import progress
         from nexkit.context import _after_failed_checks
         from nexkit.state import read_state
 
@@ -1778,31 +1781,20 @@ class MergeRefusalTests(RoundCase):
             fix["inputs"], {"command": "fix", "number": "6", "note": "", "auto": "true"}
         )
         state = read_state(self.gh.comments(6))[1]
-        self.assertEqual(state["auto_fixes"], 1)
+        self.assertEqual(counted(self.gh, 5), 1)
         self.assertEqual([item["name"] for item in state["feedback"]["required"]], ["e2e"])
         decision = {"pr": 6, "head": HEAD, "auto": True}
         self.assertTrue(_after_failed_checks(decision, self.gh.comments(6)))
         self.assertFalse(self.gh.comments_matching(6, "@olivia"))
         # With no automatic round left, a person decides.
         self.gh.dispatches.clear()
-        comment_id, state = read_state(self.gh.comments(6))
-        read = json.loads(json.dumps(state))
-        state["auto_fixes"] = 2
-        progress.save_state(self.gh, 6, comment_id, state, read)
         store_pending(self.gh, self.cfg, 5, 6, HEAD, rounds={"counted": 2})
         self.gh.merge_error = [GitHubError(405, 'Required status check "e2e" is failing.')]
         self.assertEqual(self.run_report(cfg=self.cfg)["outcome"], "needs_human")
         self.assertFalse(rounds_started(self.gh))
 
     def test_a_merge_waiting_whose_required_check_fails_without_rounds_left_waits(self):
-        from nexkit import progress
-        from nexkit.state import read_state
-
         self.waiting_merge()
-        comment_id, state = read_state(self.gh.comments(6))
-        read = json.loads(json.dumps(state))
-        state["auto_fixes"] = 2
-        progress.save_state(self.gh, 6, comment_id, state, read)
         store_fields(self.gh, 5, rounds={"counted": 2})
         self.e2e_fails()
         play_sweep(self.gh, self.cfg)
@@ -1810,7 +1802,7 @@ class MergeRefusalTests(RoundCase):
         self.assertEqual(row["outcome"], "needs_human")
         self.assertIn("no automatic fix rounds remain", row["attention"])
         self.assertFalse(rounds_started(self.gh))
-        self.assertEqual(read_state(self.gh.comments(6))[1]["auto_fixes"], 2)
+        self.assertEqual(counted(self.gh, 5), 2)
         self.assertTrue(self.gh.comments_matching(6, "@olivia a person is needed"))
 
     def test_a_merge_waiting_whose_checks_never_pass_waits_for_a_person_after_hours(self):

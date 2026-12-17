@@ -310,11 +310,13 @@ class OutcomeCase(ReportCase):
 
     def agent_untrusted(self):
         self.untrusted()
-        state = {**empty_state(5), "auto_fixes": 1}
-        self.gh.comment(6, render_state(state))
+        self.gh.comment(6, render_state(empty_state(5)))
         found = {"status": "untrusted", "error": "@bob edited it"}
         self.write("nexkit-agent", "result.json", found)
         d, cfg = self.fix(auto=True), config()
+        # The engine counts the automatic round on its way.
+        self.store_round(d, cfg, HEAD, False)
+        store_fields(self.gh, 5, rounds={"counted": 1})
         outcome = self.run_report(d, cfg, published=False, stored=True)
         return Stop(outcome, d, cfg, pull=6)
 
@@ -383,8 +385,7 @@ class OutcomeCase(ReportCase):
         return Stop(outcome, d, cfg, clear=self.gh.close_errors.clear)
 
     def on_base_failed(self):
-        state = {"version": 2, "issue": 5, "auto_fixes": 1, "feedback": None}
-        self.gh.comment(6, render_state(state))
+        self.gh.comment(6, render_state(empty_state(5)))
         found = {
             "stage": "fix",
             "status": "already_on_base",
@@ -395,6 +396,8 @@ class OutcomeCase(ReportCase):
         }
         self.write("nexkit-agent", "result.json", found)
         d, cfg = self.fix(auto=True), config()
+        self.store_round(d, cfg, HEAD, False)
+        store_fields(self.gh, 5, rounds={"counted": 1})
         refused = mock.patch.object(self.gh, "close_pull", side_effect=GitHubError(403, "No"))
         with refused, mock.patch.object(self.gh, "close_issue", side_effect=GitHubError(403, "No")):
             outcome = self.run_report(d, cfg, published=False, stored=True)
@@ -557,7 +560,7 @@ class OutcomeCase(ReportCase):
         self.gh = gh = FakeGitHub()
         gh.add_issue(5)
         gh.add_pull(6, 5, head_sha=CHECKED)
-        gh.comment(6, render_state({"version": 2, "issue": 5, "auto_fixes": 1}))
+        gh.comment(6, render_state({"version": 2, "issue": 5}))
         first = {"round": 1, "trigger": "implement", "status": "success", "outcome": "auto_fix"}
         gh.comment(6, render_run({**first, "url": "https://x/runs/1", "head": "a" * 40}))
         fix = {

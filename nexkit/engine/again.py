@@ -26,7 +26,7 @@ class Again:
         if stage == "review" and not self.s.get("again", {}).get("lost"):
             self.check()
             return True
-        automatic = stage == "fix" and bool(self.s["rounds"].get("automatic"))
+        automatic = stage == "fix" and self.automatic_round()
         return self.run(stage, again=True, diagnose=automatic)
 
     def resume(self, hold=True):
@@ -125,6 +125,8 @@ class Again:
         elif self.restarts(action, event):
             self.lost(action, event)
         else:
+            # Lost for good, so never judged: it gives its count back.
+            self.give_back(action)
             self.move("failed")
             self.need("outage", "An action the host started never reported.")
         return True
@@ -159,7 +161,8 @@ class Again:
         counting nothing again, and a person decides after the last. A person's work, which the
         host's `startAgain` lets start again, stays the person's. A run
         whose agent spent tokens ran, so it starts only once more. A hold keeps
-        the start back until `released`."""
+        the start back until `released`. The round lost until a person decides (`outage`)
+        gives back an automatic fix round's count, whatever the tokens: it was not judged."""
         waits = self.p["lostWaits"]
         again = self.s.get("again", {})
         count = again.get("lost", 0)
@@ -169,6 +172,7 @@ class Again:
         )
         once = bool(again.get("once")) or ran
         if count >= (min(1, len(waits)) if once else len(waits)):
+            self.give_back(action)
             self.move("failed")
             text = "An action the host started never reported"
             self.need("outage", f"{text}, {count + 1} times in a row." if count else f"{text}.")
@@ -229,7 +233,7 @@ class Again:
         if result.get("untrusted"):
             # The host stopped the run before its agent started, because someone without write
             # access edited what it reads. An automatic fix round gives its count back, which
-            # `move` would not: it drops `automatic` and keeps the count.
+            # `move` would not: it ends `automatic` with the count kept.
             self.give_back(action)
             self.move("failed")
             self.need("untrusted", result["error"] or UNTRUSTED)
@@ -238,7 +242,7 @@ class Again:
         if stopped and self.stop_for_budget():
             return
         if result["limit"]:
-            self.limited(result["limit"])
+            self.limited(result["limit"], stage)
             return
         if result["transient"]:
             if stage == "fix" and result.get("setup") and self.setup_update():
@@ -278,12 +282,15 @@ class Again:
             or self.misfits(output, stage)
         )
 
-    def limited(self, limit):
+    def limited(self, limit, stage):
         """The agent stopped at a usage limit: the item waits for its reset, and then the same
         stage runs again at its tick, counting nothing again and even under a hold (`on_tick`).
         A limit whose reset the host does not give, as when it does not resume such runs, waits
-        for a person."""
+        for a person, and an automatic fix round's fix or review gives its count back first:
+        nothing judged it."""
         if limit["reset"] is None:
+            if stage in ("fix", "review"):
+                self.end_round(False)
             self.move("failed")
             self.need("failed", limit["message"] or "The agent stopped at its usage limit.")
             return
@@ -293,13 +300,16 @@ class Again:
 
     def transient(self, stage):
         """The agent stopped on a transient error: after each wait of `retryWaits` in turn the
-        same stage runs again, counting nothing again, and after the last a person decides.
+        same stage runs again, counting nothing again, and after the last a person decides. An
+        automatic fix round's fix or review gives its count back first: nothing judged it.
         A wait of 0 runs it again at once. A fix run's `setup` stop on a branch behind its base
         is the exception (`setup_update`)."""
         waits = self.p["retryWaits"]
         count = self.s.get("again", {}).get("transient", 0)
         if count >= len(waits):
             reason = self.failure_reason()
+            if stage in ("fix", "review"):
+                self.end_round(False)
             self.move("failed")
             self.need(
                 reason, "The agent stopped on a transient error after every wait to run it again."

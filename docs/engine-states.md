@@ -139,12 +139,13 @@ The usual path runs through `new`, `planning`, `awaitingApproval`, `working`, `c
   and review again. Where no automatic fix round is left, a person decides (`roundsUsedUp`). A
   `trust` from anyone else, or on any other stop, changes nothing.
 - **Drop and stop.** From every state that is not final, `dropRequested` goes to `dropped`, and the engine cancels the step that runs. A host's `stopped` event goes to `failed`.
-- **A usage limit** waits for the reset its result gives. The same stage then runs again as the same round, counting nothing and diagnosing again if it did. A review then starts again under [the rule for a review that starts again](#stops-and-limits). A limit with no reset waits for a person in `failed`.
+- **A usage limit** waits for the reset its result gives. The same stage then runs again as the same round, counting nothing and diagnosing again if it did. A review then starts again under [the rule for a review that starts again](#stops-and-limits). A limit with no reset waits for a person in `failed`, and an automatic fix round that was running gives its count back first, since nothing judged it.
 - **The item's budget** (`budgets.item`) that runs out goes to `failed` and keeps its change. It is checked where an implement, fix or review run would start, and where such a run stops without a usable result. Its attention says whether tokens or time ran out. A fix round the stop prevents counts nothing.
 - **A transient error**, without a usage limit, runs the same stage again after each wait of
   `retryWaits` in turn, as the same round, which counts nothing and diagnoses again if it did. A
-  wait of 0 runs it in the same step. A review then starts again under [the same rule](#stops-and-limits). After the last wait, the next transient stop goes to `failed` for a person, or to `roundFailed` for an implement round on an item with no change. A fix run's
-  `setup` stop on a branch behind its base is updated first (*Changes and conflicts*).
+  wait of 0 runs it in the same step. A review then starts again under [the same rule](#stops-and-limits). After the last wait, the next transient stop goes to `failed` for a person, or to `roundFailed` for an implement round on an item with no change. An automatic fix round gives its count back first, since nothing judged it.
+
+  A fix run's `setup` stop on a branch behind its base is updated first (*Changes and conflicts*).
 
   The run count carries through one round's stages and starts afresh when a request is taken or a
   plan, implement or fix run starts. A person's `plan`, or `go` for an implement run, replaces such

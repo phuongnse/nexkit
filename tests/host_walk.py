@@ -84,21 +84,18 @@ NOT_FILED_LOST_START = (
     "hourly run sends one"
 )
 NOT_FILED_LOST_ROUND = (
-    "not filed yet: a fix round that GitHub never ran still counts in the host's budget, while "
-    "`budget` counts only the rounds that ran or published"
-)
-NOT_FILED_RESUMED_ROUND = (
-    "not filed yet: a fix round that pauses at the usage limit and resumes counts once in the "
-    "host, but `budget` counts its resumed run as another round; a person decides which is right"
+    "not filed yet: a fix round that GitHub never ran still counts in the engine's stored "
+    "count, while `budget` counts only the rounds that ran or published"
 )
 NOT_FILED_CANCELLED_ROUND = (
     "not filed yet: a fix round that a newer run cancelled after its round comment counts in "
-    "`budget`, which reads the comment, but the host's budget does not count it, since no "
+    "`budget`, which reads the comment, but the engine's stored count does not, since no "
     "report stored it; a person decides which is right"
 )
 NOT_FILED_UNREPORTED_ROUND = (
-    "not filed yet: a fix round whose run ended without its report counts once in the host, but "
-    "`budget` counts its comment and the fix dispatch that runs it again as two rounds"
+    "not filed yet: a fix round whose run ended without its report counts once in the engine's "
+    "stored count, but `budget` counts its comment and the fix dispatch that runs it again as "
+    "two rounds"
 )
 NOT_FILED_UNREPORTED_WAIT = (
     "not filed yet: a run that ended without its report waits for the time that autopilot starts "
@@ -127,17 +124,15 @@ LOST_STARTS = (4, 8, 17, 20, 22, 26, 31, 40, 43, 52, 54, 81, 95, 98, 104, 121) +
     199,
 )
 UNREPORTED_WAITS = (41, 64, 140, 149)
-UNREPORTED_PULLS = (53, 146, 167, 174)
+UNREPORTED_PULLS = (53, 146, 166, 167, 174)
 LOST_ROUNDS = (1, 34, 50, 59, 92, 100, 124, 125, 130, 181)
-RESUMED_ROUNDS = (15, 120, 166)
-CANCELLED_ROUNDS = (5, 58, 106, 109, 142)
-UNREPORTED_ROUNDS = (69, 71, 94, 193)
+CANCELLED_ROUNDS = (5, 58, 106, 109, 142, 196)
+UNREPORTED_ROUNDS = (69, 94, 193)
 KNOWN = {
     **{("stuck", 1657, w): NOT_FILED_LOST_START for w in LOST_STARTS},
     **{("stuck", 1657, w): NOT_FILED_UNREPORTED_WAIT for w in UNREPORTED_WAITS},
     **{("stuck", 1657, w): NOT_FILED_UNREPORTED_PULL for w in UNREPORTED_PULLS},
     **{("budget", 1657, w): NOT_FILED_LOST_ROUND for w in LOST_ROUNDS},
-    **{("budget", 1657, w): NOT_FILED_RESUMED_ROUND for w in RESUMED_ROUNDS},
     **{("budget", 1657, w): NOT_FILED_CANCELLED_ROUND for w in CANCELLED_ROUNDS},
     **{("budget", 1657, w): NOT_FILED_UNREPORTED_ROUND for w in UNREPORTED_ROUNDS},
 }
@@ -587,9 +582,9 @@ class Walk:
         elif kind == "rate-limit":
             # The App has too few calls for a round until a reset, 10 to 60 minutes away.
             left = rng.choice([autopilot.ROUND_CALLS - 1, 0])
-            reset = datetime.now(UTC) + timedelta(minutes=rng.randint(10, 60))
-            gh.rate = (left, reset)
-            self.note(f"GitHub's API has {left} calls left until {autopilot.iso(reset)}")
+            minutes = rng.randint(10, 60)
+            gh.rate = (left, datetime.now(UTC) + timedelta(minutes=minutes))
+            self.note(f"GitHub's API has {left} calls left until its reset in {minutes} minutes")
         elif kind == "schedule":
             # An hour passes, and then the scheduled run plays.
             self.pipe.later(timedelta(hours=1))

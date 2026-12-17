@@ -1,3 +1,4 @@
+import base64
 import contextlib
 import copy
 import io
@@ -52,6 +53,7 @@ from tests.support import (
     FIX_OUTPUT,
     IMPLEMENT_OUTPUT,
     FakeGitHub,
+    counted,
     interpret_claude,
     make_config,
     plan_running,
@@ -301,16 +303,18 @@ class EditedIssueTests(ReportCase):
         self.assertIn("/nexkit trust", outcome["attention"])
 
     def test_a_round_that_stopped_on_the_edit_gives_its_automatic_round_back(self):
-        state = {**empty_state(5), "auto_fixes": 1}
-        self.gh.comment(6, render_state(state))
+        self.gh.comment(6, render_state(empty_state(5)))
         self.write(
             "nexkit-agent", "result.json", {"status": "untrusted", "error": "@bob edited it"}
         )
         d = decision("fix", pr=6, target=6, head=HEAD, auto=True)
+        # The engine counts the automatic round on its way.
+        self.store_round(d, None, HEAD, False)
+        store_fields(self.gh, 5, rounds={"counted": 1})
         outcome = self.run_report(d, published=False, stored=True)
         self.assertEqual(outcome["outcome"], "agent_untrusted")
         self.assertEqual(self.gh.dispatches, [])
-        self.assertEqual(read_state(self.gh.comments(6))[1]["auto_fixes"], 0)
+        self.assertEqual(counted(self.gh, 5), 0)
         self.assertIn("/nexkit trust", outcome["attention"])
         stored = item_state.read(self.gh, 5)[1]
         self.assertEqual(stored["state"], "failed")
@@ -1137,8 +1141,7 @@ class ReportTests(ReportCase):
         self.assertEqual(self.gh.issues[5]["state_reason"], "completed")
 
     def test_a_fix_round_whose_base_holds_its_change_closes_nothing_when_the_engine_refuses(self):
-        state = {"version": 2, "issue": 5, "auto_fixes": 1, "feedback": None}
-        self.gh.comment(6, render_state(state))
+        self.gh.comment(6, render_state(empty_state(5)))
         found = {
             "stage": "fix",
             "status": "already_on_base",
@@ -1149,6 +1152,8 @@ class ReportTests(ReportCase):
         }
         self.write("nexkit-agent", "result.json", found)
         d = decision("fix", pr=6, target=6, head=HEAD, auto=True)
+        self.store_round(d, None, HEAD, False)
+        store_fields(self.gh, 5, rounds={"counted": 1})
         with mock.patch.object(host, "on_base_found", side_effect=host.Refused("no")):
             outcome = self.run_report(d=d, published=False, stored=True)
         self.assertEqual(outcome["outcome"], "on_base_failed")
@@ -1164,7 +1169,7 @@ class ReportTests(ReportCase):
         )
         self.assertIn(f"brought by {'b' * 40}, but NexKit's engine refused to decide", row["body"])
         # Its count comes back, as when GitHub refuses the close.
-        self.assertEqual(read_state(self.gh.comments(6))[1]["auto_fixes"], 0)
+        self.assertEqual(counted(self.gh, 5), 0)
 
     def test_a_changed_round_with_a_no_change_note_publishes_and_keeps_the_issue_open(self):
         self.candidate()
@@ -1783,15 +1788,14 @@ class ReportTests(ReportCase):
         self.write("nexkit-agent", "result.json", {"status": "done", "tokens": TOKENS})
         moved = {"published": False, "error": "The branch moved from a to b.", "moved": True}
         needs = {"publish": {"outputs": {"result": json.dumps(moved)}}}
-        state = {"version": 2, "issue": 5, "auto_fixes": 1, "feedback": None}
-        self.gh.comment(6, render_state(state))
+        self.gh.comment(6, render_state(empty_state(5)))
         for auto, expected in ((True, "retry"), (False, "publish_failed")):
             os.environ["GITHUB_RUN_ID"] = str(next(self.run_ids))
             fix = decision("fix", pr=6, target=6, head=HEAD, auto=auto)
             progress.start(self.gh, fix)
             self.forget_state()
             self.store_round(fix, ONCE, published=False)
-            # The automatic fix round that the PR's `auto_fixes` records is counted in the round.
+            # The round that ran before is counted in the item's state.
             store_fields(self.gh, 5, rounds={"counted": 1})
             outcome = report(
                 self.gh,
@@ -1807,7 +1811,7 @@ class ReportTests(ReportCase):
         self.assertEqual(
             dispatch["inputs"], {"command": "fix", "number": "6", "note": "", "auto": "true,retry"}
         )
-        self.assertEqual(read_state(self.gh.comments(6))[1]["auto_fixes"], 1)
+        self.assertEqual(counted(self.gh, 5), 1)
         # The retried round keeps the label, and the conflict rounds never count it.
         self.assertEqual(trigger(decision("fix", auto=True, retry=True)), "fix (auto, retry 1)")
 
@@ -2504,6 +2508,24 @@ class ReportTests(ReportCase):
         self.assertEqual(criterion_status({"met": False}), "unmet")
         self.assertEqual(criterion_status({"status": "unverifiable"}), "unverifiable")
 
+    def test_an_old_state_comment_s_auto_fixes_counts_for_no_round(self):
+        # A pull request state comment from before the engine kept the count holds `auto_fixes`.
+        # Its value is read as nothing, so the round's number is the engine's count.
+        self.gh.comment(6, render_state({**empty_state(5), "auto_fixes": 5}))
+        self.assertNotIn("auto_fixes", read_state(self.gh.comments(6))[1])
+        finding = {"severity": "blocking", "file": "calc.py", "line": 2, "body": "Wrong sign"}
+        self.candidate(checks_pass=False, review=review_result("request_changes", [finding]))
+        cfg = make_config(fix={"max_auto_rounds": 3})
+        self.assertEqual(self.run_report(cfg=cfg)["outcome"], "auto_fix")
+        self.assertEqual(counted(self.gh, 5), 1)
+        self.assertIn("Starting automatic fix round 1 of 3", self.gh.run_comments(6)[-1]["body"])
+        self.assertNotIn("auto_fixes", read_state(self.gh.comments(6))[1])
+        [shown] = [c for c in self.gh.comments(6) if "nexkit:state" in c["body"]]
+        self.assertNotIn("Automatic fix rounds used", shown["body"])
+        # The write did not carry the old field on: the stored record is without it.
+        record = state.STATE_PATTERN.search(shown["body"]).group(1)
+        self.assertNotIn("auto_fixes", json.loads(base64.b64decode(record)))
+
     def test_failures_schedule_bounded_automatic_fixes(self):
         finding = {"severity": "blocking", "file": "calc.py", "line": 2, "body": "Wrong sign"}
         self.candidate(checks_pass=False, review=review_result("request_changes", [finding]))
@@ -2522,7 +2544,10 @@ class ReportTests(ReportCase):
         )
         self.assertIn(("nexkit/checks", "failure"), self.statuses())
         _, state = read_state(self.gh.comments(6))
-        self.assertEqual(state["auto_fixes"], 1)
+        self.assertEqual(counted(self.gh, 5), 1)
+        self.assertIn(
+            "Starting automatic fix round 1 of 1 for", self.gh.run_comments(6)[-1]["body"]
+        )
         self.assertEqual(state["feedback"]["review"]["findings"][0]["body"], "Wrong sign")
 
         second = self.run_report(d=decision("fix", pr=6, target=6, head=HEAD, auto=True), cfg=cfg)
@@ -2530,7 +2555,8 @@ class ReportTests(ReportCase):
         self.assertEqual(len(self.gh.dispatches), 1)
         state_comments = [c for c in self.gh.comments(6) if "nexkit:state" in c["body"]]
         self.assertEqual(len(state_comments), 1)  # updated in place
-        self.assertIn("Automatic fix rounds used: 1.", state_comments[0]["body"])
+        self.assertNotIn("Automatic fix rounds used", state_comments[0]["body"])
+        self.assertEqual(counted(self.gh, 5), 1)
         self.assertEqual(
             [(c["run"]["round"], c["run"]["trigger"]) for c in self.gh.run_comments(6)],
             [(1, "implement"), (2, "fix (auto)")],

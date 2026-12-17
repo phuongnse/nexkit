@@ -295,6 +295,8 @@ class FakeGitHub:
         self.reactions = []
         self.merge_error = None
         self.dispatch_errors = {}
+        # Errors that reading an item's comments raises, by number.
+        self.comments_errors = {}
         self.close_errors = {}
         # Issues that another request closes as NexKit tries to: GitHub closes them and
         # answers NexKit's close with its 422.
@@ -460,6 +462,8 @@ class FakeGitHub:
         return self.issues[number]
 
     def comments(self, number):
+        if number in self.comments_errors:
+            raise self.comments_errors[number]
         return list(self.issue_comments[number])
 
     def issue_events(self, number):

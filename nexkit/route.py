@@ -1076,7 +1076,10 @@ def _decide(
                 **given,
             )
         except host.Refused as exc:
-            return _none(host.refused_reason(exc, None if person else number), number)
+            # `/nexkit review` is the command that a person's pull request takes, so an
+            # unread GitHub names it; other refusals there keep the issue's steps.
+            named = not person or isinstance(exc, host.Unread)
+            return _none(host.refused_reason(exc, number if named else None), number)
         if answer == "answered":
             return _none(EARLIER_RUN)
         if answer == "noChange":
@@ -1196,7 +1199,11 @@ def _decide(
         if existing:
             change = {"id": str(existing[0]["number"]), "version": existing[0]["head"]["sha"]}
         # A fresh state holds no plan, so a go that named one would be refused.
-        plan = None if fresh else latest_plan(gh.comments(number))
+        try:
+            plan = None if fresh else latest_plan(gh.comments(number))
+        except GitHubError as error:
+            unread = host.Unread(f"GitHub could not be read for #{number}: {error}")
+            return _none(host.refused_reason(unread, other), number)
     try:
         answer = host.command(item=number, what=command, change=change, plan=plan, **given)
     except host.Refused as exc:

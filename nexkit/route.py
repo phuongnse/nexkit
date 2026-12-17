@@ -653,9 +653,10 @@ def _route(gh, event_name, event, inputs, cfg, taken, problem=None):
 def _approved(pull, actor, commit=None, review=None):
     """A writer's approval of the commit `commit` of a NexKit pull request, in the review
     `review`: the `maintain` job sends a `step` dispatch for its issue (see
-    `maintain.send_approval`), where `_approval_step` routes the merge. It writes nothing
-    and starts no agent, and runs in a concurrency group of its own, so it never replaces a
-    command that waits and is no second writer of the item's state."""
+    `maintain.send_approval`), where `_approval_step` routes the merge. It writes no state and
+    starts no agent, and runs in a concurrency group of its own, so it never replaces a command
+    that waits and is no second writer of the item's state. Only an approval that starts nothing
+    while a change of requirements waits for a fix round gets a reply on the pull request."""
     issue = issue_from_branch((pull.get("head") or {}).get("ref"))
     repo = ((pull.get("head") or {}).get("repo") or {}).get("full_name")
     base = (pull.get("base") or {}).get("repo") or {}

@@ -29,6 +29,7 @@ from nexkit import (
     maintain,
     program,
     progress,
+    status,
 )
 from nexkit import config as configuration
 from nexkit import report as reports
@@ -4365,6 +4366,62 @@ class AfterRoundTest(RoundCase):
             host._round_end({"state": plain, "actions": [{**fix, "by": "person"}]}, False),
             "auto_fix",
         )
+
+    def test_a_passing_round_with_a_change_of_requirements_no_round_carries_ends_as_carry_waits(
+        self,
+    ):
+        accept = {"kind": "needPerson", "reason": "accept"}
+        change = {"since": "2026-12-17T03:16:08Z", "carrying": True}
+        state = {"state": "ready", "hold": False, "waits": [], "pending": []}
+        held = {**state, "requirementsChanged": change}
+        self.assertEqual(
+            host._round_end({"state": held, "actions": [accept]}, False), "carry_waits"
+        )
+        # Without a change of requirements, or while a fix round is pending to carry it, the
+        # round is `ready` as before.
+        self.assertEqual(host._round_end({"state": state, "actions": [accept]}, False), "ready")
+        fix = {"kind": "runAgent", "stage": "fix", "by": "person"}
+        pending = {**held, "pending": [fix]}
+        self.assertEqual(host._round_end({"state": pending, "actions": [accept]}, False), "ready")
+        self.assertTrue(host.requirements_uncarried(held))
+        self.assertFalse(host.requirements_uncarried(pending))
+        self.assertFalse(host.requirements_uncarried(state))
+        self.assertFalse(host.requirements_uncarried(None))
+
+    def uncarried(self, cfg=None):
+        """A passing review round on pull request 6, stored while a change of requirements stands
+        that no fix round carries, as a writer's comment after the review leaves it."""
+        cfg = cfg or make_config(merge={"auto": True})
+        self.candidate(review=review_result())
+        self.store_round(cfg=cfg)
+        restate(self.gh, 5, requirementsChanged={"since": "2026-12-17T03:16:08Z", "carrying": True})
+        return cfg, self.run_report(cfg=cfg)
+
+    def test_a_review_round_that_passes_with_an_uncarried_change_asks_for_a_fix_not_an_approval(
+        self,
+    ):
+        cfg, outcome = self.uncarried()
+        self.assertEqual(outcome["outcome"], "ready")
+        self.assertIn("/nexkit fix <the change>", outcome["attention"])
+        self.assertIn("a review that requests changes", outcome["attention"])
+        self.assertNotIn("approve", outcome["attention"])
+        self.assertNotIn("decide", outcome)
+        [round_comment] = [
+            c["body"] for c in self.gh.comments(6) if "requirements changed" in c["body"]
+        ]
+        self.assertIn("/nexkit fix <the change>", round_comment)
+        self.assertNotIn("approve the pull request", round_comment)
+        self.assertNotIn("ready for a human decision", round_comment)
+        # The row holds no items for an approval to accept.
+        self.assertNotIn('"decide"', round_comment)
+        doc = item_state.read(self.gh, 5)[1]
+        self.assertEqual(doc["attention"]["reason"], "accept")
+        # `nexkit status` reads the round's stored attention, and gives the same step.
+        [item] = [
+            i for i in status.collect(self.gh, cfg, workers=1)["needs_person"] if i["number"] == 6
+        ]
+        self.assertIn("/nexkit fix <the change>", item["reason"])
+        self.assertNotIn("approve", item["reason"])
 
     def test_each_end_the_engine_answers_is_carried_out(self):
         for ends, expected in (

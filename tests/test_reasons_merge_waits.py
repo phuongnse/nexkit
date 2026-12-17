@@ -192,8 +192,8 @@ LOCAL = {
     ),
     "the requirements changed since the review": (
         "requirements_changed",
-        "comment `/nexkit fix <the change>` on pull request #6 to carry the change of requirements "
-        "onto it",
+        "comment `/nexkit fix <the change>` on pull request #6, or submit a review that requests "
+        "changes and says the change, to carry the change of requirements onto it",
         [["fix"]],
         None,
     ),
@@ -257,7 +257,7 @@ LOCAL = {
 # the same words.
 WHY = {
     "the issue could not be read": "NexKit could not read #5",
-    "the requirements changed since the review": "NexKit merges no pull request before a fix round",
+    "the requirements changed since the review": "NexKit accepts no pull request before a fix",
     "no conflict round started": "NexKit started no round to resolve it: ",
     "required checks wait on an issue the sweeps do not look at": "autopilot's sweeps",
     "a conflict, with auto_resolve off": "with `conflicts.auto_resolve` off NexKit starts no",

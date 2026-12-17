@@ -22,7 +22,9 @@ After the merge, NexKit closes the issue the pull request implements. When GitHu
 
 A pull request whose issue a person closed meanwhile is not merged. The round's comment says so, and the pull request waits for a person to merge or close it.
 
-Just before every automatic merge, NexKit takes the issue's events that it has not taken yet, since a sweep notices a change only when it runs. When a writer changed the requirements since the review, that is, edited the issue or their own comment, or posted a plain comment, and no round carried the change on, NexKit does not merge.
+Just before every automatic merge, NexKit takes the issue's events that it has not taken yet, since a sweep notices a change only when it runs. The take sends the engine nothing, since its answer to the change cancelled the accept, and a take that fails only warns: the merge then decides on the stored state.
+
+A change that came while the round ran is already taken, because the round's `report` takes it before it ends the round ([Take an item's events](github-host.md#take-an-items-events)). When a writer changed the requirements since the review, that is, edited the issue or their own comment, or posted a plain comment, and no round carried the change on, NexKit does not merge.
 
 With autopilot, the round ends as `carry_on`: its comment says that the requirements changed since the review, and a fix round carries the change on and revises the plan's criteria ([Change a plan](change-a-plan.md#change-a-plan)). The pull request merges after its checks and review pass again.
 

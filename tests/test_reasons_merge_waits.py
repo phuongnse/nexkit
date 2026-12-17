@@ -88,11 +88,13 @@ class MergeWaitCase(OutcomeCase):
 
     def requirements_changed(self):
         """A writer edited the issue after the review, and no round carried the change on, with no
-        autopilot to start one."""
+        autopilot to start one. The edit comes after the report took the round's changes
+        (`report._take_changes`), so that the merge is the first to find it."""
         self.candidate()
         at = (datetime.now(UTC) + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
         self.gh.edit_issue(5, "Please add it.\nA name has at most 200 characters.", at=at)
-        return self.waited(config_off(merge={"auto": True}))
+        late = mock.patch("nexkit.report._take_changes")
+        return self.waited(config_off(merge={"auto": True}), patched=late)
 
     def no_round(self):
         """A conflict, with `conflicts.auto_resolve` on and its rounds used up: the engine hands

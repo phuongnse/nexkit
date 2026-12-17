@@ -1343,7 +1343,7 @@ def created_state(gh, cfg, number, now=None):
     return {**state, "revision": 1}
 
 
-def take(gh, cfg, number, tries=item_state.TRIES, sleep=time.sleep):
+def take(gh, cfg, number, tries=item_state.TRIES, sleep=time.sleep, changes_only=False):
     """Answer every event of work item `number` that is still at its source after the state
     comment's cursor, oldest first, and give [(event, actions)] of those whose answer was
     stored. A run of an item's concurrency group calls it, so that a command whose run GitHub
@@ -1369,9 +1369,17 @@ def take(gh, cfg, number, tries=item_state.TRIES, sleep=time.sleep):
     Raises `item_state.Moved` when every try to store an answer lost to other writes: the run
     fails, and that event, and those after it, stay at their source for the next run. Raises
     `Refused` when the engine refuses an event or the state, or when someone other than the
-    App changed the state comment: nothing is taken then."""
+    App changed the state comment: nothing is taken then.
+
+    With `changes_only`, which the `report` of a pull request's round passes before it sends the
+    round's end, only a writer's plain comments and edits (`commented` and `textChanged`
+    events) are taken. It stops at the first other event, such as a command, a review or a
+    label change, and leaves that event and those after it at their source for the run that
+    event starts, since a command that an earlier run took gets no run to carry it out. It takes
+    nothing while the state holds questions, since a comment is then taken as an answer that
+    only `route` carries out."""
     try:
-        return _take(gh, cfg, number, tries, sleep)
+        return _take(gh, cfg, number, tries, sleep, changes_only)
     except item_state.Edited as edited:
         raise _edited(edited) from None
 
@@ -1444,9 +1452,9 @@ def _untaken(gh, cfg, number, comment, doc, comments):
     return found, found_policies
 
 
-def _take(gh, cfg, number, tries, sleep):
+def _take(gh, cfg, number, tries, sleep, changes_only=False):
     comment, doc = item_state.read(gh, number)
-    if doc is None:
+    if doc is None or (changes_only and doc.get("questions")):
         return []
     comments = gh.comments(number)
     untaken, found_policies = _untaken(gh, cfg, number, comment, doc, comments)
@@ -1471,6 +1479,8 @@ def _take(gh, cfg, number, tries, sleep):
     filed = []
     taken = []
     for one, event in untaken:
+        if changes_only and event["kind"] not in ("commented", "textChanged"):
+            break
         if event["kind"] in ("requested", "changesRequested") and is_closed(one.on):
             # A command on a closed issue or pull request is refused before the engine is asked
             # (`route._decide`), so it never reaches the stored state: `take` only moves the

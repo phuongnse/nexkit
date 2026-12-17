@@ -109,6 +109,10 @@ that waits for a round. The sweep's step run does the same, and a preview adds n
 [One run, ten jobs](how-it-works.md#one-run-ten-jobs) says what each job does and lists
 every trigger of `maintain`.
 
+Before `report` sends the end of a pull request's round, it also takes the writers' comments and
+edits from while the round ran, so the engine decides that end with them.
+It leaves the first command, review or label change for that event's own run.
+
 ## Tokens and secrets
 
 This section says which token and secrets each job of the pipeline holds: the jobs of

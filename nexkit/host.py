@@ -5104,7 +5104,8 @@ def part_ended(gh, cfg, parent, subs, part, state, write=False):
     so that the parent's own `revise` step files its parts and closes its dropped ones first.
 
     The host guards two facts that no event carries, only in the direction of keeping the parent
-    open (D10). A sub-issue other than `part` that GitHub shows open and the stored `parts` do
+    open. D20 leaves no such guard to a host: it stays until the engine takes these facts as
+    events. A sub-issue other than `part` that GitHub shows open and the stored `parts` do
     not list, such as an eleventh one or one added after the split, answers `stays` before
     anything is sent or stored. A parent whose stored state is not `split`, such as one stored
     before it had sub-issues, takes the split that a writer stated with `/nexkit split`

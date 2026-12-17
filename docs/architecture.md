@@ -243,7 +243,7 @@ A runner runs one agent session for one stage. For agent CLIs such as Claude Cod
 [The parts](engine.md#the-parts) lists each part and where it lives, and
 [The GitHub host](github-host.md) maps GitHub onto the engine's words, and
 [Hosts](engine-hosts.md#hosts) says what any host gives. The reasons for splitting the engine from its hosts are in
-[D10](decisions/d10-an-engine-decides-hosts-carry-out.md).
+[D20](decisions/d20-the-engine-makes-every-decision-about-a-work-item-and-a-host-only-reports-and-carries-out.md).
 
 ## The plugin
 

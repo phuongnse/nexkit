@@ -4,7 +4,7 @@ Status: **Agreed**
 
 ## Context
 
-[D10](d10-an-engine-decides-hosts-carry-out.md) says the engine decides and a host carries out
+[D20](d20-the-engine-makes-every-decision-about-a-work-item-and-a-host-only-reports-and-carries-out.md) says the engine decides and a host carries out
 the decisions. A host can be written in any language and run on its own platform. How a host
 reaches the engine is therefore hard to change once hosts depend on it.
 

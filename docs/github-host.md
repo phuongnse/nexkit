@@ -114,9 +114,7 @@ A round keeps the policies it started with. `take` and a person's command start 
 
 ### Carry out a plan's result
 
-The plan's `report` sends the plan's result once for every plan of an issue that autopilot takes and
-stores the answer. `plan_waits_for` reads the stored state alone, stores nothing and refuses without
-GitHub, a configuration or an item.
+The plan's `report` sends the plan's result once, for every item with a stored state, and stores the answer. The mention and autopilot's carry-on read it. A writer's `/nexkit go` names the stored plan, not its comment (`host.go_plan`).
 
 The sweep and the step run (`after_plan`) carry out the stored outbox after a plan: they send the
 engine only the plan's result, while the stored state still waits for that plan run and has seen

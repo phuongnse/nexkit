@@ -63,7 +63,8 @@ language can therefore run it, and [D12](decisions/d12-a-host-runs-the-engine-as
 The engine answers three calls, each a pure function, and `describe`, which says which version
 of the protocol it speaks (see [versions](#versions)):
 
-- **`step(state, event) -> (state, actions)`** decides what happens to one work item.
+- **`step(state, event) -> (state, actions)`** decides what happens to one work item. When a request
+  or a conflict starts nothing, the answer says [why](engine-events.md#why-the-engine-starts-nothing).
 - **`prompt(state, stage, inputs, policies, texts) -> (text, shortened, notRead, files)`** writes
   the prompt of a stage from the texts the host fetched for it, so the prompts and their rules
   stay in the engine while the host does the reading.
@@ -220,10 +221,10 @@ in `awaitingApproval`, with attention naming them.
 
 Across the cases, every transition of the [states table](engine-states.md#states) is played, no case
 makes one that that table does not name for its policies and for whether the item had a change, and
-an item is dropped from every state that is not final. The cases also play everything the protocol's
-schemas define, which the suite reads from them: every value of each policy, every kind of event and
-every kind of action. The engine passes the suite in this repository, and each host runs it through
-its own adapter. A new rule of the engine comes with a case.
+an item is dropped from every state that is not final. The cases also play what the protocol's
+schemas define, read from them: every value of each policy, every kind of event and action, and
+every reason code of the `step` answer. The engine passes the suite here, and each host runs it
+through its own adapter. A new rule of the engine comes with a case.
 
 The cases are short forms that only the test runner reads. `python3 scripts/conformance.py build
 OUT` writes the cases of both folders as one JSON file that anyone can read. It names the protocol's

@@ -20,7 +20,8 @@
       },
       "state": "new",
       "changed": false,
-      "actions": []
+      "actions": [],
+      "reason": "reviewOnly"
     },
     {
       "event": {

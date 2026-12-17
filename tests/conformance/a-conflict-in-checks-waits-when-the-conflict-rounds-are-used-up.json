@@ -106,7 +106,8 @@
       },
       "state": "checking",
       "changed": true,
-      "actions": []
+      "actions": [],
+      "reason": "conflictRoundsUsed"
     },
     {
       "event": {

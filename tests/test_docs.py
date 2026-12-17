@@ -31,6 +31,7 @@ from nexkit import (
     host,
     maintain,
     progress,
+    protocol,
     publish,
     redact,
     refusal,
@@ -260,6 +261,8 @@ SMOKE_PATHS = re.compile(
 ENGINE_PAGE = DOCS / "engine.md"
 # The actions that carry an item on, in the conformance rule of docs/engine.md. The page's
 # whitespace is collapsed first, since the list wraps across lines.
+# The section of docs/engine-events.md that lists the reason codes of the step answer.
+REASON_SECTION = re.compile(r"\n## Why the engine starts nothing\n(.*?)(?=\n## |\Z)", re.S)
 ENGINE_WORK = re.compile(
     r"every item that is not final has an action that works on it "
     r"\(((?:`\w+`(?:, | or )?)+)\)"
@@ -599,6 +602,27 @@ class EngineWorkTests(unittest.TestCase):
             for name in sorted(set(listed) - set(defined)):
                 with self.subTest(action=name, source=source):
                     self.fail(f"{page} lists {name!r}, which {source} lacks")
+
+
+class ReasonCodeTests(unittest.TestCase):
+    def test_the_page_lists_each_reason_code_of_the_step_answer_and_no_other(self):
+        page = DOCS / "engine-events.md"
+        found = REASON_SECTION.search(page.read_text())
+        if found is None:
+            self.fail("docs/engine-events.md has no section on why the engine starts nothing")
+        listed = re.findall(r"^\| `(\w+)` \|", found.group(1), re.M)
+        schema = protocol.load("calls/step.answer.schema.json")["properties"]
+        for name in sorted({n for n in listed if listed.count(n) > 1}):
+            with self.subTest(code=name):
+                self.fail(f"docs/engine-events.md lists {name!r} more than once")
+        for name in sorted(set(schema["reason"]["enum"]) - set(listed)):
+            with self.subTest(code=name):
+                self.fail(f"docs/engine-events.md does not list {name!r}, which the schema has")
+        for name in sorted(set(listed) - set(schema["reason"]["enum"])):
+            with self.subTest(code=name):
+                self.fail(f"docs/engine-events.md lists {name!r}, which the schema lacks")
+        for field in ("`reason`", "`waitFor`"):
+            self.assertIn(field, found.group(1))
 
 
 class DocsMapTests(unittest.TestCase):
@@ -1568,9 +1592,13 @@ def mention_texts():
         f"`{outcome}`": (do, why[:1].upper() + why[1:])
         for outcome, (do, why) in report.NEEDS_PERSON.items()
     }
-    # What the engine says a plan with questions waits for, which needs an item's stored state.
-    with mock.patch.object(host, "plan_waits_for", return_value="question"):
-        asked = report.needs_person("planned", cfg, plan={"questions": ["Which?"]})
+    # What the engine says a plan with questions waits for: the reason of its `needPerson`.
+    asked = report.needs_person(
+        "planned",
+        cfg,
+        plan={"questions": ["Which?"]},
+        answer=[{"kind": "needPerson", "reason": "question"}],
+    )
     # A blocked round on a pull request whose recommended option needs a new plan.
     replanned = report.needs_person(
         "agent_blocked",

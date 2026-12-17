@@ -25,7 +25,8 @@
       },
       "state": "new",
       "changed": false,
-      "actions": []
+      "actions": [],
+      "reason": "blocked"
     },
     {
       "event": {

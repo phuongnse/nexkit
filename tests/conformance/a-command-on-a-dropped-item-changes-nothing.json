@@ -11,7 +11,8 @@
       },
       "state": "dropped",
       "changed": false,
-      "actions": []
+      "actions": [],
+      "reason": "ended"
     },
     {
       "event": {
@@ -20,7 +21,8 @@
       },
       "state": "dropped",
       "changed": false,
-      "actions": []
+      "actions": [],
+      "reason": "ended"
     },
     {
       "event": {
@@ -29,7 +31,8 @@
       },
       "state": "dropped",
       "changed": false,
-      "actions": []
+      "actions": [],
+      "reason": "ended"
     },
     {
       "event": {
@@ -38,7 +41,8 @@
       },
       "state": "dropped",
       "changed": false,
-      "actions": []
+      "actions": [],
+      "reason": "ended"
     }
   ]
 }

@@ -952,6 +952,9 @@ class Walker:
         if seen.get("conflicts") or seen.get("merged") or seen.get("empty"):
             # A change that went in, emptied or conflicts follows its own rules.
             return
+        if self.stopped_for_budget(state, new):
+            # A spent item budget stops the run that would start again (`budget` checks it).
+            return
         runs = [a for a in actions if a["kind"] == "runAgent"]
         if new["state"] == "checking":
             if runs and runs[0]["stage"] != "review":

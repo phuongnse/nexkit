@@ -1,0 +1,47 @@
+{
+  "policies": {},
+  "state": {
+    "example": "new"
+  },
+  "steps": [
+    {
+      "event": {
+        "kind": "requested",
+        "what": "fix"
+      },
+      "state": "new",
+      "changed": false,
+      "actions": [],
+      "reason": "changeMissing"
+    },
+    {
+      "event": {
+        "kind": "requested",
+        "what": "review"
+      },
+      "state": "new",
+      "changed": false,
+      "actions": [],
+      "reason": "changeMissing"
+    },
+    {
+      "event": {
+        "kind": "changesRequested"
+      },
+      "state": "new",
+      "changed": false,
+      "actions": [],
+      "reason": "changeMissing"
+    },
+    {
+      "event": {
+        "kind": "requested",
+        "what": "retry"
+      },
+      "state": "new",
+      "changed": false,
+      "actions": [],
+      "reason": "wrongState"
+    }
+  ]
+}

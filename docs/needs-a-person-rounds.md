@@ -32,6 +32,8 @@ NexKit closes a pull request this way only when GitHub shows it changes no file 
 
 The pull request had `conflicts.max_rounds` automatic conflict rounds, and no more start by themselves. Read the last one. When it was blocked on a choice, answer it with `/nexkit plan <decisions>` on the issue, as `/nexkit fix` is refused then. Otherwise comment `/nexkit fix` yourself, with any rule the conflict needs, such as which side's numbering to keep. A round that ended as `conflicting` is the same case: its commit conflicted with the base branch, so its checks and review did not run.
 
+NexKit posts no reply when its own conflict round is refused for this reason. `nexkit status` gives this step. A person's own `/nexkit fix` that the engine refuses still gets a reply.
+
 ### A round ended as `stop_failed`
 
 The base branch moved while the round ran its checks, so they could not lead to a merge. NexKit stopped the round, but the round that should follow did not start. The comment says why, such as an update of the branch that GitHub refused. Merge the base branch into the pull request's branch yourself, resolving any conflict, then comment `/nexkit review`.

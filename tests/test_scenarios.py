@@ -484,8 +484,11 @@ class Pipeline:
         elif isinstance(outcome, dict) and outcome.get("refused"):
             decision = {"action": "none", "reason": outcome["refused"]}
         if decision["action"] == "none":
-            # `route` refused it. For a command NexKit started by itself, the run starts a
-            # sweep that waits for it to end (`cli._refused_dispatch`).
+            # `route` refused it. `nexkit route` replies where the decision names a place.
+            if decision.get("reply_to"):
+                self.gh.comment(decision["reply_to"], decision["reason"])
+            # For a command NexKit started by itself, the run starts a sweep that waits for it
+            # to end (`cli._refused_dispatch`).
             if auto_kinds(inputs.get("auto")) - {"false"}:
                 lost = {
                     "action": "maintain",
@@ -2565,6 +2568,35 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(carry["next"]["auto"], "conflicts")
         body = "".join(c["body"] for c in pipe.gh.comments(6))
         self.assertNotIn("started no round to resolve it", body)
+
+    def test_a_conflict_round_that_is_used_up_posts_no_reply_for_nexkits_own_dispatch(self):
+        pipe = Pipeline(self, config(), lambda pipe, inputs: done())
+        pipe.issue(5)
+        pipe.gh.add_pull(6, 5)
+        pipe.gh.pulls[6]["mergeable"] = False
+        limit = pipe.cfg["conflicts"]["max_rounds"]
+        round_stored(
+            pipe.gh,
+            pipe.cfg,
+            5,
+            6,
+            state="ready",
+            pending=[],
+            attention={"reason": "accept", "text": "A person decides.", "ref": None},
+            rounds={"conflicts": limit},
+        )
+        before = [c["body"] for c in pipe.gh.comments(6)]
+        inputs = {"command": "fix", "number": "6", "note": "Merge", "auto": "conflicts"}
+        pipe.gh.dispatch("nexkit.yml", "main", inputs)
+        pipe.drain()
+        [(command, number, reason)] = pipe.played
+        self.assertEqual((command, number), ("fix", 6))
+        self.assertIn(f"its {limit} automatic conflict rounds are used up", reason)
+        # No App comment on the pull request or its issue: no reply, and no mention.
+        self.assertEqual([c["body"] for c in pipe.gh.comments(6)], before)
+        self.assertFalse(pipe.gh.comments_matching(5, "a person is needed"))
+        self.assertFalse(pipe.gh.comments_matching(6, "a person is needed"))
+        self.assertFalse(pipe.gh.comments_matching(6, "merge"))
 
     def test_a_fix_agent_that_finds_no_change_asked_lets_the_pull_request_merge(self):
         pipe, fixes, played, _ = self.question_during_go(

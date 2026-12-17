@@ -1791,7 +1791,9 @@ class EngineStartsTests(unittest.TestCase):
             with self.subTest(name), self.engine([]):
                 found = ask()
                 self.assertEqual(found["action"], "none")
-                self.assertIsNotNone(found["reply_to"])
+                # NexKit's own conflict round gets no reply: no person waits for it.
+                quiet = name == "a conflicts dispatch"
+                self.assertEqual(found["reply_to"] is None, quiet)
                 self.assertIn("engine", found["reason"])
 
     def test_an_engine_that_names_another_stage_gives_a_reply_and_no_start(self):

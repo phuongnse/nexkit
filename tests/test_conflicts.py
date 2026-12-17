@@ -760,6 +760,43 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(decision["base_sha"], "e" * 40)
         self.assertTrue(decision["conflicts"])
 
+    def used_up(self):
+        """A `ready` pull request that conflicts, whose conflict rounds are all used."""
+        limit = self.cfg["conflicts"]["max_rounds"]
+        round_stored(
+            self.gh,
+            self.cfg,
+            5,
+            6,
+            state="ready",
+            pending=[],
+            attention=ACCEPT_ATTENTION,
+            rounds={"conflicts": limit},
+        )
+        self.gh.pulls[6]["mergeable"] = False
+        return limit
+
+    def test_a_conflict_round_that_is_used_up_ends_quietly_for_nexkits_own_dispatch(self):
+        limit = self.used_up()
+        inputs = {"command": "fix", "number": "6", "note": "Merge", "auto": "conflicts"}
+        decision = route(
+            self.gh, "workflow_dispatch", {"sender": {"login": BOT_LOGIN}}, inputs, cfg=self.cfg
+        )
+        self.assertEqual((decision["action"], decision["reply_to"]), ("none", None))
+        self.assertIn(f"its {limit} automatic conflict rounds are used up", decision["reason"])
+        self.assertNotIn(host.DECLINED_MERGE_DO.format(pull=6), decision["reason"])
+        self.assertNotIn("merge", decision["reason"].replace("conflict", "").lower())
+
+    def test_a_persons_fix_that_the_engine_refuses_still_gets_a_reply(self):
+        self.used_up()
+        # An `accepting` item takes no `/nexkit fix`: the person who asked gets the reply.
+        restate(self.gh, 5, state="accepting", pending=[], attention=None)
+        decision = route(
+            self.gh, "issue_comment", comment_event(6, "/nexkit fix", on_pull=True), cfg=self.cfg
+        )
+        self.assertEqual(decision["action"], "none")
+        self.assertEqual(decision["reply_to"], 6)
+
 
 class ConcurrentStartTests(unittest.TestCase):
     """A push to the default branch and a sweep look at a conflicting pull request at the

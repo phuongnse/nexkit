@@ -886,14 +886,16 @@ def _rounds(gh, number):
 def _conflict_rounds_stored(gh, issue):
     """How many conflict rounds the item's stored `rounds` count, which is what the engine's
     answer rests on: 0 for an item with no state comment, the first state the engine builds, and
-    None when there is no issue or its state cannot be read. Nothing is counted from comments."""
+    None when there is no issue or its state cannot be read or was edited. Nothing is counted
+    from comments. A GitHub error while it reads raises, so a sweep does not take a rate limit
+    for no round used."""
     from . import item_state
 
     if not issue:
         return None
     try:
         _, doc = item_state.read(gh, issue)
-    except (item_state.StateError, item_state.Edited, GitHubError):
+    except (item_state.StateError, item_state.Edited):
         return None
     return int(((doc or {}).get("rounds") or {}).get("conflicts") or 0)
 
@@ -915,7 +917,8 @@ def start_conflict_round(
     lost-run detection stores its end, and the engine decides on that). Whether a conflict
     round is left is the engine's answer `left` (`host.conflicting`), not counted here: a
     round it does not leave says the limit is used up only when the stored `rounds.conflicts`
-    reached it, and otherwise, also when no state can be read, that a person decides. Returns a
+    reached it, and otherwise, also when no state can be read, that a person decides. A GitHub
+    error while the count is read raises, and the sweep tries the pull request again. Returns a
     line saying what happened, or "" when nothing was started for a known reason that needs no
     line."""
     now = now or datetime.now(UTC)

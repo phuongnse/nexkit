@@ -9,6 +9,7 @@ state in memory while nothing is stored."""
 import base64
 import contextlib
 import copy
+import inspect
 import io
 import json
 import os
@@ -4433,9 +4434,12 @@ class AfterRoundTest(RoundCase):
             with self.subTest(ends=ends):
                 self.candidate(checks_pass=False)
 
-                def answer(*args, ends=ends, **kwargs):
+                signature = inspect.signature(host.after_round)
+
+                def answer(*args, ends=ends, signature=signature, **kwargs):
                     # The engine's answer, and the rounds used that it leaves stored (`seen`).
-                    args[10]["counted"] = 1
+                    bound = signature.bind(*args, **kwargs)
+                    bound.arguments["seen"]["counted"] = 1
                     return ends
 
                 with mock.patch.object(host, "after_round", side_effect=answer):

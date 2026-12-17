@@ -148,7 +148,7 @@ GitHub shows a round's checks and its review separately, so each is stored as it
 - With the checks pending again, as after a usage limit or a transient stop of the review, which the engine runs again as its checks first, the new run's checks and then the review's result go, and the round is decided on them. With the review's agent pending after a run that was lost, only the review's result goes.
 - With neither, the round waits for a person with that reason.
 
-The automatic fix rounds used, a transient review's runs again and the conflict rounds used are the stored counts. The pull request's state comment keeps no count, and the round's comment shows "Starting automatic fix round X of `fix.max_auto_rounds`" with X the stored `rounds.counted` after the engine's answer, so a round that the host stopped, which gives its count back, leaves the next round the same number.
+The automatic fix rounds used, a transient review's runs again and the conflict rounds used are the stored counts. The pull request's state comment keeps no count. The round's comment shows "Starting automatic fix round X of `fix.max_auto_rounds`", with X the stored `rounds.counted` after the engine's answer. A round that the host stopped gives its count back, so the next round shows the same number.
 
 ### Count a conflict round and a branch update
 

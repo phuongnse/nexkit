@@ -848,8 +848,8 @@ class Pipeline:
 
     def budget(self, pull):
         """The item's stored `rounds.counted` counts the automatic fix rounds that ran, none
-        that stopped outside the agent's work or were the one more try, and stays within the
-        limit."""
+        that stopped outside the agent's work or were the one more try, and a round that paused
+        at the usage limit once with its resumed run, and stays within the limit."""
         comments = self.gh.comments(pull)
         _, state = read_state(comments)
         if not state or state.get("person"):
@@ -873,6 +873,7 @@ class Pipeline:
             and "auto" in run["trigger"][5:-1].split(", ")
             and not run.get("conflicts")
             and not run.get("retry")
+            and not run.get("resumed")
             and run.get("outcome") not in UNCOUNTED
         ]
         waiting = sum(
@@ -3780,6 +3781,50 @@ class ScenarioTests(unittest.TestCase):
         # What the fix round works on is the resumed run's failure, not the paused round's.
         self.assertEqual(len(stored["rounds"]["signatures"]), 1)
         self.assertNotEqual(stored["rounds"]["signatures"], before)
+
+    def test_a_fix_round_that_pauses_at_the_usage_limit_and_resumes_counts_once(self):
+        fixes = itertools.count()
+
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                return plan()
+            if inputs["command"] != "fix":
+                return done(checks=False) if inputs["command"] == "go" else done()
+            if next(fixes) > 0:
+                return done()
+            at = autopilot.iso(datetime.now(UTC) + timedelta(minutes=30))
+            limit = "You've hit your session limit"
+            return {
+                "agent": {
+                    "status": "paused",
+                    "error": f"Claude hit the account's usage limit: {limit}",
+                    "limit": limit,
+                    "resume_at": at,
+                    "reset_known": True,
+                    "tokens": TOKENS,
+                }
+            }
+
+        pipe = Pipeline(self, config(), script)
+        pipe.issue(5)
+        autopilot.request(pipe.gh, "nexkit.yml", "main")
+        while pipe.gh.dispatches[pipe.handled]["inputs"]["command"] != "resume":
+            pipe.drain_one()
+        # The round that paused counts once, and its pause counts no second round.
+        self.assertEqual(item_state.read(pipe.gh, 5)[1]["rounds"]["counted"], 1)
+        waiting = pipe.gh.dispatches[pipe.handled]
+        pipe.handled += 1
+        pipe.later(timedelta(minutes=31))
+        pipe.waited(waiting["inputs"])
+        pipe.drain()
+        self.assertEqual([c for c, _, _ in pipe.played].count("fix"), 2, pipe.played)
+        [resumed] = [r for r in pipe.gh.run_comments(6) if r["run"].get("resumed")]
+        self.assertEqual(resumed["run"]["trigger"], "fix (auto, resumed)")
+        # The resumed run keeps the one count of the round it carries on, and the pull request
+        # merges.
+        self.assertEqual(item_state.read(pipe.gh, 5)[1]["rounds"]["counted"], 1)
+        self.assertEqual(pipe.gh.issues[5]["state"], "closed")
+        pipe.check(quiet=True)
 
     def test_a_command_that_never_runs_starts_again_later_then_waits_naming_the_outage(self):
         def script(pipe, inputs):

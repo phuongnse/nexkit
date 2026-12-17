@@ -70,7 +70,7 @@ a wait for a hold or the base branch, and which rounds count).
 The `publish` job after a round's push, the `report` after a stage, a round or at a merge, the
 `step` run, the approval's merge and the `step` that starts a due resume write them. A decision that
 sends several events in a row, such as a hold and then the stop, stores one answer, the state after
-the last event, at the revision it read plus one.
+the last event, at the revision it read plus one. So does every answer the host stores, one that `take` stores included, however many events it holds.
 
 GitHub gives an issue no event when its blocker closes, so a state stored while a blocker was open
 keeps waiting for it. The first plan of an issue therefore sends the close of each stored blocker
@@ -179,7 +179,7 @@ A command that the engine does not take on the stored state, such as `/nexkit pl
 pull request is ready or a round runs on it, or `/nexkit fix` on an item with no change, gets the
 reply that `route` writes.
 
-A `/nexkit review` on a pull request whose head is not the version of the stored change is sent after an observation of that head, in the same write. The engine checks a new version as soon as it observes one, so the checks that it starts are on the head that the run checks, and the run's result is for the version that the stored action names. A `/nexkit fix` and a *Request changes* review are sent without one, because their results follow the head that the round publishes.
+A `/nexkit review` on a pull request whose head is not the version of the stored change is sent after an observation of that head, and both are stored as one revision, the one read plus one. The engine checks a new version as soon as it observes one, so the checks that it starts are on the head that the run checks, and the run's result is for the version that the stored action names. A `/nexkit fix` and a *Request changes* review are sent without one, because their results follow the head that the round publishes.
 
 A host check refuses a command on a closed issue or pull request before the engine is asked ("The issue is closed", "The pull request is closed"). A state comment stays after an item closes, and `take` only moves the cursor past it, so no command changes a closed item's stored state.
 

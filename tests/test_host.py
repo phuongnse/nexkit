@@ -1779,6 +1779,28 @@ class TakeTest(TestCase):
         )
         self.assertEqual(later, "answered")
 
+    def test_an_observation_and_a_review_request_are_stored_as_one_revision(self):
+        # Each event that changes the state moves the engine's revision. Only a failed item
+        # keeps the new head for the request that takes it on, so only there do both change it:
+        # the answer is two past the revision read, and is stored at the revision read plus one.
+        for state in ("failed", "ready", "reviewing", "fixing", "checking", "working"):
+            with self.subTest(state=state):
+                self.setUp()
+                new = self.moved_head(state=state)
+                before = self.state()["revision"]
+                asked = self.gh.human_comment(6, "/nexkit review", at=LATER)
+                taken = host.take(self.gh, self.CFG, 42, tries=1)
+                stored = self.state()
+                self.assertEqual(len(taken), 1)
+                self.assertEqual(stored["revision"], before + 1)
+                self.assertEqual(stored["change"]["version"], new)
+                seen = stored["recentEvents"]
+                self.assertIn(f"comment-{asked['id']}-moved", seen)
+                if state == "failed":
+                    self.assertIn(f"comment-{asked['id']}", seen)
+                    checks = [a for a in stored["pending"] if a["kind"] == "runChecks"]
+                    self.assertEqual([a["changeVersion"] for a in checks], [new])
+
     def test_a_review_command_on_the_head_the_state_has_sees_no_observation(self):
         self.moved_head()
         self.gh.pulls[6]["head"]["sha"] = HEAD

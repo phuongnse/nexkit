@@ -63,6 +63,9 @@ and the plugin. Read [the package](docs/architecture.md#the-package) to find a m
 - Automatic actions check their needs before they spend agent time, and budgets count only rounds
   that ran to their end or published. See [Autopilot](docs/work-without-a-command.md#autopilot),
   [States](docs/engine-states.md#states) and [Conformance](docs/engine.md#conformance).
+- A fix for one case of a kind goes through the kind's one mechanism, which a test walks. See
+  [Issues and pull requests](docs/delivery.md#issues-and-pull-requests) and
+  [D21](docs/decisions/d21-a-fix-for-one-case-of-a-kind-goes-through-the-kinds-one-mechanism.md).
 - Prompts judge code behaviour, never what an agent cannot change, such as PR text or workflows. A
   person's pull request may change workflows, but `/nexkit review` there never pushes, starts a
   round or merges. See [Reviewing your own pull

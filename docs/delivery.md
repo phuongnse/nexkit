@@ -19,6 +19,11 @@ An issue holds one change, and its pull request carries it out.
 - A session's next work is the open `hand-made` issues, in a milestone or in none, that no open
   issue blocks (GitHub's blocked-by). A blocking issue with an open pull request counts as done,
   and the work stacks on that pull request. Take the lowest number, unless the owner names another.
+- A bug or change that is one case of a kind, such as a stop that ends by itself, a GitHub
+  failure at one call, a wait for a person, a budget or a refusal reason, goes through the one
+  mechanism that handles every case of that kind, and a test walks every case. Its plan names the
+  kind, and when no such mechanism exists, adds it or files the issue that does. See
+  [D21](decisions/d21-a-fix-for-one-case-of-a-kind-goes-through-the-kinds-one-mechanism.md).
 - A question for the owner is a comment on the issue it concerns, and work goes on with the issues
   that do not depend on it.
 - Code, commits, issues and pull requests are in English. Issues, pull requests and code comments

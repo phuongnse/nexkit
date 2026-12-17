@@ -103,8 +103,13 @@ def _answer(request):
         found = _result_problems(request["state"], event)
     if found:
         raise EngineError("; ".join(found))
-    state, actions, changed = step(request["state"], event, request["policies"], protocol.check)
-    return {"protocol": protocol.VERSION, "state": state, "actions": actions, "changed": changed}
+    state, actions, changed, why = step(
+        request["state"], event, request["policies"], protocol.check
+    )
+    answer = {"protocol": protocol.VERSION, "state": state, "actions": actions, "changed": changed}
+    if why:
+        answer.update(why)
+    return answer
 
 
 def _stepped(request):

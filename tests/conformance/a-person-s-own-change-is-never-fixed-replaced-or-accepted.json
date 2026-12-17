@@ -69,7 +69,8 @@
       },
       "state": "ready",
       "changed": false,
-      "actions": []
+      "actions": [],
+      "reason": "reviewOnly"
     },
     {
       "event": {
@@ -77,7 +78,8 @@
       },
       "state": "ready",
       "changed": false,
-      "actions": []
+      "actions": [],
+      "reason": "reviewOnly"
     },
     {
       "event": {
@@ -90,7 +92,8 @@
       "actions": [],
       "expect": {
         "observed.conflicts": true
-      }
+      },
+      "reason": "reviewOnly"
     },
     {
       "event": {

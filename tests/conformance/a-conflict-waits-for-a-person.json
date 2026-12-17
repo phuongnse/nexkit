@@ -98,7 +98,8 @@
       "actions": [
         "cancel",
         "needPerson"
-      ]
+      ],
+      "reason": "conflictsToPerson"
     }
   ]
 }

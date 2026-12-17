@@ -11,7 +11,8 @@
       },
       "state": "ready",
       "changed": false,
-      "actions": []
+      "actions": [],
+      "reason": "openChange"
     },
     {
       "event": {
@@ -20,7 +21,8 @@
       },
       "state": "ready",
       "changed": false,
-      "actions": []
+      "actions": [],
+      "reason": "openChange"
     }
   ]
 }

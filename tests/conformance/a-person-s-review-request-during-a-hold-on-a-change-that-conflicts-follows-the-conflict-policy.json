@@ -115,7 +115,8 @@
       "actions": [],
       "expect": {
         "state": "fixing"
-      }
+      },
+      "reason": "held"
     },
     {
       "event": {

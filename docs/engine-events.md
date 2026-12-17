@@ -48,3 +48,25 @@ This section lists the actions the engine asks a host to carry out, and what eac
 | `wait` | Sends a `tick` naming the wait at its time | Done |
 
 **One action at a time.** Every action has a `next` field, which the protocol allows to name another action's id or to be null. The engine sets it to null on every action it asks for. So a host carries out each action and sends its result on its own, as an `actionFinished` event.
+
+## Why the engine starts nothing
+
+A `step` answer to a request, a request for changes or a conflict observation may say why it started nothing. It carries `reason` (protocol 1.10), one of the codes below, when it holds no `runAgent` or `runChecks` for a `requested` or `changesRequested` event, or no `runAgent` or `replaceChange` for a `changeObserved` event whose `conflicts` is true. No other answer carries it, so a host that ignores it works as before.
+
+When the reason is `running` or `notStarted`, the answer also carries `waitFor` (protocol 1.10): a copy of the first pending `runAgent` or `runChecks` of the answered state. The engine picks the first code that applies: `duplicate`, `ended`, `reviewOnly`, for a conflict `held`, `conflictsToPerson` or `conflictRoundsUsed`, then `running` or `notStarted`, then the cause of the refusal. `wrongState` is the one for any cause not listed.
+
+| Reason | The engine started nothing because |
+| --- | --- |
+| `duplicate` | The event's id is one of `recentEvents`. |
+| `ended` | The item is final. |
+| `reviewOnly` | A review-only item never takes the event: any request but `review` and `retry`, a request for changes, or a conflict. |
+| `running` | The item holds an agent run or checks that have started, named by `waitFor`. |
+| `notStarted` | The item holds an agent run or checks that no host has started, named by `waitFor`. |
+| `openChange` | A plan or go reached an item that has a change. |
+| `changeMissing` | A fix, a review or a request for changes reached an item with no change. |
+| `otherPlan` | A go names a plan other than the one that waits. |
+| `held` | A hold keeps back a start, or a conflict round. |
+| `blocked` | A blocker keeps the item from starting. |
+| `conflictRoundsUsed` | A conflict found no conflict round left. |
+| `conflictsToPerson` | The conflict policy `person` leaves the conflict to a person. |
+| `wrongState` | Any other cause, such as a state that takes no such request. |

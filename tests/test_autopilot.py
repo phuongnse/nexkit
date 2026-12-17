@@ -4029,6 +4029,26 @@ class CITests(AutopilotCase):
         # The record names the test and its file whole.
         self.assertIn(f"`{name}`, `tests/Suite.cs:10`", comment["body"])
 
+    def test_an_annotation_with_a_long_path_shows_it_whole_in_its_subject_and_keeps_its_key(self):
+        def annotated(title, path, line=12):
+            note = {"annotation_level": "failure", "title": title, "path": path}
+            return autopilot._annotated("[e2e](https://job)", {**note, "start_line": line})
+
+        path = "src/" + "d" * 300 + "/orders.ts"
+        cut = f"{autopilot._key_text(path)}:12"
+        self.assertTrue(cut.startswith("src/d") and "…:12" in cut)
+        place = annotated("", path)
+        self.assertEqual(place["subject"], f"Line 12 of {path}")
+        self.assertEqual(place["key"], autopilot._key("annotation", cut))
+        path = "e2e/" + "d" * 300 + "/checkout.spec.ts"
+        test = annotated("suite › pays", path)
+        self.assertEqual(test["subject"], 'Test "pays" in checkout.spec.ts')
+        self.assertEqual(test["key"], autopilot._key("annotation", "suite › pays"))
+        # A title has no backticks, whole path or not.
+        ticked = annotated("", "src/`a`/" + "d" * 300 + ".ts")
+        self.assertNotIn("`", ticked["subject"])
+        self.assertIn("'a'", ticked["subject"])
+
     def test_a_flaky_test_with_a_long_name_file_and_error_is_whole_in_its_record(self):
         name, owner, error = "n" * 600, "e2e/" + "f" * 596 + ".ts", "e" * 600
         [test] = checks.junit_flaky(

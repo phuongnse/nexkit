@@ -23,6 +23,7 @@ An issue for a CI failure says what fails, where, and whether it fails at times 
 | A step that failed the same way in several jobs | Step "Run actions/setup-dotnet@v5" in 3 jobs of ci.yml fails at times on main |
 | Runs with no failed job, two within a day | ci.yml does not start at times on main |
 | A run with more than five new failures | Run 123 of ci.yml failed in 7 ways at once on main |
+| A run with more than five new tests that failed and then passed when run again | Run 123 of ci.yml ran 7 flaky tests again at once on main |
 | A red branch | Steps "Lint" and "Unit tests" in ci.yml fail on main |
 | A red branch, failures of several kinds or more than three | ci.yml fails in 4 ways on main |
 | A red branch, two annotations with only a file and line | ci.yml fails in 2 ways on main |

@@ -4007,6 +4007,12 @@ def _ci_run(count):
     return autopilot._run_failure("ci.yml", {"id": 123}, failures)
 
 
+def _ci_flaky_run(count):
+    """The failure of a run with `count` new flaky tests, made by autopilot's own code."""
+    tests = [{"attempts": {1: [f"- line {n}"]}} for n in range(count)]
+    return autopilot._flaky_run_failure("ci.yml", {"id": 123}, "main", tests)
+
+
 def _ci_title(failure):
     """The title `ci_title` writes for a failure, with the kind of the failure."""
     return ("ci_title", {failure["kind"]}, autopilot.ci_title(failure, "main"))
@@ -4045,6 +4051,9 @@ CI_TITLE_ROWS = {
     ],
     "Runs with no failed job, two within a day": lambda: [_ci_title(_ci_start())],
     "A run with more than five new failures": lambda: [_ci_title(_ci_run(7))],
+    "A run with more than five new tests that failed and then passed when run again": lambda: [
+        _ci_title(_ci_flaky_run(7)),
+    ],
     "A red branch": lambda: [
         _red_title(_ci_job("Static checks", "Lint"), _ci_job("Lint and unit tests", "Unit tests")),
     ],
@@ -4115,6 +4124,25 @@ def title_forms(function):
     return forms
 
 
+def subject_forms():
+    """A pattern for each `"subject": f"..."` that autopilot.py writes in a dict, built like
+    `title_forms`: its constant text as it is, and each `{...}` as any text."""
+    forms = []
+    for node in ast.walk(ast.parse(inspect.getsource(autopilot))):
+        if not isinstance(node, ast.Dict):
+            continue
+        for key, value in zip(node.keys, node.values, strict=True):
+            if isinstance(key, ast.Constant) and key.value == "subject":
+                if isinstance(value, ast.JoinedStr):
+                    forms.append(
+                        "".join(
+                            re.escape(part.value) if isinstance(part, ast.Constant) else ".+"
+                            for part in value.values
+                        )
+                    )
+    return forms
+
+
 class CiTitlesTests(unittest.TestCase):
     def test_the_title_table_lists_each_title_the_code_writes_and_no_other(self):
         rows = indented_table(CI_TITLES_PAGE, CI_TITLES_HEADER)
@@ -4157,6 +4185,14 @@ class CiTitlesTests(unittest.TestCase):
                             f"docs/ci-issue-titles.md has no row for a title of the form {form!r}, "
                             f"which autopilot.{name} writes"
                         )
+        titles = listed["ci_title"] + listed["red_title"]
+        for form in subject_forms():
+            with self.subTest(subject=form):
+                if not any(re.match(form + " ", title) for title in titles):
+                    self.fail(
+                        f"docs/ci-issue-titles.md has no row whose title starts with the "
+                        f"subject {form!r}, which autopilot.py writes"
+                    )
 
 
 def blank_section(lines, heading):

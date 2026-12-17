@@ -4586,9 +4586,9 @@ def _then(span):
 
 def _annotated(link, note):
     """The failure an error annotation of a failed job names: its title, such as a test's
-    name, else its file and line; None for an annotation of the workflow itself. Its key
-    and subject come from `_key_text`, so an open issue still matches; its line shows the
-    title, the place and the message whole."""
+    name, else its file and line; None for an annotation of the workflow itself. Only its key
+    comes from `_key_text`, so an open issue still matches; its subject and its line show the
+    title, the path, the place and the message whole."""
     message = _key_text(note.get("message"))
     if note.get("annotation_level") != "failure" or CI_GENERIC.match(message):
         return None
@@ -4599,7 +4599,7 @@ def _annotated(link, note):
     name = _key_text(note.get("title")) or place
     if not name:
         return None
-    # What a person reads, whole: the key and the subject keep the cut `name` and `place`.
+    # What a person reads, whole: only the key keeps the cut `name` and `place`.
     whole_path = " ".join(str(note.get("path") or "").split()) if path else ""
     whole_place = whole_path
     if whole_path and note.get("start_line"):
@@ -4608,10 +4608,12 @@ def _annotated(link, note):
     shown_names = dict.fromkeys((whole_name, whole_place))
     names = ", ".join(textutil.inline(text) for text in shown_names if text)
     title = " ".join(str(note.get("title") or "").split()).replace("`", "'")
+    title_path = whole_path.replace("`", "'")
+    title_place = whole_place.replace("`", "'")
     raw = str(note.get("message") or "").strip()
     failure = {
         "key": _key("annotation", name),
-        **_test_subject(title, path, place),
+        **_test_subject(title, title_path, title_place),
         "about": f"{textutil.inline(whole_name)} failed",
         "line": f"- {link}: {names}" + (_then(textutil.shown(raw, 2)) if raw else ""),
     }
@@ -4762,6 +4764,23 @@ def _run_failure(workflow, run, failures):
             "for, so they likely have one cause, such as the runner or a service"
         ),
         "attempts": dict(sorted(attempts.items())),
+    }
+
+
+def _flaky_run_failure(source, run, branch, new):
+    """The new flaky tests of one run that would open too many issues, as one failure of the run."""
+    count = len(new)
+    return {
+        **_run_failure(source, run, new),
+        "subject": f"Run {run['id']} of {source} ran {count} flaky tests again at once",
+        "about": f"{count} tests failed and then passed when run again",
+        "intro": (
+            f"Tests of `{source}` on `{branch}` that failed and then passed when it ran "
+            f"them again: {count} new ones showed in one run, more than NexKit opens "
+            "issues for, so they likely have one cause, such as the runner or a "
+            "service. Each record names the commit, the run and each test with its "
+            "first error; later records follow as comments."
+        ),
     }
 
 
@@ -4924,22 +4943,7 @@ def record_flaky_tests(gh, cfg, where, source, branch, known, tests, run, attemp
     new = [failure for failure in failures if not _issue_of(known, failure, "open")]
     if len(new) > CI_NEW_ISSUES:
         failures = [f for f in failures if _issue_of(known, f, "open")]
-        every = _run_failure(source, run, new)
-        count = len(new)
-        failures.append(
-            {
-                **every,
-                "subject": f"Run {run['id']} of {source} ran {count} flaky tests again at once",
-                "about": f"{count} tests failed and then passed when run again",
-                "intro": (
-                    f"Tests of `{source}` on `{branch}` that failed and then passed when it ran "
-                    f"them again: {count} new ones showed in one run, more than NexKit opens "
-                    "issues for, so they likely have one cause, such as the runner or a "
-                    "service. Each record names the commit, the run and each test with its "
-                    "first error; later records follow as comments."
-                ),
-            }
-        )
+        failures.append(_flaky_run_failure(source, run, branch, new))
     lines = []
     for failure in failures:
         if recorded(failure):

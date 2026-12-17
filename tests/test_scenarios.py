@@ -27,7 +27,17 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
-from nexkit import agent, autopilot, change_check, cli, host, item_state, progress, state
+from nexkit import (
+    agent,
+    autopilot,
+    change_check,
+    cli,
+    host,
+    item_state,
+    pauses,
+    progress,
+    state,
+)
 from nexkit.checks import check_matrix
 from nexkit.github import GitHubError
 from nexkit.maintain import (
@@ -4345,6 +4355,127 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(set(losses), {0})
         self.assertEqual(self.lost_count(pipe), 0)
         pipe.check(quiet=True)
+
+    def test_a_review_whose_report_a_rate_limit_stopped_beyond_the_wait_resumes_after_the_reset(
+        self,
+    ):
+        real_route, real_pause = route, autopilot.pause_limited
+
+        def routed(gh, *args, **kwargs):
+            decision = real_route(gh, *args, **kwargs)
+            if decision.get("resumed"):
+                decision["started_by"] = progress.started_by(gh, decision)
+            return decision
+
+        stored = []
+
+        def paused(gh, cfg, step, *args, **kwargs):
+            # What the engine stored when the pause was decided, before the host shows it.
+            stored.append((step["pause"], item_state.read(gh, 5)[1]["waits"]))
+            return real_pause(gh, cfg, step, *args, **kwargs)
+
+        # The go waits 30 minutes, and then the review's reset is 90 minutes away, beyond the
+        # 65 minutes that a record may buy.
+        limits = [timedelta(minutes=30), timedelta(minutes=90)]
+        with (
+            mock.patch("tests.test_scenarios.route", routed),
+            mock.patch.object(autopilot, "pause_limited", paused),
+        ):
+            pipe, losses = self.rate_limited_go(limits)
+        self.assertEqual(
+            [(c, n, o) for c, n, o in pipe.played],
+            [
+                ("plan", 5, "planned"),
+                ("go", 5, "unreported"),
+                ("review", 6, "unreported"),
+                ("review", 6, "merged"),
+            ],
+        )
+        self.assertEqual(len(stored), 2)
+        record, waits = stored[1]
+        self.assertEqual(record["for"], "githubLimit")
+        self.assertEqual([w["for"] for w in waits], ["githubLimit"])
+        self.assertEqual(waits[0]["until"], record["at"])
+        [paused_line] = pipe.gh.comments_matching(6, pauses.PAUSES["githubLimit"].opening)
+        self.assertIn("⏸️", paused_line["body"])
+        self.assertIn("`/nexkit review`", paused_line["body"])
+        # The go's review and the review that the limit stopped each run again as resumed.
+        resumed = [c for c in pipe.gh.run_comments(6) if "resumed" in c["run"].get("kinds", [])]
+        self.assertEqual(len(resumed), 2)
+        for one in resumed:
+            self.assertEqual(one["run"]["trigger"], "review (resumed, autopilot)")
+            self.assertIn(
+                "**Why:** NexKit started it again after GitHub's API rate limit reset", one["body"]
+            )
+            self.assertNotIn("usage limit", one["body"])
+        for number in (5, 6):
+            mentions = [c for c in pipe.gh.comments(number) if "@olivia" in c["body"]]
+            self.assertTrue(all("autopilot-done" in c["body"] for c in mentions))
+        self.assertEqual(set(losses), {0})
+        self.assertEqual(self.lost_count(pipe), 0)
+        self.assertEqual(pipe.gh.issues[5]["state"], "closed")
+        pipe.check(quiet=True)
+
+    def test_every_limit_stops_a_round_that_resumes_by_itself_with_its_rows_texts(self):
+        def usage_stop():
+            at = autopilot.iso(datetime.now(UTC) + timedelta(minutes=30))
+            limit = "You've hit your session limit"
+            return {
+                "agent": {
+                    "status": "paused",
+                    "error": f"Claude hit the account's usage limit: {limit}",
+                    "limit": limit,
+                    "resume_at": at,
+                    "reset_known": True,
+                    "tokens": TOKENS,
+                }
+            }
+
+        def github_stop():
+            return {**done(), "unreported": True, "rate_limit": timedelta(minutes=30)}
+
+        # How to stop a round at each limit of the table: a row with no entry fails the test.
+        stops = {"usageLimit": usage_stop, "githubLimit": github_stop}
+        for key in pauses.PAUSES:
+            with self.subTest(limit=key):
+                self.check_a_limit_resumes(pauses.PAUSES[key], stops[key])
+
+    def check_a_limit_resumes(self, row, stop):
+        """The go that `stop` stops at the limit of table row `row` runs again by itself after
+        the reset, with the row's paused line, resume note and Why, and mentions no one."""
+        real_route, runs = route, itertools.count()
+
+        def routed(gh, *args, **kwargs):
+            decision = real_route(gh, *args, **kwargs)
+            if decision.get("resumed"):
+                decision["started_by"] = progress.started_by(gh, decision)
+            return decision
+
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                return plan()
+            return stop() if next(runs) == 0 else done()
+
+        with mock.patch("tests.test_scenarios.route", routed):
+            pipe = Pipeline(self, config(), script)
+            pipe.issue(5)
+            autopilot.request(pipe.gh, "nexkit.yml", "main")
+            pipe.drain()
+        self.assertEqual(pipe.gh.issues[5]["state"], "closed", pipe.played)
+        [paused_line] = [c for c in pipe.gh.comments_matching(5, row.opening) if "⏸️" in c["body"]]
+        self.assertIn("A new command here replaces this.", paused_line["body"])
+        [continued] = [c for c in pipe.gh.run_comments(5) if c["run"].get("status") == "continued"]
+        self.assertIn(f"after {row.name}.", continued["body"])
+        [resumed] = [
+            c
+            for n in (5, 6)
+            for c in pipe.gh.run_comments(n)
+            if "resumed" in c["run"].get("kinds", [])
+        ]
+        self.assertIn(progress.KIND_REASONS["resumed"].format(limit=row.name), resumed["body"])
+        for number in (5, 6):
+            mentions = [c for c in pipe.gh.comments(number) if "@olivia" in c["body"]]
+            self.assertTrue(all("autopilot-done" in c["body"] for c in mentions))
 
     def test_a_rate_limit_with_no_reset_resumes_after_the_retry_minutes(self):
         pipe, _ = self.rate_limited_go([None])

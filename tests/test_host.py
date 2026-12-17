@@ -4673,11 +4673,6 @@ class AfterRoundTest(RoundCase):
 
 # The causes that today's `report` has when GitHub stops it and `report-wait` runs it again in the
 # same run, each as the reason a listed position fails. No issue holds one yet.
-FIX_COUNTED_TWICE = (
-    "`report._report` adds 1 to the pull request's `auto_fixes` and saves its state before it "
-    "stores the round and dispatches the fix round, so a second try counts the round again and "
-    "dispatches it again when the first try had dispatched it"
-)
 STATE_READ_AS_MISSING = (
     "a rate limit or a server error that stops the read of the item's state while `report` decides "
     "reads as a state that does not fit, because `host.stored` gives no state without `unread`, "
@@ -4723,18 +4718,16 @@ KNOWN = {
     },
     **{
         (scenario, status, *at): not_filed(REVIEW_POSTED_TWICE)
-        for scenario, positions in (("merged", MERGED_AFTER_REVIEW), ("fix", FIX_AFTER_REVIEW))
+        for scenario, positions in (
+            ("merged", MERGED_AFTER_REVIEW),
+            ("fix", (*FIX_AFTER_REVIEW, *FIX_AFTER_SAVE)),
+        )
         for at in positions
         for status in (403, 502)
     },
     **{
         ("merged", status, *at): not_filed(REVIEW_POSTED_TWICE)
         for at in MERGED_AFTER_MERGE
-        for status in (403, 502)
-    },
-    **{
-        ("fix", status, *at): not_filed(FIX_COUNTED_TWICE, REVIEW_POSTED_TWICE)
-        for at in FIX_AFTER_SAVE
         for status in (403, 502)
     },
 }
@@ -4863,6 +4856,20 @@ class ReportStoppedTest(RoundCase):
                     "differs from the round that was never stopped",
                 )
                 self.assertFalse(found["bug"], "a comment tells people to report a NexKit bug")
+
+    def test_a_fix_round_is_counted_and_started_once_after_the_state_was_saved(self):
+        """`reviews` is left out until a report run again posts its review once; the test above
+        compares it for every position that `KNOWN` does not list."""
+        for code in self.ERRORS:
+            for at in FIX_AFTER_SAVE:
+                with self.subTest(code=code, at=at):
+                    found = self.sweep()[("fix", code, *at)]
+                    self.assertTrue(found["stopped"])
+                    started = [
+                        d for d in found["replay"]["dispatches"] if d["inputs"]["command"] == "fix"
+                    ]
+                    self.assertEqual(len(started), 1)
+                    self.assertEqual([f for f in found["differs"] if f != "reviews"], [])
 
     def test_a_report_stopped_after_its_merge_ends_merged(self):
         # What still differs from the round that was never stopped is its reviews, since a second
@@ -9637,6 +9644,54 @@ class StoredStopsTest(HostCase):
         runs = [(a["kind"], a["stage"]) for a in doc["pending"] if a["kind"] == "runAgent"]
         self.assertEqual(runs, [("runAgent", "plan")])
         self.assertEqual(doc["revision"], waiting["revision"] + 1)
+
+    def test_a_run_paused_at_github_s_rate_limit_that_the_step_starts_clears_its_wait(self):
+        self.started()
+        self.stored()
+        host.stage_limited(self.gh, self.cfg, self.PLAN, "2026-10-11T04:40:00Z", write=True)
+        [wait] = self.read()[1]["waits"]
+        # The engine stored the wait of GitHub's limit: the same one under the other `for`.
+        restate(self.gh, 5, waits=[{**wait, "for": "githubLimit"}])
+        record = {**self.resume_record(), "for": "githubLimit", "auto": "resume:githubLimit"}
+        self.assertTrue(
+            host.resumes(self.gh, self.cfg, {"resume": record}, 5, self.NOW, write=True)
+        )
+        doc = self.read()[1]
+        self.assertEqual(doc["waits"], [])
+        runs = [(a["kind"], a["stage"]) for a in doc["pending"] if a["kind"] == "runAgent"]
+        self.assertEqual(runs, [("runAgent", "plan")])
+
+    def test_a_resume_ticks_the_wait_that_its_record_names(self):
+        self.started()
+        self.stored()
+        cases = [
+            ({"for": "githubLimit"}, {}, "githubLimit"),
+            ({"for": "usageLimit"}, {}, "usageLimit"),
+            ({"for": "GITHUBLIMIT", "retry": 1}, {}, "githubLimit"),
+            # A record from before records named their limit, whether or not a rate limit
+            # stopped the run.
+            ({}, {}, "usageLimit"),
+            ({}, {"limited": True}, "usageLimit"),
+            ({"retry": 2}, {}, "time"),
+            ({"for": "bogus"}, {}, "usageLimit"),
+        ]
+        for fields, extra, expected in cases:
+            with self.subTest(record=fields, run=extra):
+                record = {**self.resume_record(), **fields}
+                with mock.patch.object(
+                    host, "decide_all", return_value=(None, [({}, [{"kind": "runAgent"}])])
+                ) as decided:
+                    host.resumes(self.gh, self.cfg, {"resume": record, **extra}, 5, self.NOW)
+                self.assertEqual(decided.call_args.kwargs["wait"], expected)
+
+    def test_a_record_with_no_limit_still_clears_a_stored_usage_limit_wait_of_a_limited_run(self):
+        self.started()
+        self.stored()
+        host.stage_limited(self.gh, self.cfg, self.PLAN, "2026-10-11T04:40:00Z", write=True)
+        self.assertEqual([w["for"] for w in self.read()[1]["waits"]], ["usageLimit"])
+        run = {"resume": self.resume_record(), "limited": True}
+        self.assertTrue(host.resumes(self.gh, self.cfg, run, 5, self.NOW, write=True))
+        self.assertEqual(self.read()[1]["waits"], [])
 
     def test_a_third_transient_stop_counts_from_the_stored_runs_again(self):
         self.cfg = pilot(answer="recommended", labels={"on-hold": {"hold": True}})

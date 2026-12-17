@@ -117,7 +117,7 @@ GitHub shows a round's checks and its review separately, so each is stored as it
 
 A plan, implement or fix stage that stopped on a transient error, in its agent or in `publish`, or at the agent's usage limit, stores the engine's wait as one answer (`host.stage_transient`, `stage_limited`). So does the update of a branch after a `setup` failure on a head behind its base (`host.setup_updated`).
 
-A `report` run again in the same run, as after GitHub's rate limit stopped it, finds this run's events among the stored recent events (`host._ran_here`). It sends nothing and carries out the wait the state holds, with the same round comment and resume time as a report that was never stopped. When a later event came after this run's, such as a resume or a person's command, it starts nothing, mentions no one and says in the round's comment that the item moved on. A state with none of this run's events is refused.
+A `report` run again in the same run, as after GitHub's rate limit stopped it, finds this run's events among the stored recent events (`host._ran_here`). It sends nothing and carries out the wait the state holds, with the same round comment, resume time and mention as a report that was never stopped. When a later event came after this run's, such as a resume or a person's command, it starts nothing, mentions no one and says in the round's comment that the item moved on. A state with none of this run's events is refused.
 
 After the update of a branch that follows a `setup` failure, a `report` run again in the same run finds the stored state holding the update's result too. It reads the new head from the pull request, shows the update in the round's comment and does not start the fix again, since the first try may have started it.
 

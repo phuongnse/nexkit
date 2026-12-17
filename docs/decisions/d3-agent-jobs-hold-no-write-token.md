@@ -12,8 +12,8 @@ GitHub directly.
 
 - A job that runs an agent or repository code has a read-only token and no App key.
 - Only the jobs that write hold a write token, and they never run repository code or an agent.
-- A job holds only the agent secrets that its stage can use, passed in numbered slots. Names that
-  start with `GITHUB_` or `NEXKIT_` are never read.
+- A job that runs an agent holds only the agent secrets that its stages can use, passed in
+  numbered slots. Names that start with `GITHUB_` or `NEXKIT_` are never read.
 
 The rules are in [Tokens and secrets](../architecture.md#tokens-and-secrets) and
 [How secrets reach an agent](../agents-and-profiles.md#agents).

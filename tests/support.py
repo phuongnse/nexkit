@@ -9,6 +9,7 @@ import json
 import os
 import stat
 import subprocess
+import sys
 import tempfile
 import textwrap
 from collections import defaultdict
@@ -20,7 +21,7 @@ from nexkit import agent, context
 from nexkit.agent import interpret
 from nexkit.config import validate
 from nexkit.engine import prompt
-from nexkit.github import DOWNLOAD_LIMIT, GitHubError, log_end
+from nexkit.github import DOWNLOAD_LIMIT, GitHub, GitHubError, log_end
 from nexkit.runtimes import RUNTIMES
 from nexkit.runtimes.base import Launch, Runtime
 from nexkit.runtimes.claude_code import ClaudeReader
@@ -268,6 +269,39 @@ def interpret_claude(
     run = {"seconds": 1.0, "timed_out": timed_out}
     outcome = reader.outcome(returncode, stderr)
     return interpret(stage, run, outcome, minutes, label="Claude", **kw)
+
+
+# The calls of `nexkit.github.GitHub`: every public method it defines.
+API = frozenset(n for n, v in vars(GitHub).items() if callable(v) and not n.startswith("_"))
+
+
+class Stopping:
+    """A `FakeGitHub` that fails one call of NexKit's code. `at` is `(method, n)`: the n-th call
+    (from 0) of that `GitHub` method that a module of `nexkit` makes raises `error`, before it has
+    any effect on the fake. `calls` lists the names of those calls in order. A test's own reads
+    never count or fail, and any other attribute, set or read, goes to the fake."""
+
+    def __init__(self, fake, at=None, error=None):
+        for name, value in (("fake", fake), ("at", at), ("error", error), ("calls", [])):
+            object.__setattr__(self, name, value)
+
+    def __getattr__(self, name):
+        target = getattr(self.fake, name)
+        if name not in API:
+            return target
+
+        def call(*args, **kwargs):
+            caller = sys._getframe(1).f_globals.get("__name__", "")
+            if caller.startswith("nexkit."):
+                self.calls.append(name)
+                if (name, self.calls.count(name) - 1) == self.at:
+                    raise self.error
+            return target(*args, **kwargs)
+
+        return call
+
+    def __setattr__(self, name, value):
+        setattr(self.fake, name, value)
 
 
 class FakeGitHub:

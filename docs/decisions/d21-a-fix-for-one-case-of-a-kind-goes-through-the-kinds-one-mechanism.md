@@ -1,6 +1,6 @@
 # D21. A fix for one case of a kind goes through the kind's one mechanism
 
-Status: **Proposed**
+Status: **Agreed**
 
 ## Context
 

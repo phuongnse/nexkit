@@ -246,14 +246,25 @@ def advance(gh, number, read, since):
     return True
 
 
+def one_revision(read_doc, state):
+    """`state` as one write after `read_doc`: at the revision of `read_doc` plus one, whatever
+    the number of events that gave it, since the engine moves the revision once for each event
+    that changes the state and `write` takes only the next one. With no `read_doc` (a first
+    write), `state` as it is."""
+    if read_doc is None:
+        return state
+    return {**state, "revision": read_doc["revision"] + 1}
+
+
 def apply(gh, number, answer, tries=TRIES, sleep=time.sleep, jitter=random.random, since=None):
     """Answer one event on work item `number`'s stored state and store the answer: read the
     state, call `answer(state)`, which gives (state, actions, changed) as the engine's `step`
     does, and write the new state on what was read. When another write came first, wait a
     little, read the stored state again and answer again, at most `tries` times in all. Gives
     (state, actions) of the answer that was stored, or of one that changed nothing, which is
-    not written. Raises `Moved` when every try lost: the caller sends the event again later,
-    as a failed run is started again, and never drops it.
+    not written. One answer is one revision, however many events it holds: a changed answer is
+    stored at the revision read plus one (`one_revision`). Raises `Moved` when every try lost: the
+    caller sends the event again later, as a failed run is started again, and never drops it.
 
     `since`, (at, event id), is the source that the event was taken from, which the stored
     cursor moves to when it is past it, together with the answer, or alone, on the same
@@ -270,6 +281,8 @@ def apply(gh, number, answer, tries=TRIES, sleep=time.sleep, jitter=random.rando
         if not changed:
             if moves is None or found[0] is None or advance(gh, number, found, moves):
                 return found[1], []
-        elif write(gh, number, new, found, moves):
-            return new, actions
+        else:
+            new = one_revision(found[1], new)
+            if write(gh, number, new, found, moves):
+                return new, actions
     raise Moved(f"Other writes to the state of #{number} came first {tries} times.")

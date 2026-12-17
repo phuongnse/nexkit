@@ -2171,6 +2171,55 @@ class ScenarioTests(unittest.TestCase):
         self.assertFalse([a for a in state["pending"] if a["kind"] == "runChecks"])
         self.assertEqual(review_state(pipe.gh, new), "failure")
 
+    def test_a_writers_review_after_a_persons_push_to_a_failed_item_is_carried_out(self):
+        runs = []
+
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                return plan()
+            runs.append(inputs["command"])
+            found = done()
+            if len(runs) == 1:
+                found["review"] = {"status": "error", "error": "Claude stopped.", "tokens": TOKENS}
+            return found
+
+        pipe = Pipeline(self, config(), script)
+        pipe.issue(5)
+        pipe.play()
+        self.assertEqual(item_state.read(pipe.gh, 5)[1]["state"], "failed")
+        new = pipe.head(6)
+        # The run of the first comment was replaced before it routed anything, so the run of
+        # the second one takes it: the observation of the new head and the request are two
+        # events, stored as one write.
+        now = datetime.now(UTC)
+        first = pipe.gh.human_comment(
+            6, "/nexkit review", at=(now + timedelta(seconds=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        )
+        second = pipe.gh.human_comment(
+            6, "/nexkit review", at=(now + timedelta(seconds=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        )
+        event = {"action": "created", "issue": {"number": 6, "pull_request": {}}, "comment": second}
+        before = item_state.read(pipe.gh, 5)[1]["revision"]
+        decision, sent = self.routed(pipe.gh, pipe.cfg, event)
+        self.assertEqual((decision["action"], decision["comment_id"]), ("review", first["id"]))
+        self.assertEqual(
+            [(one["kind"], one["id"]) for one in sent[:2]],
+            [
+                ("changeObserved", f"comment-{first['id']}-moved"),
+                ("requested", f"comment-{first['id']}"),
+            ],
+        )
+        state = item_state.read(pipe.gh, 5)[1]
+        checks = [a["changeVersion"] for a in state["pending"] if a["kind"] == "runChecks"]
+        self.assertEqual(
+            (state["state"], state["change"]["version"], checks), ("checking", new, [new])
+        )
+        self.assertEqual(state["revision"], before + 1)
+        pipe.carry_out(decision)
+        self.assertEqual(pipe.played[-1][:2], ("review", 6))
+        self.assertEqual(review_state(pipe.gh, new), "success")
+        self.assertEqual(item_state.read(pipe.gh, 5)[1]["change"]["version"], new)
+
     def test_a_second_review_comment_after_one_no_run_routed_starts_one_round_and_no_refusal(self):
         accepted = "The change adds no exception to a check and loosens none"
         undecided = done()

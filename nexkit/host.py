@@ -437,14 +437,15 @@ which the stored events seen show. In a conflict, the hold label goes first as a
 while the stored state is not held, and the conflict follows.
 
 A row of events, such as a hold and then the stop, or a round's result and then a comment, is one
-write: the state after the last event, at the revision read plus one, since `item_state.write` takes
-only the next revision, and a tick of a resume names the wait of the document it is decided on
-(`wait_id`). A run in the item's group stores the answer (`write`: the `report` after a stage, a
-round or at a merge, the `step` run, the approval's merge, and the `step` that starts a due resume,
-`maintain.resume_one`), only on top of an existing state comment, at the next revision, with
-`item_state.apply`: a write that lost reads the state again, waits and decides again, and when every
-try lost, the run warns and carries out the answer anyway, which the next decision stores again. A
-run outside that group only previews: the sweep, `nexkit status`, the push run, the hourly schedule
+write: the state after the last event, at the revision read plus one. So is every answer that
+`item_state.apply` stores, `take`'s included, however many events it holds. A tick of a resume names
+the wait of the document it is decided on (`wait_id`). A run in the item's group stores the answer
+(`write`: the `report` after a stage, a round or at a merge, the `step` run, the approval's merge,
+and the `step` that starts a due resume, `maintain.resume_one`), only on top of an existing state
+comment, at the next revision, with `item_state.apply`: a write that lost reads the state again,
+waits and decides again, and when every try lost, the run warns and carries out the answer anyway,
+which the next decision stores again. A run outside that group only previews: the sweep,
+`nexkit status`, the push run, the hourly schedule
 and another item's merge, which decide `base_moved` and `stopped_counts` in groups of their own,
 and the `resume` run, which only sends the `step`. `diagnosis` reads the
 `diagnose` list of the fix run that the engine answered, or the repeated checks that the round's
@@ -1377,7 +1378,8 @@ def take(gh, cfg, number, tries=item_state.TRIES, sleep=time.sleep, changes_only
     so that an old remark is never answered on a state that moved on. A writer's `/nexkit review`
     on a pull request whose head is not the stored change's version is sent after an observation
     of that head (`_moved_head`), in the same write, so that the checks the engine starts are on
-    the head that the run checks. A work item with no
+    the head that the run checks. The observation and the request are stored as one revision, the
+    one read plus one (`item_state.apply`). A work item with no
     state comment has nothing to take: `store_created` stores its first state before.
 
     Raises `item_state.Moved` when every try to store an answer lost to other writes: the run
@@ -1760,8 +1762,8 @@ def decide_all(
     while the state is read raises `Unread` (`stored` with `unread`).
 
     The state is the one after the last event, at the revision that was read plus one when
-    anything changed, since `item_state.write` takes only the next revision: the row is stored
-    as a single write. See
+    anything changed (`item_state.one_revision`, the rule of every answer that `item_state.apply`
+    stores): the row is stored as a single write. See
     `decide` for `write`. With `with_changed` the result is (state, answers, changed). Raises
     `Refused`."""
     if cfg is None:
@@ -1773,7 +1775,7 @@ def decide_all(
         if state is None:
             raise Unfit("The item has no state to decide on.")
         rows = events(state) if callable(events) else events
-        revision, answers, changed = state["revision"], [], False
+        read, answers, changed = state, [], False
         for index, event in enumerate(rows):
             sent = event
             names = action(rows) if callable(action) else action
@@ -1788,7 +1790,7 @@ def decide_all(
             if until is not None and until(found["actions"]):
                 break
         if changed:
-            state = {**state, "revision": revision + 1}
+            state = item_state.one_revision(read, state)
         last[:] = [(state, answers, changed)]
         return state, answers, changed
 

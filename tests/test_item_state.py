@@ -192,6 +192,41 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(len(gh.comments(42)), 1)
         self.assertEqual(sleeps.waits, [1])
 
+    def test_an_answer_that_moved_the_revision_twice_is_stored_one_revision_after_the_read(self):
+        gh = FakeGitHub()
+        created(gh)
+
+        def answer(state):
+            # Two events in one answer, each of which moved the engine's revision.
+            first, _, _ = step(state, HELD)
+            second, actions, changed = step(first, {**RELEASED, "id": "e20"})
+            self.assertEqual(second["revision"], state["revision"] + 2)
+            return second, actions, changed
+
+        read = item_state.read(gh, 42)[1]["revision"]
+        state, _ = item_state.apply(gh, 42, answer, sleep=Sleeps())
+        self.assertEqual(state["revision"], read + 1)
+        self.assertEqual(item_state.read(gh, 42)[1], state)
+
+    def test_an_answer_that_moved_the_revision_twice_still_loses_to_a_write_that_came_first(self):
+        gh = FakeGitHub()
+        created(gh)
+        sleeps = Sleeps()
+
+        def answer(state):
+            first, _, _ = step(state, HELD)
+            second, actions, changed = step(first, {**RELEASED, "id": f"e{state['revision']}0"})
+            # Another job stores a state of its own each time, after this one read.
+            other = {**(RELEASED if state["hold"] else HELD), "id": f"e{state['revision']}1"}
+            other, _, _ = step(state, other)
+            self.assertTrue(item_state.write(gh, 42, other, item_state.read(gh, 42)))
+            return second, actions, changed
+
+        with self.assertRaises(item_state.Moved):
+            item_state.apply(gh, 42, answer, sleep=sleeps, jitter=lambda: 1.0)
+        self.assertEqual(item_state.read(gh, 42)[1]["revision"], 5)
+        self.assertEqual(sleeps.waits, [1.5, 3.0, 6.0])
+
     def test_writes_that_keep_coming_first_stop_the_event_for_the_caller_to_send_again(self):
         gh = FakeGitHub()
         created(gh)

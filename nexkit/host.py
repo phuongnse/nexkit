@@ -1259,7 +1259,10 @@ def set_aside_state(gh, cfg, number, by, what):
         return False
     else:
         target, stored = comment, doc
-        changed = _newest_changed_plan(gh.comments(number), comment) if what == "go" else None
+        try:
+            changed = _newest_changed_plan(gh.comments(number), comment) if what == "go" else None
+        except GitHubError:
+            return False
         kind = "plan comment"
         if doc is None or changed is None:
             return False
@@ -1643,25 +1646,37 @@ def _pending_action(state, kind):
     raise Unfit(f"The item has no pending {kind} to answer.")
 
 
-def stored(gh, cfg, number):
+def stored(gh, cfg, number, *, unread=False):
     """(comment, document) of work item `number`: its state comment and the document stored
     in it, or (None, document) with the first state that `created_state` builds in memory when
     it has none, and (None, None) when the engine refuses that state, the comment holds a
     document that cannot be read or that the schema refuses, or GitHub cannot be read. Nothing
-    is stored. Raises `Refused` when someone other than the App changed the comment, which a
+    is stored. With `unread`, a GitHub error raises `Unread` instead of giving (None, None), so
+    that a caller who decides on the state can tell GitHub's refusal from a state that does not
+    fit. Raises `Refused` when someone other than the App changed the comment, which a
     writer's `/nexkit plan` or `/nexkit go` sets aside first (`set_aside_state`)."""
+
+    def refuse(error):
+        if unread:
+            raise Unread(f"GitHub could not be read for #{number}: {error}") from None
+        return None, None
+
     try:
         comment, doc = item_state.read(gh, number)
     except item_state.Edited as edited:
         raise _edited(edited) from None
-    except (item_state.StateError, GitHubError):
+    except item_state.StateError:
         return None, None
+    except GitHubError as error:
+        return refuse(error)
     if doc is not None:
         return comment, doc
     try:
         return None, created_state(gh, cfg, number)
-    except (item_state.StateError, ValueError, GitHubError, Refused):
+    except (item_state.StateError, ValueError, Refused):
         return None, None
+    except GitHubError as error:
+        return refuse(error)
 
 
 def rounds_used(gh, cfg, issue):
@@ -1717,7 +1732,8 @@ def decide_all(
     the state that the one before it gave, and the row stops after the event whose actions satisfy
     `until`, when given. `found_policies` default to the configuration's. With no `cfg` it raises
     `Refused` and reads nothing, since the created state and the policies need a configuration, and
-    with a configuration but no state that can be read it raises `Refused` too.
+    with a configuration but no state that can be read or fit it raises `Unfit`. A GitHub error
+    while the state is read raises `Unread` (`stored` with `unread`).
 
     The state is the one after the last event, at the revision that was read plus one when
     anything changed, since `item_state.write` takes only the next revision: the row is stored
@@ -1755,7 +1771,7 @@ def decide_all(
     def given():
         return last[0] if with_changed else last[0][:2]
 
-    comment, doc = stored(gh, cfg, number)
+    comment, doc = stored(gh, cfg, number, unread=True)
     if not write or comment is None:
         answer(doc)
         return given()
@@ -4144,18 +4160,20 @@ def round_ended(
     transient stop is in this case too, since the engine asks for its checks again first, and the
     round is decided on the new run's checks. With the review's `runAgent` pending, as after a lost
     run of it, which the engine took the checks of already, only the review's result goes. A stored
-    state with neither, or with no state to decide on,
-    raises `Refused`, and nothing is stored. The two results are events that GitHub shows apart,
-    and each is stored as its own revision (`decide`) by the `report` of the item's group, which
-    passes `write`, since the ids that the engine gives hold the revision they were decided on.
-    Without `write`, or with no state comment, nothing is stored, and both results are decided in
-    one row on what is stored. The ids of both events hold the run and the id of the action that
-    each answers, so that a second round on the same head, or a second end of the same round in
-    one run, is not taken for a repeat. The automatic fix rounds used, the runs again of a
-    transient review and the checks of the round before are the stored `rounds` and `again`: the
-    round's command and the pull request's state comment count for nothing here. `seen`, a dict,
-    gets the automatic fix rounds used after the answer as `counted`, which the round's comment
-    shows. Raises `Refused`."""
+    state with neither raises `Refused`, and nothing is stored, unless it holds this run's review
+    event for the round, as after a `report` that GitHub's rate limit stopped and `report-wait`
+    ran again: then nothing is sent, and the answer that the state and its pending actions hold
+    is carried out. A round with no state to decide on raises `Refused` too. The two results are
+    events that GitHub shows apart, and each is stored as its own revision (`decide`) by the
+    `report` of the item's group, which passes `write`, since the ids that the engine gives hold
+    the revision they were decided on. Without `write`, or with no state comment, nothing is
+    stored, and both results are decided in one row on what is stored. The ids of both events hold
+    the run and the id of the action that each answers, so that a second round on the same head,
+    or a second end of the same round in one run, is not taken for a repeat. The automatic fix
+    rounds used, the runs again of a transient review and the checks of the round before are the
+    stored `rounds` and `again`: the round's command and the pull request's state comment count
+    for nothing here. `seen`, a dict, gets the automatic fix rounds used after the answer as
+    `counted`, which the round's comment shows. Raises `Refused`."""
     number = decision["issue"]
     found = policies(cfg)
     kind, given = review
@@ -4164,11 +4182,13 @@ def round_ended(
     if doc is None:
         raise Unfit("The item has no state to decide on.")
     run = _run_event_id()
+    base = f"{pr}-{head}-{run}"
     named = ("runAgent", "review")
     pending = doc.get("pending") or []
     checking = any(action["kind"] == "runChecks" for action in pending)
     review_run = [a for a in pending if a["kind"] == "runAgent" and a.get("stage") == "review"]
-    if not checking and not review_run:
+    stored_round = not checking and not review_run and _review_stored(doc, base)
+    if not checking and not review_run and not stored_round:
         why = f"The stored state of #{number} waits for neither the round's checks nor its review."
         raise Unfit(why)
     if kind == "done":
@@ -4182,13 +4202,16 @@ def round_ended(
     else:
         result = {**spent(ran), "output": None, "error": str(given or "The review failed.")}
     at = usage.iso(now) if kind == "transient" and now else None
-    base = f"{pr}-{head}-{run}"
 
     def reviewed(name):
         fields = {"changeVersion": head, "result": result}
         return _event("actionFinished", number, at, f"round-review-{base}-{name}", **fields)
 
-    if checking:
+    if stored_round:
+        # This run stored the round's review already, and the engine's answer to it is what the
+        # state and its pending actions hold: nothing is sent.
+        state, actions = doc, list(pending)
+    elif checking:
         results = {"checks": _checks(checks), "baseFailure": str(wait["bug"]) if wait else None}
 
         def ended(state):
@@ -4248,6 +4271,12 @@ def round_ended(
     if kind == "done" and not person:
         return _round_end(answer, recheck), _repeated(answer)
     return _review_end(answer, kind, person), _repeated(answer)
+
+
+def _review_stored(doc, base):
+    """Whether the state's recent events hold the review result sent in this run for `base`."""
+    prefix = f"round-review-{base}-"
+    return any(str(name).startswith(prefix) for name in doc.get("recentEvents") or [])
 
 
 def _repeated(answer):
@@ -5095,7 +5124,8 @@ def part_ended(gh, cfg, parent, subs, part, state, write=False):
     so that the parent's own `revise` step files its parts and closes its dropped ones first.
 
     The host guards two facts that no event carries, only in the direction of keeping the parent
-    open (D10). A sub-issue other than `part` that GitHub shows open and the stored `parts` do
+    open. D20 leaves no such guard to a host: it stays until the engine takes these facts as
+    events. A sub-issue other than `part` that GitHub shows open and the stored `parts` do
     not list, such as an eleventh one or one added after the split, answers `stays` before
     anything is sent or stored. A parent whose stored state is not `split`, such as one stored
     before it had sub-issues, takes the split that a writer stated with `/nexkit split`

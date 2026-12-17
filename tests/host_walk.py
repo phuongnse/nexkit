@@ -8,21 +8,26 @@ events through the scenarios' `Pipeline`, the real `route`, `maintain`, `report`
 an in-memory GitHub: a writer's command (`plan`, `go`, `fix`, `review`, `split`, `trust`) on an
 issue or its pull request, a person's push to a NexKit branch, a move of the base branch that makes
 a pull request conflict, a merge, a closed issue, a hold label added or removed, a blocker marked
-or unmarked, and an autopilot sweep. Each run's agent, checks and review give a scripted result:
-done, blocked, an error, questions, failing checks or findings.
+or unmarked, and an autopilot sweep. Time also moves on an hour, and the scheduled run plays after
+it (`schedule`), or GitHub never runs that scheduled run (`schedule-lost`). `dispatch-lost` makes
+GitHub drop the next dispatch of a resume, a step or an autopilot sweep that the following event
+queues. Each run's agent, checks and review give a scripted result: done, blocked, an error,
+questions, failing checks or findings. A run's agent or review can also stop at the usage limit,
+with a known reset (`paused-reset`) or without one (`paused-no-reset`). GitHub never starts a
+command run that the pipeline dispatched (`lost`).
 After each event it plays the runs that the event started and checks `RULES`: the rules that
 `Pipeline.check` asserts (an issue in scope is carried on or waits for a person, listed and
-mentioned, and the fix budget counts right), a loop of dispatches, and a crash. When a sweep ran
-and nothing is left to run, it checks that nothing is stuck. At the end of a walk, time moves on
-and it checks that again (`Pipeline.play`).
+mentioned, and the fix budget counts right), a loop of dispatches, and a crash. When a sweep ran,
+or a scheduled run did, and nothing is left to run, it checks that nothing is stuck. A sweep leaves
+a paused run alone, since its resume is still on its way. A scheduled run checks even while runs
+are paused. Each walk ends with a scheduled run, and then time moves on (`Pipeline.play`).
 A walk stops at its first broken rule: the state after it is already wrong.
 
 Walk W of seed S plays the same events whatever else runs, so a broken rule prints
 `--walk W --seed S`, and `--show` prints its steps, which can become a scenario in
-`tests/test_scenarios.py`. Not played: what GitHub itself does wrong (dispatches it never runs,
-cancelled runs, lost reports, rate limits), and following the step that a person is asked for.
-It prints how often each rule broke, with one example, and exits 1 when one broke that `KNOWN` does
-not list.
+`tests/test_scenarios.py`. Not played: cancelled runs, lost reports, rate limits, and following the
+step that a person is asked for. It prints how often each rule broke, with one example, and exits 1
+when one broke that `KNOWN` does not list.
 
 `tests/test_host_walk.py` plays a fixed sample of walks in the unit tests, and shows that a broken
 autopilot is seen. `tests/walk.py` plays the engine in the same way.
@@ -36,7 +41,7 @@ import random
 import re
 import sys
 import unittest
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
@@ -75,7 +80,28 @@ REVIEW_AFTER_PUSH = (
     "answer, and both change the state, so its revision is two past the stored one and "
     "`item_state.write` refuses it, until `Moved` ends the run"
 )
-KNOWN = {("crash", 1657, w): REVIEW_AFTER_PUSH for w in (232, 519, 592, 629, 719)}
+NOT_FILED_LOST_START = (
+    "not filed yet: a command that GitHub never ran waits for the next sweep to start it again, "
+    "so the check after a sweep finds nothing running for its issue. The hourly run sends one"
+)
+NOT_FILED_LOST_RESUME = (
+    "not filed yet: a waiting run that a scheduled run started is never run, so a paused command "
+    "waits for the next scheduled run, and the check after this one finds nothing running"
+)
+NOT_FILED_LOST_ROUND = (
+    "not filed yet: a fix round that GitHub never ran still counts in the host's budget, while "
+    "`budget` counts only the rounds that ran or published"
+)
+# The walks of seed 1657 below 200 that break a rule in today's host, grouped by their cause.
+# `--walk W --seed 1657 --show` plays one of them again.
+LOST_STARTS = (7, 10, 16, 19, 43, 52, 54, 59, 67, 86, 105, 109, 119, 122, 134, 136, 148, 179, 199)
+LOST_ROUNDS = (1, 81, 100, 124, 130, 152, 183)
+KNOWN = {
+    ("crash", 1657, 79): REVIEW_AFTER_PUSH,
+    **{("stuck", 1657, w): NOT_FILED_LOST_START for w in LOST_STARTS},
+    ("stuck", 1657, 145): NOT_FILED_LOST_RESUME,
+    **{("budget", 1657, w): NOT_FILED_LOST_ROUND for w in LOST_ROUNDS},
+}
 
 # The events of a walk, which the sample of the unit tests must play at least once each.
 COMMANDS = ("plan", "go", "fix", "review", "split", "trust")
@@ -90,13 +116,33 @@ EVENTS = (
     "blocker-add",
     "blocker-remove",
     "sweep",
+    "schedule",
+    "schedule-lost",
+    "dispatch-lost",
 )
-RESULTS = ("done", "blocked", "error", "questions", "failing-checks", "findings")
+RESULTS = (
+    "done",
+    "blocked",
+    "error",
+    "questions",
+    "failing-checks",
+    "findings",
+    "lost",
+    "paused-reset",
+    "paused-no-reset",
+)
 KINDS = (*EVENTS, *RESULTS)
+# The dispatches that `dispatch-lost` may make GitHub drop, and the commands that run an agent.
+LOSABLE = ("resume", "step", "autopilot")
+AGENT_COMMANDS = ("plan", "go", "fix", "review")
+# The minutes until a usage limit's reset, when a run's pause names one: some are further away than
+# `usage_limit.wait_minutes`, which is 330 by default.
+RESETS = (20, 50, 200, 400, 600)
 
 # How likely each kind is against the others: a sweep and a close are rarer than the rest, so that
 # a walk keeps its issues for a while, and what needs a pull request is likelier, since a pull
-# request lives only for a few events, as does a blocker mark.
+# request lives only for a few events, as does a blocker mark. A scheduled run is as likely as a
+# sweep, and a lost one or a lost dispatch half as likely.
 WEIGHTS = {
     "sweep": 1.5,
     "close": 0.4,
@@ -107,6 +153,9 @@ WEIGHTS = {
     "blocker-remove": 3,
     "command-fix": 3,
     "command-review": 3,
+    "schedule": 1,
+    "schedule-lost": 0.5,
+    "dispatch-lost": 0.5,
 }
 # The walks of the script and the sample play this many events at most.
 STEPS = 30
@@ -147,6 +196,12 @@ class Walk:
         self.rng = random.Random(seed * 100003 + w)
         self.counts = collections.Counter()
         self.trail = []
+        # What `dispatch-lost` armed for the next event's drain: a dispatch's command, or None.
+        self.lose = None
+        # A `schedule` event that ran, which the quiet check follows.
+        self.scheduled = False
+        # The fixed kinds and results of a story (`play`), or None for the walk's own draws.
+        self.forced_kinds, self.forced_results = None, []
         for name in ("MAX_DISPATCHES", "MAX_STEPS"):
             test.enterContext(mock.patch.object(scenarios, name, 10**9))
         cfg = make_config(
@@ -172,38 +227,96 @@ class Walk:
     # -- what each run's agent, checks and review return -------------------------------
 
     def result(self, pipe, inputs):
-        """The scripted outcome of a run, drawn from the walk's generator."""
+        """The scripted outcome of a run: the next forced one of a story, `done` once a story has
+        no more, or one drawn from the walk's generator."""
         command = inputs["command"]
+        if self.forced_results:
+            kind = self.forced_results.pop(0)
+        elif self.forced_kinds is not None:
+            kind = "done"
+        else:
+            kind = self.draw_kind(command, inputs)
+        self.counts[kind] += 1
+        self.note(f"  result of {command} #{inputs['number']}: {kind}")
+        return self.outcome(kind, command)
+
+    def draw_kind(self, command, inputs):
+        """The kind of a run's outcome, by the walk's generator. `lost` is drawn only for a run
+        that the pipeline dispatched, which has `auto`: a person's own command never is."""
+        fault = self.rng.random()
+        if fault < 0.04 and "auto" in inputs:
+            return "lost"
+        if command in AGENT_COMMANDS and 0.04 <= fault < 0.12:
+            return "paused-reset" if fault < 0.08 else "paused-no-reset"
         draw = self.rng.random()
         if command == "plan":
             if draw < 0.12:
-                kind, found = "questions", scenarios.plan(questions=[QUESTION])
-            elif draw < 0.2 and len(self.gh.issues) < 14 and not self.waited_for(inputs):
-                found = scenarios.plan(too_large=True, split=PARTS)
-                kind = "done"
-            elif draw < 0.25:
-                kind, found = "blocked", scenarios.blocked()
-            elif draw < 0.3:
-                kind, found = "error", scenarios.error()
-            else:
-                kind, found = "done", scenarios.plan()
-        elif draw < 0.08:
-            kind, found = "blocked", scenarios.blocked()
-        elif draw < 0.16:
-            kind, found = "error", scenarios.error()
-        elif draw < 0.3:
-            kind, found = "failing-checks", scenarios.done(checks=False)
-        elif draw < 0.42:
-            kind, found = "findings", scenarios.done(verdict="request_changes")
+                return "questions"
+            if draw < 0.2 and len(self.gh.issues) < 14 and not self.waited_for(inputs):
+                return "too-large"
+            if draw < 0.25:
+                return "blocked"
+            if draw < 0.3:
+                return "error"
+            return "done"
+        if draw < 0.08:
+            return "blocked"
+        if draw < 0.16:
+            return "error"
+        if draw < 0.3:
+            return "failing-checks"
+        if draw < 0.42:
+            return "findings"
+        return "done"
+
+    def outcome(self, kind, command):
+        """What a run's agent, checks and review return for `kind`."""
+        if kind == "lost":
+            return "lost"
+        if kind.startswith("paused"):
+            return self.paused(kind, command)
+        if command == "plan":
+            if kind == "questions":
+                return scenarios.plan(questions=[QUESTION])
+            if kind == "too-large":
+                return scenarios.plan(too_large=True, split=PARTS)
+            if kind == "blocked":
+                return scenarios.blocked()
+            if kind == "error":
+                return scenarios.error()
+            return scenarios.plan()
+        if kind == "blocked":
+            found = scenarios.blocked()
+        elif kind == "error":
+            found = scenarios.error()
+        elif kind == "failing-checks":
+            found = scenarios.done(checks=False)
+        elif kind == "findings":
+            found = scenarios.done(verdict="request_changes")
         else:
-            kind, found = "done", scenarios.done()
+            found = scenarios.done()
         if command == "review" and kind in ("blocked", "error"):
             # A review has no agent of its own to stop: its reviewer stops.
             found = scenarios.done()
             found["review"] = {"status": "error", "error": "Claude stopped.", "tokens": {}}
-        self.counts[kind] += 1
-        self.note(f"  result of {command} #{inputs['number']}: {kind}")
         return found
+
+    def paused(self, kind, command):
+        """A run whose agent stops at the usage limit: with a reset that `resume_at` names, or
+        with none. A review pauses after its checks, as `paused_review_pipeline` plays it."""
+        limit = "You've hit your session limit"
+        minutes = self.rng.choice(RESETS) if kind == "paused-reset" else 60
+        paused = {
+            "status": "paused",
+            "error": f"Claude hit the account's usage limit: {limit}",
+            "limit": limit,
+            "resume_at": autopilot.iso(datetime.now(UTC) + timedelta(minutes=minutes)),
+            "reset_known": kind == "paused-reset",
+            "tokens": scenarios.TOKENS,
+        }
+        if command == "plan" or (command != "review" and self.rng.random() < 0.5):
+            return {"agent": paused}
+        return {**scenarios.done(), "review": paused}
 
     # -- the state that decides which events apply -------------------------------------
 
@@ -281,10 +394,12 @@ class Walk:
                 found.append("blocker-remove")
         if pulls:
             found += ["command-fix", "command-review", "push", "base-move", "merge"]
-        return [*found, "sweep"]
+        return [*found, "sweep", "schedule", "schedule-lost", "dispatch-lost"]
 
     def draw(self):
-        """The kind of the next event, by `WEIGHTS`."""
+        """The kind of the next event, by `WEIGHTS`, or the next fixed kind of a story."""
+        if self.forced_kinds is not None:
+            return self.forced_kinds.pop(0)
         kinds = self.applicable()
         weights = [WEIGHTS.get(kind, 1) for kind in kinds]
         return self.rng.choices(kinds, weights)[0]
@@ -344,14 +459,29 @@ class Walk:
         self.route("push", event)
 
     def event(self, kind):
-        """Play one event of `kind`, and count it."""
+        """Play one event of `kind`, and count it. `dispatch-lost` names its target after a colon,
+        or draws one: it arms the next event's drain, which GitHub then drops the dispatch of."""
         gh, rng = self.gh, self.rng
+        name, _, target = kind.partition(":")
+        if name == "dispatch-lost":
+            self.lose = target or rng.choice(LOSABLE)
+            self.note(f"  the next {self.lose} dispatch is lost")
+            self.counts[name] += 1
+            return
         if kind.startswith("command-"):
             self.command(kind.removeprefix("command-"))
             self.counts[kind] += 1
             return
         if kind == "sweep":
             autopilot.request(gh, "nexkit.yml", "main")
+        elif kind == "schedule":
+            # An hour passes, and then the scheduled run plays.
+            self.pipe.later(timedelta(hours=1))
+            self.route("schedule", {})
+            self.scheduled = True
+        elif kind == "schedule-lost":
+            # An hour passes and GitHub never runs the scheduled run.
+            self.pipe.later(timedelta(hours=1))
         elif kind == "push":
             pull, _ = rng.choice(self.open_pulls())
             self.pipe.head(pull)
@@ -408,32 +538,77 @@ class Walk:
         pipe = self.pipe
         start = pipe.handled - pipe.step_dispatches
         while pipe.handled < len(self.gh.dispatches):
-            pipe.drain_one()
+            if not self.lose_next():
+                pipe.drain_one()
             if pipe.handled - pipe.step_dispatches - start > LOOP:
                 raise Loop(f"one event started more than {LOOP} dispatches")
+
+    def lose_next(self):
+        """Whether GitHub drops the next dispatch, as `lose` arms it: its run ends `cancelled`
+        without a comment, and nothing runs. A run that already ended, such as a step that a sweep
+        played in its wait, is never dropped."""
+        pipe = self.pipe
+        dispatch = self.gh.dispatches[pipe.handled]
+        command = dispatch["inputs"].get("command")
+        if self.lose is None or dispatch["workflow"] != "nexkit.yml" or command != self.lose:
+            return False
+        if self.gh.runs[dispatch["run_id"]].get("status") == "completed":
+            return False
+        pipe.handled += 1
+        if command == "step":
+            pipe.step_dispatches += 1
+        self.gh.runs[dispatch["run_id"]] = {"status": "completed", "conclusion": "cancelled"}
+        self.lose = None
+        self.counts["lost-dispatch"] += 1
+        self.note(f"  GitHub never runs {command}")
+        return True
 
     def sweeps(self, since):
         """Whether a sweep started since the dispatch `since`."""
         return any(d["inputs"].get("command") == "autopilot" for d in self.gh.dispatches[since:])
 
-    def play(self, steps):
-        """Play the walk. Returns (the rule it broke, its step, its failure), or None."""
+    def scheduled_run(self):
+        """The scheduled run, after an hour: as a `schedule` event plays it, but not counted."""
+        self.pipe.later(timedelta(hours=1))
+        self.route("schedule", {})
+        self.drain()
+        self.pipe.check()
+        self.pipe.check(quiet=True)
+
+    def play(self, steps, kinds=None, results=None):
+        """Play the walk, or a story: the fixed `kinds` of events, whose runs take the fixed
+        `results` in turn, and then `done`. Returns (the rule it broke, its step, its failure), or
+        None."""
+        self.forced_kinds = None if kinds is None else list(kinds)
+        self.forced_results = list(results or [])
         pipe, step = self.pipe, 0
         try:
             for step in range(1, steps + 1):
                 if not self.open_issues():
+                    break
+                if self.forced_kinds is not None and not self.forced_kinds:
                     break
                 kind = self.draw()
                 self.note(f"step {step}: {kind}")
                 before = len(self.gh.dispatches)
                 self.event(kind)
                 self.drain()
+                if not kind.startswith("dispatch-lost"):
+                    # An armed loss meets the drain of the event after it, and no other.
+                    self.lose = None
                 pipe.check()
-                quiet = not list(paused_runs(self.gh, datetime.now(UTC), pipe.cfg))
-                if self.sweeps(before) and quiet and pipe.handled == len(self.gh.dispatches):
-                    pipe.check(quiet=True)
+                scheduled, self.scheduled = self.scheduled, False
+                if pipe.handled == len(self.gh.dispatches):
+                    # After a scheduled run, nothing may be stuck, even with runs paused: the
+                    # scheduled run is what resumes them. After a sweep, a paused run is still on
+                    # its way, so it does not count as stuck.
+                    paused = list(paused_runs(self.gh, datetime.now(UTC), pipe.cfg))
+                    if scheduled or (self.sweeps(before) and not paused):
+                        pipe.check(quiet=True)
             step += 1
-            self.note("the end: time moves on")
+            self.note("the end: a scheduled run, then time moves on")
+            self.lose = None
+            self.scheduled_run()
             pipe.play()
         except Exception as exc:  # noqa: BLE001
             first = (str(exc).splitlines() or [""])[0][:300]
@@ -441,14 +616,14 @@ class Walk:
         return None
 
 
-def walk(w, seed, steps, show=False):
+def walk(w, seed, steps, show=False, kinds=None, results=None):
     """Walk `w` of `seed`: (the rule it broke, its step, its failure, its trail, its counts), the
-    rule None for a walk that broke none."""
+    rule None for a walk that broke none. `kinds` and `results` play a story, as `Walk.play`."""
     test = unittest.TestCase()
     try:
         with contextlib.redirect_stdout(io.StringIO() if not show else sys.stdout):
             one = Walk(test, w, seed, show)
-            broke = one.play(steps)
+            broke = one.play(steps, kinds, results)
     finally:
         test.doCleanups()
     rule, at, text = broke or (None, 0, "")

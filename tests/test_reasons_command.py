@@ -11,7 +11,8 @@ reply. It then follows each step that the reply names on a new setup of the same
 reply again, a merge passes when the pull request merges, and the wait for a sweep of autopilot
 passes when the sweep carries the item on. The run that is running ends as its report ends it,
 before the command is posted again. An engine refusal is injected by making `host.command` refuse,
-so a case shows the step only for the cause that it injects.
+so a case shows the step only for the cause that it injects. A GitHub that cannot be read is
+injected on the fake GitHub (`comments_errors`), and the person waits for it to answer again.
 
 `SITES` maps each `person(` call of `command_refusal` and `refused_reason`, as `reasons.keyed`
 keys it, to the cases that reach it. The test fails when such a call has no case, and when a site
@@ -24,6 +25,7 @@ from datetime import UTC, datetime, timedelta
 from unittest import mock
 
 from nexkit import autopilot, host, item_state
+from nexkit.github import GitHubError
 from nexkit.state import PLAN_MARKER
 from tests import reasons
 from tests.support import plan_running, store_fields
@@ -160,6 +162,14 @@ class CommandCase(OutcomeCase):
         self.stored(cfg, state="noChange", pending=[])
         return self.asked(cfg, "plan")
 
+    def unread(self):
+        """GitHub refuses to read the item's comments, as it does for a rate limit, until the
+        person has waited for it to answer again."""
+        cfg = config()
+        self.stored(cfg)
+        self.gh.comments_errors[5] = GitHubError(403, "API rate limit exceeded for installation")
+        return self.asked(cfg, "plan", clear=lambda: self.gh.comments_errors.pop(5, None))
+
 
 # The cases, by name: the method that sets each up, and the groups of steps that a person takes
 # together, each followed on a new setup. A group is a list of the steps of `reasons.steps` (the
@@ -180,6 +190,7 @@ CASES = {
     "the engine refuses, no pull request": ("declined", [["plan"], ["go"]]),
     "the engine refuses, pull request": ("declined_pull", [["fix"], ["review"]]),
     "the engine refuses an unfit state": ("unfit", []),
+    "GitHub cannot be read, no pull request": ("unread", [["plan"], ["go"]]),
 }
 # Each `person(` call of `command_refusal` and `refused_reason`, as `reasons.keyed` keys it, with
 # the cases that reach it.
@@ -204,6 +215,7 @@ SITES = {
         "the engine refuses, no pull request",
         "the engine refuses, pull request",
         "the engine refuses an unfit state",
+        "GitHub cannot be read, no pull request",
     ],
 }
 
@@ -251,7 +263,9 @@ class CommandTests(CommandCase):
         found = self.stopped(name)
         if group == SWEEP:
             return self.sweep_starts(found)
-        if found.clear and found.again in group:
+        # A reply that names no command of the stopped run (`again` is None) is cleared for each
+        # group: the fault that stopped the command is one that a person waits out.
+        if found.clear and (found.again in group or found.again is None):
             found.clear()
         followed = reasons.follow(
             self.gh,

@@ -354,6 +354,6 @@ made twice.
 The engine holds the loop once. A host decides only where the work lives and how each step is
 carried out.
 
-The reasons for this split are in [D10](decisions/d10-an-engine-decides-hosts-carry-out.md). Why
+The reasons for this split are in [D20](decisions/d20-the-engine-makes-every-decision-about-a-work-item-and-a-host-only-reports-and-carries-out.md). Why
 the engine and its protocol assume no host and no kind of change, so that a change may be files
 or records, is in [D16](decisions/d16-the-engine-assumes-no-host-and-no-kind-of-change.md).

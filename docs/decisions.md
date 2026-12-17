@@ -17,7 +17,7 @@ status means, how a superseded decision is listed and when a change needs one.
 | [D7](decisions/d7-one-tested-runtime-claude-code.md) | One tested runtime, Claude Code | Agreed |
 | [D8](decisions/d8-standard-library-only.md) | Standard library only | Agreed |
 | D9 | Pins live in one place | Superseded by [D14](decisions/d14-every-pin-has-one-source.md), [last text](https://github.com/phuongnse/nexkit/blob/65f09a6257f73e9982a687224abb4472bd4c5bbb/docs/decisions/d9-pins-live-in-one-place.md) |
-| [D10](decisions/d10-an-engine-decides-hosts-carry-out.md) | An engine decides, hosts carry out | Agreed |
+| D10 | An engine decides, hosts carry out | Superseded by [D20](decisions/d20-the-engine-makes-every-decision-about-a-work-item-and-a-host-only-reports-and-carries-out.md), [last text](https://github.com/phuongnse/nexkit/blob/8ce1eb0d2a7ef3be64facf80fb7f1a275aa402f8/docs/decisions/d10-an-engine-decides-hosts-carry-out.md) |
 | [D11](decisions/d11-nexkit-works-its-own-issues-on-a-release.md) | NexKit works its own issues on a release | Agreed |
 | [D12](decisions/d12-a-host-runs-the-engine-as-a-program-or-over-http.md) | A host runs the engine as a program or over HTTP | Agreed |
 | [D13](decisions/d13-the-pipeline-writes-as-the-app-and-maintenance-jobs-with-the-actions-token.md) | The pipeline writes as the App, and maintenance jobs with the Actions token | Agreed |
@@ -27,3 +27,4 @@ status means, how a superseded decision is listed and when a change needs one.
 | D17 | The state document changes in place until the engine is stable | Superseded by [D18](decisions/d18-every-change-to-the-state-document-raises-its-schema-version.md), [last text](https://github.com/phuongnse/nexkit/blob/7478ad4a7787fc35feb005ceaed7e717c560880b/docs/decisions/d17-the-state-document-changes-in-place-until-the-engine-is-stable.md) |
 | [D18](decisions/d18-every-change-to-the-state-document-raises-its-schema-version.md) | Every change to the state document raises its schema version | Proposed |
 | [D19](decisions/d19-outside-text-is-untrusted-and-a-ticked-checkbox-keeps-a-comment-nexkits.md) | Outside text is untrusted, and a ticked checkbox keeps a comment NexKit's | Proposed |
+| [D20](decisions/d20-the-engine-makes-every-decision-about-a-work-item-and-a-host-only-reports-and-carries-out.md) | The engine makes every decision about a work item, and a host only reports and carries out | Proposed |

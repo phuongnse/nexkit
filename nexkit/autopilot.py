@@ -34,7 +34,7 @@ import zipfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from . import item_state, pauses, textutil
+from . import dispatches, item_state, pauses, textutil
 from .checks import same_test, test_name
 from .config import SEVERITIES, after_workflow_names, autopilot_labels, watched_workflows
 from .github import DOWNLOAD_LIMIT, LOG_CUT, TRUSTED_ASSOCIATIONS, GitHubError, alerts_off
@@ -325,12 +325,12 @@ def sweeps(cfg):
     return takes(cfg) or bool(cfg.get("conflicts", {}).get("auto_resolve"))
 
 
-def request(gh, workflow, ref, closed=None, after=None):
+def request(gh, workflow, ref, closed=None, after=None, sent_as=dispatches.SWEEP):
     """Start a sweep. `closed` is the issue whose closing started it, for the log; every
     sweep says when a milestone is done (see `done`). `after` is a workflow run that the
-    sweep waits for to end first."""
+    sweep waits for to end first. `sent_as` names its kind for `dispatches.send`."""
     note = str(closed) if closed else AFTER_RUN.format(after) if after else ""
-    gh.dispatch(workflow, ref, {**SWEEP, "note": note})
+    dispatches.send(gh, workflow, ref, {**SWEEP, "note": note}, sent_as)
 
 
 def request_step(gh, workflow, ref, number, note="", auto=AUTO):
@@ -338,17 +338,19 @@ def request_step(gh, workflow, ref, number, note="", auto=AUTO):
     `route.APPROVAL`) and the `auto` input. Returns the id of the run it starts, or None
     when GitHub does not say."""
     inputs = {**STEP_INPUTS, "number": str(number), "note": note, "auto": auto}
-    return (gh.dispatch(workflow, ref, inputs, run_details=True) or {}).get("workflow_run_id")
+    return dispatches.send(gh, workflow, ref, inputs, dispatches.STEP)["run_id"]
 
 
-def request_safely(gh, cfg, workflow, ref, closed=None, after=None, gate=takes):
+def request_safely(
+    gh, cfg, workflow, ref, closed=None, after=None, gate=takes, sent_as=dispatches.SWEEP
+):
     """`request` for a run that must not fail because of it: errors become a line. Only
     when `gate(cfg)`: autopilot is on, or with `sweeps`, conflict rounds start by themselves
     too."""
     if not gate(cfg):
         return []
     try:
-        request(gh, workflow, ref, closed, after)
+        request(gh, workflow, ref, closed, after, sent_as)
     except GitHubError as exc:
         return [f"Could not start an autopilot sweep: {exc}"]
     return ["Started an autopilot sweep."]
@@ -373,7 +375,9 @@ def after_unreported(gh, cfg, workflow, ref, run_id):
     because its runner was lost or the run was cancelled: the sweep waits for the run to
     end, then handles its comment that still says running, as for any run that ended
     without a report, and starts the conflict round held back while it ran."""
-    return request_safely(gh, cfg, workflow, ref, after=run_id, gate=sweeps)
+    return request_safely(
+        gh, cfg, workflow, ref, after=run_id, gate=sweeps, sent_as=dispatches.FINISH_SWEEP
+    )
 
 
 def after_ci_run(gh, cfg, decision, workflow, ref):
@@ -3508,7 +3512,7 @@ def start(gh, step, workflow, ref, now=None):
     # the round when it starts.
     undo = _end_wait(gh, target) if step.get("count") else None
     try:
-        started = gh.dispatch(workflow, ref, inputs, run_details=True) or {}
+        started = dispatches.send(gh, workflow, ref, inputs, dispatches.START)
     except GitHubError:
         if undo:
             undo()
@@ -3520,8 +3524,8 @@ def start(gh, step, workflow, ref, now=None):
     if step["note"]:
         # A command that never ran starts once more with the same note.
         record["note"] = step["note"]
-    if started.get("html_url"):
-        record["url"] = started["html_url"]
+    if started.get("url"):
+        record["url"] = started["url"]
     # What the run's comment shows as why the run started, read by its run id (`started_by`).
     record["reason"] = step["reason"]
     cause = _cause(gh, step)

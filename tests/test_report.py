@@ -3788,6 +3788,7 @@ class ReportTests(ReportCase):
                 "note": "Keep the old endpoint",
                 "auto": "resume",
                 "at": "2026-10-11T04:40:00Z",
+                "for": "usageLimit",
             },
         )
         self.assertIn("⏸️ [paused]", run["body"])

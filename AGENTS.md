@@ -12,6 +12,7 @@ checks.
 python3 -m unittest discover -s tests -t .
 scripts/lint.sh                            # ruff and actionlint at their pins
 python3 tests/walk.py --walks 1000         # the engine's random walks, as CI runs them
+python3 tests/host_walk.py --walks 200     # the GitHub host's random walks
 claude plugin validate --strict .
 python3 scripts/smoke.py [--program PATH]  # real Claude Code: docs/testing.md#the-smoke-test says when
 ```

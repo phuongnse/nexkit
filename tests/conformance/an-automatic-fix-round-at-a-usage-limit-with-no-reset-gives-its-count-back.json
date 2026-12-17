@@ -1,0 +1,89 @@
+{
+  "policies": {
+    "fixRounds": 2,
+    "conflicts": "resolve"
+  },
+  "state": {
+    "example": "ready",
+    "set": {
+      "rounds": {
+        "started": 2,
+        "counted": 1,
+        "conflicts": 0,
+        "signatures": [
+          "FAIL A"
+        ],
+        "findings": [],
+        "criteria": [
+          "met"
+        ],
+        "checklist": [],
+        "repeated": [
+          "test"
+        ],
+        "failing": [
+          "9e6d8cb93a58"
+        ]
+      },
+      "attention": {
+        "reason": "acceptRefused",
+        "text": "GitHub refused the accept.",
+        "ref": null
+      }
+    }
+  },
+  "steps": [
+    {
+      "event": {
+        "kind": "requested",
+        "what": "fix",
+        "by": null,
+        "automatic": true
+      },
+      "state": "fixing",
+      "changed": true,
+      "actions": [
+        "runAgent"
+      ],
+      "expect": {
+        "rounds.counted": 2,
+        "rounds.automatic": true
+      }
+    },
+    {
+      "event": {
+        "kind": "actionFinished",
+        "action": "runAgent",
+        "result": {
+          "tokens": null,
+          "limit": {
+            "message": "The account's usage limit.",
+            "reset": null
+          },
+          "transient": false,
+          "noResult": false,
+          "error": null,
+          "session": null,
+          "changeVersion": null,
+          "timedOut": false,
+          "seconds": null,
+          "output": null
+        }
+      },
+      "state": "failed",
+      "changed": true,
+      "actions": [
+        "needPerson"
+      ],
+      "expect": {
+        "rounds.counted": 1,
+        "attention.reason": "failed",
+        "waits": []
+      },
+      "absent": [
+        "rounds.automatic"
+      ],
+      "note": "An automatic fix round stopped at a usage limit that gives no reset was never judged, so it gives its count back."
+    }
+  ]
+}

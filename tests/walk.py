@@ -63,7 +63,8 @@ INVARIANTS = {
     "fails for its budget only when it has none left",
     "give-back": "only an automatic fix round stopped before its review ends gives its count "
     "back, and the count of one whose change conflicted stands, or that a person's push "
-    "found published",
+    "found published; one lost until `outage`, stopped on transient errors after the last "
+    "wait, or at a usage limit with no reset gives it back too",
     "due": "a round that waits to be issued (`due`) is in `fixing` with no run, and waits",
     "automatic": "`automatic` marks only a counted fix round that its review has not judged",
     "diagnosis": "only an automatic fix round diagnoses, exactly the checks that failed the "
@@ -1579,6 +1580,26 @@ class Walker:
             done = next((a for a in state["pending"] if a["id"] == event["action"]), None)
         # A run that stopped once the item's budget was spent fails the item for it.
         budget_stop = bool(by_budget and done and done["kind"] == "runAgent")
+        # An automatic fix round that never ran to a judgment gives its count back: lost until
+        # `outage`, stopped on transient errors after the last wait, or at a limit with no reset.
+        lost = None
+        if event["kind"] == "actionLost" and answer["changed"]:
+            lost = next((a for a in state["pending"] if a["id"] == event["action"]), None)
+        if old.get("automatic") and new["state"] == "failed":
+            round_work = lambda a: bool(a) and (  # noqa: E731
+                a["kind"] in ("runChecks", "publish")
+                or (a["kind"] == "runAgent" and a["stage"] in ("fix", "review"))
+            )
+            ended = None
+            if round_work(lost) and (new["attention"] or {}).get("reason") == "outage":
+                ended = "lost until outage"
+            elif round_work(done) and done["kind"] == "runAgent" and not budget_stop:
+                got = event["result"]
+                limit = got.get("limit")
+                if (limit and limit["reset"] is None) or (got.get("transient") and not limit):
+                    ended = "stopped at a limit or on transient errors"
+            if ended and rounds["counted"] != old["counted"] - 1:
+                flag("give-back", f"an automatic round {ended} kept its count", info)
         if done and done["kind"] == "runChecks":
             failing = {}
             for found in event["result"]["checks"]:
@@ -1732,7 +1753,10 @@ class Walker:
                 memory["limited"] = (done["stage"], done.get("diagnose"), new["state"])
             elif new["state"] != "failed":
                 flag("usage-limit", "a usage limit with no reset is not for a person", info)
-            if rounds["started"] != old["started"] or rounds["counted"] != old["counted"]:
+            # A limit with no reset gives an automatic round's count back (`give-back` checks it).
+            gives = not reset and old.get("automatic") and done["stage"] in ("fix", "review")
+            want = old["counted"] - 1 if gives else old["counted"]
+            if rounds["started"] != old["started"] or rounds["counted"] != want:
                 flag("usage-limit", "a usage limit counted", info)
         if event["kind"] == "requested" and event["what"] in ("fix", "review"):
             paused = state["state"] == "reviewing" and state["change"]

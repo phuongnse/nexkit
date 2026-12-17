@@ -19,7 +19,7 @@ class Rounds:
         starts by itself (`due`). It is counted when its run is issued (`issue_fix`)."""
         rounds = self.s["rounds"]
         # The round's checks or review judged it, so its count stands.
-        rounds.pop("automatic", None)
+        self.end_round(True)
         if self.carry_requirements():
             # The round that carries a change of requirements is a person's, and takes the place
             # of the automatic one.
@@ -198,7 +198,7 @@ class Rounds:
     def finished_review(self, output, number):
         rounds = self.s["rounds"]
         # The round's review ended, so its count stands.
-        rounds.pop("automatic", None)
+        self.end_round(True)
         self.keep_review(output)
         if self.review_only:
             # A person's own change is only checked and reviewed: it waits for its next request.

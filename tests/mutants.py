@@ -192,7 +192,7 @@ MUTANTS = {
         "path": ROUNDS,
         "old": """        rounds = self.s["rounds"]
         # The round's checks or review judged it, so its count stands.
-        rounds.pop("automatic", None)
+        self.end_round(True)
 """,
         "new": """        rounds = self.s["rounds"]
 """,
@@ -210,8 +210,8 @@ MUTANTS = {
     # The conformance suite and the walker see it.
     "give-back-any": {
         "path": PLUMBING,
-        "old": """        if work and rounds.pop("automatic", None):""",
-        "new": """        if work and (rounds.pop("automatic", None) or rounds["counted"]):""",
+        "old": """        if rounds.pop("automatic", None) and not ran:""",
+        "new": """        if (rounds.pop("automatic", None) or rounds["counted"]) and not ran:""",
     },
     # Checks compare with the round before only when a fix round came between them. The
     # conformance suite and the walker see it.
@@ -263,8 +263,50 @@ MUTANTS = {
     # see it.
     "no-give-back": {
         "path": PLUMBING,
-        "old": """if work and rounds.pop("automatic", None):""",
-        "new": """if work and rounds.pop("automatic", None) and False:""",
+        "old": """if rounds.pop("automatic", None) and not ran:""",
+        "new": """if rounds.pop("automatic", None) and False:""",
+    },
+    # A round lost until `outage` keeps its count. The conformance suite and the walker see it.
+    "lost-outage-keeps-the-count": {
+        "path": AGAIN_RULES,
+        "old": """        if count >= (min(1, len(waits)) if once else len(waits)):
+            self.give_back(action)
+""",
+        "new": """        if count >= (min(1, len(waits)) if once else len(waits)):
+""",
+    },
+    # An action lost with no restart (`outage`) keeps the round's count. The conformance suite
+    # and the walker see it.
+    "lost-for-good-keeps-the-count": {
+        "path": AGAIN_RULES,
+        "old": """            # Lost for good, so never judged: it gives its count back.
+            self.give_back(action)
+""",
+        "new": "",
+    },
+    # A round that stopped on transient errors after its last wait keeps its count. The
+    # conformance suite and the walker see it.
+    "transient-last-keeps-the-count": {
+        "path": AGAIN_RULES,
+        "old": """            if stage in ("fix", "review"):
+                self.end_round(False)
+            self.move("failed")
+            self.need(
+                reason,""",
+        "new": """            self.move("failed")
+            self.need(
+                reason,""",
+    },
+    # A round at a usage limit with no reset keeps its count. The conformance suite and the
+    # walker see it.
+    "limit-no-reset-keeps-the-count": {
+        "path": AGAIN_RULES,
+        "old": """            if stage in ("fix", "review"):
+                self.end_round(False)
+            self.move("failed")
+            self.need("failed", limit""",
+        "new": """            self.move("failed")
+            self.need("failed", limit""",
     },
     # A conflict round that finds nothing to merge (`upToDate`) gives its conflict round back.
     # The conformance suite sees it, and the walker only now and then, as few walks reach it.

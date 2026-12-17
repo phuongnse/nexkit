@@ -114,7 +114,9 @@ class Plumbing:
                 continue
             if stays is None and not (leaving == self.state != name):
                 continue
-            if key[0] == "rounds":
+            if key == ("rounds", "automatic"):
+                self.end_round(True)
+            elif key[0] == "rounds":
                 self.s["rounds"].pop(key[1], None)
             elif key[0] == "asked":
                 if "asked" in self.s:
@@ -155,12 +157,23 @@ class Plumbing:
     def give_back(self, action):
         """An automatic fix round that the engine stops before its review ends gives its count
         back: it can no longer lead to an accept, and its work was not judged."""
-        rounds = self.s["rounds"]
         work = action["kind"] in ("runChecks", "publish") or (
             action["kind"] == "runAgent" and action["stage"] in ("fix", "review")
         )
-        if work and rounds.pop("automatic", None):
+        if work:
+            self.end_round(False)
+
+    def end_round(self, ran):
+        """End the automatic fix round under way, if there is one: drop `rounds.automatic`. A
+        round that did not run (`ran` false) gives back the count it holds, never below 0. It is
+        the only code that ends `automatic` or lowers `counted` (a test reads the source)."""
+        rounds = self.s["rounds"]
+        if rounds.pop("automatic", None) and not ran:
             rounds["counted"] = max(rounds["counted"] - 1, 0)
+
+    def automatic_round(self):
+        """Whether an automatic fix round is under way."""
+        return bool(self.s["rounds"].get("automatic"))
 
     def later(self, seconds):
         """The event's time `seconds` later, as the protocol writes a time."""

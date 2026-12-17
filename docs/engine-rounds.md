@@ -22,6 +22,12 @@ This page is for people who change how a round counts, or who add a round. After
   stops it when a conflict round takes over or a person pushes while its agent runs, and the host
   may stop it (`stopped`). Once the round has published, a person's push keeps its count, since the
   push's checks judge the change. A round whose agent stopped by itself keeps its count.
+
+  A round that was never judged gives its count back where it ends for a person. That covers a
+  round lost until a person decides (`outage`), one stopped on transient errors after the last
+  wait, and one stopped at a usage limit with no reset. The engine ends every automatic round in
+  one method, `end_round`: it keeps the count of a round that ran and gives back that of one that
+  did not, and no other code lowers the count.
 - **Diagnosis rounds.** The checks keep a digest of each failing check's name and failure signature, at most 300 of them. When a check after a fix round fails with the signature it had before, the fix round did not find its cause, so the next automatic fix round looks into that cause first: its `runAgent` names those checks in `diagnose`, the first ten of them.
   - Checks after no fix round, such as an implement round, a person's push or review request, keep only the checks that repeated and fail the same way again. A conflict round that resolves a conflict is a fix round, and its checks compare too. One that makes the change again has no earlier checks to compare.
   - Only an automatic fix round diagnoses, and so does the same round run again after a wait. A person's fix round, a conflict round and a round the engine's answers run again name no check.

@@ -16,7 +16,7 @@ from .common import (
 class Accepts:
     def ready(self):
         # The round's checks or review judged it, so its count stands.
-        self.s["rounds"].pop("automatic", None)
+        self.end_round(True)
         if self.conflicted():
             return
         if self.requirements_wait():
@@ -145,7 +145,7 @@ class Accepts:
                 # The round published: its change stays under the new version, and its checks
                 # judge it, so its count stands. In `fixing`, `move` still cancels the agent and
                 # `give_back` returns the count.
-                self.s["rounds"].pop("automatic", None)
+                self.end_round(True)
             self.check()
             if self.behind_in_checks():
                 self.update_behind()
@@ -294,7 +294,7 @@ class Accepts:
         if (
             record.get("auto")
             and not record.get("diagnosis")
-            and not rounds.get("automatic")
+            and not self.automatic_round()
             and self.p["conflicts"] == "resolve"
         ):
             # The round found nothing to merge before any agent ran: it was no conflict round.
@@ -394,7 +394,7 @@ class Accepts:
             self.move("fixing")
             # The round that resolves the conflict is no automatic fix round: the count of
             # one whose change conflicts stands, since the round published it.
-            rounds.pop("automatic", None)
+            self.end_round(True)
             self.run("fix")
         else:
             attention = self.s["attention"] or {}
@@ -422,7 +422,7 @@ class Accepts:
         if not running:
             # Nothing of an automatic fix round stops: its count stands, as when a conflict
             # round takes over, while a stop of its checks gives it back (`move`).
-            self.s["rounds"].pop("automatic", None)
+            self.end_round(True)
         if self.state == "checking" and not running:
             return False
         self.move("checking")

@@ -196,16 +196,16 @@ Three things sit beside the state:
   A hold's end may start one plan when a change waits on an item with no change
   ([Events](engine-events.md#events)).
 - **Wait:** the next step waits for something named: a request to start (`start`), a time, such as
-  after a transient stop (`time`), a usage limit's reset (`usageLimit`), a blocking item
+  after a transient stop (`time`), a usage limit's reset (`usageLimit`), GitHub's API rate limit's reset (`githubLimit`), a blocking item
   (`blocker`), the parts of a split (`parts`), a base branch's failure (`baseFailure`), which waits
   on the item about that failure as the checks' or accept's result names it, or required checks
   before a merge (`requiredChecks`), whose first start is kept, as the accept rule above says.
 
-  The run that waits for the reset of a limit that stopped lost work waits for the hold to end only
-  while earlier lost work of the round still counts.
+  The run that waits for the reset of a limit that stopped lost work (`usageLimit` or
+  `githubLimit`) waits for the hold to end only while earlier lost work of the round still counts.
 
   Each wait has a new id, which the event that ends it names. Only a wait for a time ends on a tick:
-  `time`, `usageLimit` or `requiredChecks`. When a blocker, or the item about a base failure,
+  `time`, `usageLimit`, `githubLimit` or `requiredChecks`. When a blocker, or the item about a base failure,
   closes, its waits end, and an item does not start while a blocker is open. Each open item that
   blocks a new item gives it a wait, as the [Events table](engine-events.md#events) says.
 

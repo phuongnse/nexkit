@@ -287,7 +287,7 @@ class ProgramTest(unittest.TestCase):
             )
         self.assertIn("error", engine.answer({"protocol": 2, "call": "describe"}))
 
-    def test_a_state_of_version_1_is_read_as_version_4_by_step_and_prompt(self):
+    def test_a_state_of_version_1_is_read_as_version_6_by_step_and_prompt(self):
         gold = Path(__file__).parent / "golden" / "state" / "v1"
         old = json.loads((gold / "awaitingApproval.json").read_text())
         tick = {
@@ -297,12 +297,12 @@ class ProgramTest(unittest.TestCase):
         }
         stepped = engine.answer({**request(event=tick), "call": "step", "state": old})
         self.assertNotIn("error", stepped)
-        self.assertEqual(stepped["state"]["schemaVersion"], 5)
+        self.assertEqual(stepped["state"]["schemaVersion"], 6)
         self.assertEqual(old["schemaVersion"], 1)
         asked = json.loads((EXAMPLES / "calls" / "prompt.json").read_text())
         with mock.patch.object(engine.prompt, "answer", return_value={}) as answer:
             engine.answer({**asked, "state": old})
-        self.assertEqual(answer.call_args.args[0]["state"], {**old, "schemaVersion": 5})
+        self.assertEqual(answer.call_args.args[0]["state"], {**old, "schemaVersion": 6})
 
     def test_a_broken_state_of_version_1_is_refused_by_step_and_prompt(self):
         gold = Path(__file__).parent / "golden" / "state" / "v1"

@@ -8,6 +8,7 @@ from .common import (
     ACCEPT_WAITS,
     ANSWERED,
     FINAL,
+    LIMITS,
     TIMED,
     WORK,
     WRITERS,
@@ -281,13 +282,13 @@ class Events:
             self.need("acceptRefused", "The required checks have not passed for six hours.")
             return True
         # A step that runs goes on under a hold, since a pause only delays work that already
-        # started: a run paused at a usage limit or after a transient stop runs again at its
-        # tick. A fix round that is due, an accept, a conflict round and the restart of lost
-        # work (a `time` wait, or a limit's reset, while the count of lost work stands) wait
-        # for `released`.
-        restart = wait["for"] in ("time", "usageLimit") and self.s.get("again", {}).get("lost")
+        # started: a run paused at a usage limit, at GitHub's rate limit or after a transient stop
+        # runs again at its tick. A fix round that is due, an accept, a conflict round and the
+        # restart of lost work (a `time` wait, or a limit's reset, while the count of lost work
+        # stands) wait for `released`.
+        restart = wait["for"] in ("time", *LIMITS) and self.s.get("again", {}).get("lost")
         paused = (
-            wait["for"] in ("time", "usageLimit")
+            wait["for"] in ("time", *LIMITS)
             and self.state in RUNS.values()
             and not self.s["rounds"].get("due")
             and not restart

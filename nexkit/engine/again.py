@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from ..protocol.stages import RUNS
-from .common import AGAIN, UNTRUSTED, WORK, EngineError
+from .common import AGAIN, LIMITS, UNTRUSTED, WORK, EngineError
 
 
 class Again:
@@ -78,12 +78,12 @@ class Again:
 
     def waits_to_run_again(self, states=("planning", "working")):
         """Whether the item's run in `states` waits to run again, after a transient stop or a
-        usage limit: a person's `plan` or `go` replaces that wait of a plan or implement run, and
-        a `fix` or `review` request that of a review run, so the run that waits starts nothing
-        once its time comes."""
+        limit (usage or GitHub's API rate limit): a person's `plan` or `go` replaces that wait of
+        a plan or implement run, and a `fix` or `review` request that of a review run, so the run
+        that waits starts nothing once its time comes."""
         return (
             self.state in states
-            and any(wait["for"] in ("time", "usageLimit") for wait in self.s["waits"])
+            and any(wait["for"] in ("time", *LIMITS) for wait in self.s["waits"])
             and not any(action["kind"] == "runAgent" for action in self.s["pending"])
         )
 
@@ -121,7 +121,7 @@ class Again:
             and action["kind"] in ("runAgent", "runChecks")
             and self.runs_here(action)
         ):
-            self.lost_at_limit(action, event["limit"]["reset"])
+            self.lost_at_limit(action, event["limit"])
         elif self.restarts(action, event):
             self.lost(action, event)
         else:
@@ -143,11 +143,13 @@ class Again:
         waits = action.get("by") == "person" and not event.get("startAgain")
         return self.runs_here(action) and not waits
 
-    def lost_at_limit(self, action, reset):
+    def lost_at_limit(self, action, limit):
         """Lost work that a limit stopped (protocol 1.3) waits for its reset, as after a usage
         limit, counting no loss, and a person's runs again as theirs
-        (docs/engine-duties.md#events-and-actions-arrive-more-than-once)."""
-        wait = self.wait("usageLimit", until=reset)
+        (docs/engine-duties.md#events-and-actions-arrive-more-than-once). The wait is for the
+        limit that `limit.for` names (protocol 1.10), `usageLimit` when it is missing."""
+        reset = limit["reset"]
+        wait = self.wait(limit.get("for", "usageLimit"), until=reset)
         if action.get("by") == "person":
             self.s.setdefault("again", {})["person"] = True
         self.do("wait", wait=wait["id"], until=reset)

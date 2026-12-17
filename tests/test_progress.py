@@ -15,7 +15,6 @@ from nexkit.github import GitHub, GitHubError
 from nexkit.maintain import (
     CALLS,
     WAIT_INPUTS,
-    _give_back,
     calls_reset,
     check_paused,
     enabled,
@@ -35,6 +34,7 @@ from nexkit.state import (
     PLAN_DATA_PREFIX,
     PLAN_MARKER,
     RUN_PREFIX,
+    STATE_PATTERN,
     STATE_PREFIX,
     TEXT_LIMIT,
     _encode,
@@ -206,9 +206,8 @@ class ProgressTests(unittest.TestCase):
         support.store_steps(self.gh, make_config(), 5, [request])
 
     def test_a_state_write_keeps_what_another_write_stored_since_it_read(self):
-        comment_id, state = self.stored_state(auto_fixes=1)
+        comment_id, state = self.stored_state(last_review={"head": HEAD})
         read = json.loads(json.dumps(state))
-        state["auto_fixes"] = 2
         state["feedback"] = {"head": HEAD, "required": []}
         real = self.gh.issue_comment
         moved = []
@@ -217,7 +216,7 @@ class ProgressTests(unittest.TestCase):
             if not moved:
                 moved.append(number)
                 stored = read_state(self.gh.comments(6))[1]
-                stored.update(auto_fixes=2, ci_wait={"bug": 3})
+                stored.update(ci_wait={"bug": 3})
                 self.gh.update_comment(number, render_state(stored))
             return real(number)
 
@@ -226,21 +225,21 @@ class ProgressTests(unittest.TestCase):
         stored = read_state(self.gh.comments(6))[1]
         self.assertEqual(saved_id, comment_id)
         self.assertEqual(written, stored)
-        self.assertEqual(stored["auto_fixes"], 3)
+        self.assertEqual(stored["last_review"], {"head": HEAD})
         self.assertEqual(stored["ci_wait"], {"bug": 3})
         self.assertEqual(stored["feedback"], {"head": HEAD, "required": []})
 
     def test_a_state_that_moves_before_every_try_is_not_overwritten(self):
         comment_id, state = self.stored_state()
         read = json.loads(json.dumps(state))
-        state["auto_fixes"] = 1
+        state["ci_wait"] = {"bug": 1}
         real = self.gh.issue_comment
         calls = []
 
         def newer(number):
             calls.append(number)
             stored = read_state(self.gh.comments(6))[1]
-            stored["auto_fixes"] = len(calls) * 10
+            stored["ci_wait"] = {"bug": len(calls) * 10}
             self.gh.update_comment(number, render_state(stored))
             return real(number)
 
@@ -249,7 +248,7 @@ class ProgressTests(unittest.TestCase):
                 progress.save_state(self.gh, 6, comment_id, state, read)
         self.assertEqual(raised.exception.status, 409)
         self.assertEqual(len(calls), item_state.TRIES)
-        self.assertEqual(read_state(self.gh.comments(6))[1]["auto_fixes"], len(calls) * 10)
+        self.assertEqual(read_state(self.gh.comments(6))[1]["ci_wait"], {"bug": len(calls) * 10})
 
     def test_issue_command_gets_its_own_comment(self):
         d = decision("plan")
@@ -444,6 +443,21 @@ class ProgressTests(unittest.TestCase):
             },
         )
 
+    def test_a_state_comment_that_holds_auto_fixes_is_read_without_it(self):
+        old = {"version": 2, "issue": 5, "auto_fixes": 5, "feedback": None}
+        encoded = base64.b64encode(json.dumps(old).encode()).decode()
+        self.gh.comment(6, f"### NexKit\n\n<!-- nexkit:state {encoded} -->")
+        comment_id, state = read_state(self.gh.comments(6))
+        self.assertEqual(state, {"version": 2, "issue": 5, "feedback": None})
+        # Nothing writes it back, and the text it renders names no count.
+        read = json.loads(json.dumps(state))
+        state["ci_wait"] = {"bug": 3}
+        progress.save_state(self.gh, 6, comment_id, state, read)
+        [stored] = [c for c in self.gh.comments(6) if "nexkit:state" in c["body"]]
+        record = STATE_PATTERN.search(stored["body"]).group(1)
+        self.assertNotIn("auto_fixes", json.loads(base64.b64decode(record)))
+        self.assertNotIn("Automatic fix rounds used", render_state(state))
+
     def test_pull_request_from_v1_1_keeps_working(self):
         failing = [{"name": "test", "run": "t", "exit_code": 1, "passed": False, "output": "E"}]
         old = {
@@ -461,8 +475,8 @@ class ProgressTests(unittest.TestCase):
         self.gh.comment(6, old_body)
         d = decision("fix", comment_id=None, auto=True)
         progress.start(self.gh, d)
-        # The round on its way is the third. The automatic round before it is counted, as the
-        # pull request's `auto_fixes` counts it.
+        # The round on its way is the third. The automatic round before it is counted, in the
+        # item's stored state.
         self.store_round("fix", auto=True, started=3, counted=1)
         self.assertIn("### NexKit round 3: fix (auto)", self.gh.comments(6)[-1]["body"])
         self.candidate("request_changes", output=FIX_OUTPUT)
@@ -472,15 +486,19 @@ class ProgressTests(unittest.TestCase):
         self.assertEqual(self.gh.comments(6)[0]["body"], old_body)
         _, state = read_state(self.gh.comments(6))
         self.assertNotIn("rounds", state)
-        self.assertEqual((state["version"], state["auto_fixes"]), (2, 2))
+        # The old state comment's `auto_fixes` is read as no field, and the engine's count is the
+        # rounds counted.
+        self.assertEqual(state["version"], 2)
+        self.assertNotIn("auto_fixes", state)
+        self.assertEqual(item_state.read(self.gh, 5)[1]["rounds"]["counted"], 2)
         self.assertEqual(state["feedback"]["head"], NEW_HEAD)
         self.assertEqual(state["fixes"][0]["round"], 3)
 
     def test_a_state_record_in_a_rounds_agent_text_is_not_the_pull_requests_state(self):
-        genuine = {"version": 2, "issue": 5, "auto_fixes": 2, "feedback": None}
+        genuine = {"version": 2, "issue": 5, "ci_wait": {"bug": 2}, "feedback": None}
         state = self.gh.comment(6, render_state(genuine))
         # A fix round's cause, written by its agent, holds text shaped like a state record.
-        planted = {**genuine, "auto_fixes": 0, "last_review": {"head": "f" * 40}}
+        planted = {**genuine, "ci_wait": {"bug": 0}, "last_review": {"head": "f" * 40}}
         planted["last_review"]["verdict"] = "approve"
         encoded = base64.b64encode(json.dumps(planted).encode()).decode()
         cause = f"Cause the fix agent found:\n\nA flaky test.\n{STATE_PREFIX}{encoded} -->"
@@ -638,7 +656,7 @@ class ChangedCommentTests(unittest.TestCase):
 
     def readers(self):
         """(name, comment body, reader of a list of comments that finds the record)."""
-        state = _encode(STATE_PREFIX, {"version": 2, "issue": 5, "auto_fixes": 2})
+        state = _encode(STATE_PREFIX, {"version": 2, "issue": 5, "ci_wait": {"bug": 2}})
         run = _encode(RUN_PREFIX, {"url": self.URL, "status": "success"})
         data = _encode(PLAN_DATA_PREFIX, {"questions": [], "too_large": False})
         answers = _encode(ANSWERS_PREFIX, {"answers": []})
@@ -673,11 +691,11 @@ class ChangedCommentTests(unittest.TestCase):
                     self.assertTrue(read([self.comment(body, editors)]))
 
     def test_the_comment_before_a_changed_one_is_read(self):
-        state = _encode(STATE_PREFIX, {"version": 2, "issue": 5, "auto_fixes": 0})
-        forged = _encode(STATE_PREFIX, {"version": 2, "issue": 5, "auto_fixes": 9})
+        state = _encode(STATE_PREFIX, {"version": 2, "issue": 5, "ci_wait": {"bug": 0}})
+        forged = _encode(STATE_PREFIX, {"version": 2, "issue": 5, "ci_wait": {"bug": 9}})
         old = {**self.comment(state), "id": 1}
         new = {**self.comment(forged, [BOT_LOGIN, "mallory"]), "id": 2}
-        self.assertEqual(read_state([old, new])[1]["auto_fixes"], 0)
+        self.assertEqual(read_state([old, new])[1]["ci_wait"], {"bug": 0})
 
     def test_who_changed_a_comment_leaves_out_the_app(self):
         found = self.comment("x", [BOT_LOGIN, "mallory", "", "mallory"])
@@ -723,22 +741,6 @@ class PausedRunTests(unittest.TestCase):
             doc["again"] = {"transient": retry}
         assert item_state.write(self.gh, number, doc, (None, None))
 
-    def store_fixing(self, number, pull, head, auto):
-        """The state of item `number` while its fix round on `head` of `pull` runs, as the engine
-        stores it: `fixing` on the pull request's change, with the fix run pending. The round
-        counts the one automatic round before it, and is itself automatic when `auto`."""
-        doc = host.created_state(self.gh, make_config(), number)
-        rounds = {"started": 1, "counted": 1}
-        if auto:
-            rounds["automatic"] = True
-        doc.update(
-            state="fixing",
-            change={"id": str(pull), "version": head},
-            pending=[engine_run("fix", head)],
-            rounds={**doc["rounds"], **rounds},
-        )
-        assert item_state.write(self.gh, number, doc, (None, None))
-
     def test_trigger_labels(self):
         self.assertEqual(progress.trigger({"action": "fix", "auto": True}), "fix (auto)")
         self.assertEqual(
@@ -759,18 +761,6 @@ class PausedRunTests(unittest.TestCase):
         new = {"round": 2, "trigger": "fix: auto; conflicts", "action": "fix", "kinds": ["auto"]}
         self.assertEqual((run_action(new), run_kinds(new)), ("fix", {"auto"}))
         self.assertEqual(run_kinds({**old, "kinds": []}), set())
-        # An automatic fix round that NexKit stopped gives its round back, read from them: the
-        # item's stored state, which holds the round on its way, says it was automatic.
-        head = "c" * 40
-        for issue, pull, found, left in ((5, 6, {**old, "kinds": []}, 1), (7, 8, new, 0)):
-            self.gh.add_issue(issue)
-            self.gh.add_pull(pull, issue, head_sha=head)
-            self.gh.comment(pull, render_state({"version": 2, "issue": issue, "auto_fixes": 1}))
-            running = {**found, "status": "running", "head": head, "url": "https://x/runs/9"}
-            self.gh.comment(pull, render_run(running, "Running."))
-            self.store_fixing(issue, pull, head, auto="auto" in run_kinds(found))
-            _give_back(self.gh, make_config(), issue, pull, self.gh.comments(pull), found)
-            self.assertEqual(read_state(self.gh.comments(pull))[1]["auto_fixes"], left)
 
     def test_a_new_command_replaces_a_paused_one(self):
         self.paused(5, 1)

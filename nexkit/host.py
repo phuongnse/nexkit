@@ -473,6 +473,7 @@ a cancel or a rerun that none comes before.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import time
@@ -1677,12 +1678,13 @@ def stored(gh, cfg, number, *, unread=False):
     document that cannot be read or that the schema refuses, or GitHub cannot be read. Nothing
     is stored. With `unread`, a GitHub error raises `Unread` instead of giving (None, None), so
     that a caller who decides on the state can tell GitHub's refusal from a state that does not
-    fit. Raises `Refused` when someone other than the App changed the comment, which a
-    writer's `/nexkit plan` or `/nexkit go` sets aside first (`set_aside_state`)."""
+    fit; the `Unread`'s `__cause__` is that `GitHubError`. Raises `Refused` when someone other
+    than the App changed the comment, which a writer's `/nexkit plan` or `/nexkit go` sets aside
+    first (`set_aside_state`)."""
 
     def refuse(error):
         if unread:
-            raise Unread(f"GitHub could not be read for #{number}: {error}") from None
+            raise Unread(f"GitHub could not be read for #{number}: {error}") from error
         return None, None
 
     try:
@@ -4132,6 +4134,20 @@ def after_round(
 REVIEW_ENDS = ("person_reviewed", "paused", "review_failed")
 
 
+@contextlib.contextmanager
+def _failing_on_github():
+    """Turns an `Unread` that a GitHub error caused back into that `GitHubError`: `report` must
+    fail on it, so that `nexkit report` records a rate limit and `report-wait` runs it again,
+    and the sweep handles a server error as a lost run. Any other `Unread` goes on."""
+    try:
+        yield
+    except Unread as unread:
+        if isinstance(unread.__cause__, GitHubError):
+            raise unread.__cause__ from None
+        raise
+
+
+@_failing_on_github()
 def round_ended(
     gh,
     cfg,
@@ -4185,12 +4201,14 @@ def round_ended(
     for nothing here. `seen`, a dict, gets the automatic fix rounds used after the answer as
     `counted`, which the round's comment shows, and the `cause` of the engine's `needPerson`, or
     None: `requirementsUncarried` says that a change of requirements waits and only a fix request
-    or a review that requests changes carries it on, which no approval ends. Raises `Refused`."""
+    or a review that requests changes carries it on, which no approval ends. A GitHub error while
+    any state is read raises that `GitHubError`, not `Refused`, so that `report` fails on it
+    (`_failing_on_github`); only a state that cannot be read or does not fit raises `Refused`."""
     number = decision["issue"]
     found = policies(cfg)
     kind, given = review
     options = {"pull": pr, "found_policies": found, "write": write}
-    comment, doc = stored(gh, cfg, number)
+    comment, doc = stored(gh, cfg, number, unread=True)
     if doc is None:
         raise Unfit("The item has no state to decide on.")
     run = _run_event_id()
@@ -5671,7 +5689,7 @@ def _pull_item(gh, number):
             return number, None
         head = gh.pull(number).get("head") or {}
     except GitHubError as error:
-        raise Unread(f"GitHub could not be read for #{number}: {error}") from None
+        raise Unread(f"GitHub could not be read for #{number}: {error}") from error
     issue = issue_from_branch(head.get("ref"))
     if issue is not None and (head.get("repo") or {}).get("full_name") == gh.repository:
         return issue, number

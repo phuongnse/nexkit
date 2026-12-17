@@ -180,9 +180,10 @@ out its attention, an `outage` that waits for a person. A lost command that is n
 stored state holds only a pending plan run, was replaced by a plan after a person's comment: the
 step starts `/nexkit plan` and sends nothing. A lost `/nexkit go` whose round published its pull
 request, whose stored state therefore holds a pending `runChecks` for that open pull request,
-starts `/nexkit review` on it instead, which `route` accepts where it refuses a go. The ids hold
-the stored count (`lost-<n>-<count>`, `lost-tick-<n>-<count>`), so the sweep's preview and the
-step run send the same ones and the engine counts each loss once. The host gives the waits of
+starts `/nexkit review` on it instead, which `route` accepts where it refuses a go. So does a
+`/nexkit fix` whose report a GitHub rate limit stopped, after its round pushed its commit. The
+ids hold the stored count (`lost-<n>-<count>`, `lost-tick-<n>-<count>`), so the sweep's preview and
+the step run send the same ones and the engine counts each loss once. The host gives the waits of
 each loss (`lostWaits`): the first only for a start that may run only once more (the record's
 `once`), none for a person's command, so that both wait for a person, with no tokens made up.
 What counts as lost stays `autopilot`'s, as does the choice of autopilot's record.
@@ -5858,7 +5859,9 @@ def lost_again(
     ignores). A wait still to come gives the step `pause`, built from the wait that the engine
     stored (`until`, `for`), which `autopilot.pause_limited` shows as a paused run that resumes
     at the reset, and a wait that ended starts the command at once. A person's `/nexkit go` that
-    published its pull request goes on as a review as well, since its start again is no longer
+    published its pull request goes on as a review as well, and so does a `/nexkit fix` that
+    pushed its commit, whose checks the stored state still waits for, since `route` refuses a fix
+    while the item waits for them, since its start again is no longer
     left to them. A stored state with no pending run to lose ignores `limit` and decides as above.
     The host gives the engine the waits of this loss (`lostWaits`): all of autopilot's, only the
     first for a start that may run only once more (the record's `once`), none for a person's
@@ -5879,13 +5882,14 @@ def lost_again(
         raise Unfit("The item has no state to decide on.")
     pending = _pending_of(doc, stage)
     published = None
-    if command == "go" and (limit or not person):
+    if (command == "go" and (limit or not person)) or (command == "fix" and limit):
         published = _published_pull(gh, doc, pending)
     if published is not None:
-        # The go's round published its pull request and only its report was lost: `route`
-        # refuses a `/nexkit go` on an issue whose pull request is open, so the lost round goes
-        # on as a review of that pull request, which carries out the checks that the stored
-        # state still waits for.
+        # The round published its pull request and only its report was lost: `route` refuses a
+        # `/nexkit go` on an issue whose pull request is open, and a `/nexkit fix` of an item
+        # that waits for the checks of the commit that it pushed, so the lost round goes on as a
+        # review of that pull request, which carries out the checks that the stored state still
+        # waits for.
         command, stage, pull, shown = "review", "review", published, "`/nexkit review`"
         fields = {**fields, "command": command, "target": pull}
         pending = _pending_of(doc, stage)

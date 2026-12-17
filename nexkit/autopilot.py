@@ -1837,8 +1837,10 @@ def record_rate_limit(error, root="."):
 
 def wait_for_rate_limit(root=".", now=datetime.now, sleep=time.sleep):
     """Wait for the reset that `record_rate_limit` wrote in this job, when it is known and at
-    most `RATE_LIMIT_CAP` away, and delete the record. True when it waited. A missing or
-    unreadable record, a null reset or one past the cap leaves the record alone and returns
+    most `RATE_LIMIT_CAP` away. True when it waited. It always leaves the record: when `report`
+    fails again after the wait, for any reason, the job still uploads the record of the first
+    stop, so that a sweep waits for its reset (`_rate_limit`); a retry that is rate limited again
+    writes its own. A missing or unreadable record, a null reset or one past the cap returns
     False. Makes no GitHub call: the job holds no token while it waits."""
     path = Path(root) / RATE_LIMIT / RATE_LIMIT_FILE
     try:
@@ -1862,10 +1864,6 @@ def wait_for_rate_limit(root=".", now=datetime.now, sleep=time.sleep):
     print(text, flush=True)
     write_summary(f"### NexKit report: waiting\n\n{text}\n", Redactor())
     sleep(max(0, delay) + 1)
-    try:
-        path.unlink()
-    except OSError:
-        pass
     return True
 
 

@@ -6386,7 +6386,8 @@ class RateLimitRecordTests(unittest.TestCase):
 
 class WaitForRateLimitTests(unittest.TestCase):
     """`wait_for_rate_limit` waits in the `report` job for the reset that `report` recorded,
-    makes no GitHub call, and deletes the record it waited for."""
+    makes no GitHub call, and keeps the record it waited for, so that a `report` that fails again
+    after the wait leaves it to the job's upload."""
 
     NOW = datetime(2026, 12, 6, 12, 0, tzinfo=UTC)
 
@@ -6421,7 +6422,7 @@ class WaitForRateLimitTests(unittest.TestCase):
         waited, printed = self.wait()
         self.assertTrue(waited)
         self.assertEqual(self.slept, [30 * 60 + 1])
-        self.assertFalse(self.record.exists())
+        self.assertTrue(self.record.exists())
         for text in (printed, self.summary.read_text()):
             self.assertIn("GitHub's API rate limit", text)
             self.assertIn("12:30:00 UTC", text)
@@ -6435,7 +6436,7 @@ class WaitForRateLimitTests(unittest.TestCase):
         self.write(self.NOW - timedelta(minutes=3))
         self.assertTrue(self.wait()[0])
         self.assertEqual(self.slept, [1])
-        self.assertFalse(self.record.exists())
+        self.assertTrue(self.record.exists())
 
     def test_a_reset_past_the_cap_does_not_wait_and_keeps_the_record(self):
         self.write(self.NOW + timedelta(minutes=70))

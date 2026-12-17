@@ -2462,7 +2462,7 @@ class ReportWaitCommandTests(unittest.TestCase):
         self.assertIn("12:30:00 UTC", printed)
         self.assertIn("12:30:00 UTC", self.summary.read_text())
         self.assertRegex(self.output.read_text(), r"waited<<(\w+)\ntrue\n\1\n")
-        self.assertFalse((self.root / "nexkit-rate-limit" / "limit.json").exists())
+        self.assertTrue((self.root / "nexkit-rate-limit" / "limit.json").exists())
 
     def test_a_reset_past_the_cap_fails_and_keeps_the_record(self):
         self.record(self.NOW + timedelta(minutes=70))

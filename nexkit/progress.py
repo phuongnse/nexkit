@@ -385,23 +385,16 @@ _UNSET = object()
 
 def rebased(read, mine, stored):
     """`mine`, a writer's state that it made from `read`, applied on top of the newer
-    `stored`: each field the writer changed takes its value, and `auto_fixes`, the count of
-    automatic fix rounds, takes what the writer added to or took from it."""
+    `stored`: each field the writer changed takes its value."""
     state = copy.deepcopy(stored or {})
     read, mine = read or {}, mine or {}
     for key in read.keys() | mine.keys():
-        if key == "auto_fixes":
-            continue
         value = mine.get(key, _UNSET)
         if value != read.get(key, _UNSET):
             if value is _UNSET:
                 state.pop(key, None)
             else:
                 state[key] = copy.deepcopy(value)
-    counts = (state.get("auto_fixes") or 0) + (mine.get("auto_fixes") or 0)
-    counts -= read.get("auto_fixes") or 0
-    if "auto_fixes" in mine or "auto_fixes" in read or counts:
-        state["auto_fixes"] = counts
     return state
 
 

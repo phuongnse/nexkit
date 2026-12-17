@@ -9,9 +9,11 @@ state in memory while nothing is stored."""
 import base64
 import contextlib
 import copy
+import inspect
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import types
@@ -4526,7 +4528,16 @@ class AfterRoundTest(RoundCase):
         ):
             with self.subTest(ends=ends):
                 self.candidate(checks_pass=False)
-                with mock.patch.object(host, "after_round", return_value=ends):
+
+                signature = inspect.signature(host.after_round)
+
+                def answer(*args, ends=ends, signature=signature, **kwargs):
+                    # The engine's answer, and the rounds used that it leaves stored (`seen`).
+                    bound = signature.bind(*args, **kwargs)
+                    bound.arguments["seen"]["counted"] = 1
+                    return ends
+
+                with mock.patch.object(host, "after_round", side_effect=answer):
                     self.assertEqual(self.run_report()["outcome"], expected)
 
     def test_a_blocking_finding_of_a_review_that_approves_starts_no_fix_round(self):
@@ -4544,6 +4555,211 @@ class AfterRoundTest(RoundCase):
         self.assertIn("refused to decide", outcome["attention"])
         self.assertNotIn("no automatic fix rounds remain", outcome["summary"])
         self.assertEqual(self.gh.dispatches, [])
+
+
+# The causes that today's `report` has when GitHub stops it and `report-wait` runs it again in the
+# same run, each as the reason a listed position fails. No issue holds one yet.
+AFTER_MERGE = (
+    "a second try after the merge went through finds the state accepted with nothing pending, so "
+    "`host._round_end` refuses the round and the report ends `needs_human` with the step to report "
+    "a NexKit bug"
+)
+FIX_COUNTED_TWICE = (
+    "`report._report` adds 1 to the pull request's `auto_fixes` and saves its state before it "
+    "stores the round and dispatches the fix round, so a second try counts the round again and "
+    "dispatches it again when the first try had dispatched it"
+)
+STATE_READ_AS_MISSING = (
+    "a rate limit or a server error that stops the read of the item's state while `report` decides "
+    "reads as a state that does not fit, because `host.stored` gives no state without `unread`, "
+    "so the engine refuses it and the report ends `needs_human` with the step to report a NexKit "
+    "bug, without raising, so that `report-wait` never runs it again"
+)
+REVIEW_POSTED_TWICE = (
+    "`post_review` creates a new review on every try, so a second try posts it again"
+)
+
+
+def not_filed(*causes):
+    return "not filed yet: " + "; and ".join(causes)
+
+
+# The positions of the `merged` round, as (method, n), after the review was posted, and of the
+# `fix` round. A stop that comes later than the merge, or than the save of the pull request's
+# state, fails for that cause as well.
+MERGED_AFTER_REVIEW = (
+    ("comments", 4),
+    ("issue_comment", 0),
+    ("update_comment", 0),
+    ("comments", 6),
+    ("issue_comment", 1),
+    ("update_comment", 1),
+)
+MERGED_AFTER_MERGE = (
+    ("comments", 17),
+    ("comment", 1),
+    ("comment", 2),
+    ("comments", 19),
+    ("comment", 3),
+)
+FIX_AFTER_REVIEW = (*MERGED_AFTER_REVIEW, ("comments", 7), ("comment", 0))
+FIX_AFTER_SAVE = (("comment", 1), ("dispatch", 0), ("comments", 9), ("comment", 2))
+KNOWN = {
+    **{
+        (scenario, status, "comments", 2): not_filed(STATE_READ_AS_MISSING)
+        for scenario in ("merged", "fix")
+        for status in (403, 502)
+    },
+    **{
+        (scenario, status, *at): not_filed(REVIEW_POSTED_TWICE)
+        for scenario, positions in (("merged", MERGED_AFTER_REVIEW), ("fix", FIX_AFTER_REVIEW))
+        for at in positions
+        for status in (403, 502)
+    },
+    **{
+        ("merged", status, *at): not_filed(AFTER_MERGE, REVIEW_POSTED_TWICE)
+        for at in MERGED_AFTER_MERGE
+        for status in (403, 502)
+    },
+    **{
+        ("fix", status, *at): not_filed(FIX_COUNTED_TWICE, REVIEW_POSTED_TWICE)
+        for at in FIX_AFTER_SAVE
+        for status in (403, 502)
+    },
+}
+
+
+def shown(body):
+    """A comment's text with the documents of its markers decoded, as the step that `nexkit status`
+    reads from a run comment is stored in one."""
+    found = re.findall(r"<!-- nexkit:\w+ ([A-Za-z0-9+/=]+) -->", body)
+    return "\n".join([body, *(base64.b64decode(m).decode(errors="replace") for m in found)])
+
+
+class ReportStoppedTest(RoundCase):
+    """`report` stopped at any of its GitHub calls, then run again in the same run, as
+    `report-wait` runs it, ends as a `report` that nothing stopped. The fake fails a call before it
+    has any effect, and no stop tells a person to report a NexKit bug."""
+
+    SCENARIOS = {
+        "merged": (make_config(merge={"auto": True}), True),
+        "fix": (make_config(), False),
+    }
+    ERRORS = {
+        403: lambda: GitHubError(403, "API rate limit exceeded for installation ID 1"),
+        502: lambda: GitHubError(502, "Bad Gateway"),
+    }
+    swept = None
+
+    def play(self, scenario, at=None, error=None):
+        """The round of `scenario` on a new fake, with `report` stopped at call `at` (a method
+        and the n-th call of it) by `error`, and run again when that stopped it."""
+        cfg, checks_pass = self.SCENARIOS[scenario]
+        self.gh = FakeGitHub()
+        self.gh.add_issue(5)
+        self.gh.add_pull(6, 5, head_sha=HEAD)
+        self.candidate(checks_pass=checks_pass)
+        self.store_round(cfg=cfg)
+        published = {"published": True, "pr": 6, "head": HEAD}
+        needs = {"publish": {"outputs": {"result": json.dumps(published)}}}
+        stopping = support.Stopping(self.gh, at, error)
+
+        def run(gh):
+            with contextlib.redirect_stdout(io.StringIO()):
+                return report(
+                    gh,
+                    decision(),
+                    cfg,
+                    needs,
+                    self.artifacts,
+                    workflow_ref=WORKFLOW,
+                    default_branch="main",
+                )
+
+        outcome, stopped = None, False
+        with mock.patch.dict(os.environ, {"GITHUB_RUN_ID": "4242"}):
+            try:
+                outcome = run(stopping)
+            except Exception:  # The job failed: `report-wait` runs it again in the same run.
+                stopped = True
+                try:
+                    outcome = run(self.gh)
+                except Exception as e:  # One position that breaks does not stop the sweep.
+                    outcome = f"{type(e).__name__}: {e}"
+        return {
+            "outcome": outcome,
+            "stopped": stopped,
+            "state": item_state.read(self.gh, 5)[1],
+            "comments": {n: [c["body"] for c in self.gh.comments(n)] for n in (5, 6)},
+            "reviews": [r["body"] for r in self.gh.created_reviews],
+            "dispatches": self.gh.dispatches,
+            "calls": stopping.calls,
+        }
+
+    def sweep(self):
+        """Every replay, by (scenario, status, method, n), played once for the class: the
+        result of each, whether it differs from the round that was never stopped, and whether a
+        comment tells people to report a NexKit bug."""
+        if type(self).swept is None:
+            found = {}
+            for scenario in self.SCENARIOS:
+                clean = self.play(scenario)
+                again = self.play(scenario)
+                for field in again:
+                    self.assertEqual(clean[field], again[field], f"{scenario} {field}")
+                for index, method in enumerate(clean["calls"]):
+                    at = (method, clean["calls"][:index].count(method))
+                    for status, make in self.ERRORS.items():
+                        replay = self.play(scenario, at, make())
+                        bug = any(
+                            host.UNFIT_DO in shown(body)
+                            for bodies in replay["comments"].values()
+                            for body in bodies
+                        )
+                        differs = [
+                            f
+                            for f in ("outcome", "state", "comments", "reviews", "dispatches")
+                            if replay[f] != clean[f]
+                        ]
+                        stopped = replay["stopped"]
+                        found[(scenario, status, *at)] = {
+                            "stopped": stopped,
+                            "fails": (stopped and bool(differs)) or bug,
+                            "differs": differs,
+                            "bug": bug,
+                            "replay": replay,
+                            "clean": clean,
+                        }
+            type(self).swept = found
+        return type(self).swept
+
+    def test_each_round_does_what_its_scenario_claims(self):
+        merged = self.play("merged")
+        self.assertEqual(merged["outcome"]["outcome"], "merged")
+        fix = self.play("fix")
+        self.assertEqual(fix["outcome"]["outcome"], "auto_fix")
+        [dispatch] = fix["dispatches"]
+        self.assertEqual(dispatch["inputs"]["command"], "fix")
+
+    def test_a_report_stopped_at_any_call_ends_as_one_never_stopped(self):
+        for key, found in self.sweep().items():
+            if key in KNOWN:
+                continue
+            with self.subTest(key=key):
+                self.assertEqual(
+                    found["differs"] if found["stopped"] else [],
+                    [],
+                    "differs from the round that was never stopped",
+                )
+                self.assertFalse(found["bug"], "a comment tells people to report a NexKit bug")
+
+    def test_each_listed_position_is_recorded_and_still_fails(self):
+        swept = self.sweep()
+        for key, reason in KNOWN.items():
+            with self.subTest(key=key):
+                self.assertTrue(reason.startswith("not filed yet:"))
+                self.assertTrue(key in swept, "the round no longer makes this call")
+                self.assertTrue(swept[key]["fails"], "this position passes now")
 
 
 class StoppedTest(HostCase):
@@ -4728,7 +4944,7 @@ class WaitEndTest(HostCase):
             stepped(self.gh, cfg or self.cfg, 5, held)
         self.run_comment(5, "go", outcome="pr_opened")
         self.gh.add_pull(6, 5, head_sha="c" * 40)
-        state = {"version": 2, "issue": 5, "auto_fixes": used, "feedback": None}
+        state = {"version": 2, "issue": 5, "feedback": None}
         if fields.get("ci_wait"):
             state["ci_wait"] = fields["ci_wait"]
         self.gh.comment(6, render_state(state))
@@ -4868,26 +5084,39 @@ class CountTest(RoundCase):
         store_fields(self.gh, 5, rounds={"counted": 2})
         self.assertEqual(host.required_failed(self.gh, cfg, 5, 6, wait), "needs_human")
 
-    def test_required_checks_read_the_base_failure_only_when_a_fix_round_is_left(self):
+    def test_required_checks_read_the_base_failure_whatever_the_count(self):
         head = "c" * 40
         cfg = make_config(merge={"auto": True}, fix={"max_auto_rounds": 2})
-        # Pull request 6 has used both automatic fix rounds, pull request 7 only one.
+        wait = {"bug": 77, "workflow": "ci.yml", "branch": "main", "run": 50}
+        # Pull request 6 has used both automatic fix rounds, pull request 7 only one. The base
+        # branch's failure is looked up for both, and the engine ignores it when none is left.
         self.gh.add_pull(7, 5, head_sha=head)
-        for pull, used, read in ((6, 2, False), (7, 1, True)):
+        for pull, used, expected in ((6, 2, "needs_human"), (7, 1, "ci_waiting")):
             with self.subTest(used=used):
-                state = {"version": 2, "issue": 5, "auto_fixes": used, "feedback": None}
-                self.gh.comment(pull, render_state(state))
+                self.gh.comment(pull, render_state({"version": 2, "issue": 5, "feedback": None}))
                 store_pending(self.gh, cfg, 5, pull, head, rounds={"counted": used})
                 target = {"issue": 5, "pr": pull, "head": head, "base": "main"}
                 with (
                     mock.patch.object(autopilot, "failed_checks", return_value=[]),
-                    mock.patch.object(autopilot, "ci_wait", return_value=None) as seen,
+                    mock.patch.object(autopilot, "ci_wait", return_value=wait) as seen,
                 ):
                     outcome, _ = reports._required_failed(
                         self.gh, cfg, target, {}, "Done.", ["test"], "nexkit.yml", "main"
                     )
-                self.assertEqual(seen.called, read)
-                self.assertEqual(outcome, "auto_fix" if read else "needs_human")
+                self.assertTrue(seen.called)
+                self.assertEqual(outcome, expected)
+
+    def test_the_rounds_used_are_the_stored_count_or_none(self):
+        cfg = make_config()
+        self.gh.add_issue(5)
+        self.assertEqual(host.rounds_used(self.gh, cfg, 5), 0)
+        seed(self.gh, cfg, 5)
+        self.assertEqual(host.rounds_used(self.gh, cfg, 5), 0)
+        store_fields(self.gh, 5, rounds={"counted": 2})
+        self.assertEqual(host.rounds_used(self.gh, cfg, 5), 2)
+        # An item whose state someone else changed has no count to read.
+        with mock.patch.object(host, "stored", side_effect=host.Refused("edited")):
+            self.assertEqual(host.rounds_used(self.gh, cfg, 5), 0)
 
     def test_a_round_nexkit_stopped_gives_its_count_back_only_when_automatic(self):
         head, cfg = "c" * 40, make_config()

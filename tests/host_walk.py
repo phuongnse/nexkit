@@ -92,21 +92,15 @@ NOT_FILED_LOST_ROUND = (
     "not filed yet: a fix round that GitHub never ran still counts in the host's budget, while "
     "`budget` counts only the rounds that ran or published"
 )
-NOT_FILED_RESUMED_ROUND = (
-    "not filed yet: a fix round that pauses at the usage limit and resumes counts once in the "
-    "host, but `budget` counts its resumed run as another round; a person decides which is right"
-)
 # The walks of seed 1657 below 200 that break a rule in today's host, grouped by their cause.
 # `--walk W --seed 1657 --show` plays one of them again.
 LOST_STARTS = (7, 10, 16, 19, 43, 52, 54, 59, 67, 86, 105, 109, 119, 122, 134, 136, 148, 179, 199)
-LOST_ROUNDS = (1, 81, 100, 124, 130, 183)
-RESUMED_ROUNDS = (50, 152, 193)
+LOST_ROUNDS = (1, 81, 100, 124, 130, 152, 183)
 KNOWN = {
     ("crash", 1657, 79): REVIEW_AFTER_PUSH,
     **{("stuck", 1657, w): NOT_FILED_LOST_START for w in LOST_STARTS},
     ("stuck", 1657, 145): NOT_FILED_LOST_RESUME,
     **{("budget", 1657, w): NOT_FILED_LOST_ROUND for w in LOST_ROUNDS},
-    **{("budget", 1657, w): NOT_FILED_RESUMED_ROUND for w in RESUMED_ROUNDS},
 }
 
 # The events of a walk, which the sample of the unit tests must play at least once each.

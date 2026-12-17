@@ -9638,6 +9638,54 @@ class StoredStopsTest(HostCase):
         self.assertEqual(runs, [("runAgent", "plan")])
         self.assertEqual(doc["revision"], waiting["revision"] + 1)
 
+    def test_a_run_paused_at_github_s_rate_limit_that_the_step_starts_clears_its_wait(self):
+        self.started()
+        self.stored()
+        host.stage_limited(self.gh, self.cfg, self.PLAN, "2026-10-11T04:40:00Z", write=True)
+        [wait] = self.read()[1]["waits"]
+        # The engine stored the wait of GitHub's limit: the same one under the other `for`.
+        restate(self.gh, 5, waits=[{**wait, "for": "githubLimit"}])
+        record = {**self.resume_record(), "for": "githubLimit", "auto": "resume:githubLimit"}
+        self.assertTrue(
+            host.resumes(self.gh, self.cfg, {"resume": record}, 5, self.NOW, write=True)
+        )
+        doc = self.read()[1]
+        self.assertEqual(doc["waits"], [])
+        runs = [(a["kind"], a["stage"]) for a in doc["pending"] if a["kind"] == "runAgent"]
+        self.assertEqual(runs, [("runAgent", "plan")])
+
+    def test_a_resume_ticks_the_wait_that_its_record_names(self):
+        self.started()
+        self.stored()
+        cases = [
+            ({"for": "githubLimit"}, {}, "githubLimit"),
+            ({"for": "usageLimit"}, {}, "usageLimit"),
+            ({"for": "GITHUBLIMIT", "retry": 1}, {}, "githubLimit"),
+            # A record from before records named their limit, whether or not a rate limit
+            # stopped the run.
+            ({}, {}, "usageLimit"),
+            ({}, {"limited": True}, "usageLimit"),
+            ({"retry": 2}, {}, "time"),
+            ({"for": "bogus"}, {}, "usageLimit"),
+        ]
+        for fields, extra, expected in cases:
+            with self.subTest(record=fields, run=extra):
+                record = {**self.resume_record(), **fields}
+                with mock.patch.object(
+                    host, "decide_all", return_value=(None, [({}, [{"kind": "runAgent"}])])
+                ) as decided:
+                    host.resumes(self.gh, self.cfg, {"resume": record, **extra}, 5, self.NOW)
+                self.assertEqual(decided.call_args.kwargs["wait"], expected)
+
+    def test_a_record_with_no_limit_still_clears_a_stored_usage_limit_wait_of_a_limited_run(self):
+        self.started()
+        self.stored()
+        host.stage_limited(self.gh, self.cfg, self.PLAN, "2026-10-11T04:40:00Z", write=True)
+        self.assertEqual([w["for"] for w in self.read()[1]["waits"]], ["usageLimit"])
+        run = {"resume": self.resume_record(), "limited": True}
+        self.assertTrue(host.resumes(self.gh, self.cfg, run, 5, self.NOW, write=True))
+        self.assertEqual(self.read()[1]["waits"], [])
+
     def test_a_third_transient_stop_counts_from_the_stored_runs_again(self):
         self.cfg = pilot(answer="recommended", labels={"on-hold": {"hold": True}})
         self.cfg["retry"]["wait_minutes"] = [15, 30]

@@ -98,8 +98,9 @@ NOTHING_DONE = frozenset({"up_to_date", "no_change_asked"})
 # NexKit stopped in their checks because the base branch moved, or that found nothing to merge
 # before any agent ran (`up_to_date`), or whose comments asked for no change
 # (`no_change_asked`). They count against neither `fix.max_auto_rounds` nor
-# `conflicts.max_rounds`. `needs_merge`, of rounds whose token may not change workflow files,
-# is only in the comments of releases before the GitHub App.
+# `conflicts.max_rounds`, which the engine counts in the stored `rounds`. `needs_merge`, of
+# rounds whose token may not change workflow files, is only in the comments of releases before
+# the GitHub App.
 UNCOUNTED = {
     "needs_merge",
     "up_to_date",
@@ -110,24 +111,6 @@ UNCOUNTED = {
     "stop_failed",
     "agent_untrusted",
 }
-
-
-def conflict_rounds_used(rounds):
-    """How many of a pull request's rounds count against `conflicts.max_rounds`: automatic
-    conflict rounds, a resumed or retried one once, and none that stopped outside the
-    agent's work or found nothing to merge before any agent ran: those end as an outcome in
-    `UNCOUNTED` or carry `up_to_date`, which stays when a merge attempt changed the outcome."""
-    return len(
-        [
-            run
-            for run in rounds
-            if run.get("conflicts")
-            and not run.get("resumed")
-            and not run.get("retry")
-            and not run.get("up_to_date")
-            and run.get("outcome") not in UNCOUNTED
-        ]
-    )
 
 
 RUN_LABELS = {RUNNING: "running", PAUSED: "paused", CONTINUED: "continued"}

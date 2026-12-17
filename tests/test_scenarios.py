@@ -7711,8 +7711,6 @@ class UpToDateConflictRoundTest(unittest.TestCase):
         self.assertEqual(pipe.played[-1][2], "up_to_date")
         stored = self.stored(pipe)
         self.assertEqual(stored["rounds"]["conflicts"], 1)
-        rounds = [r for _, r in run_comments(pipe.gh.comments(6)) if "round" in r]
-        self.assertEqual(state.conflict_rounds_used(rounds), 1)
         self.assertEqual(stored["state"], "ready")
         self.assertEqual([a for a in stored["pending"] if a["kind"] == "runAgent"], [])
         pipe.check(quiet=True)
@@ -7773,7 +7771,6 @@ class UpToDateConflictRoundTest(unittest.TestCase):
         self.assertEqual(last["outcome"], "merge_refused")
         self.assertIs(last["up_to_date"], True)
         self.assertEqual(self.stored(pipe)["rounds"]["conflicts"], 0)
-        self.assertEqual(state.conflict_rounds_used(rounds), 0)
 
     def test_no_conflict_round_starts_again_on_the_base_commit_that_one_found_clean(self):
         pipe = self.pipeline()
@@ -7783,7 +7780,7 @@ class UpToDateConflictRoundTest(unittest.TestCase):
         before = item_state.read(pipe.gh, 5)
         dispatches = len(pipe.gh.dispatches)
         started = start_conflict_round(
-            pipe.gh, 6, "main", "nexkit.yml", "main", pipe.cfg["conflicts"]["max_rounds"]
+            pipe.gh, 6, "main", "nexkit.yml", "main", pipe.cfg["conflicts"]["max_rounds"], left=True
         )
         self.assertEqual(started, "")
         self.assertEqual(len(pipe.gh.dispatches), dispatches)

@@ -6877,10 +6877,11 @@ class RoundDecideTest(RoundCase):
         self.store(counted=0)
         self.assertEqual(after(), "auto_fix")
 
-    def test_the_given_count_is_used_only_when_no_state_can_be_read(self):
-        self.assertEqual(host._stored_count(None, 3, "counted"), 3)
-        self.assertEqual(host._stored_count(None, -1, "counted"), 0)
-        self.assertEqual(host._stored_count(self.read()[1], 3, "counted"), 0)
+    def test_no_count_is_given_when_no_state_can_be_read(self):
+        self.assertEqual(host._stored_count(None, "counted"), 0)
+        self.assertEqual(host._stored_count(self.read()[1], "counted"), 0)
+        self.store(counted=2)
+        self.assertEqual(host._stored_count(self.read()[1], "counted"), 2)
 
     def test_a_rounds_end_keeps_the_stored_counts(self):
         self.store(conflicts=1, counted=2)

@@ -1638,8 +1638,8 @@ def _stop_round(gh, cfg, decision, agent, outcome, message, reason=None, **field
     `rounds.counted` is above 0. A round that found the base branch
     merges cleanly (`up_to_date`) reports its end through `host.conflict_up_to_date` and keeps
     the count as it is, whatever its outcome became. It counts no conflict round either: the
-    engine gives it back, and its row's `up_to_date` field, which stays when a merge attempt
-    changed the outcome, makes the comments' count skip it (`state.conflict_rounds_used`)."""
+    engine gives it back, and its row's `up_to_date` field stays when a merge attempt changed
+    the outcome."""
     comments = gh.comments(decision["pr"])
     state = read_state(comments)[1]
     _restore_statuses(gh, decision["head"], (state or {}).get("feedback"), run_url())

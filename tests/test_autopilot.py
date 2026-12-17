@@ -3140,6 +3140,12 @@ class WaitTests(AnswerAndSplitCase):
                 }
             ),
         )
+        # The one conflict round of `max_rounds` is used by the stored count, not by the comment.
+        read = item_state.read(self.gh, 4)
+        rounds = {**read[1]["rounds"], "conflicts": 1}
+        item_state.write(
+            self.gh, 4, {**read[1], "rounds": rounds, "revision": read[1]["revision"] + 1}, read
+        )
         self.gh.pulls[14]["mergeable"] = False
         self.issue(5)
         _, steps = autopilot.preview(self.gh, self.cfg)

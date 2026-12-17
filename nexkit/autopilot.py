@@ -75,7 +75,6 @@ from .state import (
     by_bot,
     changed_by,
     ci_wait_reason,
-    conflict_rounds_used,
     formatting_only,
     inert_markers,
     is_bot,
@@ -2179,10 +2178,13 @@ def pause_limited(gh, cfg, step, workflow, ref, now=None):
     return None
 
 
-def _conflict_wait(gh, cfg, pull, rounds, details=None):
+def _conflict_wait(gh, cfg, number, pull, details=None):
     """Why a pull request that conflicts with its base branch waits for a person, or None:
-    without `conflicts.auto_resolve`, or when its automatic conflict rounds are used up.
-    `details` is the pull request as already read, else it is read now."""
+    without `conflicts.auto_resolve`, when the stored `rounds.conflicts` of issue `number`
+    reached `conflicts.max_rounds`, or when that state cannot be read, since no round starts
+    then. `details` is the pull request as already read, else it is read now."""
+    from .host import Refused, stored  # host imports this module
+
     details = details if details is not None else gh.pull(pull)
     if details.get("mergeable") is not False:
         return None
@@ -2191,10 +2193,20 @@ def _conflict_wait(gh, cfg, pull, rounds, details=None):
     if not cfg["conflicts"]["auto_resolve"]:
         why = "with `conflicts.auto_resolve` off, NexKit starts no round to resolve conflicts"
         return person(do, f"it conflicts with `{base}`, and {why}")
-    if conflict_rounds_used(rounds) >= cfg["conflicts"]["max_rounds"]:
+    try:
+        doc = stored(gh, cfg, number)[1]
+    except Refused:
+        doc = None
+    if doc is None:
+        why = (
+            f"it conflicts with `{base}`, and NexKit cannot read its stored state, "
+            "so it starts no round"
+        )
+    elif int((doc.get("rounds") or {}).get("conflicts") or 0) >= cfg["conflicts"]["max_rounds"]:
         why = f"it conflicts with `{base}`, and its automatic conflict rounds are used up"
-        return person(do, why)
-    return None
+    else:
+        return None
+    return person(do, why)
 
 
 # The event of a dispatch that no comment or review gave (`host._dispatch_id`).
@@ -2284,7 +2296,7 @@ def _unrun(gh, cfg, issue, pull, comments, rounds, start, now, standing, write=F
             f"approve pull request #{pull}, or comment `/nexkit review` on it",
             f"{done}, and the pull request waits for an accept",
         )
-        conflict = _conflict_wait(gh, cfg, pull, [r for _, r in rounds])
+        conflict = _conflict_wait(gh, cfg, issue["number"], pull)
         reason = (run or {}).get("attention") or conflict
         return _step(issue, "waits", reason or accept, stores=True)
     stage = action["stage"]
@@ -2378,7 +2390,7 @@ def _pull_outcome(
         return _step(issue, "waits", latest.get("attention") or failed)
     if latest.get("attention"):
         return _step(issue, "waits", latest["attention"])
-    conflict = _conflict_wait(gh, cfg, pull, [run for _, run in rounds])
+    conflict = _conflict_wait(gh, cfg, issue["number"], pull)
     if conflict:
         return _step(issue, "waits", conflict)
     return _step(issue, "active", f"pull request #{pull} is open")
@@ -2475,7 +2487,6 @@ def _conflicts_released(gh, cfg, issue, pull, run, pull_comments, start, details
     gone = "the label that held it is gone"
     head = (details.get("head") or {}).get("sha")
     review = {**start, "target": pull, "auto": "true"}
-    rounds = [r for _, r in run_comments(pull_comments) if "round" in r]
     conflicts = details.get("mergeable") is False
     try:
         ends = conflicts_released(
@@ -2499,7 +2510,7 @@ def _conflicts_released(gh, cfg, issue, pull, run, pull_comments, start, details
     if ends == "waits":
         # Why, from the same read of the pull request that the engine decided on: GitHub may
         # say otherwise a moment later while it works out the conflict again.
-        return _step(issue, "waits", _conflict_wait(gh, cfg, pull, rounds, details))
+        return _step(issue, "waits", _conflict_wait(gh, cfg, issue["number"], pull, details))
     base = (details.get("base") or {}).get("ref") or ""
     fields = {**start, "target": pull, "auto": "conflicts", "note": conflict_note(base)}
     reason = f"{gone}, so pull request #{pull} gets the round that resolves its conflicts"

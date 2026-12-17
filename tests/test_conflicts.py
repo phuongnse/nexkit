@@ -1,6 +1,7 @@
 """Automatic rounds that merge the base branch into NexKit pull requests."""
 
 import ast
+import base64
 import contextlib
 import copy
 import io
@@ -14,9 +15,15 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
-from nexkit import agent, autopilot, cli, host, item_state, protocol
+from nexkit import agent, autopilot, cli, host, item_state, protocol, status
 from nexkit.github import GitHubError, run_url
-from nexkit.maintain import is_conflicting, maintain, resolve_conflicts, start_conflict_round
+from nexkit.maintain import (
+    is_conflicting,
+    maintain,
+    resolve_conflicts,
+    start_conflict_round,
+    update_branch,
+)
 from nexkit.report import _not_up_to_date
 from nexkit.route import route, skip_unaffected
 from nexkit.state import (
@@ -658,6 +665,114 @@ class PushRunStoresNothingTest(unittest.TestCase):
         after, found = item_state.read(gh, 5)
         self.assertEqual((after["body"], found["revision"]), (body, doc["revision"]))
         self.assertEqual(found["rounds"]["conflicts"], 0)
+
+
+class StoredConflictCountTest(unittest.TestCase):
+    """The conflict rounds used are the item's stored `rounds.conflicts`: the sweep, the push run,
+    `nexkit status` and autopilot read it, and none of them counts round comments."""
+
+    EVENT = {"ref": "refs/heads/main", "repository": {"default_branch": "main"}}
+    LIMIT = 3
+
+    def setUp(self):
+        self.gh = FakeGitHub()
+        self.gh.add_issue(5)
+        self.gh.add_pull(6, 5)
+        self.gh.pulls[6]["mergeable"] = False
+        self.cfg = make_config(
+            conflicts={"auto_resolve": True, "max_rounds": self.LIMIT},
+            autopilot={"enabled": True, "scope": None},
+        )
+        round_stored(self.gh, self.cfg, 5, 6, state="ready", pending=[], attention=None)
+        # More conflict round comments than the limit, each on a base commit of its own.
+        for n in range(1, self.LIMIT + 2):
+            row = {"round": n, "trigger": "fix (auto, conflicts)", "url": f"https://x/6/{n}"}
+            self.gh.comment(
+                6,
+                render_run(
+                    {**row, "status": "success", "conflicts": True, "base_sha": f"{n}" * 40}
+                ),
+            )
+
+    def store(self, conflicts):
+        rounds = {**item_state.read(self.gh, 5)[1]["rounds"], "conflicts": conflicts}
+        restate(self.gh, 5, rounds=rounds)
+
+    def corrupt(self):
+        """The item's state comment, changed to a document that cannot be read."""
+        comment, _ = item_state.read(self.gh, 5)
+        data = base64.b64encode(b"not a state document").decode()
+        self.gh.update_comment(comment["id"], f"### NexKit state\n\n{item_state.PREFIX}{data} -->")
+        with self.assertRaises(item_state.StateError):
+            item_state.read(self.gh, 5)
+
+    def pull_item(self):
+        data = status.collect(self.gh, self.cfg, workers=1, batch=False)
+        [item] = [p for p in data["pull_requests"] if p["number"] == 6]
+        return item
+
+    def push(self):
+        with mock.patch("nexkit.maintain.time.sleep"):
+            maintain(
+                self.gh,
+                route(self.gh, "push", self.EVENT),
+                self.cfg,
+                workflow="nexkit.yml",
+                ref="main",
+            )
+        return rounds_started(self.gh)
+
+    def sweep(self):
+        return resolve_conflicts(self.gh, "main", "nexkit.yml", "main", self.LIMIT, delay=0)
+
+    def test_one_round_left_by_the_stored_count_is_left_for_every_reader(self):
+        self.store(self.LIMIT - 1)
+        self.assertIsNone(self.pull_item().get("attention"))
+        self.assertIsNone(autopilot._conflict_wait(self.gh, self.cfg, 5, 6))
+        [step] = [step for step in autopilot.preview(self.gh, self.cfg)[1] if step["number"] == 5]
+        self.assertNotIn("used up", step.get("reason") or "")
+        self.assertEqual(self.sweep(), ["Started an automatic round on #6 to merge `main`."])
+        [swept] = rounds_started(self.gh)
+        self.assertEqual(swept["inputs"]["auto"], "conflicts")
+
+    def test_one_round_left_by_the_stored_count_is_left_for_the_push_run(self):
+        self.store(self.LIMIT - 1)
+        [pushed] = self.push()
+        self.assertEqual((pushed["inputs"]["auto"], pushed["inputs"]["number"]), ("conflicts", "6"))
+
+    def test_the_stored_count_at_the_limit_is_used_up_for_every_reader(self):
+        self.store(self.LIMIT)
+        self.assertIn("used up", self.pull_item()["attention"])
+        self.assertIn("used up", autopilot._conflict_wait(self.gh, self.cfg, 5, 6))
+        [step] = [s for s in autopilot.preview(self.gh, self.cfg)[1] if s["number"] == 5]
+        self.assertIn("automatic conflict rounds are used up", step["reason"])
+        [line] = self.sweep()
+        self.assertIn("automatic conflict rounds are used up", line)
+        self.assertEqual(self.push(), [])
+
+    def test_a_state_that_cannot_be_read_gets_no_conflict_round_and_no_count(self):
+        self.corrupt()
+        self.assertIsNone(self.pull_item().get("attention"))
+        wait = autopilot._conflict_wait(self.gh, self.cfg, 5, 6)
+        self.assertIn("cannot read its stored state", wait)
+        self.assertNotIn("used up", wait)
+        self.assertEqual(self.push(), [])
+        # The engine has no state to decide on, so the sweep says that and counts nothing.
+        for line in self.sweep():
+            self.assertNotIn("used up", line)
+        self.assertEqual(rounds_started(self.gh), [])
+        line = start_conflict_round(
+            self.gh, 6, "main", "nexkit.yml", "main", self.LIMIT, left=False
+        )
+        self.assertIn("so a person decides", line)
+        self.assertNotIn("used up", line)
+
+    def test_a_round_and_an_update_need_the_engines_answer(self):
+        with self.assertRaises(TypeError):
+            start_conflict_round(self.gh, 6, "main", "nexkit.yml", "main", self.LIMIT)
+        target = {"pr": 6, "head": "a" * 40, "base": "main"}
+        with self.assertRaises(TypeError):
+            update_branch(self.gh, target, {}, self.LIMIT, "nexkit.yml", "main")
 
 
 class ReviewAfterMergeUpdateTest(unittest.TestCase):

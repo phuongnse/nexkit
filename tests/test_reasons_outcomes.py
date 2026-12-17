@@ -639,16 +639,24 @@ class OutcomeCase(ReportCase):
         return next((item["reason"] for item in found if item["number"] == 6), None)
 
     def pull_status(
-        self, rounds, cfg, state="ready", conflicting=False, attention=ACCEPT_ATTENTION
+        self,
+        rounds,
+        cfg,
+        state="ready",
+        conflicting=False,
+        attention=ACCEPT_ATTENTION,
+        conflict_rounds=0,
     ):
-        """Pull request 6 whose round comments are `rounds`, stored as `state` with `attention`,
-        and the reason that `nexkit status` lists for it: a case of `pull_item`."""
+        """Pull request 6 whose round comments are `rounds`, stored as `state` with `attention`
+        and `conflict_rounds` conflict rounds used, and the reason that `nexkit status` lists
+        for it: a case of `pull_item`."""
         self.gh.pulls[6]["mergeable"] = not conflicting
         for number, row in enumerate(rounds, 1):
             url = f"https://github.com/acme/app/actions/runs/{number}"
             self.gh.comment(6, render_run({"round": number, "url": url, "trigger": "fix", **row}))
         pending = [] if state in ("ready", "failed") else None
         extra = {"attention": attention} if attention else {}
+        extra["rounds"] = {"conflicts": conflict_rounds}
         round_stored(self.gh, cfg, 5, 6, HEAD, state=state, pending=pending, **extra)
         reason = self.listed_pull(cfg)
         self.assertTrue(reason, "nexkit status lists no reason for the pull request")
@@ -663,7 +671,7 @@ class OutcomeCase(ReportCase):
     def conflict_used(self):
         cfg = config(conflicts={"auto_resolve": True, "max_rounds": 1})
         used = {"status": "success", "outcome": "ready", "conflicts": True}
-        stop = self.pull_status([used], cfg, conflicting=True)
+        stop = self.pull_status([used], cfg, conflicting=True, conflict_rounds=1)
         self.assertIn("its automatic conflict rounds are used up", stop.reply)
         return stop
 

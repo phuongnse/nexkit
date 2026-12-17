@@ -55,8 +55,9 @@ class SampleTests(unittest.TestCase):
 
 
 # A story of a lost resume. Walk 0 plays it: the plan's run leads autopilot to start `go`, which
-# pauses at the usage limit. GitHub never runs the waiting run for that pause, and a scheduled run
-# follows. The results are the plan, which is done, and the paused `go`.
+# pauses at the usage limit. GitHub never runs the waiting run for that pause, which the job that
+# sent it sends again, and a scheduled run follows. The results are the plan, which is done, and
+# the paused `go`.
 STORY = ["dispatch-lost:resume", "command-plan", "schedule"]
 STORY_RESULTS = ["done", "paused-reset"]
 STORY_WALK = 0
@@ -68,14 +69,28 @@ def lost_resume(trail):
 
 class StoryTests(unittest.TestCase):
     def test_a_scheduled_run_that_resumes_nothing_leaves_a_lost_resume_stuck(self):
-        # The scheduled run starts no waiting run, so the paused command waits with nothing running.
-        with mock.patch("nexkit.maintain.check_paused", lambda *args, **kwargs: []):
+        # With no check of what a job sent, the job that sent the waiting run does not send it
+        # again. The scheduled run starts no waiting run, so the paused command waits with
+        # nothing running.
+        with (
+            mock.patch("nexkit.dispatches.watch", lambda *args, **kwargs: []),
+            mock.patch("nexkit.maintain.check_paused", lambda *args, **kwargs: []),
+        ):
             rule, _, text, trail, _ = host_walk.walk(
                 STORY_WALK, SEED, 10, kinds=STORY, results=STORY_RESULTS
             )
         self.assertTrue(lost_resume(trail), trail)
         self.assertEqual(rule, "stuck", text)
         self.assertIn("stuck with nothing running:", text)
+
+    def test_the_same_story_breaks_no_rule_when_the_job_sends_the_lost_resume_again(self):
+        # The scheduled run starts no waiting run, but the job that sent the lost one did.
+        with mock.patch("nexkit.maintain.check_paused", lambda *args, **kwargs: []):
+            rule, _, text, trail, _ = host_walk.walk(
+                STORY_WALK, SEED, 10, kinds=STORY, results=STORY_RESULTS
+            )
+        self.assertTrue(lost_resume(trail), trail)
+        self.assertIsNone(rule, text)
 
     def test_the_same_story_breaks_no_rule_when_the_scheduled_run_resumes_the_command(self):
         rule, _, text, trail, _ = host_walk.walk(

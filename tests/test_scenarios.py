@@ -12,6 +12,7 @@ end or published.
 from __future__ import annotations
 
 import base64
+import collections
 import contextlib
 import copy
 import io
@@ -32,6 +33,7 @@ from nexkit import (
     autopilot,
     change_check,
     cli,
+    dispatches,
     host,
     item_state,
     pauses,
@@ -212,8 +214,12 @@ class Pipeline:
         self.steps = 0  # `step` runs played
         # The places in `gh.dispatches` of the sweeps that a `step` run started after a split.
         self.split_sweeps = set()
-        # How many `step` runs GitHub drops from the queue before they run.
-        self.lose_steps = 0
+        # How many dispatches of each command (`step`, `autopilot` or `resume`) GitHub drops
+        # when they are sent: each ends as a completed run that lists no job. `lost_dispatches`
+        # holds the dispatches it dropped, and `watched` the lines of every job's check.
+        self.lose = collections.Counter()
+        self.lost_dispatches = []
+        self.watched = []
         self.runs = itertools.count(100)
         self.heads = itertools.count(1)
         self.played = []  # (command, number, outcome) for each run
@@ -225,7 +231,13 @@ class Pipeline:
         env = mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "acme/app"})
         env.start()
         test.addCleanup(env.stop)
-        for patched in ("nexkit.report.time.sleep", "nexkit.maintain.time.sleep"):
+        dispatches.forget()
+        test.addCleanup(dispatches.forget)
+        for patched in (
+            "nexkit.report.time.sleep",
+            "nexkit.maintain.time.sleep",
+            "nexkit.dispatches.time.sleep",
+        ):
             sleep = mock.patch(patched)
             sleep.start()
             test.addCleanup(sleep.stop)
@@ -272,8 +284,34 @@ class Pipeline:
         run_id = next(self.runs)
         self.gh.dispatches[-1]["run_id"] = run_id
         self.gh.runs[run_id] = {"status": "queued"}
+        command = inputs.get("command")
+        if command in ("step", "autopilot", "resume"):
+            if self.lose[command] > 0:
+                # GitHub ends the run without starting it: no job is listed.
+                self.lose[command] -= 1
+                self.gh.runs[run_id] = {"status": "completed", "conclusion": "cancelled"}
+                self.lost_dispatches.append(self.gh.dispatches[-1])
+            else:
+                # A run that started lists the workflow's `item` job at once, queued or not.
+                self.gh.jobs[run_id] = [
+                    {
+                        "name": "item",
+                        "status": "completed",
+                        "conclusion": "success",
+                        "started_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    }
+                ]
         url = f"https://github.com/acme/app/actions/runs/{run_id}"
         return {"workflow_run_id": run_id, "html_url": url} if run_details else None
+
+    def job(self, work):
+        """Play the end of a job that sent dispatches: `work` runs with a record of its own,
+        then the job checks what it sent (`dispatches.watch`) and sends a lost run once more.
+        Returns what `work` returned. The lines of the check go to `watched`."""
+        with dispatches.scope():
+            out = work()
+            self.watched.extend(dispatches.watch(self.gh))
+        return out
 
     def issue(self, number, **kw):
         return self.gh.add_issue(number, title=f"Issue {number}", milestone=1, **kw)
@@ -335,17 +373,22 @@ class Pipeline:
         if dispatch["workflow"] != "nexkit.yml":
             if self.workflow:
                 self.workflow(self, dispatch["workflow"])
+        elif self.gh.runs.get(dispatch["run_id"], {}).get("status") == "completed":
+            # GitHub dropped the run when it was sent: the job that sent it sends it again.
+            return
         elif inputs["command"] == "resume":
             self.waited(inputs)
         elif inputs["command"] == "autopilot":
             decision = route(self.gh, "workflow_dispatch", {}, inputs)
-            maintain(
-                self.gh,
-                decision,
-                self.cfg,
-                workflow="nexkit.yml",
-                ref="main",
-                alerts=self.alerts,
+            self.job(
+                lambda: maintain(
+                    self.gh,
+                    decision,
+                    self.cfg,
+                    workflow="nexkit.yml",
+                    ref="main",
+                    alerts=self.alerts,
+                )
             )
             self.gh.runs[dispatch["run_id"]] = {"status": "completed"}
             self.check()
@@ -354,13 +397,9 @@ class Pipeline:
 
     def play_step(self, dispatch):
         """A `step` run, in the issue's queue: it runs the issue's step, unless a sweep's wait
-        played it already, or GitHub dropped it (`lose_steps`)."""
+        played it already, or GitHub dropped it (`lose`)."""
         run_id = dispatch["run_id"]
         if self.gh.runs[run_id]["status"] == "completed":
-            return
-        if self.lose_steps:
-            self.lose_steps -= 1
-            self.gh.runs[run_id] = {"status": "completed", "conclusion": "cancelled"}
             return
         self.steps += 1
         self.test.assertLess(self.steps, MAX_STEPS, f"a loop: {self.played}")
@@ -372,8 +411,10 @@ class Pipeline:
             # commit that is no longer the head.
             self.gh.runs[run_id] = {"status": "completed"}
             return
-        lines = maintain(
-            self.gh, decision, self.cfg, workflow="nexkit.yml", ref="main", alerts=self.alerts
+        lines = self.job(
+            lambda: maintain(
+                self.gh, decision, self.cfg, workflow="nexkit.yml", ref="main", alerts=self.alerts
+            )
         )
         # A split that GitHub refused in part still starts the sweep, and so does a revised one.
         starts = ("Split #", "Could not split #", "Revised the split of #")
@@ -395,8 +436,12 @@ class Pipeline:
     def sweep(self):
         """A sweep and its `step` runs, in the order the sweep job plays them."""
         sent = []
-        lines = autopilot.sweep(self.gh, self.cfg, "nexkit.yml", "main", sent=sent)
-        return lines + [self.wait_for_ends(self.gh, sent)]
+
+        def work():
+            lines = autopilot.sweep(self.gh, self.cfg, "nexkit.yml", "main", sent=sent)
+            return lines + [self.wait_for_ends(self.gh, sent)]
+
+        return self.job(work)
 
     def approve(self, commit=None, login="olivia", at=None):
         """A writer's approval of pull request 6 on `commit` (its head by default): the review
@@ -419,7 +464,9 @@ class Pipeline:
             "pull_request": {**pull, "base": {"ref": "main", "repo": {"full_name": "acme/app"}}},
         }
         decision = route(self.gh, "pull_request_review", event)
-        return maintain(self.gh, decision, self.cfg, workflow="nexkit.yml", ref="main")
+        return self.job(
+            lambda: maintain(self.gh, decision, self.cfg, workflow="nexkit.yml", ref="main")
+        )
 
     def tick(self, *indexes, login="olivia", at=None):
         """A writer's tick of the criteria `indexes` (0-based) in the plan comment of issue 5,
@@ -452,9 +499,15 @@ class Pipeline:
         decision = route(self.gh, "issue_comment", event, cfg=self.cfg)
         if decision["action"] != "maintain":
             return [decision["reason"]]
-        return maintain(self.gh, decision, self.cfg, workflow="nexkit.yml", ref="main")
+        return self.job(
+            lambda: maintain(self.gh, decision, self.cfg, workflow="nexkit.yml", ref="main")
+        )
 
     def waited(self, inputs):
+        """The waiting run, as a job that checks what it sent (`job`)."""
+        self.job(lambda: self._waited(inputs))
+
+    def _waited(self, inputs):
         """The run that waits for paused commands, and for the reset of the App's calls that a
         sweep gave it: it routes first, as the run does once it has its group, then time
         passes until the first of them comes due, then it starts what is due."""
@@ -515,14 +568,18 @@ class Pipeline:
                     "number": int(inputs["number"]),
                     "reason": decision["reason"],
                 }
-                maintain(self.gh, lost, self.cfg, workflow="nexkit.yml", ref="main")
+                self.job(
+                    lambda: maintain(self.gh, lost, self.cfg, workflow="nexkit.yml", ref="main")
+                )
             self.gh.runs[run_id] = {"status": "completed"}
             self.played.append((inputs["command"], int(inputs["number"]), decision["reason"]))
             return
         if decision["action"] == "maintain":
             # `route` handed the command to the `maintain` job, such as for a pull request
             # whose base branch already holds its change; no agent runs.
-            maintain(self.gh, decision, self.cfg, workflow="nexkit.yml", ref="main")
+            self.job(
+                lambda: maintain(self.gh, decision, self.cfg, workflow="nexkit.yml", ref="main")
+            )
             self.gh.runs[run_id] = {"status": "completed"}
             self.played.append((inputs["command"], int(inputs["number"]), decision["task"]))
             return
@@ -530,14 +587,18 @@ class Pipeline:
         if outcome == "stall":
             # The runner was lost: report never ran, and the run's `finish` job starts a
             # sweep that waits for the run to end.
-            autopilot.after_unreported(self.gh, self.cfg, "nexkit.yml", "main", run_id)
+            self.job(
+                lambda: autopilot.after_unreported(self.gh, self.cfg, "nexkit.yml", "main", run_id)
+            )
             self.gh.runs[run_id] = {"status": "completed", "conclusion": "failure"}
             self.played.append((inputs["command"], int(inputs["number"]), "stall"))
             return
         if outcome == "stall_after_agent":
             # The agent job ran to its end and published nothing, then the run lost its report.
             self.gh.jobs[run_id] = ended_jobs("agent")
-            autopilot.after_unreported(self.gh, self.cfg, "nexkit.yml", "main", run_id)
+            self.job(
+                lambda: autopilot.after_unreported(self.gh, self.cfg, "nexkit.yml", "main", run_id)
+            )
             self.gh.runs[run_id] = {"status": "completed", "conclusion": "failure"}
             self.played.append((inputs["command"], int(inputs["number"]), "unreported"))
             return
@@ -558,14 +619,16 @@ class Pipeline:
             self.unreported(run_id, inputs["command"], number, outcome, decision, needs, artifacts)
             return
         with contextlib.redirect_stdout(io.StringIO()):
-            result = report(
-                self.gh,
-                decision,
-                self.cfg,
-                needs,
-                artifacts,
-                workflow_ref=WORKFLOW,
-                default_branch="main",
+            result = self.job(
+                lambda: report(
+                    self.gh,
+                    decision,
+                    self.cfg,
+                    needs,
+                    artifacts,
+                    workflow_ref=WORKFLOW,
+                    default_branch="main",
+                )
             )
         self.gh.runs[run_id] = {"status": "completed"}
         self.played.append((inputs["command"], decision["target"], result["outcome"]))
@@ -587,7 +650,9 @@ class Pipeline:
             self.rate_limited(run_id, outcome["rate_limit"])
         if outcome.get("report_stops"):
             self.report_stopped(run_id, decision, needs, artifacts)
-        autopilot.after_unreported(self.gh, self.cfg, "nexkit.yml", "main", run_id)
+        self.job(
+            lambda: autopilot.after_unreported(self.gh, self.cfg, "nexkit.yml", "main", run_id)
+        )
         self.gh.runs[run_id] = {"status": "completed", "conclusion": "failure"}
         self.played.append((command, number, "unreported"))
 
@@ -680,14 +745,16 @@ class Pipeline:
             self.unreported(run_id, command, target, outcome, decision, needs, artifacts)
             return
         with contextlib.redirect_stdout(io.StringIO()):
-            result = report(
-                self.gh,
-                decision,
-                self.cfg,
-                needs,
-                artifacts,
-                workflow_ref=WORKFLOW,
-                default_branch="main",
+            result = self.job(
+                lambda: report(
+                    self.gh,
+                    decision,
+                    self.cfg,
+                    needs,
+                    artifacts,
+                    workflow_ref=WORKFLOW,
+                    default_branch="main",
+                )
             )
         self.gh.runs[run_id] = {"status": "completed"}
         self.played.append((command, decision["target"], result["outcome"]))
@@ -1514,20 +1581,52 @@ class ScenarioTests(unittest.TestCase):
                 self.assertEqual(pipe.gh.issues[5]["state"], "open")
                 self.assertTrue(pipe.gh.comments_matching(5, "a person is needed"))
 
-    def test_a_step_dispatch_that_never_ran_is_sent_again_by_a_later_sweep(self):
+    def test_a_step_dispatch_that_never_ran_is_sent_again_by_the_job_that_sent_it(self):
         def script(pipe, inputs):
             return plan() if inputs["command"] == "plan" else done()
 
         pipe = Pipeline(self, config(), script)
-        pipe.lose_steps = 1
+        pipe.lose["step"] = 1
         pipe.issue(5)
         self.assertEqual(pipe.play(), [("plan", 5), ("go", 5)])
-        steps = [d for d in pipe.gh.dispatches if d["inputs"]["command"] == "step"]
-        lost, *later = steps
+        self.assertEqual(len(pipe.lost_dispatches), 1)
+        kinds = [d["inputs"]["command"] for d in pipe.gh.dispatches]
+        place = pipe.gh.dispatches.index(pipe.lost_dispatches[0])
+        lost, again = pipe.gh.dispatches[place : place + 2]
+        # The sweep that sent the step sent it again at once: no sweep came between.
+        self.assertEqual(kinds[place : place + 2], ["step", "step"])
+        self.assertEqual(lost["inputs"], again["inputs"])
         self.assertEqual(pipe.gh.runs[lost["run_id"]]["conclusion"], "cancelled")
-        # Nothing on the issue changed, so the next sweep found the same step and sent it.
-        self.assertEqual(lost["inputs"], later[0]["inputs"])
+        self.assertNotEqual(lost["run_id"], again["run_id"])
         self.assertEqual(pipe.gh.issues[5]["state"], "closed")
+
+    def test_a_sweep_that_report_sends_and_github_never_ran_is_sent_again(self):
+        ends = []
+        for lose in (0, 1):
+            armed = {"lose": lose}
+
+            def script(pipe, inputs, armed=armed):
+                if armed.pop("lose", 0):
+                    pipe.lose["autopilot"] = 1
+                return plan() if inputs["command"] == "plan" else done()
+
+            pipe = Pipeline(self, config(), script)
+            pipe.issue(5)
+            autopilot.request(pipe.gh, "nexkit.yml", "main")
+            pipe.drain()
+            ends.append(pipe)
+        clean, lost = ends
+        self.assertEqual(len(lost.lost_dispatches), 1)
+        self.assertEqual(lost.lost_dispatches[0]["inputs"]["command"], "autopilot")
+        self.assertEqual(lost.played, clean.played)
+        self.assertEqual(lost.gh.issues[5]["state"], clean.gh.issues[5]["state"])
+        self.assertEqual(lost.gh.issues[5]["state"], "closed")
+        sweeps = [d for d in lost.gh.dispatches if d["inputs"]["command"] == "autopilot"]
+        [dropped] = lost.lost_dispatches
+        # The job that sent the sweep sent it once more with the same inputs.
+        again = sweeps[sweeps.index(dropped) + 1]
+        self.assertEqual(again["inputs"], dropped["inputs"])
+        self.assertNotEqual(again["run_id"], dropped["run_id"])
 
     def test_a_round_that_blocks_after_autopilots_answer_waits(self):
         # Every go blocks, recommending that a person download the artifacts.
@@ -4072,6 +4171,47 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual([c for c, _, _ in pipe.played].count("go"), 2)
         self.assertEqual(pipe.gh.run_comments(5)[1]["run"]["status"], "continued")
         self.assertEqual(pipe.gh.issues[5]["state"], "closed")
+
+    def test_a_waiting_run_that_github_never_ran_is_sent_again_by_the_report_that_sent_it(self):
+        ends = []
+        for lose in (0, 1):
+            state_ = {"lose": lose, "paused": False}
+
+            def script(pipe, inputs, state_=state_):
+                if inputs["command"] == "plan":
+                    return plan()
+                if inputs["command"] == "go" and not state_["paused"]:
+                    state_["paused"] = True
+                    if state_.pop("lose"):
+                        pipe.lose["resume"] = 1
+                    at = autopilot.iso(datetime.now(UTC) + timedelta(minutes=30))
+                    limit = "You've hit your session limit"
+                    return {
+                        "agent": {
+                            "status": "paused",
+                            "error": f"Claude hit the account's usage limit: {limit}",
+                            "limit": limit,
+                            "resume_at": at,
+                            "reset_known": True,
+                        }
+                    }
+                return done()
+
+            pipe = Pipeline(self, config(), script)
+            pipe.issue(5)
+            autopilot.request(pipe.gh, "nexkit.yml", "main")
+            pipe.drain()
+            ends.append(pipe)
+        clean, lost = ends
+        [dropped] = lost.lost_dispatches
+        self.assertEqual(dropped["inputs"]["command"], "resume")
+        waiting = [d for d in lost.gh.dispatches if d["inputs"]["command"] == "resume"]
+        again = waiting[waiting.index(dropped) + 1]
+        self.assertEqual(again["inputs"], dropped["inputs"])
+        self.assertNotEqual(again["run_id"], dropped["run_id"])
+        self.assertEqual(lost.played, clean.played)
+        self.assertEqual(lost.gh.issues[5]["state"], clean.gh.issues[5]["state"])
+        self.assertEqual(lost.gh.issues[5]["state"], "closed")
 
     def paused_review_pipeline(self, resumed):
         """An item whose first round fails its check and whose review pauses at the usage limit;

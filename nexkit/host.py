@@ -4146,16 +4146,19 @@ def round_ended(
     transient stop is in this case too, since the engine asks for its checks again first, and the
     round is decided on the new run's checks. With the review's `runAgent` pending, as after a lost
     run of it, which the engine took the checks of already, only the review's result goes. A stored
-    state with neither, or with no state to decide on,
-    raises `Refused`, and nothing is stored. The two results are events that GitHub shows apart,
-    and each is stored as its own revision (`decide`) by the `report` of the item's group, which
-    passes `write`, since the ids that the engine gives hold the revision they were decided on.
-    Without `write`, or with no state comment, nothing is stored, and both results are decided in
-    one row on what is stored. The ids of both events hold the run and the id of the action that
-    each answers, so that a second round on the same head, or a second end of the same round in
-    one run, is not taken for a repeat. The automatic fix rounds used, the runs again of a
-    transient review and the checks of the round before are the stored `rounds` and `again`: the
-    round's command and the pull request's state comment count for nothing here.
+    state with neither raises `Refused`, and nothing is stored, unless it holds this run's review
+    event for the round, as after a `report` that GitHub's rate limit stopped and `report-wait`
+    ran again: then nothing is sent, and the answer that the state and its pending actions hold
+    is carried out. A round with no state to decide on raises `Refused` too. The two results are
+    events that GitHub shows apart, and each is stored as its own revision (`decide`) by the
+    `report` of the item's group, which passes `write`, since the ids that the engine gives hold
+    the revision they were decided on. Without `write`, or with no state comment, nothing is
+    stored, and both results are decided in one row on what is stored. The ids of both events hold
+    the run and the id of the action that each answers, so that a second round on the same head,
+    or a second end of the same round in one run, is not taken for a repeat. The automatic fix
+    rounds used, the runs again of a transient review and the checks of the round before are the
+    stored `rounds` and `again`: the round's command and the pull request's state comment count
+    for nothing here.
     Raises `Refused`."""
     number = decision["issue"]
     found = policies(cfg)
@@ -4165,11 +4168,13 @@ def round_ended(
     if doc is None:
         raise Unfit("The item has no state to decide on.")
     run = _run_event_id()
+    base = f"{pr}-{head}-{run}"
     named = ("runAgent", "review")
     pending = doc.get("pending") or []
     checking = any(action["kind"] == "runChecks" for action in pending)
     review_run = [a for a in pending if a["kind"] == "runAgent" and a.get("stage") == "review"]
-    if not checking and not review_run:
+    stored_round = not checking and not review_run and _review_stored(doc, base)
+    if not checking and not review_run and not stored_round:
         why = f"The stored state of #{number} waits for neither the round's checks nor its review."
         raise Unfit(why)
     if kind == "done":
@@ -4183,13 +4188,16 @@ def round_ended(
     else:
         result = {**spent(ran), "output": None, "error": str(given or "The review failed.")}
     at = usage.iso(now) if kind == "transient" and now else None
-    base = f"{pr}-{head}-{run}"
 
     def reviewed(name):
         fields = {"changeVersion": head, "result": result}
         return _event("actionFinished", number, at, f"round-review-{base}-{name}", **fields)
 
-    if checking:
+    if stored_round:
+        # This run stored the round's review already, and the engine's answer to it is what the
+        # state and its pending actions hold: nothing is sent.
+        state, actions = doc, list(pending)
+    elif checking:
         results = {"checks": _checks(checks), "baseFailure": str(wait["bug"]) if wait else None}
 
         def ended(state):
@@ -4247,6 +4255,12 @@ def round_ended(
     if kind == "done" and not person:
         return _round_end(answer, recheck), _repeated(answer)
     return _review_end(answer, kind, person), _repeated(answer)
+
+
+def _review_stored(doc, base):
+    """Whether the state's recent events hold the review result sent in this run for `base`."""
+    prefix = f"round-review-{base}-"
+    return any(str(name).startswith(prefix) for name in doc.get("recentEvents") or [])
 
 
 def _repeated(answer):

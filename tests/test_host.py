@@ -4353,6 +4353,45 @@ class AfterRoundTest(RoundCase):
         self.assertEqual(second["policies"]["fixRounds"], 2)
         self.assertEqual(self.gh.dispatches[-1]["inputs"]["command"], "fix")
 
+    def test_a_report_that_the_rate_limit_stopped_after_the_round_was_stored_merges_again(self):
+        cfg = make_config(merge={"auto": True})
+        self.candidate()
+        self.store_round(cfg=cfg)
+        # The limit stopped the merge's calls as well, so the stand-in stores nothing.
+        limit = GitHubError(403, "API rate limit exceeded for installation ID 1")
+        stopped = ("merge_refused", "GitHub's rate limit stopped the merge.")
+        with (
+            mock.patch.object(reports, "merge_pull", return_value=stopped),
+            mock.patch.object(reports.progress, "save_state", side_effect=limit),
+            self.assertRaises(GitHubError),
+        ):
+            self.run_report(cfg=cfg)
+        first = item_state.read(self.gh, 5)[1]
+        self.assertEqual(first["state"], "accepting")
+        self.assertIn("accept", [a["kind"] for a in first["pending"]])
+        # `report-wait` runs `report` again in the same run.
+        self.started_run = os.environ["GITHUB_RUN_ID"]
+        seen, spy = [], host.step
+
+        def spied(state, event, found_policies):
+            seen.append(event["id"])
+            return spy(state, event, found_policies)
+
+        with mock.patch.object(host, "step", spied):
+            outcome = self.run_report(cfg=cfg)
+        self.assertEqual(outcome["outcome"], "merged")
+        self.assertIsNone(outcome["attention"])
+        second = item_state.read(self.gh, 5)[1]
+        self.assertEqual(second["state"], "accepted")
+        # Nothing but the merge's own events: its accept, and the close of the item it ends.
+        self.assertEqual(seen, ["accept-6-a3.1", "closed-5-a4.1"])
+        self.assertEqual(second["revision"], first["revision"] + 2)
+        self.assertFalse([i for i in seen if i.startswith(("checks-", "round-review-"))])
+        self.assertIsNotNone(reports.progress.read_state(self.gh.comments(6))[1])
+        self.assertTrue(self.gh.comments_matching(6, f"merged `{HEAD[:7]}`"))
+        for number in (5, 6):
+            self.assertEqual(self.gh.comments_matching(number, "a person is needed"), [])
+
     def test_a_person_s_fix_round_that_carries_a_change_of_requirements_ends_as_carry_on(self):
         fix = {"kind": "runAgent", "stage": "fix"}
         state = {"state": "fixing", "hold": False, "waits": [], "requirementsChanged": {}}
@@ -6665,6 +6704,20 @@ class RoundStoredStateTest(RoundCase):
         revision = self.read()["revision"]
         self.assertEqual(self.read(), {**found["state"], "revision": revision})
         self.assertEqual(self.read()["state"], "ready")
+
+    def test_a_round_whose_review_this_run_stored_is_ended_again_with_nothing_sent(self):
+        first, _ = self.ended(1, ("done", self.GOOD))
+        stored = self.read()
+        self.assertTrue(stored["pending"])
+        seen, spy = self.spied()
+        with mock.patch.object(host, "step", spy):
+            again, _ = self.ended(1, ("done", self.GOOD))
+        self.assertEqual(again, first)
+        self.assertEqual(seen, [])
+        self.assertEqual(self.read(), stored)
+        # Another run has no review event stored, and the state still waits for neither.
+        with self.assertRaises(host.Refused):
+            self.ended(2, ("done", self.GOOD))
 
     def test_a_transient_stop_of_a_review_with_no_wait_answers_run_checks(self):
         # The engine's answer to the stop is `runChecks`, not a review `runAgent`, and the

@@ -46,7 +46,6 @@ from .state import (
     SUPERSEDED,
     bot_record,
     confirmed_criteria,
-    conflict_rounds_used,
     criteria_boxes,
     latest_plan,
     next_round,
@@ -876,23 +875,23 @@ def _rounds(gh, number):
     return [(c, run) for c, run in run_comments(gh.comments(number)) if "round" in run]
 
 
-def _conflict_rounds_stored(gh, issue, tried):
-    """How many conflict rounds count against the limit by the item's stored `rounds`, which
-    is what the engine's answer rests on. The round comments' count `tried` stands in when
-    the state cannot be read."""
+def _conflict_rounds_stored(gh, issue):
+    """How many conflict rounds the item's stored `rounds` count, which is what the engine's
+    answer rests on: 0 for an item with no state comment, the first state the engine builds, and
+    None when there is no issue or its state cannot be read. Nothing is counted from comments."""
     from . import item_state
 
+    if not issue:
+        return None
     try:
-        _, doc = item_state.read(gh, issue) if issue else (None, None)
+        _, doc = item_state.read(gh, issue)
     except (item_state.StateError, item_state.Edited, GitHubError):
-        doc = None
-    if not doc:
-        return conflict_rounds_used(tried)
-    return int((doc.get("rounds") or {}).get("conflicts") or 0)
+        return None
+    return int(((doc or {}).get("rounds") or {}).get("conflicts") or 0)
 
 
 def start_conflict_round(
-    gh, number, base, workflow, ref, max_rounds, row=None, now=None, settle=False, left=None
+    gh, number, base, workflow, ref, max_rounds, *, left, row=None, now=None, settle=False
 ):
     """Start an automatic fix round that merges `base` into the pull request, unless one
     started since the base branch last moved and since the pull request's last round
@@ -905,11 +904,12 @@ def start_conflict_round(
     sweep that looks before the new round posts its comment does not start it twice.
     With `settle`, when autopilot does not, a latest round whose run ended without a
     report is shown as ended first (the stored state still holds it on its way until the
-    lost-run detection stores its end, and the engine decides on that). With `left`, whether
-    a conflict round is left is the engine's answer (`host.conflicting`), not counted here: a
+    lost-run detection stores its end, and the engine decides on that). Whether a conflict
+    round is left is the engine's answer `left` (`host.conflicting`), not counted here: a
     round it does not leave says the limit is used up only when the stored `rounds.conflicts`
-    reached it, and otherwise that a person decides. Returns a line saying what happened, or
-    "" when nothing was started for a known reason that needs no line."""
+    reached it, and otherwise, also when no state can be read, that a person decides. Returns a
+    line saying what happened, or "" when nothing was started for a known reason that needs no
+    line."""
     now = now or datetime.now(UTC)
     own = (row or {}).get("url")
     rounds = _rounds(gh, number)
@@ -918,7 +918,6 @@ def start_conflict_round(
     if own and not any(run.get("url") == own for _, run in rounds):
         # The implement round posts its round comment on the pull request as it reports.
         rounds.append(({}, row))
-    tried = [run for _, run in rounds if run.get("conflicts")]
     sha = gh.branch_sha(base)
     last = _tried(rounds)
     if last and last == (len(rounds) - 1, sha):
@@ -942,8 +941,8 @@ def start_conflict_round(
         # that pushed now would make its merge fail. Its report, or a later check, starts
         # this round with the branch as that round left it.
         return ""
-    if (conflict_rounds_used(tried) >= max_rounds) if left is None else not left:
-        if left is None or _conflict_rounds_stored(gh, issue, tried) >= max_rounds:
+    if not left:
+        if (_conflict_rounds_stored(gh, issue) or 0) >= max_rounds:
             return (
                 f"#{number} conflicts with `{base}`, but its {max_rounds} automatic "
                 "conflict rounds are used up."
@@ -963,21 +962,16 @@ def start_conflict_round(
     return f"Started an automatic round on #{number} to merge `{base}`."
 
 
-def updates_used(comments):
-    """How many updates of the branch from its base the round comments in `comments` record."""
-    return len([run for _, run in run_comments(comments) if run.get("updated_branch")])
-
-
-def update_branch(gh, target, row, limit, workflow, ref, before_review=None, left=None):
+def update_branch(gh, target, row, limit, workflow, ref, *, left, before_review=None):
     """Bring the branch of pull request `target["pr"]`, at `target["head"]`, up to date
     with its base branch on GitHub, and start `/nexkit review` on the new commit, which
     carries an earlier approval over when the pull request's own change is the same. At
     most `limit` updates per pull request (`conflicts.max_rounds`): `row`, the round that
-    asks, records this one. `before_review` runs once the branch is updated. With `left`,
-    whether an update is left is the engine's answer (`host.accept_answer`), not counted
-    here. Returns None, or why nothing started."""
+    asks, records this one. `before_review` runs once the branch is updated. Whether an
+    update is left is the engine's answer `left` (`host.accept_answer`), not counted here.
+    Returns None, or why nothing started."""
     pr, head, base = target["pr"], target["head"], target["base"]
-    if (updates_used(gh.comments(pr)) >= limit) if left is None else not left:
+    if not left:
         return f"Its {limit} automatic updates of the branch from `{base}` are used up."
     try:
         gh.update_branch(pr, head)

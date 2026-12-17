@@ -11,7 +11,7 @@ import json
 import textwrap
 from concurrent.futures import ThreadPoolExecutor
 
-from . import autopilot
+from . import autopilot, item_state
 from .config import DEFAULTS
 from .github import GitHubError
 from .maintain import is_retry
@@ -26,7 +26,6 @@ from .state import (
     RUNNING,
     SUCCESS,
     ci_wait_reason,
-    conflict_rounds_used,
     is_bot,
     latest_plan,
     plan_profile,
@@ -136,8 +135,10 @@ def pull_state(run, conflicting):
     return "failing"
 
 
-def pull_item(pull, comments, cfg):
-    """The status of an open NexKit pull request."""
+def pull_item(pull, comments, cfg, stored=None):
+    """The status of an open NexKit pull request. `stored` is the state document of its
+    issue, whose `rounds.conflicts` says whether the automatic conflict rounds are used up;
+    without one, nothing is counted as used."""
     number = pull["number"]
     rounds = [(c, run) for c, run in _runs(comments) if "round" in run]
     mergeable = pull.get("mergeable")
@@ -171,7 +172,10 @@ def pull_item(pull, comments, cfg):
         wait = meaningful.get("ci_wait") or {}
         item.update(waits_for=wait.get("bug"), reason=ci_wait_reason(wait))
     attention = (meaningful if run.get("status") == SUCCESS else run).get("attention")
-    used = conflict_rounds_used([r for _, r in rounds]) >= cfg["conflicts"]["max_rounds"]
+    used = (
+        int(((stored or {}).get("rounds") or {}).get("conflicts") or 0)
+        >= cfg["conflicts"]["max_rounds"]
+    )
     base = pull["base"]["ref"]
     fix = "comment `/nexkit fix` on it, with any rule the conflict needs"
     if state == "conflicting" and not cfg["conflicts"]["auto_resolve"]:
@@ -271,6 +275,18 @@ def _nexkit_pull(gh, pull):
     return issue_from_branch(head.get("ref")) is not None and repo == gh.repository
 
 
+def _stored_state(gh, pull):
+    """The state document of the issue that pull request `pull` belongs to, or None when it has
+    none or it cannot be read."""
+    issue = issue_from_branch(pull["head"]["ref"])
+    if issue is None:
+        return None
+    try:
+        return item_state.find(gh.comments(issue))[1]
+    except (item_state.Edited, item_state.StateError):
+        return None
+
+
 def collect(gh, cfg=None, merges=MERGES, workers=WORKERS, progress=None, batch=True):
     """Everything `nexkit status` shows, as a JSON-serialisable dict. It reads GitHub once
     through a `Snapshot`, the open issues and pull requests in batches, saying how far it
@@ -303,7 +319,11 @@ def collect(gh, cfg=None, merges=MERGES, workers=WORKERS, progress=None, batch=T
         details = pool.map(lambda p: {**p, **gh.pull(p["number"])}, pulls)
         pull_comments = pool.map(lambda p: gh.comments(p["number"]), pulls)
         issue_comments = pool.map(lambda i: gh.comments(i["number"]), issues)
-        pull_items = [pull_item(p, c, cfg) for p, c in zip(details, pull_comments, strict=True)]
+        pull_states = pool.map(lambda p: _stored_state(gh, p), pulls)
+        pull_items = [
+            pull_item(p, c, cfg, stored=s)
+            for p, c, s in zip(details, pull_comments, pull_states, strict=True)
+        ]
         issue_items = [
             issue_item(i, c, open_pulls) for i, c in zip(issues, issue_comments, strict=True)
         ]

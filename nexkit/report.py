@@ -1171,7 +1171,7 @@ def needs_person(
     if outcome == "ready":
         if found.get("requirements"):
             # A change of requirements that no round carries: no approval ends it, and nothing
-            # here is left for one to accept (`host.requirements_uncarried`).
+            # here is left for one to accept (the engine's cause `requirementsUncarried`).
             return autopilot.person(CARRY_DO.format(pr=found["requirements"]), CARRY_WHY)
         if decide:
             accept = (
@@ -3913,7 +3913,8 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
         except Refused as error:
             ends, refused = "needs_human", error
         state["feedback"] = _with_repeated(state["feedback"], seen.get("repeated"))
-        if ends in ("ready", "carry_waits", "merge", "held_merge"):
+        uncarried = ends == "ready" and seen.get("cause") == "requirementsUncarried"
+        if ends in ("ready", "merge", "held_merge"):
             outcome = "ready"
             approved = f"the AI review approved `{head[:7]}`"
             if carried:
@@ -3921,7 +3922,7 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
             message = (
                 f"✅ Checks passed and {approved}. This pull request is ready for a human decision."
             )
-        if ends == "carry_waits":
+        if uncarried:
             # The requirements changed after the review and no round carries the change on, so
             # nothing is left to accept by an approval: the fix round's review judges the
             # checklist items again on its commit.

@@ -127,7 +127,6 @@ ALLOWED = {
     "host.plan_output": (1, NEXT),
     "host.plan_waits_for": (2, both(POLICY, REASON)),
     "host.requirements_round": (2, NEXT),
-    "host.requirements_uncarried": (1, NEXT),
     "host.split_kept": (2, NEXT),
     "host.split_moving": (1, NEXT),
     "host.stage_untrusted": (2, NEXT),

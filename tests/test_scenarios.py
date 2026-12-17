@@ -2827,6 +2827,52 @@ class ScenarioTests(unittest.TestCase):
         self.assertIn("Why 300?", fixes[-1]["note"])
         self.assertNotIn("requirementsChanged", item_state.read(pipe.gh, 5)[1])
 
+    def test_an_approval_while_a_change_of_requirements_waits_gets_one_reply_and_merges_nothing(
+        self,
+    ):
+        """A writer's comment while the review round runs is a change of requirements that
+        no round carries, since approval is a person's. The round passes and the engine's `accept`
+        names the cause, so the round's comment gives the fix step. A writer's approval then gets
+        one reply that says why it starts nothing, and nothing merges."""
+
+        def now():
+            return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        def change(pipe, pull):
+            # Autopilot started the round, and no longer takes the item when it ends: approval
+            # is a person's, so no round carries the change on.
+            pipe.cfg["autopilot"]["enabled"] = False
+            pipe.gh.human_comment(6, "Allow 300 for admins.", login="olivia", at=now())
+            pipe.take_run(5)
+
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                return plan(acceptance_criteria=["A name has at most 100 characters."])
+            return {**done(), "meanwhile": change}
+
+        pipe = Pipeline(self, config(), script)
+        pipe.issue(5)
+        pipe.play()
+        doc = item_state.read(pipe.gh, 5)[1]
+        self.assertEqual((doc["state"], doc["attention"]["reason"]), ("ready", "accept"))
+        self.assertEqual(doc["attention"]["cause"], "requirementsUncarried")
+        [notice] = [a for a in doc["pending"] if a["kind"] == "needPerson"]
+        self.assertEqual(notice["cause"], "requirementsUncarried")
+        [round_comment] = pipe.gh.comments_matching(6, "the requirements changed since")
+        self.assertIn("`/nexkit fix <the change>`", round_comment["body"])
+        self.assertNotIn("approve the pull request", round_comment["body"])
+        before = len(pipe.gh.comments(6))
+        dispatched = len(pipe.gh.dispatches)
+        [line] = pipe.approve()
+        self.assertEqual(
+            line,
+            "#6: @olivia's approval starts nothing while the change waits for a fix; replied.",
+        )
+        replies = pipe.gh.comments(6)[before:]
+        self.assertEqual(len(replies), 1)
+        self.assertIn("`/nexkit fix <the change>`", replies[0]["body"])
+        self.assertEqual((pipe.gh.merged, len(pipe.gh.dispatches)), ([], dispatched))
+
     def test_a_round_no_change_came_after_does_not_say_the_requirements_changed_meanwhile(self):
         with mock.patch("nexkit.report._changed_during_round", return_value=False):
             pipe, played, _ = self.change_during_go_and_question_during_fix()

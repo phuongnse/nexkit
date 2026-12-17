@@ -101,11 +101,11 @@ a wait for a hold or the base branch, and which rounds count).
 
 The `publish` job after a round's push, the `report` after a stage, a round or at a merge, the
 `step` run, the approval's merge and the `step` that starts a due resume write them. A decision that
-sends several events in a row, such as a hold and then the stop, stores one answer, the state after
+sends several events in a row, such as a hold and the stop, stores one answer, the state after
 the last event, at the revision it read plus one.
 
 GitHub gives an issue no event when its blocker closes, so a state stored while a blocker was open
-keeps waiting for it. The first plan of an issue therefore sends the close of each stored blocker
+keeps waiting for it. An issue's first plan therefore sends the close of each stored blocker
 that no longer blocks it, named `blocker-<n>`, before its start, and stores both as one answer.
 
 ### Store a stopped `/nexkit go`'s result
@@ -132,7 +132,7 @@ The step run takes the events, stores that round and starts it as `/nexkit fix` 
 
 A change that comes after it began, and that `report` takes before the round's end, gets one round after it (`carry_on`) with no approval asked, and one that came before is in its note. An automatic round carries no change: when one waits, its comment says that a change it did not carry starts a fix round next.
 
-Next, `report._split_guard` asks `autopilot.split_above` for the nearest issue above the part that is being planned again or revised (`split_moving`) or that a writer changed after its plan (`_writer_changed`). It walks up only while each link is a part that autopilot filed, and only with autopilot on. It stops at the first closed issue, which holds nothing. When it names one, the round ends as `split_waiting`, with that issue's number in its comment. The merge is not made and the engine is told nothing: the pending `accept` stays, and the merge answers it later.
+`report._split_guard` asks `autopilot.split_above` for the nearest issue above the part that is being planned again or revised (`split_moving`) or that a writer changed after its plan (`_writer_changed`). It walks up only while each link is a part that autopilot filed, and only with autopilot on. It stops at the first closed issue. When it names one, the round ends as `split_waiting`, with that issue's number in its comment. The merge is not made and the engine is told nothing: the pending `accept` stays, and the merge answers it later.
 
 An issue above that cannot be read ends the round as `merge_refused`, with `/nexkit review` as its step. The sweep's step for a `split_waiting` round (`autopilot._split_wait_step`) waits for another issue while one above moves, and takes no place within `max_parallel`. Otherwise it gives a merge step, whatever the age of the round.
 
@@ -143,10 +143,10 @@ The publish job of an implement or fix round stores its agent's result and then 
 GitHub shows a round's checks and its review separately, so each is stored as its own revision, and a round's end decides on the stored state alone:
 
 - With the round's checks pending, a hold goes first while the state is not held, then the checks' result and then the review's.
-- With the checks pending again, as after a usage limit or a transient stop of the review, which the engine runs again as its checks first, the new run's checks and then the review's result go, and the round is decided on them. With the review's agent pending after a run that was lost, only the review's result goes.
+- With the checks pending again, as after a usage limit or a transient stop of the review, which the engine runs again as its checks first, the new run's checks and the review's result go, and the round is decided on them. With the review's agent pending after a run that was lost, only the review's result goes.
 - With neither, the round waits for a person with that reason. The exception is a `report` run again in the same run, as after GitHub's rate limit stopped it, whose review result is already stored: it sends nothing and carries out the answer that the stored state holds.
 
-The automatic fix rounds used, a transient review's runs again and the conflict rounds used are the stored counts. The pull request's state comment keeps no count. The round's comment shows "Starting automatic fix round X of `fix.max_auto_rounds`", with X the stored `rounds.counted` after the engine's answer. A round that the host stopped gives its count back, so the next round shows the same number.
+The automatic fix rounds used, a transient review's runs again and the conflict rounds used are stored counts, and the pull request's state comment keeps none. The round's comment shows "Starting automatic fix round X of `fix.max_auto_rounds`", with X the stored `rounds.counted` after the engine's answer. A stopped round gives its count back, so the next shows the same number. A `report` run again shows the same X and starts the round once, as it dispatches it last.
 
 ### Count a conflict round and a branch update
 
@@ -233,7 +233,7 @@ each decision.
 
 ### Write the state comment
 
-The state comment's write checks the revision too, as a backstop to the item's concurrency group. The host writes a state only as the next revision of the one its caller read, and reads the comment again by its id just before it edits it, making no write when the stored revision moved. GitHub has no compare-and-set, so a write by anyone else between that read and the edit is still overwritten: the check narrows the race and does not close it.
+The state comment's write checks the revision too, as a backstop to the item's concurrency group. The host writes a state only as the next revision of the one its caller read, and reads the comment again by its id before it edits it, writing nothing when the revision moved. GitHub has no compare-and-set, so a write by anyone else between that read and the edit is overwritten: the check narrows the race and does not close it.
 
 A write that loses reads the state again and handles the event again, after a short random wait, a few times. When every try lost, the outcome depends on the write:
 

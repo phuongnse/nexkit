@@ -3355,7 +3355,9 @@ def _say_change_waits(gh, decision, cfg):
 def report(gh, decision, cfg, needs, artifacts, *, workflow_ref, default_branch):
     """Post the outcome. Returns a short machine-readable summary for logs and tests. A round
     of a pull request first marks each earlier round of it that ended without a report as lost
-    (`autopilot.settle_earlier`); a GitHub error there is logged and never stops the report."""
+    (`autopilot.settle_earlier`); a GitHub error there is logged and never stops the report.
+    The automatic fix round it ends with is dispatched after every other write that can stop the
+    report, so a report that GitHub stops and that runs again in the same run starts it once."""
     if decision.get("pr"):
         try:
             autopilot.settle_earlier(gh, decision["pr"], run_url())
@@ -3365,6 +3367,7 @@ def report(gh, decision, cfg, needs, artifacts, *, workflow_ref, default_branch)
         # The round's report saves the round's comment, which says what changed meanwhile.
         _say_change_waits(gh, decision, cfg)
     result = _report(gh, decision, cfg, needs, Path(artifacts), workflow_ref, default_branch)
+    start = result.pop("start", None)
     fields = {"outcome": result["outcome"]}
     kept = (
         "resume",
@@ -3386,6 +3389,10 @@ def report(gh, decision, cfg, needs, artifacts, *, workflow_ref, default_branch)
     if not decision.get("pr"):
         _say_change_waits(gh, decision, cfg)
     progress.finish(gh, decision, run_status(result["outcome"]), result["summary"], **fields)
+    if start:
+        # The last write that can stop the report: a report run again in the same run starts the
+        # round once.
+        gh.dispatch(workflow_file(workflow_ref), default_branch, start)
     retry = result["outcome"] == autopilot.RETRY_WAITING
     wait_for_reset(gh, cfg, result.get("resume_at"), workflow_ref, default_branch, retry=retry)
     notify(
@@ -4135,11 +4142,11 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
         row["next"] = fix
     progress.save_state(gh, pr, comment_id, state, read)
     progress.save_round(gh, pr, round_id, row, message)
-    if outcome == "auto_fix":
-        gh.dispatch(workflow_file(workflow_ref), default_branch, fix)
     summary = f"Pull request #{pr}: {message}" if action == "implement" else message
     return {
         "outcome": outcome,
+        # The fix round `report` dispatches as its last write that can fail.
+        "start": fix if outcome == "auto_fix" else None,
         "pr": pr,
         "head": head,
         "summary": summary,

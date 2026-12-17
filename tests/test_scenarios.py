@@ -199,7 +199,8 @@ class Pipeline:
         # The places in `gh.dispatches` of the sweeps that a `step` run started after a split.
         self.split_sweeps = set()
         # Set by a walk while NexKit has not seen a change that GitHub sends it no event for, so
-        # that no mention is due until its next sweep (`tests/host_walk.py`).
+        # that no mention is due until a sweep runs, which clears it in `drain_one`
+        # (`tests/host_walk.py`).
         self.unseen = False
         # How many `step` runs GitHub drops from the queue before they run.
         self.lose_steps = 0
@@ -337,6 +338,8 @@ class Pipeline:
                 alerts=self.alerts,
             )
             self.gh.runs[dispatch["run_id"]] = {"status": "completed"}
+            # The sweep that runs has seen every change that GitHub sent it no event for.
+            self.unseen = False
             self.check()
         else:
             self.run(dispatch)

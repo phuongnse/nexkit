@@ -31,7 +31,8 @@ the fake GitHub, such as a merge or a push. A pull request that a person closes 
 and neither is a step that a person does by hand first. The `step` rule fails when a followed
 command starts nothing, or when the issue still waits for the same reason with its stored state
 unchanged after the step and the runs that it started. A push, a blocker mark and a lapse of time
-reach NexKit only at its next sweep, so no mention is due before that (`UNSEEN`).
+reach NexKit only at its next sweep, so no mention is checked until a sweep runs (`UNSEEN`). A
+followed push does the same.
 
 Walk W of seed S plays the same events whatever else runs, so a broken rule prints
 `--walk W --seed S`, and `--show` prints its steps, which can become a scenario in
@@ -176,7 +177,9 @@ AGENT_COMMANDS = ("plan", "go", "fix", "review")
 # `usage_limit.wait_minutes`, which is 330 by default.
 RESETS = (20, 50, 200, 400, 600)
 # How likely a person's step is followed: a wait that a mention names, and a reply to a command that
-# started nothing. Each draw comes from the walk's own generator, so the events stay the same.
+# started nothing. Each draw comes from the walk's own generator, which the walk's events never use.
+# A followed step still changes the state that later events see, so following one changes the
+# events that the walk plays after it.
 FOLLOW = 0.3
 # The actions of `reasons.ACTIONS` that need a pull request, and the commands that act on one. A
 # step that needs a pull request is followed only when the item has an open one.
@@ -257,7 +260,8 @@ class Walk:
     def __init__(self, test, w, seed, show=False):
         self.w, self.seed, self.show = w, seed, show
         self.rng = random.Random(seed * 100003 + w)
-        # Its own generator for following a step, so that following changes no event of the walk.
+        # Its own generator for following a step, so that the draw of whether to follow uses none of
+        # `rng`. The walk's later events still change with a followed step (see `FOLLOW`).
         self.follow_rng = random.Random(seed * 100003 + w + 7919)
         self.follows = {"waits": FOLLOW, "replies": FOLLOW}
         self.counts = collections.Counter()
@@ -554,10 +558,10 @@ class Walk:
         self.route("push", event)
 
     def sweep(self):
-        """An autopilot sweep starts, as a sweep of the hourly schedule or a person's request does.
-        NexKit has then seen every change that GitHub sent it nothing for."""
+        """An autopilot sweep is requested, as a sweep of the hourly schedule or a person's request
+        does. It sees the changes that GitHub sent NexKit no event for once it runs, which
+        `Pipeline.drain_one` records. If GitHub never runs it, they stay unseen."""
         autopilot.request(self.gh, "nexkit.yml", "main")
-        self.pipe.unseen = False
 
     def event(self, kind):
         """Play one event of `kind`, and count it. `dispatch-lost` names its target after a colon,
@@ -579,10 +583,10 @@ class Walk:
         if kind == "sweep":
             self.sweep()
         elif kind == "schedule":
-            # An hour passes, and then the scheduled run plays, which sees every change.
+            # An hour passes, and then the scheduled run plays. It requests the sweep that sees
+            # every change, which clears `unseen` once it runs.
             self.pipe.later(timedelta(hours=1))
             self.route("schedule", {})
-            self.pipe.unseen = False
             self.scheduled = True
         elif kind == "schedule-lost":
             # An hour passes and GitHub never runs the scheduled run.
@@ -697,6 +701,9 @@ class Walk:
             where=autopilot.locate(self.gh, self.pipe.cfg),
             push=self.pipe.head,
         )
+        if "push" in chosen or "merge-base" in chosen:
+            # A followed push reaches NexKit only at its next sweep, as a person's push does.
+            self.pipe.unseen = True
         for step, result in followed:
             if step in reasons.STARTS and result["action"] == "none":
                 raise Step(

@@ -7869,6 +7869,113 @@ class StageStopTest(RoundCase):
         self.assertNotIn(outcome["outcome"], ("retry", "retry_waiting", "retry_failed"))
         self.assertIn("refused to decide", outcome["attention"])
 
+    PUBLISH_ERROR = "GitHub API 403: API rate limit exceeded for installation ID 1"
+
+    def report_in_run(self, run, d, cfg, needs):
+        """`report` of the stage `d`, run as the workflow run `run`: `report-wait` runs it again
+        in the same run."""
+        with (
+            mock.patch.dict(os.environ, {"GITHUB_RUN_ID": run}),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            return report(
+                self.gh,
+                d,
+                cfg,
+                needs,
+                self.artifacts,
+                workflow_ref=WORKFLOW,
+                default_branch="main",
+            )
+
+    def stopped_stage(self, name):
+        """(decision, config, needs) of a stage `name` that stopped, on its way and stored: a
+        transient stop of a plan, implement or fix agent, a transient stop of an implement
+        round's publish and a plan's pause at the usage limit, on the default retry waits."""
+        cfg = make_config()
+        d = decision("plan" if name in ("plan", "limit") else "implement")
+        result = LIMIT if name == "limit" else self.TRANSIENT
+        needs = {}
+        if name == "fix":
+            self.gh.add_pull(6, 5, head_sha=HEAD)
+            d = decision("fix", pr=6, target=6, head=HEAD)
+        if name == "publish":
+            result = {"status": "done", "output": {}}
+            stop = {"published": False, "transient": True, "error": self.PUBLISH_ERROR}
+            needs = {"publish": {"outputs": {"result": json.dumps(stop)}}}
+        self.write("nexkit-agent", "result.json", result)
+        progress.start(self.gh, d)
+        self.fresh(d, cfg)
+        return d, cfg, needs
+
+    def snapshot(self):
+        """The item's state, the comments on the issue and the pull request, and the dispatches
+        that start a command (a run that only waits for a reset is no start of one)."""
+        comments = {
+            number: [(c["id"], c["body"]) for c in self.gh.issue_comments.get(number, [])]
+            for number in (5, 6)
+        }
+        started = [d for d in self.gh.dispatches if d["inputs"]["command"] != "resume"]
+        return item_state.read(self.gh, 5)[1], comments, copy.deepcopy(started)
+
+    def test_a_report_run_again_in_the_same_run_carries_out_the_stored_stop(self):
+        for name in ("plan", "implement", "fix", "publish", "limit"):
+            with self.subTest(stage=name):
+                self.tearDown()
+                self.setUp()
+                d, cfg, needs = self.stopped_stage(name)
+                first = self.report_in_run("41", d, cfg, needs)
+                self.assertIsNone(first["attention"])
+                kept = self.snapshot()
+                with mock.patch.object(host.program, "call", wraps=ANSWER) as call:
+                    second = self.report_in_run("41", d, cfg, needs)
+                call.assert_not_called()
+                self.assertEqual(second, first)
+                self.assertEqual(self.snapshot(), kept)
+                self.assertIsNone(second["attention"])
+                self.assertTrue(second["resume_at"])
+                for comments in kept[1].values():
+                    for _, body in comments:
+                        self.assertNotIn("@", body)
+
+    def test_a_report_run_again_after_a_later_event_starts_nothing(self):
+        for name in ("plan", "publish", "limit"):
+            with self.subTest(stage=name):
+                self.tearDown()
+                self.setUp()
+                d, cfg, needs = self.stopped_stage(name)
+                first = self.report_in_run("41", d, cfg, needs)
+                self.assertTrue(first["resume_at"])
+                # The wait ended and a resume ran in another run, before this run's report ran
+                # again.
+                doc = item_state.read(self.gh, 5)[1]
+                kind = "usageLimit" if name == "limit" else "time"
+                tick = host._event("tick", 5, first["resume_at"], "resume-5-later", wait="w1.1")
+                tick["wait"] = host.wait_id(doc, kind)
+                support.store_steps(self.gh, cfg, 5, [tick])
+                moved = self.snapshot()
+                self.assertEqual(moved[0]["recentEvents"][-1], "resume-5-later")
+                with mock.patch.object(host.program, "call", wraps=ANSWER) as call:
+                    second = self.report_in_run("41", d, cfg, needs)
+                call.assert_not_called()
+                self.assertIsNone(second["attention"])
+                self.assertIsNone(second["resume_at"])
+                self.assertIn(reports.MOVED_ON_LINE, second["summary"])
+                self.assertEqual(item_state.read(self.gh, 5)[1], moved[0])
+                self.assertEqual(self.snapshot()[2], moved[2])
+                for comments in self.snapshot()[1].values():
+                    for _, body in comments:
+                        self.assertNotIn("@", body)
+
+    def test_a_stop_of_a_state_with_none_of_this_runs_events_is_still_refused(self):
+        d, cfg, _ = self.stopped_stage("implement")
+        restate(self.gh, 5, pending=[])
+        with mock.patch.dict(os.environ, {"GITHUB_RUN_ID": "41"}):
+            with self.assertRaises(host.Refused):
+                host.stage_transient(self.gh, cfg, d, datetime.now(UTC), "Overloaded", write=True)
+            with self.assertRaises(host.Refused):
+                host.stage_limited(self.gh, cfg, d, None, write=True)
+
     def test_a_fix_round_on_a_pull_request_keeps_its_change(self):
         d = decision("fix", pr=6, target=6, head=HEAD)
         _, [request], _ = self.stop(self.TRANSIENT, cfg=ONCE, d=d)

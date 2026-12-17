@@ -19,6 +19,7 @@ import itertools
 import json
 import os
 import re
+import sys
 import tempfile
 import time
 import unittest
@@ -195,6 +196,34 @@ def blocked(recommended=1):
 
 def error(**fields):
     return {"agent": {"status": "error", "error": "Claude stopped.", **fields}}
+
+
+class StoppedAfterState(Stopping):
+    """A `FakeGitHub` whose calls of NexKit's code all fail with `error` after a write of an
+    item's state, as GitHub's rate limit stops a `report` that already stored the round's
+    answer. Reads and writes of the test itself never count."""
+
+    def __init__(self, fake, error):
+        super().__init__(fake, error=error)
+        object.__setattr__(self, "written", False)
+        object.__setattr__(self, "raised", False)
+
+    def __getattr__(self, name):
+        target = getattr(self.fake, name)
+        if name not in support.API:
+            return target
+
+        def call(*args, **kwargs):
+            ours = sys._getframe(1).f_globals.get("__name__", "").startswith("nexkit.")
+            if ours and self.written:
+                object.__setattr__(self, "raised", True)
+                raise self.error
+            found = target(*args, **kwargs)
+            if ours and name == "update_comment" and item_state.PREFIX in str(args[1]):
+                object.__setattr__(self, "written", True)
+            return found
+
+        return call
 
 
 class Pipeline:
@@ -557,6 +586,8 @@ class Pipeline:
             number = int(inputs["number"])
             self.unreported(run_id, inputs["command"], number, outcome, decision, needs, artifacts)
             return
+        if outcome.get("report_stopped"):
+            self.stop_report(decision, needs, artifacts)
         with contextlib.redirect_stdout(io.StringIO()):
             result = report(
                 self.gh,
@@ -569,6 +600,26 @@ class Pipeline:
             )
         self.gh.runs[run_id] = {"status": "completed"}
         self.played.append((inputs["command"], decision["target"], result["outcome"]))
+
+    def stop_report(self, decision, needs, artifacts):
+        """The first try of a run's `report`, which GitHub's rate limit stops right after it
+        stored the round's answer, and a sweep that runs before the job's second try, which the
+        caller plays (`report-wait` runs `report` again in the same run)."""
+        reset = datetime.now(UTC) + RATE_LIMITED_FOR
+        error = GitHubError(403, "API rate limit exceeded for installation ID 1.", reset)
+        stopping = StoppedAfterState(self.gh, error)
+        with self.test.assertRaises(GitHubError), contextlib.redirect_stdout(io.StringIO()):
+            report(
+                stopping,
+                decision,
+                self.cfg,
+                needs,
+                artifacts,
+                workflow_ref=WORKFLOW,
+                default_branch="main",
+            )
+        self.test.assertTrue(stopping.raised)
+        self.sweep()
 
     def unreported(self, run_id, command, number, outcome, decision, needs, artifacts):
         """The end of a run whose `report` failed, though every job up to the review succeeded,
@@ -744,6 +795,9 @@ class Pipeline:
             published = publish_plan(self.gh, decision, agent, context, self.cfg)
         elif decision["action"] == "implement" and agent and agent.get("no_change"):
             published = {"published": False, "no_change": True}
+        elif decision["action"] == "implement" and agent and outcome.get("publish_stopped"):
+            # GitHub stopped `publish` after the agent finished: it opened no pull request.
+            published = {"published": False, "transient": True, "error": outcome["publish_stopped"]}
         elif decision["action"] == "implement" and agent and agent["status"] == "done":
             pull = self.gh.create_pull("x", decision["branch"], "main", "Closes it.")
             published = {"published": True, "pr": pull["number"], "head": self.head(pull["number"])}
@@ -771,7 +825,13 @@ class Pipeline:
             elif self.gh.strict:
                 self.gh.pulls[published["pr"]]["mergeable_state"] = "behind"
         needs["publish"] = {"outputs": {"result": json.dumps(published)}}
-        if decision["action"] in ("implement", "fix") and agent and agent["status"] == "done":
+        publish_stopped = decision["action"] == "implement" and outcome.get("publish_stopped")
+        if (
+            decision["action"] in ("implement", "fix")
+            and agent
+            and agent["status"] == "done"
+            and not publish_stopped
+        ):
             # The publish job stores the round right after it pushes its commit, so the stored
             # state waits for the round's checks while they run.
             store_round(self.gh, self.cfg, decision, written, published, artifacts / "nexkit-agent")
@@ -3769,6 +3829,31 @@ class ScenarioTests(unittest.TestCase):
             self.assertFalse(
                 [d for d in pipe.gh.dispatches if d["inputs"]["command"] == "resume"], waits
             )
+
+    def test_a_publish_and_its_report_stopped_by_the_rate_limit_run_go_again_after_the_wait(self):
+        tries = itertools.count()
+        limit = "GitHub API 403: API rate limit exceeded for installation ID 1"
+
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                return plan()
+            if next(tries):
+                return done()
+            # The rate limit stops `publish`, and then the `report` that stores the wait, which
+            # `report-wait` runs again in the same run after a sweep ran.
+            return {**done(), "publish_stopped": limit, "report_stopped": True}
+
+        pipe = Pipeline(self, config(), script)
+        pipe.issue(5)
+        pipe.play()
+        self.assertEqual([c for c, n, _ in pipe.played if n == 5].count("go"), 2)
+        self.assertEqual(pipe.gh.issues[5]["state"], "closed")
+        for number in (5, 6):
+            self.assertFalse(pipe.gh.comments_matching(number, "a person is needed"))
+            for comment in pipe.gh.comments(number):
+                self.assertNotIn(host.UNFIT_DO, comment["body"])
+        [stopped] = [c for c in pipe.gh.run_comments(5) if c["run"]["outcome"] == "retry_waiting"]
+        self.assertIn("runs the command", stopped["body"])
 
     def test_a_go_whose_setup_always_fails_the_same_way_runs_twice_then_asks_a_person(self):
         tries = itertools.count()

@@ -150,7 +150,10 @@ on the issue included. All three decide on the stored state alone: the pending a
 stop's result answers, the `again.transient` count that the runs again are counted from, and the
 limit or `time` wait that a resume's tick names. A hold goes first as `held` only when the
 stored state is not held already, as the engine ignores a second one. A transient stop of publish
-goes as a transient stop of the stage's agent. A reset stays the host's to give.
+goes as a transient stop of the stage's agent. A reset stays the host's to give. A `report` run
+again in the same run, after it stored the stop, sends nothing: the stored recent events hold this
+run's (`_ran_here`), so it carries out the wait that the state holds, or starts nothing when a
+later event came after this run's (`MOVED_ON`).
 
 A fix round whose `setup` command stopped on a head that GitHub shows behind its base branch is
 sent with that observation, and the engine may answer an update of the branch instead of a run
@@ -952,6 +955,38 @@ def _run_event_id(url=None):
     if found is None and not url:
         found = os.environ.get("GITHUB_RUN_ID", "")
     return event_id("run", int(found)) if found and found.isdigit() else "run-local"
+
+
+# What a stage stop gives back when a later event came after this run's own: the stop's wait is
+# not this run's to carry out any more, so nothing starts and nobody is mentioned.
+MOVED_ON = ("movedOn",)
+
+
+def _mine(name, run=None):
+    """Whether the stored event id `name` is an event of the run `run` (default: this one): the
+    run's own result (`run-<id>`) or an id that ends with it (`held-5-run-<id>`,
+    `setup-6-<head>-run-<id>`), which is every event that a stage stop sends."""
+    run = run or _run_event_id()
+    return str(name) == run or str(name).endswith(f"-{run}")
+
+
+def _ran_here(doc):
+    """Whether the stored events of `doc` hold events of this run, for a `report` that runs again
+    in the same run after it stored a stop: None when they hold none, True when the newest is this
+    run's, False when a later event came after it, such as a resume or a person's command. The
+    one check of every function that sends a result once per run (`stage_transient`,
+    `stage_limited`, `setup_updated`, `go_stopped`, `stop_carried_on`)."""
+    events = (doc or {}).get("recentEvents") or []
+    if not any(_mine(name) for name in events):
+        return None
+    return _mine(events[-1])
+
+
+def _stored_actions(doc):
+    """The actions that the stored state `doc` holds as the engine's answer: its pending actions
+    and the wait for a person that its attention names (`_held`, which reads it)."""
+    waits = [action for action in _held(doc) if action["kind"] == "needPerson"]
+    return [*(doc.get("pending") or []), *waits]
 
 
 def _event(kind, number, at, name, **fields):
@@ -3383,7 +3418,7 @@ def go_stopped(gh, cfg, number, agent, ran=None, write=False):
     if doc is None:
         raise Unfit("The item has no state to decide on.")
     waiting = any(a["kind"] == "runAgent" and a.get("stage") == "implement" for a in doc["pending"])
-    if not waiting or _run_event_id() in doc["recentEvents"]:
+    if not waiting or _ran_here(doc) is not None:
         return _held(doc)
     if agent.get("status") == "blocked":
         found = _autopilot_fields(agent)
@@ -3543,9 +3578,14 @@ def stop_carried_on(gh, cfg, issue, decision, agent, ran=None, write=False):
     above it asked for are the stored `depth` and `asked`. A wait for a person, the closing
     answer included, makes `report` mention them. With `write`, which the `report` of the item's
     group passes, the answer is stored (`decide`), and the sweep's `stopped` then does not send
-    the result again. Raises `Refused`."""
+    the result again. A `report` that runs again in the same run, once the stored state holds this
+    run's result (`_ran_here`), sends nothing and decides from the actions the state holds
+    (`_held`). Raises `Refused`."""
     from .report import _autopilot_fields
 
+    doc = stored(gh, cfg, issue["number"])[1] if cfg is not None else None
+    if _ran_here(doc) is not None:
+        return _carries_on(_held(doc))
     timed_out = bool(agent.get("timed_out"))
     pr = decision.get("pr") if decision["action"] == "fix" else None
     found = _autopilot_fields(agent)
@@ -5522,8 +5562,21 @@ def stage_limited(gh, cfg, decision, reset, label=None, write=False):
     does not resume the run, and `label` the label that holds the issue, if any. It decides on
     the stored state alone, on its pending agent run, and sends `held` first only when the
     state is not held. With `write`, which the `report` of the item's group passes, the answer
-    is stored (`decide_all`). Raises `Refused`."""
+    is stored (`decide_all`). A `report` that runs again in the same run, after it stored the stop
+    (`_ran_here`), sends nothing and gives the stored answer: the `until` of the pending wait, or
+    None for a person; `MOVED_ON` when a later event came after this run's. Raises `Refused`."""
     number = decision["issue"]
+    doc = stored(gh, cfg, number, unread=True)[1] if cfg is not None else None
+    here = _ran_here(doc)
+    if here is False:
+        return MOVED_ON
+    if here:
+        found = {action["kind"]: action for action in _stored_actions(doc)}
+        if "wait" in found:
+            return found["wait"]["until"]
+        if (found.get("needPerson") or {}).get("reason") == "failed":
+            return None
+        raise Unfit(f"The engine answers {sorted(found)} after a usage limit, which it cannot do.")
     version = _stage_version(decision)
     message = "The agent stopped at its usage limit."
     limit = {"message": message, "reset": _time(reset)}
@@ -5564,8 +5617,22 @@ def stage_transient(
     is `{"conflicts": bool}` for a head that GitHub shows behind its base branch: it is sent
     first as an observation of the head, and the engine may answer an update of the branch
     instead of a run again (`setup_updated` carries it out). The answer is then `("update",)`.
-    Without `behind`, nothing is observed, which is a head that is not behind."""
+    Without `behind`, nothing is observed, which is a head that is not behind.
+
+    A `report` that runs again in the same run, after it stored the stop (`_ran_here`), sends
+    nothing and gives the answer that the stored state holds: `("update",)` while an update of the
+    branch is pending, otherwise the answer of the pending wait or run, or `("failed",)`. It gives
+    `MOVED_ON` when a later event came after this run's."""
     number = decision["issue"]
+    doc = stored(gh, cfg, number, unread=True)[1] if cfg is not None else None
+    here = _ran_here(doc)
+    if here is False:
+        return MOVED_ON
+    if here:
+        found = _stored_actions(doc)
+        if any(action["kind"] == "updateChange" for action in found):
+            return ("update",)
+        return _transient_answer(doc, found, decision["action"])
     version = _stage_version(decision)
     result = {**AGENT, "changeVersion": version, "output": None, "transient": True}
     result["error"] = str(error)
@@ -5605,10 +5672,18 @@ def setup_updated(gh, cfg, decision, head, why=None, write=False):
     command on the same head is not taken for the first. The answer is `("now", count)` for the
     fix to run again on the new head at once, `("later", until, count)` or `("failed",)` after a
     refusal, as `stage_transient` says. It decides on the stored state alone. `write` stores the
-    answer (`decide_all`). Raises `Refused`, also when the stored state holds no pending
-    `updateChange`, and then stores nothing."""
+    answer (`decide_all`). A `report` that runs again in the same run, once the stored state holds
+    this run's update result, sends nothing and gives the answer that state holds, or `MOVED_ON`
+    when a later event came after this run's (`_ran_here`). Raises `Refused`, also when the stored
+    state holds no pending `updateChange`, and then stores nothing."""
     number, pr, old = decision["issue"], decision["pr"], _stage_version(decision)
     name = f"setup-update-{pr}-{old}-{_run_event_id()}"
+    doc = stored(gh, cfg, number, unread=True)[1] if cfg is not None else None
+    here = _ran_here(doc)
+    if here is False:
+        return MOVED_ON
+    if here and name in doc["recentEvents"]:
+        return _transient_answer(doc, _stored_actions(doc), "fix")
 
     def row(state):
         pending = _pending_action(state, "updateChange")

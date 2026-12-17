@@ -4,7 +4,7 @@ import unittest
 from datetime import UTC, datetime, timedelta
 from unittest import mock
 
-from nexkit import autopilot, config, host, item_state
+from nexkit import autopilot, config, host, item_state, progress
 from nexkit import route as route_module
 from nexkit.github import GitHubError
 from nexkit.host import Refused
@@ -1446,6 +1446,39 @@ class RouteTests(unittest.TestCase):
         decision = route(self.gh, "workflow_dispatch", event, inputs, cfg=self.cfg)
         self.assertEqual((decision["retry"], decision["autopilot"]), (3, True))
         self.assertEqual(auto_input(decision, resume=True), "true,autopilot,resume,retry:3")
+
+    def test_a_dispatch_after_a_limit_names_the_limit_it_follows(self):
+        self.gh.add_pull(9, 5)
+        reported(self.gh, self.cfg, 9, "a" * 40)
+        event = {"sender": {"login": BOT_LOGIN}}
+        inputs = {"command": "review", "number": "9"}
+        for auto, resumed_for in (
+            ("resume", "usageLimit"),
+            ("resume:githubLimit", "githubLimit"),
+            ("resume:githublimit", "githubLimit"),
+            ("true,RESUME:GITHUBLIMIT", "githubLimit"),
+            ("resume:usageLimit", "usageLimit"),
+        ):
+            with self.subTest(auto=auto):
+                decision = route(
+                    self.gh, "workflow_dispatch", event, {**inputs, "auto": auto}, cfg=self.cfg
+                )
+                self.assertTrue(decision["resumed"])
+                self.assertEqual(decision["resumed_for"], resumed_for)
+                self.assertIn("resumed", progress.kinds(decision))
+                if auto.startswith(("resume", "RESUME")):
+                    self.assertEqual(progress.trigger(decision), "review (resumed)")
+        # A value that names no limit is no resume.
+        decision = route(
+            self.gh,
+            "workflow_dispatch",
+            event,
+            {**inputs, "auto": "resume:bogus"},
+            cfg=self.cfg,
+        )
+        self.assertNotIn("resumed", decision)
+        self.assertNotIn("resumed_for", decision)
+        self.assertEqual(progress.trigger(decision), "review")
 
     def test_the_review_after_a_branch_update_may_carry_the_approval_over(self):
         self.gh.add_pull(9, 5, head_sha="e" * 40)

@@ -6078,6 +6078,7 @@ def _limit_waits(issue, fields, person, shown, due, extra):
         "note": fields.get("note") or "",
         "auto": ",".join(kinds),
         "at": usage.iso(due),
+        "for": "githubLimit",
     }
     reason = (
         f"GitHub's rate limit stopped the run's report; {shown} runs again after {due:%H:%M} UTC"

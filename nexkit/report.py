@@ -10,7 +10,7 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import autopilot, progress, refusal, textutil
+from . import autopilot, pauses, progress, refusal, textutil
 from .checks import (
     failing_signatures,
     recorded,
@@ -1965,30 +1965,32 @@ def pause(result, cfg, command, number, note="", auto="resume", resumed=False, u
     # A plan that paused in triage has the attempts of its triage.
     attempts = result.get("attempts") or (result.get("triage") or {}).get("attempts") or []
     limited = [a for a in attempts if a.get("status") == "paused"]
-    who = "Every agent stopped at its" if len(limited) > 1 else "The agent stopped at the account's"
-    message = f"⏸️ {who} usage limit: {result.get('limit') or ''}"
-    message = message.rstrip(": ") + "."
+    message = pauses.paused_line(
+        "usageLimit",
+        shown_command,
+        until,
+        known,
+        result.get("limit") or "",
+        every=len(limited) > 1,
+        reset_at=at,
+    )
     if not until:
-        reset = f"It resets at {shown(at)}." if known and at else "The reset time is unknown."
-        return f"{message} {reset} Comment {shown_command} after the reset to continue.", None
-    if known:
-        message += f" NexKit runs {shown_command} again after it resets, at {shown(until)}."
-    else:
-        message += (
-            f" NexKit could not read when it resets, so it runs {shown_command} again after "
-            f"{shown(until)}."
-        )
-    message += " A new command here replaces this."
-    resume = {"command": command, "number": number, "note": note or "", "auto": auto, "at": until}
+        return message, None
+    resume = {
+        "command": command,
+        "number": number,
+        "note": note or "",
+        "auto": auto,
+        "at": until,
+        "for": "usageLimit",
+    }
     return message, resume
 
 
 def _pause_statuses(gh, head, resume, url):
     """Keep both statuses pending while the round waits for the usage limit to reset."""
-    description = status_text(
-        "Paused at the agent's usage limit"
-        + (f"; resumes after {shown(resume['at'])}" if resume else "")
-    )
+    key = pauses.of_run({"resume": resume}) if resume else pauses.DEFAULT
+    description = status_text(pauses.status(key, resume and resume["at"]))
     for context in progress.STATUS_CONTEXTS:
         gh.set_status(head, context, "pending", description, url)
 

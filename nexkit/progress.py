@@ -12,6 +12,7 @@ import json
 import os
 import sys
 
+from . import pauses
 from .checks import FAILURE_LINES, PASSED_LEFT_OUT, failing_lines
 from .github import GitHubError, run_url
 from .item_state import TRIES
@@ -77,7 +78,7 @@ def trigger(decision):
 # Why NexKit started a run that no person and no autopilot step asked for, for each kind of
 # round that `kinds` names. The run comment shows it (`started_by`).
 KIND_REASONS = {
-    "resumed": "NexKit started it again after the usage limit it hit reset",
+    "resumed": "NexKit started it again after {limit} reset",
     "retry": "NexKit started it again after a transient error",
     "conflicts": "NexKit started a round to merge the base branch into the pull request",
     "diagnosis": "NexKit started a fix round that looks for why the same checks fail again",
@@ -148,6 +149,9 @@ def started_by(gh, decision):
                 line += f" ([what caused it]({cause}))"
             return sanitised(line)
     for kind in AUTOMATIC_KINDS:
+        if kind == "resumed" and kind in found_kinds:
+            key = pauses.known(decision.get("resumed_for")) or pauses.DEFAULT
+            return sanitised(KIND_REASONS[kind].format(limit=pauses.PAUSES[key].name))
         if kind in found_kinds:
             return sanitised(KIND_REASONS[kind])
     # NexKit starts a review with `auto` too (after a branch update, a moved head, or a round

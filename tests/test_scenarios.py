@@ -4296,7 +4296,17 @@ class ScenarioTests(unittest.TestCase):
         return pipe, losses
 
     def test_a_go_whose_report_a_rate_limit_stopped_pauses_and_reviews_after_the_reset(self):
-        pipe, losses = self.rate_limited_go([timedelta(minutes=30)])
+        # The harness routes a run without `cli`, which sets the Why: do it as `cli` does.
+        real_route = route
+
+        def routed(gh, *args, **kwargs):
+            decision = real_route(gh, *args, **kwargs)
+            if decision.get("resumed"):
+                decision["started_by"] = progress.started_by(gh, decision)
+            return decision
+
+        with mock.patch("tests.test_scenarios.route", routed):
+            pipe, losses = self.rate_limited_go([timedelta(minutes=30)])
         self.assertEqual(
             [(c, n, o) for c, n, o in pipe.played],
             [("plan", 5, "planned"), ("go", 5, "unreported"), ("review", 6, "merged")],
@@ -4308,8 +4318,15 @@ class ScenarioTests(unittest.TestCase):
         [go] = [c for c in pipe.gh.run_comments(5) if c["run"].get("command") == "go"]
         self.assertTrue(go["run"]["limited"])
         self.assertEqual(go["run"]["status"], "continued")
-        self.assertIn("after GitHub's rate limit", go["body"])
+        self.assertIn("after GitHub's API rate limit", go["body"])
         self.assertEqual(go["run"]["next"]["command"], "review")
+        self.assertIn("resume:githubLimit", go["run"]["next"]["auto"].split(","))
+        [review] = [c for c in pipe.gh.run_comments(6) if "resumed" in c["run"].get("kinds", [])]
+        self.assertEqual(review["run"]["trigger"], "review (resumed, autopilot)")
+        self.assertIn(
+            "**Why:** NexKit started it again after GitHub's API rate limit reset", review["body"]
+        )
+        self.assertNotIn("usage limit", review["body"])
         self.assertFalse(pipe.gh.comments_matching(5, "a person is needed"))
         self.assertFalse(pipe.gh.comments_matching(6, "a person is needed"))
         for number in (5, 6):

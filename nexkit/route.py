@@ -7,6 +7,7 @@ import re
 from datetime import UTC, datetime
 
 from . import config as configuration
+from . import pauses
 from .github import GitHubError
 from .globs import unaffected
 from .state import (
@@ -171,16 +172,19 @@ def _unread(number, exc):
 
 # The `auto` dispatch input: `true` for an automatic fix round after failures, `conflicts`
 # for an automatic round that merges the base branch, `resume` for a command that NexKit
-# runs again after the agent's usage limit reset, `autopilot` for a command that autopilot
-# started, `retry` for the first run again after a transient error and `retry:N` for the
-# N-th (see `retry.wait_minutes`), `carry` for the review after NexKit brought an approved
-# pull request up to date with its base branch, which carries the approval over when the
-# change is the same, `requirements` for the fix round that carries a writer's change of
-# requirements onto the pull request, and `commented` for the plan that autopilot starts again
-# only because collaborators commented after the latest plan. Several are joined with commas.
+# runs again after the agent's usage limit reset, `resume:<for>` for one that runs again after
+# the limit that a wait's `for` names (`pauses.PAUSES`, as `resume:githubLimit`), `autopilot`
+# for a command that autopilot started, `retry` for the first run again after a transient
+# error and `retry:N` for the N-th (see `retry.wait_minutes`), `carry` for the review after
+# NexKit brought an approved pull request up to date with its base branch, which carries the
+# approval over when the change is the same, `requirements` for the fix round that carries a
+# writer's change of requirements onto the pull request, and `commented` for the plan that
+# autopilot starts again only because collaborators commented after the latest plan. Several
+# are joined with commas.
 RESUME = "resume"
 RETRY = "retry"
 RETRY_KIND = re.compile(r"retry(?::(\d{1,2}))?")
+RESUME_KIND = re.compile(r"resume(?::([a-z]+))?")
 CARRY = "carry"
 # Also the `command` of the dispatch that starts an autopilot sweep.
 AUTOPILOT = "autopilot"
@@ -226,7 +230,29 @@ AUTOPILOT_EVENTS = ("opened", "reopened", "milestoned", "labeled", "unlabeled")
 
 def auto_kinds(value):
     kinds = {kind.strip() for kind in str(value or "").lower().split(",")}
-    return {"resumed" if kind == RESUME else kind for kind in kinds if kind}
+    return {"resumed" if resume_of(kind) else kind for kind in kinds if kind}
+
+
+def resume_of(kind):
+    """Whether the `auto` kind `kind` is a run again after a limit: a bare `resume`, or
+    `resume:<for>` with a `for` that has a row in `pauses.PAUSES`, in any letter case."""
+    match = RESUME_KIND.fullmatch(kind.strip().lower())
+    return bool(match) and (match.group(1) is None or pauses.known(match.group(1)) is not None)
+
+
+def resume_kind(key):
+    """The `auto` kind of the run again after the limit that the wait's `for` `key` names."""
+    return RESUME if key == pauses.DEFAULT else f"{RESUME}:{key}"
+
+
+def resume_for(value):
+    """The `for` of the limit that the first `resume` kind of the `auto` input `value` names:
+    the usage limit for a bare `resume`, and when no kind is one."""
+    for kind in str(value or "").split(","):
+        if resume_of(kind):
+            named = RESUME_KIND.fullmatch(kind.strip().lower()).group(1)
+            return pauses.known(named) or pauses.DEFAULT
+    return pauses.DEFAULT
 
 
 def retry_number(kinds):
@@ -634,6 +660,9 @@ def _route(gh, event_name, event, inputs, cfg, taken, problem=None):
             if retry_number(kinds):
                 # Which run again after a transient error this is, for the next wait.
                 decision[RETRY] = retry_number(kinds)
+            if decision.get("resumed"):
+                # Which limit the run follows, for the Why of the round.
+                decision["resumed_for"] = resume_for(inputs.get("auto"))
         if decision["action"] != "plan" or AUTOPILOT not in kinds:
             decision.pop(COMMENTED, None)
         if decision["action"] == "review" and CARRY in kinds:

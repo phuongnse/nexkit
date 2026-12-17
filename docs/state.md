@@ -80,7 +80,7 @@ Each run comment's hidden marker is machine-readable. It holds the command or ro
 | `tokens` | The tokens the round's agents used. |
 | `agents` | The agents of each stage. |
 | `attention` | The reason a person is needed. |
-| `resume` | The resume record of a paused run. |
+| `resume` | The resume record of a paused run: the command, its target and note, the time to run it again and the limit that stopped it (`for`). |
 | `passed` | Which checks passed on the head, each with a digest of its `run` command. Round markers only. |
 | `carried` | The commit whose approval a review carried over. Round markers only. |
 | `on_base` | The commit on the base branch that already holds the change. |

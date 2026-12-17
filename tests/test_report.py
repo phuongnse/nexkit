@@ -1445,6 +1445,34 @@ class ReportTests(ReportCase):
         self.assertEqual(state["again"]["transient"], 1)
         self.assertEqual(state["change"]["version"], "e" * 40)
 
+    def test_a_report_run_again_after_the_update_of_the_branch_started_the_fix_starts_nothing(self):
+        cfg, d = self.behind_setup()
+        self.started_run = "77"
+        first = self.run_report(d=d, cfg=cfg, published=False, start=True)
+        self.assertEqual(first["outcome"], "retry")
+        self.assertEqual(len(self.gh.dispatches), 1)
+        kept = (self.stored_state(cfg), copy.deepcopy(self.gh.comments(6)))
+        # GitHub stopped the report after its first try started the fix, and `report-wait` runs
+        # it again in the same run, on the decision the first try had: the old head.
+        self.started_run = "77"
+        with mock.patch.object(host.program, "call", wraps=host.program.call) as call:
+            second = self.run_report(d=d, cfg=cfg, published=False)
+        call.assert_not_called()
+        self.assertEqual(second["outcome"], "retry")
+        self.assertEqual(self.gh.updated, [(6, HEAD)])
+        self.assertEqual(len(self.gh.dispatches), 1)
+        self.assertEqual(self.stored_state(cfg), kept[0])
+        body = self.gh.run_comments(6)[-1]["body"]
+        self.assertIn("NexKit merged `main` into the branch", body)
+        self.assertIn(f"runs `/nexkit fix` again on `{'e' * 7}`", body)
+        self.assertNotIn("did not update", body)
+        row = self.gh.run_comments(6)[-1]["run"]
+        self.assertTrue(row["updated_branch"])
+        self.assertEqual(row["setup_updated"], "e" * 40)
+        self.assertIsNone(second.get("attention"))
+        for comment in self.gh.comments(6):
+            self.assertNotIn("@olivia", comment["body"])
+
     def test_a_setup_failure_that_repeats_on_the_updated_head_asks_a_person(self):
         cfg, d = self.behind_setup()
         self.run_report(d=d, cfg=cfg, published=False, start=True)

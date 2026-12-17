@@ -1436,13 +1436,14 @@ def _automatic(decision):
     return bool(decision.get("auto") or decision.get("autopilot"))
 
 
-def _retry(gh, decision, command, number, workflow_ref, default_branch, answer):
+def _retry(gh, decision, command, number, workflow_ref, default_branch, answer, send=True):
     """Start `command` again after a transient error, with the same note for the same
     command, as the engine answers (`answer`, from `host.stage_transient` or
     `host.round_ended`, never `("failed",)`): at once, or later after the next wait of
     `retry.wait_minutes`, by `maintain.resume_paused`. Returns the inputs of the run it
     started, for the run's `next` (see `autopilot._handed_on`), or for one that waits, its
-    resume record with `at` and `retry`, its number. None when the run could not start."""
+    resume record with `at` and `retry`, its number. None when the run could not start. With
+    `send` false, a run at once is not started: the inputs say what the first try started."""
     count, until = answer[-1], answer[1] if answer[0] == "later" else None
     same = command == progress.COMMANDS[decision["action"]]
     note = (decision.get("note") or "") if same else ""
@@ -1453,6 +1454,8 @@ def _retry(gh, decision, command, number, workflow_ref, default_branch, answer):
     inputs = {"command": command, "number": str(number), "note": note, "auto": auto}
     if until:
         return {**inputs, "at": until, "retry": count}
+    if not send:
+        return inputs
     try:
         dispatches.send(gh, workflow_file(workflow_ref), default_branch, inputs, dispatches.ROUND)
     except GitHubError as exc:
@@ -1525,6 +1528,11 @@ NO_CHANGE_KEPT = (
 )
 
 
+# What a report that runs again says when the item has moved on since its first try stored this
+# run's stop: a later event, such as a resume or a person's command, owns the item now.
+MOVED_ON_LINE = (
+    "NexKit's stored state had already moved on past this stop, so this report starts nothing."
+)
 RETRY_LINE = (
     "The error looks transient, from the service, the network or the runner rather than the "
     "work, so NexKit runs the command {when}."
@@ -1631,6 +1639,16 @@ def _setup_update(gh, decision):
             time.sleep(UPDATE_WAIT)
     except GitHubError as error:
         return None, str(error)
+    return None, "the head did not move"
+
+
+def _updated_head(gh, decision):
+    """What this run's update of the head of the pull request of `decision` did, read from the
+    pull request for a `report` run again, as `_setup_update` gives it: (new head, None), or
+    (None, why) when the head did not move."""
+    head = gh.pull(decision["pr"])["head"]["sha"]
+    if head != decision["head"]:
+        return head, None
     return None, "the head did not move"
 
 
@@ -2048,6 +2066,9 @@ def _paused_agent(gh, decision, cfg, agent):
         )
     except host.Refused as error:
         until, refused = None, host.refused_reason(error)
+    moved = until == host.MOVED_ON
+    if moved:
+        until = None
     message, resume = pause(
         agent,
         cfg,
@@ -2059,6 +2080,9 @@ def _paused_agent(gh, decision, cfg, agent):
         until=until,
     )
     reason = refused or needs_person("paused", cfg, resume=resume)
+    if moved:
+        reason = None
+        message += f"\n\n{MOVED_ON_LINE}"
     at = resume and resume["at"]
     if not decision.get("pr"):
         return {
@@ -3669,7 +3693,8 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
             error = _transient(decision, agent, publish, needs)
             command = progress.COMMANDS[action]
             now, refused, failed, again = datetime.now(UTC), None, False, None
-            behind, label, updated, why = None, None, None, None
+            behind, label, updated, why, moved = None, None, None, None, False
+            replayed = False
             if error and action == "fix" and decision.get("pr") and signature and not repeated:
                 # A `setup` failure on a head behind its base: the engine hears it and may ask
                 # for the update of the branch, which the base may have fixed the failure in.
@@ -3692,14 +3717,21 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
                         behind=behind,
                         setup=behind is not None,
                     )
-                    if answer == ("update",):
-                        updated, why = _setup_update(gh, decision)
+                    if answer in (("update",), host.UPDATED):
+                        if answer == host.UPDATED:
+                            # The first try updated the branch and stored the answer: the fix
+                            # may be started already, so this try starts nothing.
+                            updated, why = _updated_head(gh, decision)
+                            replayed = True
+                        else:
+                            updated, why = _setup_update(gh, decision)
                         answer = host.setup_updated(gh, cfg, decision, updated, why, write=True)
                 except host.Refused as exc:
                     refused = host.refused_reason(exc)
                 else:
+                    moved = answer == host.MOVED_ON
                     failed = answer == ("failed",)
-                    if answer and not failed:
+                    if answer and not failed and not moved:
                         again = _retry(
                             gh,
                             decision,
@@ -3708,9 +3740,10 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
                             workflow_ref,
                             default_branch,
                             answer,
+                            send=not replayed,
                         )
             before = None
-            if behind is not None and not (again and updated):
+            if behind is not None and not moved and not (again and updated):
                 before = _not_updated(gh, cfg, decision, behind, why, label)
             if again:
                 line = _setup_line(decision, updated) if updated else None
@@ -3746,6 +3779,9 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
                 reason = autopilot.protected_reason(protected)
             if refused:
                 reason = refused
+            if moved:
+                reason = None
+                message += f"\n\n{MOVED_ON_LINE}"
             if outcome == autopilot.UNTRUSTED_ROUND and action in ("implement", "fix"):
                 _untrusted_stop(gh, cfg, decision, reason)
             if (

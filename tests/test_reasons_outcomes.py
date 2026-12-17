@@ -27,7 +27,7 @@ from nexkit.state import empty_state, render_run, render_state, setup_fingerprin
 from tests import reasons
 from tests.support import FIX_OUTPUT, FakeGitHub, make_config, play_steps, store_fields
 from tests.test_conflicts import CHECKED, NEW_BASE
-from tests.test_host import ACCEPT_ATTENTION, engine_run, round_stored
+from tests.test_host import ACCEPT_ATTENTION, engine_run, restate, round_stored
 from tests.test_report import (
     HEAD,
     TOKENS,
@@ -450,6 +450,18 @@ class OutcomeCase(ReportCase):
         self.assertEqual(stop.reply, report.READY)
         return stop
 
+    def ready_requirements(self):
+        """A review round that passes while a writer's change of requirements stands that no fix
+        round carries."""
+        self.candidate()
+        cfg = config()
+        self.store_round(cfg=cfg)
+        change = {"since": "2026-12-17T03:16:08Z", "carrying": True}
+        restate(self.gh, 5, requirementsChanged=change)
+        stop = Stop(self.run_report(cfg=cfg), decision(), cfg, pull=6)
+        self.assertTrue(stop.reply.startswith("comment `/nexkit fix <the change>`"), stop.reply)
+        return stop
+
     def criterion(self, status, name="floats add"):
         review = review_result()
         review["output"]["criteria"].append(
@@ -764,6 +776,7 @@ REASONS = {
     "plan too large": "plan_too_large",
     "plan with questions": "plan_questions",
     "ready, merge.auto off": "ready_merge_by_hand",
+    "ready, change of requirements no round carries": "ready_requirements",
     "ready, criteria to confirm, merge.auto on": "ready_confirm_auto",
     "ready, criteria to confirm, merge.auto off": "ready_confirm_by_hand",
     "ready, items to decide, merge.auto on": "ready_decide_auto",
@@ -809,6 +822,7 @@ SITES = {
     ("report", "<module>", "do", "BLOCKED_NOTHING_PULL_DO", 0): [
         "blocked, nothing to answer, on a pull request"
     ],
+    ("report", "<module>", "do", "CARRY_DO", 0): ["ready, change of requirements no round carries"],
     ("report", "<module>", "do", "TOO_LARGE_DO", 0): ["plan too large"],
     ("report", "NO_CHANGE_PLAN", "person", "<expr>", 0): ["plan finds no change"],
     ("report", "PAUSED_REASON", "person", "<expr>", 0): ["paused, not resumed"],
@@ -818,6 +832,9 @@ SITES = {
     ("report", "_start_review", "person", "PUSH_REVIEW", 0): ["up to date, review not started"],
     ("report", "needs_person", "person", "<expr>", 0): list(READY_ITEMS),
     ("report", "needs_person", "person", "<expr>", 1): list(READY_CRITERIA),
+    ("report", "needs_person", "person", "<expr>", 2): [
+        "ready, change of requirements no round carries"
+    ],
     ("report", "needs_person", "person", "do", 0): list(CASES),
     ("status", "pull_item", "person", "*autopilot.REOPENED", 0): ["status: reopened"],
     ("status", "pull_item", "person", "<expr>", 0): ["status: failed round, no reason"],

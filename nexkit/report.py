@@ -238,6 +238,17 @@ READY = autopilot.person(
     "review the pull request, then merge it, or comment `/nexkit fix <what to change>` on it",
     "checks and the AI review passed, and with `merge.auto` off a person decides the merge",
 )
+# What carries a writer's change of requirements on when no round does, and why NexKit accepts
+# nothing before: the merge guard (`_requirements_guard`), a review round's end (`needs_person`) and
+# an approval's reply (`maintain.send_approval`) all say it this way.
+CARRY_DO = (
+    "comment `/nexkit fix <the change>` on pull request #{pr}, or submit a review that requests "
+    "changes and says the change, to carry the change of requirements onto it"
+)
+CARRY_WHY = (
+    "the requirements changed since the review, and NexKit accepts no pull request before a fix "
+    "round carries the change on"
+)
 PAUSED_REASON = autopilot.person(
     "post the command again once the usage limit has reset",
     "the agent hit its usage limit, and NexKit does not resume this run",
@@ -1158,6 +1169,10 @@ def needs_person(
         # Only a round whose issue autopilot's sweeps look at waits like this.
         return None
     if outcome == "ready":
+        if found.get("requirements"):
+            # A change of requirements that no round carries: no approval ends it, and nothing
+            # here is left for one to accept (`host.requirements_uncarried`).
+            return autopilot.person(CARRY_DO.format(pr=found["requirements"]), CARRY_WHY)
         if decide:
             accept = (
                 "approve the pull request to accept them, which NexKit then merges"
@@ -2240,14 +2255,7 @@ def _requirements_guard(gh, cfg, target, message):
             "the checks and the review run again."
         )
         return "carry_on", (message + text).strip()
-    do = (
-        f"comment `/nexkit fix <the change>` on pull request #{pr} to carry the change of "
-        "requirements onto it"
-    )
-    why = (
-        "the requirements changed since the review, and NexKit merges no pull request before a "
-        "fix round carries the change on"
-    )
+    do, why = CARRY_DO.format(pr=pr), CARRY_WHY
     target["found"] = {"refused": (do, why)}
     text = (
         f"{stop}, and no round carries the change on yet. Comment `/nexkit fix <the change>` "
@@ -3906,7 +3914,7 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
         except Refused as error:
             ends, refused = "needs_human", error
         state["feedback"] = _with_repeated(state["feedback"], seen.get("repeated"))
-        if ends in ("ready", "merge", "held_merge"):
+        if ends in ("ready", "carry_waits", "merge", "held_merge"):
             outcome = "ready"
             approved = f"the AI review approved `{head[:7]}`"
             if carried:
@@ -3914,7 +3922,18 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
             message = (
                 f"✅ Checks passed and {approved}. This pull request is ready for a human decision."
             )
-        if ends == "ready" and (confirm or decide):
+        if ends == "carry_waits":
+            # The requirements changed after the review and no round carries the change on, so
+            # nothing is left to accept by an approval: the fix round's review judges the
+            # checklist items again on its commit.
+            found["requirements"] = pr
+            message = (
+                f"✅ Checks passed and {approved}. The requirements changed since then, and no "
+                "round carries the change on yet, so NexKit does not accept this pull request. "
+                "Comment `/nexkit fix <the change>` here, or request changes in a review that "
+                "says the change, to carry it on. An approval starts nothing until then."
+            )
+        elif ends == "ready" and (confirm or decide):
             message += _for_person(cfg, review, confirm, decide)
             if decide:
                 # A person's approval of this head accepts them (`maintain.merge_approved`).

@@ -301,7 +301,9 @@ configuration. It merges, accepts the checklist items a person decides or starts
 engine answers. When the stored state already holds that name, because `take` stored the review in
 the item's group, the stored answer is carried out and the engine is not asked again: a pending
 `accept` merges (so does a hold on the accepting item, which `merge_approved` then says), and
-attention `accept` accepts the items. A hold, an implement round that still runs, a pull request
+attention `accept` accepts the items, unless a change of requirements stands, which no approval
+ends (`requirements_uncarried` names the one that no fix round carries, where the approval's own
+run replies on the pull request). A hold, an implement round that still runs, a pull request
 with no round and a round whose outcome takes no approval stay the host's. An engine that refuses to
 answer leaves GitHub as it was.
 
@@ -3965,9 +3967,12 @@ def _on_base(gh, cfg, item, observed, pull):
 # round is ready for a person, or merges, or a hold keeps its merge back; an automatic fix
 # round starts, a fix round that carries a writer's change of requirements starts (`carry_on`),
 # the item waits for the base branch's failure to end, or a hold keeps it back; or a person
-# decides what still fails.
+# decides what still fails. A round that passes while a writer's change of requirements stands
+# and no fix round is pending to carry it ends as `carry_waits`: it is `ready` for the report, and
+# its text says that only a fix request or a review that requests changes carries the change on.
 ROUND_ENDS = (
     "ready",
+    "carry_waits",
     "merge",
     "held_merge",
     "auto_fix",
@@ -4316,6 +4321,19 @@ def _review_output(review):
     }
 
 
+def requirements_uncarried(state):
+    """Whether the state document `state` holds a writer's change of requirements that no fix
+    round is pending to carry on: only a person's `/nexkit fix` or a review that requests changes
+    carries it then, and no approval or tick ends it."""
+    return (
+        bool(state)
+        and "requirementsChanged" in state
+        and not any(
+            a["kind"] == "runAgent" and a.get("stage") == "fix" for a in state.get("pending") or []
+        )
+    )
+
+
 def _round_end(answer, recheck):
     """`ROUND_ENDS`' name for the engine's `answer` after a round's review."""
     state, actions = answer["state"], answer["actions"]
@@ -4336,6 +4354,8 @@ def _round_end(answer, recheck):
     reason = (kinds.get("needPerson") or {}).get("reason")
     if reason == "roundsUsedUp":
         return "recheck_failed" if recheck else "needs_human"
+    if reason == "accept" and requirements_uncarried(state):
+        return "carry_waits"
     if reason in ("accept", "unverifiableCriterion", "personChecklistItem"):
         return "ready"
     raise Unfit(
@@ -4745,9 +4765,10 @@ def approved(gh, cfg, issue, pr, run, commit, actor, write=False, review=None, n
     alone (`stored`, `decide`).
     When the stored state already holds the approval's event, because `take` stored it in the
     item's group, the stored answer is carried out and the engine is not asked again: a pending
-    `accept` merges, and attention `accept` accepts the items a person decides. Only the `step`
-    run in the item's group passes `write`, which stores the answer; the approval's own run in
-    its group `approved-N` only previews. Raises `Refused`, with no configuration or no state
+    `accept` merges, and attention `accept` accepts the items a person decides, unless a change
+    of requirements stands, which no approval ends. Only the `step` run in the item's group passes
+    `write`, which stores the answer; the approval's own run in its group `approved-N` only
+    previews. Raises `Refused`, with no configuration or no state
     to decide on."""
     decide_items = bool(run.get("decide"))
     doc = stored(gh, cfg, issue)[1] if cfg is not None else None
@@ -4760,7 +4781,12 @@ def approved(gh, cfg, issue, pr, run, commit, actor, write=False, review=None, n
         held = doc["hold"] and doc["state"] == "accepting"
         if held or any(action["kind"] == "accept" for action in doc["pending"]):
             return "merge"
-        if decide_items and (doc["attention"] or {}).get("reason") == "accept":
+        # No approval ends a change of requirements, so it accepts no checklist item either.
+        if (
+            decide_items
+            and (doc["attention"] or {}).get("reason") == "accept"
+            and "requirementsChanged" not in doc
+        ):
             return "accept"
         return "none"
     fields = {"by": _person(actor or "someone", "writer"), "changeId": str(pr)}

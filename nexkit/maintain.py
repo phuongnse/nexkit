@@ -1525,10 +1525,12 @@ def _approval(gh, cfg, decision, run, write=False):
 
 def send_approval(gh, cfg, decision, workflow, ref):
     """The run of a writer's approval of a NexKit pull request, in its own group
-    `approved-N`: it writes nothing on GitHub, and no state, but a `step` dispatch for the pull
+    `approved-N`: it writes no state, and on GitHub only a `step` dispatch for the pull
     request's issue, so the merge runs in the issue's queue behind the rounds and commands
-    already there (`merge_approved`). It sends the step
-    only when the engine answers that the approval merges or accepts (`host.approved`) and the
+    already there (`merge_approved`), or, when a change of requirements stands that no fix round
+    carries (`host.requirements_uncarried`) and the approval starts nothing, one reply on the
+    pull request that says why and what carries the change on (`_uncarried_reply`). It sends the
+    step only when the engine answers that the approval merges or accepts (`host.approved`) and the
     read-only checks of `merge_approved` pass, since GitHub keeps one waiting run for the
     queue and a needless step could replace a command that waits. Returns lines for the log."""
     line, _, run = _unapprovable(gh, decision)
@@ -1536,7 +1538,7 @@ def send_approval(gh, cfg, decision, workflow, ref):
         return [line]
     answer, line = _approval(gh, cfg, decision, run)
     if line:
-        return [line]
+        return [_uncarried_reply(gh, cfg, decision) or line] if answer == "none" else [line]
     pr, issue = decision["pr"], decision["issue"]
     actor = decision.get("actor") or "someone"
     commit = decision.get("commit")
@@ -1549,6 +1551,38 @@ def send_approval(gh, cfg, decision, workflow, ref):
     except GitHubError as exc:
         return [f"Could not send @{actor}'s approval of #{pr} to #{issue}'s queue: {exc}"]
     return [f"#{pr}: sent @{actor}'s approval to #{issue}'s queue."]
+
+
+def _uncarried_reply(gh, cfg, decision):
+    """The log line of the one reply that `decision`'s approval gets on its pull request when the
+    item's stored state holds a change of requirements that no fix round carries, since the
+    approval starts nothing then and would look dropped; None, with nothing written, otherwise.
+    It reads the stored state and writes no state, so it is no second writer of the item. The
+    text holds only the approver's login in a code span, so it mentions no one again, a short
+    commit id and fixed text."""
+    # `report` and `host` import this module.
+    from . import host
+
+    pr, issue = decision["pr"], decision["issue"]
+    try:
+        doc = host.stored(gh, cfg, issue)[1]
+    except host.Refused:
+        return None
+    if not host.requirements_uncarried(doc):
+        return None
+    # Only what GitHub allows in a login and a commit id gets into the text.
+    actor = decision.get("actor") or ""
+    actor = actor if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9\[\]-]*", actor) else "someone"
+    commit = decision.get("commit") or ""
+    of = f" `{commit[:7]}`" if re.fullmatch(r"[0-9a-f]{7,64}", commit) else ""
+    gh.comment(
+        pr,
+        f"`@{actor}` approved{of}, and that starts nothing: the requirements changed since the "
+        "review, and no round carries the change on yet. Comment `/nexkit fix <the change>` on "
+        "this pull request, or request changes in a review that says the change, to carry it on. "
+        "The checks and the review then run again.",
+    )
+    return f"#{pr}: @{actor}'s approval starts nothing while the change waits for a fix; replied."
 
 
 def merge_approved(gh, cfg, decision, workflow, ref):

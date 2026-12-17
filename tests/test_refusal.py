@@ -13,7 +13,7 @@ from nexkit.refusal import codeowners, explain, owners_of
 from nexkit.state import render_run
 from nexkit.status import collect
 from tests.support import IMPLEMENT_OUTPUT, FakeGitHub, make_config, play_sweep
-from tests.test_host import ACCEPT_ATTENTION, RoundCase, restate, round_stored
+from tests.test_host import ACCEPT_ATTENTION, RoundCase, engine_run, restate, round_stored
 from tests.test_report import HEAD, review_result
 
 # What GitHub answers when a ruleset refuses a merge for a code owner review.
@@ -453,6 +453,64 @@ class ApprovedMergeTests(RoundCase):
         )
         self.assertEqual(self.approve(cfg), self.send(cfg))
         self.assertEqual((self.gh.merged, self.gh.dispatches), ([], []))
+
+    def uncarried(self, carrying=False):
+        """The item as a writer's change of requirements after the review leaves it: ready, with
+        attention `accept`, and no fix round pending, or with the round that carries it."""
+        pending = [engine_run("fix", HEAD)] if carrying else []
+        change = {"since": "2026-12-17T03:16:08Z", "carrying": True}
+        return restate(
+            self.gh,
+            5,
+            state="ready",
+            pending=pending,
+            attention=ACCEPT_ATTENTION,
+            requirementsChanged=change,
+        )
+
+    def test_an_approval_while_an_uncarried_change_of_requirements_stands_gets_one_reply(self):
+        self.uncarried()
+        before = self.world()
+        [line] = self.send(commit=HEAD)
+        self.assertEqual(
+            line,
+            "#6: @olivia's approval starts nothing while the change waits for a fix; replied.",
+        )
+        [reply] = self.gh.comments(6)[len(before[0].get(6, [])) :]
+        text = reply["body"]
+        self.assertIn("`@olivia` approved `" + HEAD[:7] + "`, and that starts nothing", text)
+        self.assertIn("`/nexkit fix <the change>`", text)
+        self.assertIn("request changes in a review", text)
+        self.assertNotIn(" @olivia", text)
+        # Nothing else: no merge, no dispatch, no status, no state.
+        self.assertEqual((self.gh.merged, self.gh.dispatches), ([], []))
+        after = self.world()
+        self.assertEqual(after[1:], before[1:])
+        # The run in the item's group takes the approval as nothing too, and replies no second time.
+        self.assertEqual(
+            self.approve(), ["#6: nothing waits for an approval here, so it starts nothing."]
+        )
+        self.assertEqual((self.gh.merged, self.gh.dispatches), ([], []))
+
+    def test_an_approval_while_a_fix_round_carries_the_change_of_requirements_gets_no_reply(self):
+        self.uncarried(carrying=True)
+        before = self.world()
+        [line] = self.send(commit=HEAD)
+        self.assertEqual(line, "#6: nothing waits for an approval here, so it starts nothing.")
+        self.assertEqual((self.world(), self.gh.merged, self.gh.dispatches), (before, [], []))
+
+    def test_an_approval_the_state_already_holds_accepts_no_item_while_a_change_stands(self):
+        doc = self.uncarried()
+        run = {"decide": ["The change adds no exception to a check"], "head": HEAD}
+        held = restate(self.gh, 5, recentEvents=[*doc["recentEvents"], "review-77"])
+        args = (self.gh, self.cfg, 5, 6, run, HEAD, "olivia")
+        self.assertEqual(host.approved(*args, review=77), "none")
+        # With the change carried, the same stored approval accepts the items, as before.
+        rest = {k: v for k, v in held.items() if k != "requirementsChanged"}
+        restate_all = {**rest, "revision": held["revision"] + 1}
+        read = item_state.read(self.gh, 5)
+        self.assertTrue(item_state.write(self.gh, 5, restate_all, read))
+        self.assertEqual(host.approved(*args, review=77), "accept")
 
     def test_an_approval_under_a_hold_still_accepts_the_items_with_merge_auto_off(self):
         self.decided(merge_auto=False)

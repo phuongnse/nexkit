@@ -28,6 +28,10 @@ With autopilot, the round ends as `carry_on`: its comment says that the requirem
 
 Without autopilot, or while a label holds the issue, the round ends as `merge_refused`, and its comment and mention say to comment `/nexkit fix <the change>` on the pull request. A pull request with no such change merges as before, also when the only new comments come from people who cannot write.
 
+A review round can also end while such a change stands and no fix round carries it. The round ends as `ready`, and its comment says that the requirements changed and no round carries the change on yet. The comment, the mention and `nexkit status` name `/nexkit fix <the change>`, or a review that requests changes, and not an approval. The comment lists no checklist items for an approval to accept: the review after the fix round judges them again on its commit.
+
+An approval of that pull request merges nothing and accepts nothing. It gets one reply on the pull request that says why and what carries the change on. The reply names the approver in a code span and mentions no one.
+
 A part that autopilot filed does not merge while a split issue above it is being planned again or revised, or has a writer's change that no plan holds yet. This holds at any level, up to the issue that was split first, and only along parts that autopilot filed. A round that is already running finishes, and its checks and review are recorded as usual. Only its merge waits.
 
 A closed issue above a part holds nothing, whatever a writer wrote on it after its plan, since autopilot never plans a closed issue again. The walk up ends at the first closed issue, and the issues above it are not looked at.

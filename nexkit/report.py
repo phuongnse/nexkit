@@ -2158,6 +2158,8 @@ def merge_pull(gh, cfg, target, row, message, workflow, default_branch):
     if ended:
         # A person merged or closed it first, which may also have closed its issue: there
         # is nothing left to merge, and nobody to ask. A merge is the engine's to end.
+        if _merged(pull) and target.get("merged"):
+            return _merged_again(gh, cfg, target, row, pull, closed, workflow, default_branch)
         if _merged(pull):
             refused = _seen(gh, cfg, target, message, _seen_by(pull, head, merged=True), "accepted")
             if refused:
@@ -2224,13 +2226,42 @@ def merge_pull(gh, cfg, target, row, message, workflow, default_branch):
     # The merge went through, so the item's state says so, whether or not the issue closed or has
     # a parent. A refusal changes nothing on GitHub: it only leaves the state as it was.
     state, refused = _merge_stored(gh, cfg, target)
+    return _after_merge(
+        gh, cfg, target, row, message, closed, lines, state, refused, workflow, default_branch
+    )
+
+
+def _after_merge(
+    gh,
+    cfg,
+    target,
+    row,
+    message,
+    closed,
+    lines,
+    state,
+    refused,
+    workflow,
+    default_branch,
+    start=True,
+):
+    """What follows NexKit's merge of `target`'s pull request, which went through: ("merged", the
+    round's text), `message` being its text so far and `lines` what the close of the issue said.
+    `closed` says that the issue is closed, and `state` and `refused` are `_merge_stored`'s. The
+    close that the state holds is stored, the parents end, the head branch goes, the runs of
+    `merge.after_workflows` start when `start`, and the conflict sweep runs. A merge that a
+    report already carried out, which `report-wait` ran again, starts no `after_workflows` run
+    again, since its first try finished that step. The sweep runs again safely: `route` drops a
+    second round on one base commit."""
+    pr = target["pr"]
     _close_stored(gh, cfg, target["issue"])
     if closed:
         # At once, for this round's comment; the `issues: closed` run finds nothing left.
         lines += _parent_ends(gh, cfg, target, state, refused)
     lines += delete_head_branch(gh, pr)
-    runs = []
-    started = after_merge(gh, after_workflows(cfg), target["base"], runs)
+    runs, started = [], ""
+    if start:
+        started = after_merge(gh, after_workflows(cfg), target["base"], runs)
     if runs:
         row["after_merge"] = runs
     if cfg["conflicts"]["auto_resolve"]:
@@ -2248,6 +2279,44 @@ def merge_pull(gh, cfg, target, row, message, workflow, default_branch):
         started = "\n".join(filter(None, [started, *swept]))
     parts = ["\n".join(lines), started]
     return "merged", message + "".join(f"\n\n{part}" for part in parts if part)
+
+
+def _merged_again(gh, cfg, target, row, pull, closed, workflow, default_branch):
+    """("merged", the round's text) for a pull request that NexKit's own merge merged, which a
+    `report` that `report-wait` ran again finds merged: the stored state holds the merge's
+    `accepted` result (`host.round_ended`), so nothing is sent to the engine again, and only what
+    the merge left to do is carried out (`_after_merge`). An issue still open is closed here. One
+    that is closed was closed by NexKit's merge, through its own close or GitHub's `Closes`
+    line, which GitHub shows alike. The runs of `merge.after_workflows` are not started again."""
+    pr, head = target["pr"], target["head"]
+    message = f"✅ Checks and AI review passed; merged `{head[:7]}`."
+    if closed:
+        closed, lines = True, [closed_line(target["issue"], True)]
+    else:
+        closed, lines = close_merged_issue(gh, target["issue"], pr, pull.get("merge_commit_sha"))
+    from .host import Refused, Unfit, stored
+
+    refused = None
+    try:
+        state = stored(gh, cfg, target["issue"], unread=True)[1]
+        if state is None:
+            raise Unfit("The item has no state to decide on.")
+    except (GitHubError, Refused) as error:
+        state, refused = None, error
+    return _after_merge(
+        gh,
+        cfg,
+        target,
+        row,
+        message,
+        closed,
+        lines,
+        state,
+        refused,
+        workflow,
+        default_branch,
+        start=False,
+    )
 
 
 def _requirements_guard(gh, cfg, target, message):
@@ -3995,6 +4064,8 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
             target = {"pr": pr, "head": head, "issue": decision["issue"], "base": decision["base"]}
             # A required check that failed gets its fix round through this round's state.
             target.update(state=state, state_comment=comment_id, state_read=read)
+            # A report that ran again after NexKit's merge went through: the merge is not new.
+            target["merged"] = bool(seen.get("merged"))
             outcome, message = merge_pull(
                 gh, cfg, target, row, message, workflow_file(workflow_ref), default_branch
             )

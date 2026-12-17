@@ -20,6 +20,7 @@ import json
 import os
 import re
 import tempfile
+import time
 import unittest
 import zipfile
 from datetime import UTC, datetime, timedelta
@@ -2765,6 +2766,13 @@ class ScenarioTests(unittest.TestCase):
         and a writer's question on pull request 6 while the automatic fix round runs, with
         `merge.auto` on. Returns (pipe, the played commands, the fix runs' inputs)."""
         fixes = []
+        # The comments carry the real time to the second, and the last round's note counts the
+        # comments from the second of the change it carries. A turn of the second between the two
+        # comments would drop the first from that note, so the play starts early in a second,
+        # which leaves it well over half a second to end in.
+        late = datetime.now(UTC).microsecond
+        if late > 400_000:
+            time.sleep((1_000_000 - late) / 1_000_000 + 0.01)
 
         def now():
             return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")

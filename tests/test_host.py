@@ -4679,28 +4679,16 @@ STATE_READ_AS_MISSING = (
     "so the engine refuses it and the report ends `needs_human` with the step to report a NexKit "
     "bug, without raising, so that `report-wait` never runs it again"
 )
-REVIEW_POSTED_TWICE = (
-    "`post_review` creates a new review on every try, so a second try posts it again"
-)
 
 
 def not_filed(*causes):
     return "not filed yet: " + "; and ".join(causes)
 
 
-# The positions of the `merged` round, as (method, n), after the review was posted, and of the
-# `fix` round. A stop that comes later than the merge, or than the save of the pull request's
-# state, fails for the review posted twice as well. The take of the writers' changes before the
-# round's end (`report._take_changes`) reads three comment lists, calls 2 to 4, so the later ones
-# count from 5, and a stop inside it only warns.
-MERGED_AFTER_REVIEW = (
-    ("comments", 7),
-    ("issue_comment", 0),
-    ("update_comment", 0),
-    ("comments", 9),
-    ("issue_comment", 1),
-    ("update_comment", 1),
-)
+# The positions of the `merged` round, as (method, n), after its merge, and of the `fix` round
+# after the pull request's state was saved. The take of the writers'
+# changes before the round's end (`report._take_changes`) reads three comment lists, calls 2 to 4,
+# so the later ones count from 5, and a stop inside it only warns.
 MERGED_AFTER_MERGE = (
     ("comments", 20),
     ("comment", 1),
@@ -4708,28 +4696,11 @@ MERGED_AFTER_MERGE = (
     ("comments", 22),
     ("comment", 3),
 )
-FIX_AFTER_REVIEW = (*MERGED_AFTER_REVIEW, ("comments", 10), ("comment", 0))
 FIX_AFTER_SAVE = (("comment", 1), ("dispatch", 0), ("comments", 12), ("comment", 2))
 KNOWN = {
-    **{
-        (scenario, status, "comments", 5): not_filed(STATE_READ_AS_MISSING)
-        for scenario in ("merged", "fix")
-        for status in (403, 502)
-    },
-    **{
-        (scenario, status, *at): not_filed(REVIEW_POSTED_TWICE)
-        for scenario, positions in (
-            ("merged", MERGED_AFTER_REVIEW),
-            ("fix", (*FIX_AFTER_REVIEW, *FIX_AFTER_SAVE)),
-        )
-        for at in positions
-        for status in (403, 502)
-    },
-    **{
-        ("merged", status, *at): not_filed(REVIEW_POSTED_TWICE)
-        for at in MERGED_AFTER_MERGE
-        for status in (403, 502)
-    },
+    (scenario, status, "comments", 5): not_filed(STATE_READ_AS_MISSING)
+    for scenario in ("merged", "fix")
+    for status in (403, 502)
 }
 
 
@@ -4858,8 +4829,7 @@ class ReportStoppedTest(RoundCase):
                 self.assertFalse(found["bug"], "a comment tells people to report a NexKit bug")
 
     def test_a_fix_round_is_counted_and_started_once_after_the_state_was_saved(self):
-        """`reviews` is left out until a report run again posts its review once; the test above
-        compares it for every position that `KNOWN` does not list."""
+        """The round's dispatches hold one `fix`, and nothing else differs."""
         for code in self.ERRORS:
             for at in FIX_AFTER_SAVE:
                 with self.subTest(code=code, at=at):
@@ -4869,11 +4839,9 @@ class ReportStoppedTest(RoundCase):
                         d for d in found["replay"]["dispatches"] if d["inputs"]["command"] == "fix"
                     ]
                     self.assertEqual(len(started), 1)
-                    self.assertEqual([f for f in found["differs"] if f != "reviews"], [])
+                    self.assertEqual(found["differs"], [])
 
     def test_a_report_stopped_after_its_merge_ends_merged(self):
-        # What still differs from the round that was never stopped is its reviews, since a second
-        # try posts the review again.
         swept = self.sweep()
         for code in self.ERRORS:
             for at in MERGED_AFTER_MERGE:
@@ -4882,7 +4850,7 @@ class ReportStoppedTest(RoundCase):
                     found = swept[key]
                     self.assertTrue(found["stopped"])
                     self.assertEqual(found["replay"]["outcome"]["outcome"], "merged")
-                    self.assertLessEqual(set(found["differs"]), {"reviews"})
+                    self.assertEqual(found["differs"], [])
                     self.assertFalse(found["bug"])
 
     def test_each_listed_position_is_recorded_and_still_fails(self):

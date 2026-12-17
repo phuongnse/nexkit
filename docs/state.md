@@ -15,6 +15,7 @@ All state is on GitHub: in the comments and issue texts below, in the commit sta
 | Run comment | One comment for each command or round. Its record holds the status, the outcome and the agents of each stage. | `nexkit:run` |
 | Continuation of a run report | Each comment after the run's first one. It names the run comment and its own number. | `nexkit:run-part` |
 | Continuation of a long text | Comments that continue a long plan, run report or review. Hidden lines say which `<details>` blocks they reopen or close. | `nexkit:split-start`, `nexkit:split-end` |
+| Review of a round | The first line of each review that NexKit's App posts on a pull request. It names the workflow run that posted the review, so a `report` run again in the same run finds it. See [Comments and markers](security.md#comments-and-markers). | `nexkit:review-run` |
 | Pull request state | The pull request's state comment, edited in place. Its record holds the latest feedback. | `nexkit:state` |
 | Item state | The `### NexKit state` comment of an open issue, or of a person's pull request that gets a non-approving review or a `/nexkit` command. Its record holds the engine's state. A cursor line before it holds the newest source taken. See [the GitHub host](github-host.md#take-and-store-events-one-at-a-time). | `nexkit:item-state`, `nexkit:item-since` |
 | Autopilot record | One comment per issue that autopilot worked on, edited in place. It names the command that autopilot started last. | `nexkit:autopilot` |

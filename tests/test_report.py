@@ -17,6 +17,7 @@ from nexkit.github import GitHubError, run_url
 from nexkit.maintain import WAIT_INPUTS
 from nexkit.progress import trigger
 from nexkit.report import (
+    REVIEW_RUN_PREFIX,
     STATUS_CUT,
     after_merge,
     apply_criteria,
@@ -31,6 +32,7 @@ from nexkit.report import (
     review_body,
     review_comments,
     review_failure,
+    review_run_marker,
     run_status,
     shortened_line,
     status_text,
@@ -4062,6 +4064,13 @@ class ShortenedTextsTests(ReportCase):
         self.assertEqual(shortened_line(None, {"shortened": [{"kept": 1}]}), "")
 
 
+def unmarked(body):
+    """A review's text without the hidden line that names the run that posted it, which a run
+    in Actions (`GITHUB_RUN_ID`) adds."""
+    first, _, rest = body.partition("\n")
+    return rest if first.startswith(REVIEW_RUN_PREFIX) else body
+
+
 class LongReviewTests(ReportCase):
     """A review longer than GitHub keeps in one review continues in comments on the pull
     request, with no text cut."""
@@ -4108,7 +4117,9 @@ class LongReviewTests(ReportCase):
         checks = [
             {"name": "test", "run": "make test", "exit_code": 0, "passed": True, "output": ""}
         ]
-        chunks = [created["body"][: -len(end)]] + [c["body"].split("\n\n", 1)[1] for c in parts]
+        chunks = [unmarked(created["body"])[: -len(end)]] + [
+            c["body"].split("\n\n", 1)[1] for c in parts
+        ]
         joined = join_text(chunks)
         self.assertEqual(joined, inert_markers(review_body({"output": given}, checks)))
         for item in given["findings"]:
@@ -4127,7 +4138,7 @@ class LongReviewTests(ReportCase):
         self.run_report()
         [created] = self.gh.created_reviews
         self.assertEqual(
-            created["body"],
+            unmarked(created["body"]),
             review_body(
                 review_result(),
                 [{"name": "test", "run": "make test", "exit_code": 0, "passed": True}],
@@ -4159,6 +4170,86 @@ class LongReviewTests(ReportCase):
         self.assertEqual(len(attempts), 1)
         self.assertIn("::warning::Part 2 of the review could not be posted", out.getvalue())
         self.assertEqual(len(self.gh.created_reviews), 1)
+
+    def test_a_review_starts_with_the_run_that_posted_it_and_every_part_fits(self):
+        with mock.patch.dict(os.environ, {"GITHUB_RUN_ID": "4242"}):
+            post_review(self.gh, 6, HEAD, review_body(self.long_review(), None))
+        [created] = self.gh.created_reviews
+        self.assertTrue(created["body"].startswith(review_run_marker("4242")))
+        self.assertLessEqual(len(created["body"]), TEXT_LIMIT)
+        self.assertTrue(self.parts())
+        for part in self.parts():
+            self.assertLessEqual(len(part["body"]), TEXT_LIMIT)
+            self.assertNotIn(REVIEW_RUN_PREFIX, part["body"])
+
+    def test_a_review_without_a_run_has_no_marker(self):
+        env = {k: v for k, v in os.environ.items() if k != "GITHUB_RUN_ID"}
+        with mock.patch.dict(os.environ, env, clear=True):
+            post_review(self.gh, 6, HEAD, "### review")
+        [created] = self.gh.created_reviews
+        self.assertEqual(created["body"], "### review")
+
+    def test_a_second_post_in_the_same_run_creates_no_second_review(self):
+        with mock.patch.dict(os.environ, {"GITHUB_RUN_ID": "4242"}):
+            post_review(self.gh, 6, HEAD, "### review")
+            post_review(self.gh, 6, HEAD, "### review")
+        self.assertEqual(len(self.gh.created_reviews), 1)
+
+    def test_a_second_post_of_a_long_review_posts_no_second_part(self):
+        body = review_body(self.long_review(), None)
+        with mock.patch.dict(os.environ, {"GITHUB_RUN_ID": "4242"}):
+            post_review(self.gh, 6, HEAD, body)
+            parts = len(self.parts())
+            post_review(self.gh, 6, HEAD, body)
+        self.assertEqual(len(self.gh.created_reviews), 1)
+        self.assertEqual(len(self.parts()), parts)
+
+    def test_a_review_of_a_person_or_the_actions_bot_does_not_stop_the_post(self):
+        first = review_run_marker("4242") + "### review"
+        for login, kind in (("alice", "User"), ("github-actions[bot]", "Bot")):
+            with self.subTest(login=login):
+                gh = FakeGitHub()
+                gh.pr_reviews[6].append(
+                    {
+                        "id": 1,
+                        "user": {"login": login, "type": kind},
+                        "commit_id": HEAD,
+                        "body": first,
+                        "state": "COMMENTED",
+                    }
+                )
+                with mock.patch.dict(os.environ, {"GITHUB_RUN_ID": "4242"}):
+                    post_review(gh, 6, HEAD, "### review")
+                self.assertEqual([r["body"] for r in gh.created_reviews], [first])
+
+    def test_an_app_review_of_another_run_head_or_text_does_not_stop_the_post(self):
+        first = review_run_marker("4242") + "### review"
+        for name, review in {
+            "another run": review_run_marker("4241") + "### review",
+            "changed text": first + " edited",
+            "another head": first,
+        }.items():
+            with self.subTest(name=name):
+                gh = FakeGitHub()
+                gh.pr_reviews[6].append(
+                    {
+                        "id": 1,
+                        "user": {"login": BOT_LOGIN, "type": "Bot"},
+                        "commit_id": "other" if name == "another head" else HEAD,
+                        "body": review,
+                        "state": "COMMENTED",
+                    }
+                )
+                with mock.patch.dict(os.environ, {"GITHUB_RUN_ID": "4242"}):
+                    post_review(gh, 6, HEAD, "### review")
+                self.assertEqual([r["body"] for r in gh.created_reviews], [first])
+
+    def test_a_review_that_cannot_be_read_is_not_posted_without_looking(self):
+        with mock.patch.dict(os.environ, {"GITHUB_RUN_ID": "4242"}):
+            with mock.patch.object(self.gh, "reviews", side_effect=GitHubError(502, "down")):
+                with self.assertRaises(GitHubError):
+                    post_review(self.gh, 6, HEAD, "### review")
+        self.assertEqual(self.gh.created_reviews, [])
 
 
 class LinkedTextsTests(ReportCase):

@@ -146,6 +146,11 @@ hold:
   ends the comment or issue. A marker that names what an issue or comment is, and the people a
   mention names, counts only at the start of its text.
 
+  A review of NexKit's App starts with a run marker that names the workflow run that posted it.
+  It counts only in a review of the App on the same head whose whole text equals what the run
+  would post, so a review that someone edited, or one of another author, never counts. The
+  marker holds only the run's number and sits ahead of any agent text.
+
   A plan's profile record and an advisory
   part's marker count only on the line after the first marker. The cursor of a work item's state
   comment, which names the newest source that NexKit took from GitHub, counts only on the line

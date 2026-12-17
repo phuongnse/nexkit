@@ -146,7 +146,7 @@ GitHub shows a round's checks and its review separately, so each is stored as it
 
 - With the round's checks pending, a hold goes first while the state is not held, then the checks' result and then the review's.
 - With the checks pending again, as after a usage limit or a transient stop of the review, which the engine runs again as its checks first, the new run's checks and then the review's result go, and the round is decided on them. With the review's agent pending after a run that was lost, only the review's result goes.
-- With neither, the round waits for a person with that reason.
+- With neither, the round waits for a person with that reason. The exception is a `report` run again in the same run, as after GitHub's rate limit stopped it, whose review result is already stored: it sends nothing and carries out the answer that the stored state holds.
 
 The automatic fix rounds used, a transient review's runs again and the conflict rounds used are the stored counts.
 

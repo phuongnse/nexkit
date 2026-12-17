@@ -2126,7 +2126,7 @@ class RefusedTest(HostCase):
     def test_an_unreadable_state_comment_leaves_its_item_to_a_person_and_holds_up_no_other(self):
         # A state document of a later schema, as an engine rolled back would find: it replaces
         # the stored one, and no second state comment is posted.
-        doc = {"schemaVersion": 5, "revision": 3, "item": "5", "newField": 1}
+        doc = {"schemaVersion": 6, "revision": 3, "item": "5", "newField": 1}
         data = base64.b64encode(json.dumps(doc).encode()).decode()
         stored, _ = item_state.read(self.gh, 5)
         self.gh.update_comment(stored["id"], f"### NexKit state\n\n{item_state.PREFIX}{data} -->")
@@ -4408,26 +4408,16 @@ class AfterRoundTest(RoundCase):
             "auto_fix",
         )
 
-    def test_a_passing_round_with_a_change_of_requirements_no_round_carries_ends_as_carry_waits(
-        self,
-    ):
+    def test_a_passing_round_ends_ready_whether_or_not_a_change_of_requirements_stands(self):
+        # The engine's cause tells the uncarried change (`round_ended` hands it out as
+        # `seen["cause"]`), so the end is `ready` and the host reads nothing in the state.
         accept = {"kind": "needPerson", "reason": "accept"}
-        change = {"since": "2026-12-17T03:16:08Z", "carrying": True}
         state = {"state": "ready", "hold": False, "waits": [], "pending": []}
-        held = {**state, "requirementsChanged": change}
-        self.assertEqual(
-            host._round_end({"state": held, "actions": [accept]}, False), "carry_waits"
-        )
-        # Without a change of requirements, or while a fix round is pending to carry it, the
-        # round is `ready` as before.
-        self.assertEqual(host._round_end({"state": state, "actions": [accept]}, False), "ready")
-        fix = {"kind": "runAgent", "stage": "fix", "by": "person"}
-        pending = {**held, "pending": [fix]}
-        self.assertEqual(host._round_end({"state": pending, "actions": [accept]}, False), "ready")
-        self.assertTrue(host.requirements_uncarried(held))
-        self.assertFalse(host.requirements_uncarried(pending))
-        self.assertFalse(host.requirements_uncarried(state))
-        self.assertFalse(host.requirements_uncarried(None))
+        held = {**state, "requirementsChanged": {"since": "2026-12-17T03:16:08Z"}}
+        for doc in (state, held):
+            with self.subTest(change="requirementsChanged" in doc):
+                answer = {"state": doc, "actions": [accept]}
+                self.assertEqual(host._round_end(answer, False), "ready")
 
     def uncarried(self, cfg=None):
         """A passing review round on pull request 6, stored while a change of requirements stands
@@ -4457,12 +4447,39 @@ class AfterRoundTest(RoundCase):
         self.assertNotIn('"decide"', round_comment)
         doc = item_state.read(self.gh, 5)[1]
         self.assertEqual(doc["attention"]["reason"], "accept")
+        self.assertEqual(doc["attention"]["cause"], "requirementsUncarried")
         # `nexkit status` reads the round's stored attention, and gives the same step.
         [item] = [
             i for i in status.collect(self.gh, cfg, workers=1)["needs_person"] if i["number"] == 6
         ]
         self.assertIn("/nexkit fix <the change>", item["reason"])
         self.assertNotIn("approve", item["reason"])
+
+    def reported_cause(self, change):
+        """The `cause` that `report` reads in the engine's answer after a passing round, with or
+        without a change of requirements stored after the review."""
+        self.candidate(review=review_result())
+        self.store_round()
+        if change:
+            restate(self.gh, 5, requirementsChanged={"since": "2026-12-17T03:16:08Z"})
+        given = []
+        real = host.after_round
+
+        def after(*args, **kwargs):
+            end = real(*args, **kwargs)
+            given.append(inspect.signature(real).bind(*args, **kwargs).arguments["seen"])
+            return end
+
+        with mock.patch.object(host, "after_round", side_effect=after):
+            self.assertEqual(self.run_report()["outcome"], "ready")
+        [seen] = given
+        return seen["cause"]
+
+    def test_the_cause_of_an_uncarried_change_is_read_from_the_engine_s_answer(self):
+        self.assertEqual(self.reported_cause(change=True), "requirementsUncarried")
+
+    def test_a_passing_round_with_no_change_of_requirements_has_no_cause(self):
+        self.assertIsNone(self.reported_cause(change=False))
 
     def test_each_end_the_engine_answers_is_carried_out(self):
         for ends, expected in (

@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
-from nexkit import autopilot, cli, host, item_state, protocol
+from nexkit import autopilot, cli, host, item_state, protocol, report
 from nexkit.config import CONFIG_PATH
 from nexkit.github import GitHubError
 from nexkit.report import READY
@@ -277,11 +277,39 @@ class StatusTests(unittest.TestCase):
             need["reason"],
         )
         # With no conflict, a refusal gives the step for a refused merge and the engine's text.
-        self.stored_doc(5)
         store_fields(self.gh, 5, observed={**seen, "conflicts": False})
         data = collect(self.gh, make_config(), workers=1)
         self.assertIn("merge the pull request yourself", data["needs_person"][0]["reason"])
         self.assertIn("`The accept was refused.`", data["needs_person"][0]["reason"])
+
+    def test_a_reason_that_names_a_pull_request_never_prints_none_without_one(self):
+        reason = {"text": "The engine's text.", "ref": None}
+        seen = {"changeId": "6", "version": "a" * 40, "conflicts": True, "merged": False}
+        seen["empty"] = False
+        for number, name in ((50, "accept"), (51, "acceptRefused")):
+            with self.subTest(reason=name):
+                self.gh.add_issue(number, title=f"Issue {number}")
+                self.stored(number, {**reason, "reason": name}, state="ready", observed=seen)
+                data = collect(self.gh, make_config(), workers=1)
+                [need] = [n for n in data["needs_person"] if n["number"] == number]
+                self.assertEqual(need["kind"], "issue")
+                self.assertNotIn("None", need["reason"])
+                self.assertNotIn("pull request #", need["reason"])
+                self.assertIn("the issue has no open pull request", need["reason"])
+
+    def test_a_blocked_round_is_worded_as_a_stop_of_the_agent_not_as_a_failure(self):
+        blocked = {"reason": "blocked", "text": "The agent asked nothing.", "ref": None}
+        self.stored(5, blocked, state="ready")
+        self.assertEqual(
+            collect(self.gh, make_config(), workers=1)["needs_person"][0]["reason"],
+            host.attention_words(blocked, self.stored_doc(5)),
+        )
+        self.gh.add_pull(6, 5)
+        [need] = collect(self.gh, make_config(), workers=1)["needs_person"]
+        self.assertEqual(need["number"], 6)
+        self.assertTrue(need["reason"].startswith(report.BLOCKED_NOTHING_PULL_DO), need["reason"])
+        self.assertIn("The agent stopped before it finished", need["reason"])
+        self.assertNotIn("failed", need["reason"])
 
     def test_an_issue_with_no_state_comment_gets_no_entry_from_the_engine(self):
         self.command(4, "go", "failure", outcome="agent_error", attention="the run crashed")

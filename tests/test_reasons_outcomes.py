@@ -668,6 +668,17 @@ class OutcomeCase(ReportCase):
         want = stop.pull or 5
         return next((i["reason"] for i in self.entries(stop) if i["number"] == want), None)
 
+    def assert_names_no_reason(self, stop):
+        """The stored state of the case's issue names no reason for a person, and `nexkit status`
+        lists nothing for it: the case is one of `NO_REASON`."""
+        try:
+            doc = item_state.find(self.gh.comments(5))[1] or {}
+        except (item_state.Edited, item_state.StateError):
+            doc = {}
+        pending = [a for a in doc.get("pending") or [] if a.get("kind") == "needPerson"]
+        self.assertEqual((doc.get("attention"), pending), (None, []), NO_REASON[stop.name])
+        self.assertEqual(self.listed(stop), [], NO_REASON[stop.name])
+
     def follow(self, stop, only):
         """Follow the steps `only` of the mention of `stop` and check what each did."""
         again = stop.again
@@ -687,7 +698,8 @@ class OutcomeCase(ReportCase):
                 self.assertEqual(found["action"], "maintain", (step, found))
                 maintain(self.gh, found, stop.cfg, workflow="nexkit.yml", ref="main")
                 play_steps(self.gh, stop.cfg)
-            if step in reasons.ACTIONS and stop.name in UNLISTED:
+            if step in reasons.ACTIONS and stop.name in NO_REASON:
+                self.assert_names_no_reason(stop)
                 continue
             if step in reasons.ACTIONS:
                 self.assertIn(stop.pull or 5, before, f"{step}: the item was not listed before")
@@ -697,15 +709,20 @@ class OutcomeCase(ReportCase):
             self.assertNotIn(stop.pull or 5, self.listed(stop), f"{only}: the item is still listed")
 
 
-# The cases whose reason the engine stores as no attention: a close that GitHub refused leaves the
-# item with none, and required checks that wait are a wait. `nexkit status` lists nothing from the
-# stored state for them, and only the mention names the step. Following it checks what the step
-# does, and not what status lists.
-UNLISTED = {
-    "close failed",
-    "on base, close failed",
-    "close of a pull request refused",
-    "required checks wait on an issue the sweeps do not look at",
+# The cases whose stop the engine stores with no reason for a person, and why. The engine has
+# already decided the end of each, and only GitHub's refusal, or a wait, is left. A host that
+# listed them would decide a step of its own (D20), so `nexkit status` lists no engine reason for
+# them. The mention names the step, and following it checks what the step does. A person who
+# wants status to list these files an issue for the engine to store a reason.
+NO_REASON = {
+    "close failed": "the engine ended the item as `noChange`, and the close that GitHub refused "
+    "is a pending `close` action",
+    "on base, close failed": "the engine ended the item as `noChange`, and the close that GitHub "
+    "refused is a pending `close` action",
+    "close of a pull request refused": "NexKit closes the pull request without asking the "
+    "engine, so the issue has no state comment",
+    "required checks wait on an issue the sweeps do not look at": "the engine accepts the "
+    "change, and the required checks that wait are a wait, not a reason",
 }
 # The cases whose mention asks for every one of its steps, not for any one of them.
 TOGETHER = {

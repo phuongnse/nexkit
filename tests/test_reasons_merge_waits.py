@@ -30,7 +30,7 @@ from tests import reasons
 from tests.support import store_fields
 from tests.test_reasons_engine_merge import CASES as ENGINE_CASES
 from tests.test_reasons_merge_rules import CASES as RULE_CASES
-from tests.test_reasons_outcomes import UNLISTED, OutcomeCase, Stop, config, config_off
+from tests.test_reasons_outcomes import NO_REASON, OutcomeCase, Stop, config, config_off
 from tests.test_report import HEAD, decision
 
 PULL = 6
@@ -376,7 +376,9 @@ class MergeWaitTests(MergeWaitCase):
                 # Status lists the item for the reason that its stored state names, in its own
                 # words, or autopilot's section words it as the mention does.
                 words = [item["reason"] for item in shown]
-                if name not in UNLISTED:
+                if name in NO_REASON:
+                    self.assert_names_no_reason(stop)
+                else:
                     listed = (stop.pull or 5) in self.listed(stop) or stop.reply in words
                     self.assertTrue(listed, "the item is not listed")
                 if pair:

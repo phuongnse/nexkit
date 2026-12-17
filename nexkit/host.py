@@ -4449,7 +4449,16 @@ def _split_kept_words(attention, state, pull, base):
     return autopilot.UNFILED_DO, "not every part of its split was filed"
 
 
+def _no_pull_words(attention):
+    """The words for a stop that names a pull request, when the issue has no open one."""
+    do = "read the issue's comments for why, then comment `/nexkit plan <changes>` to plan it anew"
+    why = "the engine waits for a person, and the issue has no open pull request"
+    return do, _engine_text(why, attention)
+
+
 def _accept_words(attention, state, pull, base):
+    if not pull:
+        return _no_pull_words(attention)
     if requirements_uncarried(state):
         return report.CARRY_DO.format(pr=pull), report.CARRY_WHY
     return report.READY
@@ -4471,7 +4480,9 @@ def _decide_words(attention, state, pull, base):
 
 
 def _refused_words(attention, state, pull, base):
-    if (state.get("observed") or {}).get("conflicts") and pull:
+    if not pull:
+        return _no_pull_words(attention)
+    if (state.get("observed") or {}).get("conflicts"):
         return (
             f"comment `/nexkit fix` on pull request #{pull}, with any rule the conflict needs",
             f"it conflicts with `{base}`, and NexKit starts no more rounds to resolve it",
@@ -4485,6 +4496,14 @@ def _used_up_words(attention, state, pull, base):
         "close the pull request"
     )
     why = "checks or review still need attention, and no automatic fix rounds remain"
+    return do, _engine_text(why, attention)
+
+
+def _blocked_words(attention, state, pull, base):
+    """A round or run that the agent stopped before it finished, as `report` words it."""
+    do, why = report.BLOCKED_NOTHING
+    if pull:
+        do = report.BLOCKED_NOTHING_PULL_DO
     return do, _engine_text(why, attention)
 
 
@@ -4525,7 +4544,7 @@ ATTENTION_WORDS = {
     "acceptRefused": _refused_words,
     "roundsUsedUp": _used_up_words,
     "splitIncomplete": _split_kept_words,
-    "blocked": _failed_words,
+    "blocked": _blocked_words,
     "failed": _failed_words,
     "roundFailed": _failed_words,
     "untrusted": _untrusted_words,

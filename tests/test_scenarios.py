@@ -464,6 +464,9 @@ class Pipeline:
         self.waits.append([d["inputs"]["command"] for d in self.gh.dispatches[before:]])
 
     def run(self, dispatch):
+        """The run of a dispatch, by the outcome that the script gives: `lost` (GitHub never
+        started it), `stall`, `stall_after_agent`, `cancelled` (a newer run in the item's group
+        cancelled it after its round comment), a result with `unreported`, or one that reports."""
         inputs, run_id = dispatch["inputs"], dispatch["run_id"]
         outcome = self.script(self, inputs)
         if outcome == "lost":
@@ -522,6 +525,12 @@ class Pipeline:
             autopilot.after_unreported(self.gh, self.cfg, "nexkit.yml", "main", run_id)
             self.gh.runs[run_id] = {"status": "completed", "conclusion": "failure"}
             self.played.append((inputs["command"], int(inputs["number"]), "unreported"))
+            return
+        if outcome == "cancelled":
+            # A newer run in the item's group cancelled it after it began: GitHub runs neither its
+            # `report` nor its `finish` job, so no sweep starts after it.
+            self.gh.runs[run_id] = {"status": "completed", "conclusion": "cancelled"}
+            self.played.append((inputs["command"], int(inputs["number"]), "cancelled"))
             return
         artifacts = Path(self.tmp.name) / str(run_id)
         needs = self.stages(decision, outcome, artifacts)

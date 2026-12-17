@@ -1212,6 +1212,21 @@ class OutcomesTests(unittest.TestCase):
                     f"docs/state.md lists {name}, which the code does not define",
                 )
 
+    def test_an_uncounted_outcome_never_says_it_counts_against_a_round_limit(self):
+        # Lines are wrapped, so each row is searched with its spaces made one each.
+        for row in table(STATE_PAGE, OUTCOMES_HEADER):
+            text = " ".join(" ".join(row).split())
+            for name in re.findall(r"`([a-z_]+)`", row[0]):
+                if name not in state.UNCOUNTED:
+                    continue
+                with self.subTest(outcome=name):
+                    self.assertNotRegex(
+                        text,
+                        r"counts against `(fix\.max_auto_rounds|conflicts\.max_rounds)`",
+                        f"docs/state.md says outcome {name} counts against a round limit, "
+                        "which the code never counts",
+                    )
+
     def test_the_page_lists_each_run_status_the_code_defines_and_no_other(self):
         # Lines are wrapped, so the page is searched with its spaces made one each.
         text = " ".join(STATE_PAGE.read_text().split())

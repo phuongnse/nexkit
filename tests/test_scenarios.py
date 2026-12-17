@@ -72,7 +72,7 @@ from nexkit.state import (
 )
 from nexkit.status import collect
 from tests import support
-from tests.support import BOT_LOGIN, FIX_OUTPUT, FakeGitHub, counted, make_config
+from tests.support import BOT_LOGIN, FIX_OUTPUT, FakeGitHub, Stopping, counted, make_config
 from tests.test_host import round_stored, split_stored
 from tests.test_item_state import CREATED, HELD, RELEASED
 from tests.test_item_state import step as engine_step
@@ -131,6 +131,9 @@ def ended_jobs(*names):
         for name in names
     ]
 
+
+# How long GitHub's rate limit lasts where `Pipeline.report_stopped` plays it.
+RATE_LIMITED_FOR = timedelta(minutes=30)
 
 # More dispatches than this in one scenario is a loop. `step` runs count apart: each writing
 # issue gets one in every sweep.
@@ -551,20 +554,8 @@ class Pipeline:
             self.played.append((inputs["command"], decision["target"], "superseded"))
             return
         if outcome.get("unreported"):
-            # Every job up to the review succeeded, as the round published and stored its pull
-            # request, and then `report` failed: the run ended without a report.
-            self.gh.jobs[run_id] = ended_jobs("agent", "publish", "verify", "review", "report")
-            if outcome.get("stored_wait"):
-                # An earlier job of the run stored a wait to run the stage again, after a
-                # transient error, before the report failed.
-                host.stage_transient(
-                    self.gh, self.cfg, decision, datetime.now(UTC), "Overloaded.", write=True
-                )
-            if "rate_limit" in outcome:
-                self.rate_limited(run_id, outcome["rate_limit"])
-            autopilot.after_unreported(self.gh, self.cfg, "nexkit.yml", "main", run_id)
-            self.gh.runs[run_id] = {"status": "completed", "conclusion": "failure"}
-            self.played.append((inputs["command"], int(inputs["number"]), "unreported"))
+            number = int(inputs["number"])
+            self.unreported(run_id, inputs["command"], number, outcome, decision, needs, artifacts)
             return
         with contextlib.redirect_stdout(io.StringIO()):
             result = report(
@@ -579,22 +570,88 @@ class Pipeline:
         self.gh.runs[run_id] = {"status": "completed"}
         self.played.append((inputs["command"], decision["target"], result["outcome"]))
 
+    def unreported(self, run_id, command, number, outcome, decision, needs, artifacts):
+        """The end of a run whose `report` failed, though every job up to the review succeeded,
+        as the round published and stored its pull request: the run ended without a report.
+        `rate_limit` leaves the record of a rate limit that stopped it (`rate_limited`), and
+        `report_stops` plays the job's own steps around two tries of `report`
+        (`report_stopped`)."""
+        self.gh.jobs[run_id] = ended_jobs("agent", "publish", "verify", "review", "report")
+        if outcome.get("stored_wait"):
+            # An earlier job of the run stored a wait to run the stage again, after a transient
+            # error, before the report failed.
+            host.stage_transient(
+                self.gh, self.cfg, decision, datetime.now(UTC), "Overloaded.", write=True
+            )
+        if "rate_limit" in outcome:
+            self.rate_limited(run_id, outcome["rate_limit"])
+        if outcome.get("report_stops"):
+            self.report_stopped(run_id, decision, needs, artifacts)
+        autopilot.after_unreported(self.gh, self.cfg, "nexkit.yml", "main", run_id)
+        self.gh.runs[run_id] = {"status": "completed", "conclusion": "failure"}
+        self.played.append((command, number, "unreported"))
+
+    def report_stopped(self, run_id, decision, needs, artifacts):
+        """The steps of the `report` job (`pipeline.yml`) when GitHub's rate limit stops its
+        first try, and its try after the wait fails with a server error: `report` fails at its
+        first `set_status`, which is before it stores the round's results, so the item stays
+        `checking`. The job's own `record_rate_limit` writes the record, `wait_for_rate_limit`
+        waits for the reset, `report` runs again and fails, and the record the job still
+        holds is uploaded, as the job's last step does for a failed job."""
+        root = Path(self.tmp.name) / f"job-{run_id}"
+        reset = datetime.now(UTC) + RATE_LIMITED_FOR
+        # A real clock gives each limit its own reset, as `rate_limited` does.
+        reset += timedelta(seconds=len(self.gh.run_artifact_list))
+        errors = (
+            GitHubError(403, "API rate limit exceeded for installation ID 1.", reset),
+            GitHubError(500, "Server Error"),
+        )
+        slept = []
+        for number, error in enumerate(errors):
+            stopping = Stopping(self.gh, at=("set_status", 0), error=error)
+            with self.test.assertRaises(GitHubError), contextlib.redirect_stdout(io.StringIO()):
+                report(
+                    stopping,
+                    decision,
+                    self.cfg,
+                    needs,
+                    artifacts,
+                    workflow_ref=WORKFLOW,
+                    default_branch="main",
+                )
+            if number == 0:
+                autopilot.record_rate_limit(error, root)
+                waited = autopilot.wait_for_rate_limit(root, sleep=slept.append)
+                self.test.assertTrue(waited)
+                self.test.assertEqual(len(slept), 1)
+        record = root / autopilot.RATE_LIMIT / autopilot.RATE_LIMIT_FILE
+        if record.exists():
+            # The step ignores a job with no record, as `if-no-files-found: ignore` says.
+            self.upload_record(run_id, record.read_text())
+
     def rate_limited(self, run_id, reset):
         """GitHub's rate limit stopped the run's `report`, which left its record: the job
         started now, and the artifact was created a second after, with the reset `reset` after
         now, or null for None. `later` moves neither, so a sweep reads the record before time
         moves."""
+        # A real clock gives each limit its own reset, and the engine ignores the event of
+        # a reset that it has seen, so each record is a second later than the one before.
+        at = datetime.now(UTC) + (reset or timedelta(0))
+        at += timedelta(seconds=len(self.gh.run_artifact_list))
+        record = {"reset": None if reset is None else autopilot.iso(at)}
+        self.upload_record(run_id, json.dumps(record))
+
+    def upload_record(self, run_id, record):
+        """Upload the text `record` of a rate limit as the job's artifact. The `report` job
+        started now, and the artifact was created a second after, as a sweep needs
+        (`autopilot._rate_limit`)."""
         now = datetime.now(UTC)
         for job in self.gh.jobs[run_id]:
             if job["name"] == "nexkit / report":
                 job["started_at"] = autopilot.iso(now)
         data = io.BytesIO()
         with zipfile.ZipFile(data, "w") as archive:
-            # A real clock gives each limit its own reset, and the engine ignores the event of
-            # a reset that it has seen, so each record is a second later than the one before.
-            at = now + (reset or timedelta(0)) + timedelta(seconds=len(self.gh.run_artifact_list))
-            record = {"reset": None if reset is None else autopilot.iso(at)}
-            archive.writestr("limit.json", json.dumps(record))
+            archive.writestr("limit.json", record)
         artifact = {
             "id": 9000 + run_id,
             "name": "nexkit-rate-limit",
@@ -618,6 +675,10 @@ class Pipeline:
         progress.start(self.gh, decision)
         artifacts = Path(self.tmp.name) / str(run_id)
         needs = self.stages(decision, outcome, artifacts)
+        if outcome.get("unreported"):
+            target = decision["target"]
+            self.unreported(run_id, command, target, outcome, decision, needs, artifacts)
+            return
         with contextlib.redirect_stdout(io.StringIO()):
             result = report(
                 self.gh,
@@ -4354,6 +4415,125 @@ class ScenarioTests(unittest.TestCase):
             self.assertTrue(all("autopilot-done" in c["body"] for c in mentions))
         self.assertEqual(set(losses), {0})
         self.assertEqual(self.lost_count(pipe), 0)
+        pipe.check(quiet=True)
+
+    def test_a_fix_round_whose_report_a_rate_limit_stopped_and_whose_retry_failed_starts_again(
+        self,
+    ):
+        real_route, fixes = route, itertools.count()
+
+        def routed(gh, *args, **kwargs):
+            decision = real_route(gh, *args, **kwargs)
+            if decision.get("resumed"):
+                decision["started_by"] = progress.started_by(gh, decision)
+            return decision
+
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                return plan()
+            if inputs["command"] == "go":
+                return done(verdict="request_changes")
+            if next(fixes) == 0:
+                # The limit stops the first try of `report`, and its retry after the reset
+                # fails on a server error: the run ends without a report.
+                return {**done(), "unreported": True, "report_stops": True}
+            return done()
+
+        with mock.patch("tests.test_scenarios.route", routed):
+            pipe = Pipeline(self, config(), script)
+            pipe.issue(5)
+            autopilot.request(pipe.gh, "nexkit.yml", "main")
+            # The go ends, and the fix round it starts loses its report.
+            while not any(outcome == "unreported" for *_, outcome in pipe.played):
+                pipe.drain_one()
+            # The item is `checking`, with nothing stored of the round's results.
+            self.assertEqual(item_state.read(pipe.gh, 5)[1]["state"], "checking")
+            pipe.drain()
+            pipe.later(RATE_LIMITED_FOR + timedelta(minutes=1))
+            autopilot.request(pipe.gh, "nexkit.yml", "main")
+            pipe.drain()
+        self.assertEqual(
+            [(c, n, o) for c, n, o in pipe.played],
+            [
+                ("plan", 5, "planned"),
+                ("go", 5, "auto_fix"),
+                ("fix", 6, "unreported"),
+                # The round pushed its commit and stored the checks it waits for: it goes on
+                # as a review of that commit, which `route` accepts where it refuses a fix.
+                ("review", 6, "merged"),
+            ],
+        )
+        [stopped] = [c for c in pipe.gh.run_comments(6) if c["run"].get("limited")]
+        self.assertIn(pauses.PAUSES["githubLimit"].opening, stopped["body"])
+        self.assertNotIn("The run ended without a report", stopped["body"])
+        self.assertEqual(self.lost_count(pipe), 0)
+        self.assertEqual(pipe.gh.issues[5]["state"], "closed")
+        pipe.check(quiet=True)
+
+    def test_a_review_a_person_asked_for_whose_report_a_rate_limit_stopped_starts_again(self):
+        real_route, reviews = route, itertools.count()
+
+        def routed(gh, *args, **kwargs):
+            decision = real_route(gh, *args, **kwargs)
+            if decision.get("resumed"):
+                decision["started_by"] = progress.started_by(gh, decision)
+            return decision
+
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                return plan()
+            if inputs["command"] == "go":
+                return done()
+            if next(reviews) == 0:
+                return {**done(), "unreported": True, "report_stops": True}
+            return done()
+
+        with mock.patch("tests.test_scenarios.route", routed):
+            pipe = Pipeline(
+                self,
+                config(merge={"auto": False}, fix={"max_auto_rounds": 0}),
+                script,
+            )
+            pipe.issue(5)
+            pipe.play()
+            self.assertEqual(item_state.read(pipe.gh, 5)[1]["state"], "ready")
+
+            def command(text, at):
+                asked = pipe.gh.human_comment(6, text, at=at)
+                event = {
+                    "action": "created",
+                    "issue": {"number": 6, "pull_request": {}},
+                    "comment": asked,
+                }
+                return self.routed(pipe.gh, pipe.cfg, event)[0]
+
+            pipe.head(6)
+            decision = command("/nexkit review", "2026-01-02T00:00:01Z")
+            self.assertEqual(decision["action"], "review")
+            pipe.carry_out(decision)
+            self.assertEqual(pipe.played[-1], ("review", 6, "unreported"))
+            self.assertEqual(item_state.read(pipe.gh, 5)[1]["state"], "checking")
+            pipe.drain()
+            pipe.later(RATE_LIMITED_FOR + timedelta(minutes=1))
+            autopilot.request(pipe.gh, "nexkit.yml", "main")
+            pipe.drain()
+        # The limit paused the review, and it started again as the person's, after the reset.
+        self.assertEqual([(c, n) for c, n, _ in pipe.played[-2:]], [("review", 6)] * 2)
+        self.assertEqual(pipe.played[-2][2], "unreported")
+        self.assertNotEqual(pipe.played[-1][2], "unreported")
+        self.assertEqual(self.lost_count(pipe), 0)
+        self.assertEqual(item_state.read(pipe.gh, 5)[1]["state"], "ready")
+        [stopped] = [c for c in pipe.gh.run_comments(6) if c["run"].get("limited")]
+        [paused] = pipe.gh.comments_matching(6, "⏸️")
+        self.assertIn(pauses.PAUSES["githubLimit"].opening, paused["body"])
+        self.assertNotIn("The run ended without a report", stopped["body"])
+        for number in (5, 6):
+            for comment in pipe.gh.comments(number):
+                self.assertNotIn("while the item is `checking`", comment["body"])
+                self.assertNotIn(host.UNFIT_DO, comment["body"])
+                self.assertNotIn("a person is needed: read the workflow run", comment["body"])
+        decision = command("/nexkit fix Rename it", "2026-01-02T00:00:09Z")
+        self.assertEqual((decision["action"], decision.get("reason")), ("fix", None))
         pipe.check(quiet=True)
 
     def test_a_review_whose_report_a_rate_limit_stopped_beyond_the_wait_resumes_after_the_reset(

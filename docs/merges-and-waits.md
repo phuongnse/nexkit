@@ -196,7 +196,7 @@ NexKit starts a run that waits for the reset, however far away it is. Each such 
 
 These runs use no agent and no repository code, but they hold a runner for the whole wait. The runner is free on public repositories and billed on private ones. A weekly limit can hold one for days. Set `wait_minutes` to 0 to spend none: the hourly schedule then resumes the command.
 
-The same settings apply to a run that GitHub's API rate limit stopped, when `report` did not wait for the reset and left its record: it resumes at the limit's reset, or after `retry_minutes` when the record has no reset. [Failure handling](failure-handling.md#failure-handling) says how often one command waits so.
+The same settings apply to a run that GitHub's API rate limit stopped, when `report` did not wait for the reset, or failed again after it, and left its record: it resumes at the limit's reset, or after `retry_minutes` when the record has no reset. [Failure handling](failure-handling.md#failure-handling) says how often one command waits so.
 
 The same settings apply to a sweep that holds back its starts because the App has too few GitHub API calls left: the waiting run waits for the reset and then starts a sweep ([Calls left of GitHub's API](autopilot.md#calls-left-of-githubs-api)).
 

@@ -34,7 +34,7 @@ import zipfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from . import item_state, textutil
+from . import item_state, pauses, textutil
 from .checks import same_test, test_name
 from .config import SEVERITIES, after_workflow_names, autopilot_labels, watched_workflows
 from .github import DOWNLOAD_LIMIT, LOG_CUT, TRUSTED_ASSOCIATIONS, GitHubError, alerts_off
@@ -1960,7 +1960,7 @@ def _limit_of(gh, cfg, issue, comment, run, target, now):
         return None
     if reset:
         return reset, True
-    return now + timedelta(minutes=cfg["usage_limit"]["retry_minutes"]), False
+    return pauses.unknown_reset(cfg, now), False
 
 
 def _limited_in_a_row(gh, issue, target, comment, now):
@@ -2149,14 +2149,15 @@ def pause_limited(gh, cfg, step, workflow, ref, now=None):
         if comment["id"] != stale["comment"] or run.get("status") != RUNNING:
             continue
         run.update(status=PAUSED, outcome="paused", limited=True, resume=pause)
+        key = pauses.of_run(run)
         number = int(pause["number"])
         on = "" if number == stale["number"] else f" on #{number}"
-        again = f"`/nexkit {pause['command']}`{on} again"
-        if step.get("reset_unknown"):
-            when = f"NexKit could not read when it resets, so it runs {again} after"
-        else:
-            when = f"NexKit runs {again} after it resets, at"
-        line = f"⏸️ GitHub's API rate limit stopped this run's report. {when} {shown(pause['at'])}."
+        line = pauses.paused_line(
+            key,
+            f"`/nexkit {pause['command']}`{on}",
+            pause["at"],
+            not step.get("reset_unknown"),
+        )
         edit_run(gh, stale["number"], comment, run, line, comments)
         if run.get("head"):
             for context in STATUS_CONTEXTS:
@@ -2164,7 +2165,7 @@ def pause_limited(gh, cfg, step, workflow, ref, now=None):
                     run["head"],
                     context,
                     "pending",
-                    f"Paused at GitHub's rate limit; resumes after {shown(pause['at'])}",
+                    pauses.status(key, pause["at"]),
                     run.get("url"),
                 )
         break

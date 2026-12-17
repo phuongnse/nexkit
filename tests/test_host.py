@@ -4498,6 +4498,54 @@ class AfterRoundTest(RoundCase):
         for number in (5, 6):
             self.assertEqual(self.gh.comments_matching(number, "a person is needed"), [])
 
+    def test_a_report_stopped_after_its_merge_ends_merged_once(self):
+        cfg = make_config(merge={"auto": True, "after_workflows": ["deploy.yml"]})
+        self.candidate()
+        self.store_round(cfg=cfg)
+        limit = GitHubError(403, "API rate limit exceeded for installation ID 1")
+        real = reports.progress.save_state
+        saves = []
+
+        def save(*args, **kwargs):
+            # The first try stops at the pull request's state, after the merge went through.
+            saves.append(len(self.gh.merged))
+            if len(saves) == 1:
+                raise limit
+            return real(*args, **kwargs)
+
+        with (
+            mock.patch.object(reports.progress, "save_state", save),
+            self.assertRaises(GitHubError),
+        ):
+            self.run_report(cfg=cfg)
+        self.assertEqual(saves, [1])
+        first = item_state.read(self.gh, 5)[1]
+        self.assertEqual(first["state"], "accepted")
+        dispatched = len(self.gh.dispatches)
+        self.assertEqual([d["workflow"] for d in self.gh.dispatches][-1:], ["deploy.yml"])
+        # `report-wait` runs `report` again in the same run.
+        self.started_run = os.environ["GITHUB_RUN_ID"]
+        seen, spy = [], host.step
+
+        def spied(state, event, found_policies):
+            seen.append(event["id"])
+            return spy(state, event, found_policies)
+
+        with (
+            mock.patch.object(reports.progress, "save_state", save),
+            mock.patch.object(host, "step", spied),
+        ):
+            outcome = self.run_report(cfg=cfg)
+        self.assertEqual(outcome["outcome"], "merged")
+        self.assertIsNone(outcome["attention"])
+        self.assertEqual(len(self.gh.merged), 1)
+        self.assertEqual(len(self.gh.comments_matching(5, "NexKit merged #6")), 1)
+        self.assertEqual(len(self.gh.dispatches), dispatched)
+        # No event is sent again but the close, which the first try had not stored.
+        self.assertFalse([i for i in seen if not i.startswith("closed-")])
+        self.assertEqual(item_state.read(self.gh, 5)[1]["state"], "accepted")
+        self.assertTrue(self.gh.comments_matching(6, f"merged `{HEAD[:7]}`"))
+
     def test_a_person_s_fix_round_that_carries_a_change_of_requirements_ends_as_carry_on(self):
         fix = {"kind": "runAgent", "stage": "fix"}
         state = {"state": "fixing", "hold": False, "waits": [], "requirementsChanged": {}}
@@ -4625,11 +4673,6 @@ class AfterRoundTest(RoundCase):
 
 # The causes that today's `report` has when GitHub stops it and `report-wait` runs it again in the
 # same run, each as the reason a listed position fails. No issue holds one yet.
-AFTER_MERGE = (
-    "a second try after the merge went through finds the state accepted with nothing pending, so "
-    "`host._round_end` refuses the round and the report ends `needs_human` with the step to report "
-    "a NexKit bug"
-)
 STATE_READ_AS_MISSING = (
     "a rate limit or a server error that stops the read of the item's state while `report` decides "
     "reads as a state that does not fit, because `host.stored` gives no state without `unread`, "
@@ -4647,9 +4690,9 @@ def not_filed(*causes):
 
 # The positions of the `merged` round, as (method, n), after the review was posted, and of the
 # `fix` round. A stop that comes later than the merge, or than the save of the pull request's
-# state, fails for that cause as well. The take of the writers' changes before the round's end
-# (`report._take_changes`) reads three comment lists, calls 2 to 4, so the later ones count
-# from 5, and a stop inside it only warns.
+# state, fails for the review posted twice as well. The take of the writers' changes before the
+# round's end (`report._take_changes`) reads three comment lists, calls 2 to 4, so the later ones
+# count from 5, and a stop inside it only warns.
 MERGED_AFTER_REVIEW = (
     ("comments", 7),
     ("issue_comment", 0),
@@ -4683,7 +4726,7 @@ KNOWN = {
         for status in (403, 502)
     },
     **{
-        ("merged", status, *at): not_filed(AFTER_MERGE, REVIEW_POSTED_TWICE)
+        ("merged", status, *at): not_filed(REVIEW_POSTED_TWICE)
         for at in MERGED_AFTER_MERGE
         for status in (403, 502)
     },
@@ -4827,6 +4870,20 @@ class ReportStoppedTest(RoundCase):
                     ]
                     self.assertEqual(len(started), 1)
                     self.assertEqual([f for f in found["differs"] if f != "reviews"], [])
+
+    def test_a_report_stopped_after_its_merge_ends_merged(self):
+        # What still differs from the round that was never stopped is its reviews, since a second
+        # try posts the review again.
+        swept = self.sweep()
+        for code in self.ERRORS:
+            for at in MERGED_AFTER_MERGE:
+                key = ("merged", code, *at)
+                with self.subTest(key=key):
+                    found = swept[key]
+                    self.assertTrue(found["stopped"])
+                    self.assertEqual(found["replay"]["outcome"]["outcome"], "merged")
+                    self.assertLessEqual(set(found["differs"]), {"reviews"})
+                    self.assertFalse(found["bug"])
 
     def test_each_listed_position_is_recorded_and_still_fails(self):
         swept = self.sweep()

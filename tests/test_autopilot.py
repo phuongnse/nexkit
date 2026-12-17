@@ -1365,6 +1365,7 @@ class SweepTests(AutopilotCase):
                 "note": "",
                 "auto": "resume",
                 "at": iso(reset),
+                "for": "githubLimit",
             },
         )
         before = len(self.gh.issue_comments[5]) + len(self.gh.issue_comments[6])

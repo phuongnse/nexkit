@@ -969,6 +969,10 @@ def _run_event_id(url=None):
 # What a stage stop gives back when a later event came after this run's own: the stop's wait is
 # not this run's to carry out any more, so nothing starts and nobody is mentioned.
 MOVED_ON = ("movedOn",)
+# What `stage_transient` gives back for a `report` run again whose first try already stored this
+# run's update of the branch after a `setup` failure: the update is done, and `setup_updated`
+# gives the answer that followed it.
+UPDATED = ("updated",)
 
 
 def _mine(name, run=None):
@@ -5633,8 +5637,9 @@ def stage_transient(
 
     A `report` that runs again in the same run, after it stored the stop (`_ran_here`), sends
     nothing and gives the answer that the stored state holds: `("update",)` while an update of the
-    branch is pending, otherwise the answer of the pending wait or run, or `("failed",)`. It gives
-    `MOVED_ON` when a later event came after this run's."""
+    branch is pending, `UPDATED` once this run's update result is stored too (`setup_updated`
+    then gives the answer after it), otherwise the answer of the pending wait or run, or
+    `("failed",)`. It gives `MOVED_ON` when a later event came after this run's."""
     number = decision["issue"]
     doc = stored_or_unread(gh, cfg, number)[1] if cfg is not None else None
     here = _ran_here(doc)
@@ -5644,6 +5649,8 @@ def stage_transient(
         found = _stored_actions(doc)
         if any(action["kind"] == "updateChange" for action in found):
             return ("update",)
+        if decision.get("pr") and _setup_update_name(decision) in doc["recentEvents"]:
+            return UPDATED
         return _transient_answer(doc, found, decision["action"])
     version = _stage_version(decision)
     result = {**AGENT, "changeVersion": version, "output": None, "transient": True}
@@ -5674,6 +5681,12 @@ def stage_transient(
     return _transient_answer(state, actions, decision["action"])
 
 
+def _setup_update_name(decision):
+    """The id of the event that this run's update of the branch of the fix round of `decision`
+    sends (`setup_updated`)."""
+    return f"setup-update-{decision['pr']}-{_stage_version(decision)}-{_run_event_id()}"
+
+
 def setup_updated(gh, cfg, decision, head, why=None, write=False):
     """What follows the update of the branch of the fix round of `decision`, which the engine
     asked for after the round's `setup` stopped on a head behind its base (`stage_transient`
@@ -5688,8 +5701,8 @@ def setup_updated(gh, cfg, decision, head, why=None, write=False):
     this run's update result, sends nothing and gives the answer that state holds, or `MOVED_ON`
     when a later event came after this run's (`_ran_here`). Raises `Refused`, also when the stored
     state holds no pending `updateChange`, and then stores nothing."""
-    number, pr, old = decision["issue"], decision["pr"], _stage_version(decision)
-    name = f"setup-update-{pr}-{old}-{_run_event_id()}"
+    number, pr = decision["issue"], decision["pr"]
+    name = _setup_update_name(decision)
     doc = stored_or_unread(gh, cfg, number)[1] if cfg is not None else None
     here = _ran_here(doc)
     if here is False:

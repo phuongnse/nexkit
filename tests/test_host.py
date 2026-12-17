@@ -9793,6 +9793,30 @@ class StoredStopsTest(HostCase):
         self.assertEqual(counted, stored["rounds"]["counted"])
         self.assertEqual(self.read()[1], stored)
 
+    def test_a_stop_carried_on_in_a_report_run_again_in_the_same_run_sends_nothing(self):
+        blocked = {"status": "blocked", "output": {"questions": [{**ASKED, "closes": 0}]}}
+        timed_out = {"timed_out": True}
+        for name, result in (("blocked", blocked), ("timed out", timed_out)):
+            with self.subTest(stop=name):
+                self.setUp()
+                fix = self.fix_running()
+                with mock.patch.dict(os.environ, {"GITHUB_RUN_ID": "7"}):
+                    first = host.stop_carried_on(
+                        self.gh, self.cfg, self.gh.issues[5], fix, result, write=True
+                    )
+                    stored = self.read()[1]
+                    self.assertIn("run-7", stored["recentEvents"])
+                    comments = copy.deepcopy(self.gh.comments(5))
+                    sent, spy = self.sent()
+                    with spy:
+                        second = host.stop_carried_on(
+                            self.gh, self.cfg, self.gh.issues[5], fix, result, write=True
+                        )
+                self.assertEqual(sent, [])
+                self.assertEqual(second, first)
+                self.assertEqual(self.read()[1], stored)
+                self.assertEqual(self.gh.comments(5), comments)
+
     def test_the_count_of_a_stopped_round_with_no_pending_fix_run_is_the_stored_one(self):
         self.fix_running()
         comment, doc = self.read()

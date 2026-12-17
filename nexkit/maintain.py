@@ -1193,7 +1193,6 @@ def stop_superseded(gh, pull, base, conflicting, strict, workflow, ref, max_roun
         started = failed
     else:
         run.update(status=SUCCESS, outcome=SUPERSEDED)
-    _give_back(gh, cfg, issue_from_branch(pull["head"]["ref"]), number, comments, run)
     text = f"{stopped} {started}"
     for sha in checked:
         for context in progress.STATUS_CONTEXTS:
@@ -1207,31 +1206,6 @@ def stop_superseded(gh, pull, base, conflicting, strict, workflow, ref, max_roun
             gh, where, comment["id"], render_run(issue_run, f"Pull request #{number}: {text}")
         )
     return f"#{number}: {text}"
-
-
-def _give_back(gh, cfg, issue, number, comments, run):
-    """An automatic fix round of the pull request `number` of `issue` whose checks NexKit
-    stopped gives its `fix.max_auto_rounds` back, as the engine decides (`host.stopped_counts`),
-    which only previews here: this runs in the push run's or the sweep's group, and only the
-    item's own group stores its state. The run that the push run starts in that group, the
-    conflict round or the review after the update, stores the give-back (`host.command`,
-    `host.base_moved`, on the stored `rounds.automatic`). Whether the round was an automatic one
-    that counts is the stored `rounds.automatic`, which the engine marks for a counted automatic
-    fix round (`state.counted_fix`); a conflict round, and a retried or resumed one, counts
-    toward no automatic fix round here."""
-    from .host import Refused, stopped_counts
-
-    state_id, state = read_state(comments)
-    if not (state and state.get("auto_fixes")):
-        return
-    read = json.loads(json.dumps(state))
-    try:
-        counted = stopped_counts(gh, cfg, issue, number, run.get("head"), True)
-    except Refused:
-        return
-    if counted != state["auto_fixes"]:
-        state["auto_fixes"] = counted
-        progress.save_state(gh, number, state_id, state, read)
 
 
 def resolve_conflicts(

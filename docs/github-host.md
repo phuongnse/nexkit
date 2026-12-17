@@ -148,13 +148,13 @@ GitHub shows a round's checks and its review separately, so each is stored as it
 - With the checks pending again, as after a usage limit or a transient stop of the review, which the engine runs again as its checks first, the new run's checks and then the review's result go, and the round is decided on them. With the review's agent pending after a run that was lost, only the review's result goes.
 - With neither, the round waits for a person with that reason.
 
-The automatic fix rounds used, a transient review's runs again and the conflict rounds used are the stored counts.
+The automatic fix rounds used, a transient review's runs again and the conflict rounds used are the stored counts. The pull request's state comment keeps no count, and the round's comment shows "Starting automatic fix round X of `fix.max_auto_rounds`" with X the stored `rounds.counted` after the engine's answer, so a round that the host stopped, which gives its count back, leaves the next round the same number.
 
 ### Count a conflict round and a branch update
 
 A conflict round that the push run, the schedule or another item's merge dispatches is counted by its own run in the item's group, which sends the conflict through the engine, stores one more conflict round used and the pending fix round, and starts the round only when the engine answers one.
 
-A conflict round whose agent job found that git already merges the base branch cleanly, and that GitHub did not report a conflict, sends the pending fix run's result with `upToDate`, named by the pull request, its head and the run, and stores the engine's answer (`host.conflict_up_to_date`). It counts no automatic fix round: the stored `rounds.counted` and the pull request's `auto_fixes` stay as they were. The engine gives the conflict round back, so the stored `rounds.conflicts` goes back by one, and the comments' count skips the round through `up_to_date` in its marker.
+A conflict round whose agent job found that git already merges the base branch cleanly, and that GitHub did not report a conflict, sends the pending fix run's result with `upToDate`, named by the pull request, its head and the run, and stores the engine's answer (`host.conflict_up_to_date`). It counts no automatic fix round: the stored `rounds.counted` stays as it was. The engine gives the conflict round back, so the stored `rounds.conflicts` goes back by one, and the comments' count skips the round through `up_to_date` in its marker.
 
 The round then carries out the answer. It does nothing when the item is ready. It merges when the engine accepts the change, which `merge.auto` leads to. It starts `/nexkit review` on the same head when the last checks and review were of another commit or did not pass. When the engine refuses the result, as when no fix run is pending, the round's comment asks for a person.
 

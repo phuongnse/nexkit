@@ -4432,7 +4432,13 @@ class AfterRoundTest(RoundCase):
         ):
             with self.subTest(ends=ends):
                 self.candidate(checks_pass=False)
-                with mock.patch.object(host, "after_round", return_value=ends):
+
+                def answer(*args, ends=ends, **kwargs):
+                    # The engine's answer, and the rounds used that it leaves stored (`seen`).
+                    args[10]["counted"] = 1
+                    return ends
+
+                with mock.patch.object(host, "after_round", side_effect=answer):
                     self.assertEqual(self.run_report()["outcome"], expected)
 
     def test_a_blocking_finding_of_a_review_that_approves_starts_no_fix_round(self):
@@ -4634,7 +4640,7 @@ class WaitEndTest(HostCase):
             stepped(self.gh, cfg or self.cfg, 5, held)
         self.run_comment(5, "go", outcome="pr_opened")
         self.gh.add_pull(6, 5, head_sha="c" * 40)
-        state = {"version": 2, "issue": 5, "auto_fixes": used, "feedback": None}
+        state = {"version": 2, "issue": 5, "feedback": None}
         if fields.get("ci_wait"):
             state["ci_wait"] = fields["ci_wait"]
         self.gh.comment(6, render_state(state))
@@ -4774,26 +4780,39 @@ class CountTest(RoundCase):
         store_fields(self.gh, 5, rounds={"counted": 2})
         self.assertEqual(host.required_failed(self.gh, cfg, 5, 6, wait), "needs_human")
 
-    def test_required_checks_read_the_base_failure_only_when_a_fix_round_is_left(self):
+    def test_required_checks_read_the_base_failure_whatever_the_count(self):
         head = "c" * 40
         cfg = make_config(merge={"auto": True}, fix={"max_auto_rounds": 2})
-        # Pull request 6 has used both automatic fix rounds, pull request 7 only one.
+        wait = {"bug": 77, "workflow": "ci.yml", "branch": "main", "run": 50}
+        # Pull request 6 has used both automatic fix rounds, pull request 7 only one. The base
+        # branch's failure is looked up for both, and the engine ignores it when none is left.
         self.gh.add_pull(7, 5, head_sha=head)
-        for pull, used, read in ((6, 2, False), (7, 1, True)):
+        for pull, used, expected in ((6, 2, "needs_human"), (7, 1, "ci_waiting")):
             with self.subTest(used=used):
-                state = {"version": 2, "issue": 5, "auto_fixes": used, "feedback": None}
-                self.gh.comment(pull, render_state(state))
+                self.gh.comment(pull, render_state({"version": 2, "issue": 5, "feedback": None}))
                 store_pending(self.gh, cfg, 5, pull, head, rounds={"counted": used})
                 target = {"issue": 5, "pr": pull, "head": head, "base": "main"}
                 with (
                     mock.patch.object(autopilot, "failed_checks", return_value=[]),
-                    mock.patch.object(autopilot, "ci_wait", return_value=None) as seen,
+                    mock.patch.object(autopilot, "ci_wait", return_value=wait) as seen,
                 ):
                     outcome, _ = reports._required_failed(
                         self.gh, cfg, target, {}, "Done.", ["test"], "nexkit.yml", "main"
                     )
-                self.assertEqual(seen.called, read)
-                self.assertEqual(outcome, "auto_fix" if read else "needs_human")
+                self.assertTrue(seen.called)
+                self.assertEqual(outcome, expected)
+
+    def test_the_rounds_used_are_the_stored_count_or_none(self):
+        cfg = make_config()
+        self.gh.add_issue(5)
+        self.assertEqual(host.rounds_used(self.gh, cfg, 5), 0)
+        seed(self.gh, cfg, 5)
+        self.assertEqual(host.rounds_used(self.gh, cfg, 5), 0)
+        store_fields(self.gh, 5, rounds={"counted": 2})
+        self.assertEqual(host.rounds_used(self.gh, cfg, 5), 2)
+        # An item whose state someone else changed has no count to read.
+        with mock.patch.object(host, "stored", side_effect=host.Refused("edited")):
+            self.assertEqual(host.rounds_used(self.gh, cfg, 5), 0)
 
     def test_a_round_nexkit_stopped_gives_its_count_back_only_when_automatic(self):
         head, cfg = "c" * 40, make_config()

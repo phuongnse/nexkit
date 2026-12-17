@@ -33,6 +33,7 @@ from tests.support import (
     FIX_OUTPUT,
     IMPLEMENT_OUTPUT,
     FakeGitHub,
+    counted,
     make_config,
     plan_running,
     play_steps,
@@ -5322,7 +5323,7 @@ class CIWaitTests(AutopilotCase):
         self.assertIsNone(outcome["attention"])
         self.assertEqual(self.fixes(), [])
         state = self.state(pull)
-        self.assertEqual(state["auto_fixes"], 0)
+        self.assertEqual(counted(self.gh, 5), 0)
         self.assertEqual(state["ci_wait"]["bug"], self.bug)
         [shown] = [c for c in self.gh.comments(pull) if "nexkit:state" in c["body"]]
         self.assertIn(f"waits for #{self.bug}: its failing checks fail as `ci.yml`", shown["body"])
@@ -5346,7 +5347,7 @@ class CIWaitTests(AutopilotCase):
         # A fix round that pushes a new commit, which fails the same way, waits again, and
         # uses no round either.
         outcome = self.report_round(5, pull, action="fix", head="e" * 40)
-        self.assertEqual((outcome["outcome"], self.state(pull)["auto_fixes"]), ("ci_waiting", 0))
+        self.assertEqual((outcome["outcome"], counted(self.gh, 5)), ("ci_waiting", 0))
 
     def bug_ready_to_start(self):
         """Take back the plan autopilot started on the bug issue, so it is ready again."""
@@ -5411,9 +5412,9 @@ class CIWaitTests(AutopilotCase):
             self.fixes(),
             [{"command": "fix", "number": str(p), "note": "", "auto": "true"} for p in (10, 11)],
         )
-        for pull in pulls.values():
+        for issue, pull in pulls.items():
             state = self.state(pull)
-            self.assertEqual(state["auto_fixes"], 1)
+            self.assertEqual(counted(self.gh, issue), 1)
             self.assertNotIn("ci_wait", state)
             # The round is an automatic round after failing checks, so it merges `main`.
             inputs = {"command": "fix", "number": str(pull), "note": "", "auto": "true"}
@@ -5428,7 +5429,7 @@ class CIWaitTests(AutopilotCase):
         self.sweep(self.cfg)
         self.assertEqual(len(self.fixes()), 2)
 
-    def test_a_failed_dispatch_of_the_round_waited_for_takes_its_count_back(self):
+    def test_a_failed_dispatch_of_the_round_waited_for_takes_the_end_of_the_wait_back(self):
         pull = self.open_pull(5, 10)
         self.assertEqual(self.report_round(5, pull)["outcome"], "ci_waiting")
         self.ci_run("success", 52)
@@ -5444,13 +5445,15 @@ class CIWaitTests(AutopilotCase):
         lines = self.sweep(self.cfg)
         self.assertTrue(any("Could not start /nexkit fix on #10" in line for line in lines))
         state = self.state(pull)
-        self.assertEqual((state["auto_fixes"], state["ci_wait"]["bug"]), (0, self.bug))
-        # The next sweep starts it and counts it, once.
+        # The engine counted the round that it issued, and the pull request's wait stands until
+        # the round starts.
+        self.assertEqual((counted(self.gh, 5), state["ci_wait"]["bug"]), (1, self.bug))
+        # The next sweep starts it, and the round stays counted once.
         self.gh.dispatch = dispatch
         self.sweep(self.cfg)
         self.assertEqual([f["number"] for f in self.fixes()], ["10"])
-        self.assertEqual(self.state(pull)["auto_fixes"], 1)
-        # A count that fails starts nothing, so the next sweep cannot count it twice.
+        self.assertEqual(counted(self.gh, 5), 1)
+        # An end of the wait that fails starts nothing, so the next sweep cannot start it twice.
         self.gh.dispatches.clear()
         other = self.open_pull(7, 11)
         self.ci_run("failure", 53)
@@ -5460,7 +5463,7 @@ class CIWaitTests(AutopilotCase):
             self.sweep(self.cfg)
         self.assertEqual(self.fixes(), [])
 
-    def test_a_report_that_raises_the_count_while_a_sweep_counts_a_round_keeps_both(self):
+    def test_a_report_that_changes_the_state_while_a_sweep_ends_the_wait_keeps_both(self):
         pull = self.open_pull(5, 10)
         self.assertEqual(self.report_round(5, pull)["outcome"], "ci_waiting")
         self.ci_run("success", 52)
@@ -5471,12 +5474,12 @@ class CIWaitTests(AutopilotCase):
 
         def reported(comment_id):
             # Only the pull request's state comment is read by its id here: the item's own
-            # state comment on the issue is read the same way, and it is not the count.
+            # state comment on the issue is read the same way.
             if not raised and comment_id == state_comment["id"]:
-                # A report raises the count after the sweep read the state.
+                # A report changes the state after the sweep read it.
                 raised.append(comment_id)
                 stored = self.state(pull)
-                raised_to = {**stored, "auto_fixes": stored["auto_fixes"] + 1}
+                raised_to = {**stored, "last_review": {"head": self.HEAD}}
                 self.gh.update_comment(comment_id, state.render_state(raised_to))
             return real(comment_id)
 
@@ -5484,7 +5487,7 @@ class CIWaitTests(AutopilotCase):
             self.sweep(self.cfg)
         self.assertEqual(len(raised), 1)
         after = self.state(pull)
-        self.assertEqual(after["auto_fixes"], 2)
+        self.assertEqual(after["last_review"], {"head": self.HEAD})
         self.assertNotIn("ci_wait", after)
 
     def test_a_flag_stored_while_a_record_is_saved_stays_in_the_record(self):
@@ -5573,7 +5576,7 @@ class CIWaitTests(AutopilotCase):
         pull = self.open_pull(5, 10)
         outcome = self.report_round(5, pull, failing=("make test", "make lint"))
         self.assertEqual(outcome["outcome"], "auto_fix")
-        self.assertEqual(self.state(pull)["auto_fixes"], 1)
+        self.assertEqual(counted(self.gh, 5), 1)
         # The bug issue's own pull request, which fixes the failure, does not wait.
         own = self.open_pull(self.bug, 11)
         self.assertEqual(self.report_round(self.bug, own)["outcome"], "auto_fix")
@@ -5601,13 +5604,13 @@ class CIWaitTests(AutopilotCase):
         pull = self.open_pull(5, 10)
         tests = ["orders.test.ts::adds tax"]
         self.assertEqual(self.report_round(5, pull, tests=tests)["outcome"], "ci_waiting")
-        self.assertEqual(self.state(pull)["auto_fixes"], 0)
+        self.assertEqual(counted(self.gh, 5), 0)
 
     def test_a_different_failing_test_in_the_same_command_gets_the_usual_round(self):
         pull = self.open_pull(5, 10)
         tests = ["cart.test.ts::empties the cart"]
         self.assertEqual(self.report_round(5, pull, tests=tests)["outcome"], "auto_fix")
-        self.assertEqual(self.state(pull)["auto_fixes"], 1)
+        self.assertEqual(counted(self.gh, 5), 1)
         # The same title in another file is another test.
         other = self.open_pull(7, 11)
         tests = ["cart.test.ts::adds tax"]
@@ -5667,10 +5670,10 @@ class CIWaitTests(AutopilotCase):
         self.assertEqual(
             self.fixes(), [{"command": "fix", "number": "11", "note": "", "auto": "true"}]
         )
-        self.assertEqual(self.state(11)["auto_fixes"], 1)
+        self.assertEqual(counted(self.gh, 7), 1)
         # `#10` waits for the bug issue, using no round, and nobody is needed.
         state = self.state(10)
-        self.assertEqual((state["auto_fixes"], state["ci_wait"]["bug"]), (0, self.bug))
+        self.assertEqual((counted(self.gh, 5), state["ci_wait"]["bug"]), (0, self.bug))
         [round_] = self.gh.run_comments(10)
         self.assertEqual(round_["run"]["outcome"], "ci_waiting")
         self.assertIn(f"which #{self.bug} is about", round_["body"])
@@ -5684,7 +5687,7 @@ class CIWaitTests(AutopilotCase):
         self.assertEqual(
             self.fixes()[1:], [{"command": "fix", "number": "10", "note": "", "auto": "true"}]
         )
-        self.assertEqual(self.state(10)["auto_fixes"], 1)
+        self.assertEqual(counted(self.gh, 5), 1)
         inputs = self.fixes()[1]
         decision = route(
             self.gh, "workflow_dispatch", {"sender": {"login": BOT_LOGIN}}, inputs, cfg=self.cfg
@@ -6741,7 +6744,7 @@ class TrustTests(AutopilotCase):
         self.planned(5)
         head = self.gh.pulls[9]["head"]["sha"]
         self.store_published(5, 9, head)
-        self.gh.comment(9, state.render_state({**state.empty_state(5), "auto_fixes": 1}))
+        self.gh.comment(9, state.render_state(state.empty_state(5)))
         run = {"round": 2, "trigger": "fix (auto)", "status": "failure", "url": "u"}
         comment = self.gh.comment(
             9, render_run({**run, "outcome": outcome, "attention": "Read it"})

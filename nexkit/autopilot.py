@@ -3494,9 +3494,10 @@ def start(gh, step, workflow, ref, now=None):
     settle(gh, step)
     auto = step.get("auto") or AUTO
     inputs = {"command": command, "number": str(target), "note": step["note"], "auto": auto}
-    # Counted before the dispatch, so a failure between the two never starts a round that
-    # the next sweep starts and counts again; a dispatch that fails takes the count back.
-    undo = _count_round(gh, target) if step.get("count") else None
+    # The wait ends before the dispatch, so a failure between the two never starts a round that
+    # the next sweep starts again; a dispatch that fails takes the end back. The engine counts
+    # the round when it starts.
+    undo = _end_wait(gh, target) if step.get("count") else None
     try:
         started = gh.dispatch(workflow, ref, inputs, run_details=True) or {}
     except GitHubError:
@@ -5729,15 +5730,15 @@ def _ci_step(gh, cfg, issue, pull, run, start, write=False):
     return _step(issue, "start", reason, command="fix", **fields)
 
 
-def _count_round(gh, pull):
-    """Count the automatic fix round a pull request waited for, which the engine counts when
-    it starts it (`host.released`, `host.base_passes`), and end the wait in its state
-    comment. Returns what takes that back, or None when there is no state comment."""
+def _end_wait(gh, pull):
+    """End the base-branch wait of a pull request in its state comment before the automatic fix
+    round it waited for starts. The engine counts that round when it starts it
+    (`host.released`, `host.base_passes`), so nothing is counted here. Returns what takes the end
+    back, or None when there is no state comment or no wait."""
     comment_id, state = read_state(gh.comments(pull))
-    if not state:
+    if not state or "ci_wait" not in state:
         return None
     before = json.loads(json.dumps(state))
-    state["auto_fixes"] = (state.get("auto_fixes") or 0) + 1
     state.pop("ci_wait", None)
     saved = save_state(gh, pull, comment_id, state, before)
     return lambda: save_state(gh, pull, saved[0], before, saved[1])

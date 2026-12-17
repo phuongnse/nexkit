@@ -1009,6 +1009,15 @@ def store_fields(gh, number, **fields):
     return doc
 
 
+def counted(gh, number):
+    """The automatic fix rounds that count for item `number`: its stored `rounds.counted`, the
+    engine's count, which is the only one there is (0 when nothing is stored)."""
+    from nexkit import item_state
+
+    doc = item_state.read(gh, number)[1]
+    return doc["rounds"]["counted"] if doc else 0
+
+
 def store_steps(gh, cfg, number, events, policies=None):
     """Store the state that NexKit's own runs store after `events`, which the engine answers in
     turn on item `number`: the stored state, or the `created` first state (`host.created_state`)

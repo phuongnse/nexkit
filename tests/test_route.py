@@ -1862,7 +1862,7 @@ class EngineStartsTests(unittest.TestCase):
                 self.assertNotIn(host.UNFIT_DO, found["reason"])
 
     def test_a_state_the_schema_refuses_still_says_to_report_a_nexkit_issue(self):
-        doc = {"schemaVersion": 6, "revision": 3, "item": "7", "newField": 1}
+        doc = {"schemaVersion": 7, "revision": 3, "item": "7", "newField": 1}
         data = base64.b64encode(json.dumps(doc).encode()).decode()
         self.gh.comment(7, f"### NexKit state\n\n{item_state.PREFIX}{data} -->")
         for command in ("plan", "go"):

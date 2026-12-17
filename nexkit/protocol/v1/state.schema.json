@@ -5,7 +5,7 @@
   "type": "object",
   "properties": {
     "schemaVersion": {
-      "const": 5
+      "const": 6
     },
     "revision": {
       "type": "integer"
@@ -183,7 +183,7 @@
     "waits": {
       "type": "array",
       "items": {
-        "$comment": "Each wait's id is new each time; a tick ends only a wait for a time (`time`, `usageLimit`, `requiredChecks`).",
+        "$comment": "Each wait's id is new each time; a tick ends only a wait for a time (`time`, `usageLimit`, `githubLimit`, `requiredChecks`).",
         "type": "object",
         "properties": {
           "id": {
@@ -194,6 +194,7 @@
               "start",
               "time",
               "usageLimit",
+              "githubLimit",
               "blocker",
               "parts",
               "baseFailure",

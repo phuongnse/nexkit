@@ -85,6 +85,47 @@ class StoryTests(unittest.TestCase):
         self.assertIsNone(rule, text)
 
 
+# A story of a refused `go`. A hold label keeps autopilot off issue 5, so a writer's plan on issue 5
+# that the agent blocks is not planned again, and the run that the plan leaves stays pending. A
+# writer's `/nexkit go` on issue 5 is then refused, and the walk follows the reply that it gets.
+REFUSAL_STORY = ["hold-add:5", "command-plan:5", "command-go:5"]
+REFUSAL_RESULTS = ["blocked:5"]
+REFUSAL_WALK = 0
+
+
+def named_go(*args, **kwargs):
+    """A reply to a refused `/nexkit go` that names the command: the step that starts nothing."""
+    return autopilot.person("comment `/nexkit go` on the issue", "the round stopped")
+
+
+class RefusalStoryTests(unittest.TestCase):
+    def test_a_reply_that_names_a_command_the_engine_refuses_breaks_the_step_rule(self):
+        with mock.patch("nexkit.host.command_refusal", named_go):
+            rule, _, text, trail, _ = host_walk.walk(
+                REFUSAL_WALK,
+                SEED,
+                10,
+                kinds=REFUSAL_STORY,
+                results=REFUSAL_RESULTS,
+                follows={"replies": 1},
+            )
+        self.assertIn("command /nexkit go on #5: none", trail)
+        self.assertEqual(rule, "step", text)
+        self.assertIn("/nexkit go", text)
+
+    def test_the_same_story_breaks_no_rule_when_the_reply_is_the_real_one(self):
+        rule, _, text, trail, _ = host_walk.walk(
+            REFUSAL_WALK,
+            SEED,
+            10,
+            kinds=REFUSAL_STORY,
+            results=REFUSAL_RESULTS,
+            follows={"replies": 1},
+        )
+        self.assertIn("command /nexkit go on #5: none", trail, trail)
+        self.assertIsNone(rule, text)
+
+
 class WalkerTests(unittest.TestCase):
     def test_a_walk_plays_the_same_events_for_the_same_seed_and_walk(self):
         first, second = host_walk.walk(3, SEED, 12), host_walk.walk(3, SEED, 12)
@@ -112,6 +153,8 @@ class WalkerTests(unittest.TestCase):
             self.assertEqual(host_walk.rule_of(found), rule)
         self.assertEqual(host_walk.rule_of(AssertionError("a loop: []")), "loop")
         self.assertEqual(host_walk.rule_of(host_walk.Loop("many")), "loop")
+        found = host_walk.Step("step: `/nexkit go` starts nothing")
+        self.assertEqual(host_walk.rule_of(found), "step")
         self.assertEqual(host_walk.rule_of(KeyError("x")), "crash")
 
     def broke(self, walks, known):

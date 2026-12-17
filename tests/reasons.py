@@ -6,7 +6,8 @@ follows the step that a reply names, on the fake GitHub.
 plays what a reply tells a person to do: each `/nexkit` command that it names as a writer's
 comment, and the deletion of the comments of the App that someone else changed, then autopilot's
 step for the item. A case passes its own `act` for a step that is no command, its own `now`, and
-the `where` of autopilot's scope. The reason tests use them: tests/test_reasons_refused.py for the
+the `where` of autopilot's scope. tests/host_walk.py also follows the steps of the waits and the
+replies that it meets. The reason tests use them: tests/test_reasons_refused.py for the
 engine's refusals, test_reasons_autopilot.py for autopilot's waits, test_reasons_outcomes.py for
 a run's mentions, test_reasons_merge_rules.py, test_reasons_engine_merge.py and
 test_reasons_merge_waits.py for the waits of a merge, and test_reasons_command.py for the reply to
@@ -333,9 +334,11 @@ def approve(gh, cfg, pull, login="olivia"):
     return route.route(gh, "pull_request_review", event, cfg=cfg)
 
 
-def act_on_github(gh, cfg, number, step, pull, login):
+def act_on_github(gh, cfg, number, step, pull, login, push=None):
     """Carry out the action `step` of `ACTIONS` on the fake GitHub, as a person does on its
-    page: merging the pull request also closes its issue, as GitHub's closing keyword does."""
+    page: merging the pull request also closes its issue, as GitHub's closing keyword does. A
+    push, or a merge of the base branch, makes the new head that `push(pull)` gives, when
+    `push` is given, and "f" * 40 otherwise."""
     on_issue = step in ("close-issue", "delete-state")
     assert pull is not None or on_issue, f"`{step}` names a pull request, none is open"
     if step == "merge":
@@ -350,7 +353,7 @@ def act_on_github(gh, cfg, number, step, pull, login):
             c for c in gh.issue_comments[number] if not c["body"].startswith("### NexKit state")
         ]
     elif step in ("push", "merge-base"):
-        gh.pulls[pull]["head"]["sha"] = "f" * 40
+        gh.pulls[pull]["head"]["sha"] = push(pull) if push else "f" * 40
     else:
         return approve(gh, cfg, pull, login)
     return None
@@ -369,6 +372,7 @@ def follow(
     where=None,
     again=None,
     actions=False,
+    push=None,
 ):
     """Follow `reply` on the fake GitHub as `steps` reads it, or only the step `only` (or the
     steps that it lists). Each
@@ -378,7 +382,8 @@ def follow(
     called with the fake GitHub, then autopilot's step for the item runs. With `again`, "post the
     command again" plays that command. With `actions`, merging, closing and approving are done
     on the fake GitHub (`act_on_github`) and give None, or the decision of `route` for an
-    approval; the caller reads `nexkit status` after them. It returns [(step, result)]: the route
+    approval; the caller reads `nexkit status` after them. A push takes the head that `push(pull)`
+    gives, as `act_on_github` says. It returns [(step, result)]: the route
     decision of a command, and autopilot's step for a deletion or for `act` (as "act")."""
     open_pulls = {number: pull} if pull else {}
 
@@ -395,7 +400,7 @@ def follow(
             delete_changed(gh, number, pull)
             results.append((step, assessed()))
         elif step in ACTIONS:
-            results.append((step, act_on_github(gh, cfg, number, step, pull, login)))
+            results.append((step, act_on_github(gh, cfg, number, step, pull, login, push)))
         else:
             results.append((step, play(gh, cfg, number, step, pull, login)))
     if act is not None:

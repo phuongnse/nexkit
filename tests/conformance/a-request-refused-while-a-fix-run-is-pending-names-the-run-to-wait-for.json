@@ -1,0 +1,50 @@
+{
+  "note": "A request that starts nothing while a fix run is pending names that run: not started, then started. The same event again is a duplicate.",
+  "policies": {},
+  "state": {
+    "example": "fixing"
+  },
+  "steps": [
+    {
+      "event": {
+        "kind": "requested",
+        "what": "fix"
+      },
+      "state": "fixing",
+      "changed": false,
+      "actions": [],
+      "reason": "notStarted",
+      "waitFor": "runAgent"
+    },
+    {
+      "event": {
+        "kind": "actionStarted",
+        "action": "runAgent"
+      },
+      "state": "fixing",
+      "changed": true
+    },
+    {
+      "event": {
+        "kind": "requested",
+        "what": "review"
+      },
+      "state": "fixing",
+      "changed": false,
+      "actions": [],
+      "reason": "running",
+      "waitFor": "runAgent"
+    },
+    {
+      "event": {
+        "kind": "requested",
+        "what": "review",
+        "id": "e2"
+      },
+      "state": "fixing",
+      "changed": false,
+      "actions": [],
+      "reason": "duplicate"
+    }
+  ]
+}

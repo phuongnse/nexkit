@@ -48,6 +48,9 @@ class Plumbing:
         self.moment = None
         # "person" while the work that the step starts is a person's, or its round's rest.
         self.by = None
+        # The code that a refusal point records for a request that starts nothing, which
+        # `machine.step` answers as the reason, as docs/engine-events.md says.
+        self.why = None
 
     @property
     def state(self):
@@ -208,12 +211,15 @@ class Plumbing:
             elif action["kind"] == "needPerson":
                 self.cancel(action)
 
-    def need(self, reason, text, ref=None):
-        """Ask a person, about `ref` when the decision names what it is on."""
+    def need(self, reason, text, ref=None, cause=None):
+        """Ask a person, about `ref` when the decision names what it is on. A `cause` that says
+        why, beside the reason, goes in the attention and the notice; without one the field is
+        left out."""
         self.retract_notices()
         text = clip(text, "reason")
-        self.s["attention"] = {"reason": reason, "text": text, "ref": ref}
-        self.do("needPerson", reason=reason, text=text, ref=ref)
+        extra = {"cause": cause} if cause else {}
+        self.s["attention"] = {"reason": reason, "text": text, "ref": ref, **extra}
+        self.do("needPerson", reason=reason, text=text, ref=ref, **extra)
 
     def spend(self, source):
         """Add what an agent or a lost action spent to the item's `used`."""

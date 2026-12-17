@@ -4,6 +4,7 @@ import json
 import os
 import unittest
 
+from nexkit import host
 from nexkit import report as report_module
 from nexkit.autopilot import mention_text, person
 from nexkit.config import ConfigError, validate
@@ -41,7 +42,9 @@ class RuleTests(unittest.TestCase):
         plan_running(self.gh, self.cfg, 5)
 
     def planned(self, plan):
-        return needs_person("planned", self.cfg, plan=plan, gh=self.gh, number=5)
+        # The engine's answer to the plan's result, as `report` sends it once.
+        answer = host.plan_finished(self.gh, self.cfg, 5, plan)
+        return needs_person("planned", self.cfg, plan=plan, answer=answer)
 
     def assertReason(self, reason, do, why):
         self.assertTrue(reason.startswith(do), reason)

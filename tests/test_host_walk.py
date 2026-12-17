@@ -91,6 +91,11 @@ class StoryTests(unittest.TestCase):
 REFUSAL_STORY = ["hold-add:5", "command-plan:5", "command-go:5"]
 REFUSAL_RESULTS = ["blocked:5"]
 REFUSAL_WALK = 0
+# A story whose refused command gets a reply that names a step the walk can play: `go` opens a
+# pull request, and route then answers `/nexkit plan` with the step `/nexkit fix` on that pull
+# request. The reply is route's own, not `host.command_refusal`, so the story takes no patch.
+REPLY_STORY = ["command-go:5", "command-plan:5"]
+REPLY_RESULTS = ["findings:5"]
 
 
 def named_go(*args, **kwargs):
@@ -123,6 +128,20 @@ class RefusalStoryTests(unittest.TestCase):
             follows={"replies": 1},
         )
         self.assertIn("command /nexkit go on #5: none", trail, trail)
+        self.assertIsNone(rule, text)
+
+    def test_a_real_reply_that_names_a_step_is_followed_and_breaks_no_rule(self):
+        rule, _, text, trail, _ = host_walk.walk(
+            REFUSAL_WALK,
+            SEED,
+            10,
+            kinds=REPLY_STORY,
+            results=REPLY_RESULTS,
+            follows={"replies": 1},
+        )
+        self.assertIn("command /nexkit plan on #5: none", trail, trail)
+        followed = [line.strip() for line in trail if line.strip().startswith("follow #5:")]
+        self.assertTrue(followed, trail)
         self.assertIsNone(rule, text)
 
 

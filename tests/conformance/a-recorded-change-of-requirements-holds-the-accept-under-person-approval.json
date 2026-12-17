@@ -107,7 +107,8 @@
         "needPerson"
       ],
       "expect": {
-        "attention.reason": "accept"
+        "attention.reason": "accept",
+        "attention.cause": "requirementsUncarried"
       }
     },
     {
@@ -120,7 +121,10 @@
       },
       "state": "ready",
       "changed": false,
-      "actions": []
+      "actions": [],
+      "expect": {
+        "attention.cause": "requirementsUncarried"
+      }
     },
     {
       "event": {

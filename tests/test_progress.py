@@ -66,7 +66,6 @@ from tests.support import (
     make_config,
     play_resume,
 )
-from tests.test_autopilot import plan_output
 from tests.test_host import engine_run
 
 HEAD = "c" * 40
@@ -181,22 +180,6 @@ class ProgressTests(unittest.TestCase):
         }
         assert item_state.write(self.gh, 5, doc, (None, None))
 
-    def store_plan_result(self):
-        """The engine's answer to the plan run's result. `report` sends that result only for an
-        issue that autopilot takes, so this test stores the answer itself, as `support.store_steps`
-        does. The state then holds the plan, and a go can start the implement run."""
-        result = {**host.AGENT, "changeVersion": None, "output": host.engine_output(plan_output())}
-        done = host._event(
-            "actionFinished",
-            5,
-            None,
-            host._run_event_id(),
-            action=("runAgent", "plan"),
-            changeVersion=None,
-            result=result,
-        )
-        support.store_steps(self.gh, make_config(), 5, [done])
-
     def store_go(self):
         """The state after a writer's `/nexkit go` on the stored plan, which starts the implement
         run: the engine's answer to the requested go, stored as `support.store_steps` stores it."""
@@ -296,7 +279,6 @@ class ProgressTests(unittest.TestCase):
             self.store_round("plan")
             self.write("nexkit-agent", "result.json", {"status": "done"})
             self.finish(first, {"published": True, "comment": "https://x/plan"})
-            self.store_plan_result()
         first_body = self.gh.run_comments(5)[0]["body"]
         self.gh.human_comment(5, "/nexkit go")
         second = decision("implement", comment_id=None)  # started by a dispatch

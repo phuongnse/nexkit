@@ -16,7 +16,8 @@
       },
       "state": "new",
       "changed": false,
-      "actions": []
+      "actions": [],
+      "reason": "otherPlan"
     },
     {
       "event": {

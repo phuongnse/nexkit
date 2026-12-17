@@ -13,8 +13,12 @@ it (`schedule`), or GitHub never runs that scheduled run (`schedule-lost`). `dis
 GitHub drop the next dispatch of a resume, a step or an autopilot sweep that the following event
 queues. Each run's agent, checks and review give a scripted result: done, blocked, an error,
 questions, failing checks or findings. A run's agent or review can also stop at the usage limit,
-with a known reset (`paused-reset`) or without one (`paused-no-reset`). GitHub never starts a
-command run that the pipeline dispatched (`lost`).
+with a known reset (`paused-reset`) or without one (`paused-no-reset`). A command run that the
+pipeline dispatched may end in one of GitHub's faults: it never starts (`lost`), a newer run in the
+issue's queue replaces it before it starts (`replaced`) or cancels it after its round comment
+(`cancelled-after-start`), it ends without its report (`unreported`), or GitHub's rate limit stops
+its report (`rate-limited-report`). The `rate-limit` event leaves the App too few API calls until a
+reset, 10 to 60 minutes away.
 After each event it plays the runs that the event started and checks `RULES`: the rules that
 `Pipeline.check` asserts (an issue in scope is carried on or waits for a person, listed and
 mentioned, and the fix budget counts right), a loop of dispatches, a crash, and `step`. When a sweep
@@ -36,8 +40,8 @@ followed push does the same.
 
 Walk W of seed S plays the same events whatever else runs, so a broken rule prints
 `--walk W --seed S`, and `--show` prints its steps, which can become a scenario in
-`tests/test_scenarios.py`. Not played: cancelled runs, lost reports and rate limits. It prints how
-often each rule broke, with one example, and exits 1 when one broke that `KNOWN` does not list.
+`tests/test_scenarios.py`. It prints how often each rule broke, with one example, and exits 1 when
+one broke that `KNOWN` does not list.
 
 `tests/test_host_walk.py` plays a fixed sample of walks in the unit tests, and shows that a broken
 autopilot is seen. `tests/walk.py` plays the engine in the same way.
@@ -61,7 +65,7 @@ if str(ROOT) not in sys.path:
 
 from nexkit import autopilot, item_state  # noqa: E402
 from nexkit.maintain import maintain, paused_runs  # noqa: E402
-from nexkit.route import route  # noqa: E402
+from nexkit.route import route, work_item  # noqa: E402
 from tests import reasons  # noqa: E402
 from tests import test_scenarios as scenarios  # noqa: E402
 from tests.support import make_config  # noqa: E402
@@ -87,23 +91,35 @@ PREFIXES = {
 # A broken rule that a person has accepted until its bug is fixed: (rule, seed, walk) -> the
 # issue that tracks the bug, or what it is while no issue is filed yet. A walk that ends in a
 # listed rule is counted apart and does not fail the run. Drop the entry with the fix.
-REVIEW_AFTER_PUSH = (
-    "not filed yet: a writer's `/nexkit review` on a failed item whose pull request got a "
-    "person's push stores no answer. `host._take` sends the moved head and the request in one "
-    "answer, and both change the state, so its revision is two past the stored one and "
-    "`item_state.write` refuses it, until `Moved` ends the run"
-)
 NOT_FILED_LOST_START = (
-    "not filed yet: a command that GitHub never ran waits for the next sweep to start it again, "
-    "so the check after a sweep finds nothing running for its issue. The hourly run sends one"
-)
-NOT_FILED_LOST_RESUME = (
-    "not filed yet: a waiting run that a scheduled run started is never run, so a paused command "
-    "waits for the next scheduled run, and the check after this one finds nothing running"
+    "not filed yet: a command that GitHub never ran, or that a newer run replaced before it "
+    "started, waits for the next sweep to start it again, so the check after a sweep finds "
+    "nothing running for its issue. A sweep that GitHub never ran starts nothing either. The "
+    "hourly run sends one"
 )
 NOT_FILED_LOST_ROUND = (
-    "not filed yet: a fix round that GitHub never ran still counts in the host's budget, while "
-    "`budget` counts only the rounds that ran or published"
+    "not filed yet: a fix round that GitHub never ran still counts in the engine's stored "
+    "count, while `budget` counts only the rounds that ran or published"
+)
+NOT_FILED_CANCELLED_ROUND = (
+    "not filed yet: a fix round that a newer run cancelled after its round comment counts in "
+    "`budget`, which reads the comment, but the engine's stored count does not, since no "
+    "report stored it; a person decides which is right"
+)
+NOT_FILED_UNREPORTED_ROUND = (
+    "not filed yet: a fix round whose run ended without its report counts once in the engine's "
+    "stored count, but `budget` counts its comment and the fix dispatch that runs it again as "
+    "two rounds"
+)
+NOT_FILED_UNREPORTED_WAIT = (
+    "not filed yet: a run that ended without its report waits for the time that autopilot starts "
+    "its command again, and the check after a sweep finds nothing running for its issue until "
+    "that time passes"
+)
+NOT_FILED_UNREPORTED_PULL = (
+    "not filed yet: a go or fix round pushed its change and then lost its report, so the sweep "
+    "that follows finds the pull request open, or its round on its way, and starts no review or "
+    "round for it"
 )
 NOT_FILED_STARTED_RUN = (
     "not filed yet: a run that has ended still holds its agent run as started, so a reply says to "
@@ -117,22 +133,41 @@ NOT_FILED_SWEEP_WAIT = (
     "not filed yet: a refused command says an autopilot sweep lets its unstarted run go, but the "
     "sweep leaves that run pending, the wait names another step, and the command is refused again"
 )
-# The walks of seed 1657 that break a rule in today's host, grouped by their cause. Those below 200
-# are the sample that `tests/host_walk.py --walks 200` plays. `--walk W --seed 1657 --show` plays
-# one of them again.
-LOST_STARTS = (7, 16, 43, 52, 54, 59, 67, 86, 105, 109, 119, 122, 134, 136, 148, 179, 181, 182, 199)
-LOST_ROUNDS = (1, 81, 100, 124, 130, 152, 183, 194)
-STARTED_RUNS = (2, 29, 35, 74, 111)
-GO_PLANS = (10, 17, 39, 75, 88, 121, 131, 139, 146, 173)
-SWEEP_WAITS = (14, 48, 51, 189)
+NOT_FILED_REPLY_PLAN = (
+    "not filed yet: a refused `/nexkit go` says to comment `/nexkit plan`, which the engine "
+    "refuses in that state, and the reply to that refusal says to report a NexKit issue, so the "
+    "step starts nothing"
+)
+NOT_FILED_WAIT_PLAN = (
+    "not filed yet: a wait for a person names `/nexkit plan` on an issue whose pull request is "
+    "open, which the engine refuses and answers with `/nexkit fix`, so the step starts nothing"
+)
+# The walks of seed 1657 below 200 that break a rule in today's host, grouped by their cause.
+# `--walk W --seed 1657 --show` plays one of them again.
+LOST_STARTS = (4, 8, 17, 20, 22, 26, 31, 40, 43, 52, 54, 81, 95, 98, 104, 121, 126, 138, 144)
+LOST_STARTS += (148, 151, 163, 172, 173, 182, 187, 199)
+UNREPORTED_WAITS = (41, 64, 140, 149)
+UNREPORTED_PULLS = (53, 146, 166, 167, 174)
+LOST_ROUNDS = (1, 34, 50, 59, 92, 100, 124, 125, 130, 181)
+CANCELLED_ROUNDS = (5, 58, 106, 109)
+UNREPORTED_ROUNDS = (69, 94, 193)
+STARTED_RUNS = (29, 74, 108, 111, 142, 196)
+GO_PLANS = (60,)
+SWEEP_WAITS = (6, 42)
+REPLY_PLANS = (10, 16, 19, 87, 110, 177, 180)
+WAIT_PLANS = (195,)
 KNOWN = {
-    ("crash", 1657, 260): REVIEW_AFTER_PUSH,
     **{("stuck", 1657, w): NOT_FILED_LOST_START for w in LOST_STARTS},
-    ("stuck", 1657, 145): NOT_FILED_LOST_RESUME,
+    **{("stuck", 1657, w): NOT_FILED_UNREPORTED_WAIT for w in UNREPORTED_WAITS},
+    **{("stuck", 1657, w): NOT_FILED_UNREPORTED_PULL for w in UNREPORTED_PULLS},
     **{("budget", 1657, w): NOT_FILED_LOST_ROUND for w in LOST_ROUNDS},
+    **{("budget", 1657, w): NOT_FILED_CANCELLED_ROUND for w in CANCELLED_ROUNDS},
+    **{("budget", 1657, w): NOT_FILED_UNREPORTED_ROUND for w in UNREPORTED_ROUNDS},
     **{("step", 1657, w): NOT_FILED_STARTED_RUN for w in STARTED_RUNS},
     **{("step", 1657, w): NOT_FILED_GO_PLAN for w in GO_PLANS},
     **{("step", 1657, w): NOT_FILED_SWEEP_WAIT for w in SWEEP_WAITS},
+    **{("step", 1657, w): NOT_FILED_REPLY_PLAN for w in REPLY_PLANS},
+    **{("step", 1657, w): NOT_FILED_WAIT_PLAN for w in WAIT_PLANS},
 }
 
 # The events of a walk, which the sample of the unit tests must play at least once each.
@@ -151,6 +186,7 @@ EVENTS = (
     "schedule",
     "schedule-lost",
     "dispatch-lost",
+    "rate-limit",
 )
 RESULTS = (
     "done",
@@ -160,6 +196,10 @@ RESULTS = (
     "failing-checks",
     "findings",
     "lost",
+    "replaced",
+    "cancelled-after-start",
+    "unreported",
+    "rate-limited-report",
     "paused-reset",
     "paused-no-reset",
 )
@@ -167,6 +207,15 @@ KINDS = (*EVENTS, *RESULTS, "follow")
 # The dispatches that `dispatch-lost` may make GitHub drop, and the commands that run an agent.
 LOSABLE = ("resume", "step", "autopilot")
 AGENT_COMMANDS = ("plan", "go", "fix", "review")
+# The results that only a run which the pipeline dispatched may have, each up to its draw's bound.
+# A person's own command is never lost, replaced, cancelled or unreported.
+DISPATCHED = (
+    ("lost", 0.04),
+    ("replaced", 0.07),
+    ("cancelled-after-start", 0.10),
+    ("unreported", 0.14),
+    ("rate-limited-report", 0.17),
+)
 # The minutes until a usage limit's reset, when a run's pause names one: some are further away than
 # `usage_limit.wait_minutes`, which is 330 by default.
 RESETS = (20, 50, 200, 400, 600)
@@ -195,7 +244,7 @@ UNSEEN = ("push", "blocker-add", "blocker-remove", "schedule-lost")
 # How likely each kind is against the others: a sweep and a close are rarer than the rest, so that
 # a walk keeps its issues for a while, and what needs a pull request is likelier, since a pull
 # request lives only for a few events, as does a blocker mark. A scheduled run is as likely as a
-# sweep, and a lost one or a lost dispatch half as likely.
+# sweep, and a lost one, a lost dispatch or a rate limit half as likely.
 WEIGHTS = {
     "sweep": 1.5,
     "close": 0.4,
@@ -209,6 +258,7 @@ WEIGHTS = {
     "schedule": 1,
     "schedule-lost": 0.5,
     "dispatch-lost": 0.5,
+    "rate-limit": 0.5,
 }
 # The walks of the script and the sample play this many events at most.
 STEPS = 30
@@ -303,7 +353,7 @@ class Walk:
             kind = self.draw_kind(command, inputs)
         self.counts[kind] += 1
         self.note(f"  result of {command} #{inputs['number']}: {kind}")
-        return self.outcome(kind, command)
+        return self.outcome(kind, command, inputs)
 
     def take_forced(self, number):
         """The first forced result that the run of issue `number` takes, removed from the story's
@@ -316,13 +366,18 @@ class Walk:
         return None
 
     def draw_kind(self, command, inputs):
-        """The kind of a run's outcome, by the walk's generator. `lost` is drawn only for a run
-        that the pipeline dispatched, which has `auto`: a person's own command never is."""
+        """The kind of a run's outcome, by the walk's generator. `DISPATCHED` kinds are drawn only
+        for a run that the pipeline dispatched, which has `auto`: a person's own command never
+        has one."""
         fault = self.rng.random()
-        if fault < 0.04 and "auto" in inputs:
-            return "lost"
-        if command in AGENT_COMMANDS and 0.04 <= fault < 0.12:
-            return "paused-reset" if fault < 0.08 else "paused-no-reset"
+        low = 0.04
+        if "auto" in inputs:
+            for kind, bound in DISPATCHED:
+                if fault < bound:
+                    return kind
+            low = DISPATCHED[-1][1]
+        if command in AGENT_COMMANDS and low <= fault < low + 0.08:
+            return "paused-reset" if fault < low + 0.04 else "paused-no-reset"
         draw = self.rng.random()
         if command == "plan":
             if draw < 0.12:
@@ -344,12 +399,63 @@ class Walk:
             return "findings"
         return "done"
 
-    def outcome(self, kind, command):
+    def outcome(self, kind, command, inputs):
         """What a run's agent, checks and review return for `kind`."""
         if kind == "lost":
             return "lost"
+        if kind == "replaced":
+            # A newer run in the item's group takes its place before it starts.
+            self.newer_run(inputs)
+            return "lost"
+        if kind == "cancelled-after-start":
+            self.newer_run(inputs)
+            return "cancelled"
+        if kind == "unreported":
+            return self.unreported(command)
+        if kind == "rate-limited-report":
+            reset = self.rng.choice([None, timedelta(minutes=self.rng.randint(10, 60))])
+            self.note("  GitHub's rate limit stopped the report" + self.reset_text(reset))
+            return {**self.usual("done", command), "unreported": True, "rate_limit": reset}
         if kind.startswith("paused"):
             return self.paused(kind, command)
+        return self.usual(kind, command)
+
+    @staticmethod
+    def reset_text(reset):
+        return f", reset in {int(reset.total_seconds() // 60)} minutes" if reset else ", no reset"
+
+    def unreported(self, command):
+        """A run that ends without its report: its runner is lost, or its agent ends and the
+        report is lost, or every job ends and the report fails, one time in three after the run
+        stored a wait to run again."""
+        form = self.rng.choice(["stall", "stall_after_agent", "report"])
+        self.note(f"  unreported as {form}")
+        if form != "report":
+            return form
+        if self.rng.random() < 1 / 3:
+            # The agent job ended on a transient error and stored a wait to run the stage again,
+            # so the round published nothing before its report failed.
+            self.note("  with a stored wait")
+            return {"unreported": True, "stored_wait": True}
+        return {**self.usual("done", command), "unreported": True}
+
+    def newer_run(self, inputs):
+        """Make sure a newer run waits in the queue of the run's issue: one already queued, or a
+        `step`, the run that sweeps and approvals send into an issue's queue."""
+        event = {"inputs": inputs}
+        item = work_item(self.gh, "workflow_dispatch", event)
+        if item is None or not item.isdigit():
+            return
+        for dispatch in self.gh.dispatches[self.pipe.handled :]:
+            queued = self.gh.runs[dispatch["run_id"]].get("status") != "completed"
+            same = work_item(self.gh, "workflow_dispatch", {"inputs": dispatch["inputs"]}) == item
+            if dispatch["workflow"] == "nexkit.yml" and queued and same:
+                return
+        autopilot.request_step(self.gh, "nexkit.yml", "main", int(item))
+        self.note(f"  a newer run in #{item}'s queue")
+
+    def usual(self, kind, command):
+        """What a run's agent, checks and review return for `kind`, when the run reports."""
         if command == "plan":
             if kind == "questions":
                 return scenarios.plan(questions=[QUESTION])
@@ -469,7 +575,7 @@ class Walk:
                 found.append("blocker-remove")
         if pulls:
             found += ["command-fix", "command-review", "push", "base-move", "merge"]
-        return [*found, "sweep", "schedule", "schedule-lost", "dispatch-lost"]
+        return [*found, "sweep", "schedule", "schedule-lost", "dispatch-lost", "rate-limit"]
 
     def draw(self):
         """The kind of the next event, by `WEIGHTS`, or the next fixed kind of a story."""
@@ -576,6 +682,12 @@ class Walk:
         kind = name
         if kind == "sweep":
             self.sweep()
+        elif kind == "rate-limit":
+            # The App has too few calls for a round until a reset, 10 to 60 minutes away.
+            left = rng.choice([autopilot.ROUND_CALLS - 1, 0])
+            minutes = rng.randint(10, 60)
+            gh.rate = (left, datetime.now(UTC) + timedelta(minutes=minutes))
+            self.note(f"GitHub's API has {left} calls left until its reset in {minutes} minutes")
         elif kind == "schedule":
             # An hour passes, and then the scheduled run plays. It requests the sweep that sees
             # every change, which clears `unseen` once it runs.

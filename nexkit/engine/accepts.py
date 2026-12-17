@@ -72,19 +72,21 @@ class Accepts:
     def requirements_wait(self):
         """Keep the accept back while a change of requirements stands: a fix round that carries
         it starts when it may (`carry_requirements`), and otherwise the item waits in `ready`
-        for a person's fix request, with attention `accept`. Whether a change of requirements
-        stands, which is whether the accept is kept back."""
+        for a person's fix request, with attention `accept` and the cause
+        `requirementsUncarried`, which tells a host that no approval ends the wait. Whether a
+        change of requirements stands, which is whether the accept is kept back."""
         if "requirementsChanged" not in self.s:
             return False
         if self.carry_requirements():
             return True
         attention = self.s["attention"] or {}
-        if self.state != "ready" or (attention.get("reason"), attention.get("text")) != (
-            "accept",
-            REQUIREMENTS,
-        ):
+        if self.state != "ready" or (
+            attention.get("reason"),
+            attention.get("text"),
+            attention.get("cause"),
+        ) != ("accept", REQUIREMENTS, "requirementsUncarried"):
             self.move("ready")
-            self.need("accept", REQUIREMENTS)
+            self.need("accept", REQUIREMENTS, cause="requirementsUncarried")
         return True
 
     def conflicted(self):
@@ -260,6 +262,17 @@ class Accepts:
             and self.conflict_round_left()
         )
 
+    def conflict_why(self):
+        """Why a conflict observation starts no round, for the step's answer: a hold keeps it
+        back unless the policy is `person`, which starts none; else the rounds are used up.
+        None when none of them applies. It is worked out here, not recorded in
+        `on_conflict_found`, which many observations never reach."""
+        if self.p["conflicts"] == "person":
+            return "conflictsToPerson"
+        if self.s["hold"]:
+            return "held"
+        return None if self.conflict_round_left() else "conflictRoundsUsed"
+
     def conflict_round_left(self):
         """Whether `conflictRounds` allows another round that makes the change again or resolves
         its conflict (docs/engine-states.md#states)."""
@@ -363,7 +376,8 @@ class Accepts:
             self.check()
 
     def on_conflict_found(self):
-        # A conflict round is the engine's own work.
+        # A conflict round is the engine's own work. When none starts, `conflict_why` tells why
+        # for the step's answer.
         self.by = None
         policy, rounds = self.p["conflicts"], self.s["rounds"]
         if self.s["hold"] and policy != "person":

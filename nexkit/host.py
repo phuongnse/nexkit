@@ -302,10 +302,10 @@ engine answers. When the stored state already holds that name, because `take` st
 the item's group, the stored answer is carried out and the engine is not asked again: a pending
 `accept` merges (so does a hold on the accepting item, which `merge_approved` then says), and
 attention `accept` accepts the items, unless a change of requirements stands, which no approval
-ends (`requirements_uncarried` names the one that no fix round carries, where the approval's own
-run replies on the pull request). A hold, an implement round that still runs, a pull request
-with no round and a round whose outcome takes no approval stay the host's. An engine that refuses to
-answer leaves GitHub as it was.
+ends (the engine's `needPerson` names the one that no fix round carries with its cause
+`requirementsUncarried`, where the approval's own run replies on the pull request). A hold, an
+implement round that still runs, a pull request with no round and a round whose outcome takes no
+approval stay the host's. An engine that refuses to answer leaves GitHub as it was.
 
 It decides which of the issues that may start do, and in what order, too (`sweep`, called by
 `autopilot.preview`): the start steps without a pull request go to the engine's `sweep` call, with
@@ -394,7 +394,7 @@ the App changed stores and takes nothing: the item waits for a person. So does a
 whose document the current schema refuses: the run stores and takes nothing for it, warns, and
 the item waits for a person.
 
-The decisions after a plan (`after_plan`, `plan_carried_on`, `plan_waits_for`), for a new issue's
+The decisions after a plan (`after_plan`, `plan_finished`), for a new issue's
 first plan (`first_plan`), after a writer's vouch (`vouched`), at a merge (`required_failed`,
 `accept_answer`, `checks_waited`, `refusal_cleared`, `update_failed`, `change_seen`), after a
 blocked or failed `/nexkit go` (`after_go`, `round_carried_on`), after a stopped or timed-out round
@@ -416,9 +416,10 @@ are the stored `rounds` (`_stored_count`). A conflict round that the push run, t
 item's merge or a round's report starts is counted by the run it starts (`command`), so the stored
 count is current when the next decision reads it.
 
-The plan's `report` sends the plan's result once for every plan of an issue that autopilot takes,
-naming the plan run that the stored outbox holds (`pending_id`) and echoing its change version,
-and stores the answer, whatever it is. The sweep
+The plan's `report` sends the plan's result once for every item with a stored state, under the
+item's own policies (`plan_finished`), naming the plan run that the stored outbox holds
+(`pending_id`) and echoing its change version, and stores the answer, whatever it is. The mention
+and autopilot's carry-on (`plan_carries_on`) both read that one answer. The sweep
 and the step run (`after_plan`) send the engine only what it has not seen: the plan's result
 while the stored state waits for that plan run and has seen neither its result nor a comment after
 the plan, and a collaborator's comment after the plan that the state has not taken, and carry out
@@ -445,8 +446,7 @@ round or at a merge, the `step` run, the approval's merge, and the `step` that s
 try lost, the run warns and carries out the answer anyway, which the next decision stores again. A
 run outside that group only previews: the sweep, `nexkit status`, the push run, the hourly schedule
 and another item's merge, which decide `base_moved` and `stopped_counts` in groups of their own,
-`plan_waits_for`, which asks what a plan waits for under no automatic approval on the stored state
-and stores nothing, and the `resume` run, which only sends the `step`. `diagnosis` reads the
+and the `resume` run, which only sends the `step`. `diagnosis` reads the
 `diagnose` list of the fix run that the engine answered, or the repeated checks that the round's
 comment records: it asks no
 engine and stores nothing. None of them is an answer of the item, so the conflict round that the
@@ -454,9 +454,8 @@ push run, the schedule or a merge dispatches, the review after a branch update a
 a stopped automatic fix round are stored by the run that they start in the item's group (`command`),
 so that the stored `counted`, `conflicts` and `updates` are current after such a stop. With no
 configuration, every decision (`decide`, `decide_all`) raises `Refused`, before it reads or stores
-anything, and the engine is not asked, as do `lost_again`, `resumes`, `plan_carried_on` and
-`plan_waits_for`, the last also without GitHub or an item number. `plan_carried_on` and
-`plan_waits_for` raise it too when the engine takes the plan's result for nothing, since no plan run
+anything, and the engine is not asked, as do `lost_again`, `resumes` and `plan_finished`.
+`plan_finished` raises it too when the engine takes the plan's result for nothing, since no plan run
 of the item waits for it. An item with no state comment stores nothing here, since only
 `store_created` posts the first one, and one whose state comment someone other than the App changed
 is refused (`autopilot.changed_comment`), except for a writer's `/nexkit plan` or `/nexkit go`,
@@ -1126,7 +1125,22 @@ def _edit_event(number, change):
     )
 
 
-def _taken_event(gh, number, pull, comments, holds, one, taken=lambda: True, changes=()):
+def go_plan(doc, plan, current=None):
+    """The name that a `/nexkit go` gives the plan it approves: the ref of the plan that the stored
+    state `doc` holds (`plan.text.ref`, which the engine names a plan by: the id of the plan run's
+    action), when the plan comment `plan` that the person saw is the item's latest (`current`,
+    which is `plan` when not given). A go for an older plan comment, or for an item that stores no
+    plan, names the comment, which the engine takes for another plan and does not approve. None
+    when the person saw no plan."""
+    if not plan:
+        return None
+    stored = (((doc or {}).get("plan") or {}).get("text") or {}).get("ref")
+    if stored and (current or plan)["id"] == plan["id"]:
+        return str(stored)
+    return str(plan["id"])
+
+
+def _taken_event(gh, number, pull, comments, holds, one, taken=lambda: True, changes=(), doc=None):
     """The event that the source `one` gives work item `number`, or None for a source that
     gives none: a comment of a bot, a review that is not a writer's approval or request for
     changes, any other event of an issue. `pull` is the item's change, `comments` the item's
@@ -1139,7 +1153,8 @@ def _taken_event(gh, number, pull, comments, holds, one, taken=lambda: True, cha
     `renamed` issue event gives a `textChanged` event, and a `comment-edit` source a `commented`
     event, only when one names it, so an edit by someone who cannot write, by a bot, that changes
     only formatting or that is not its comment's author's gives none. What each event does is the
-    engine's to decide."""
+    engine's to decide. `doc` is the item's stored state, which gives the plan that a go names
+    (`go_plan`)."""
     raw, name, at = one.raw, one.name, one.at
     user = raw.get("user") or {}
     login = user.get("login") or ""
@@ -1178,8 +1193,7 @@ def _taken_event(gh, number, pull, comments, holds, one, taken=lambda: True, cha
         if command == "go":
             # The plan the person saw: the latest one posted before their command.
             before = [other for other in comments if other["id"] < raw["id"]]
-            found = latest_plan(before)
-            plan = str(found["id"]) if found else None
+            plan = go_plan(doc, latest_plan(before), latest_plan(comments))
         fields = {"what": command, "by": _person(login, "writer"), "note": note, "plan": plan}
         return _event("requested", number, at, name, **fields)
     text = {"name": "comment", "ref": str(raw["id"])}
@@ -1436,7 +1450,7 @@ def _untaken(gh, cfg, number, comment, doc, comments):
     for one in sources:
         if one in changed and one.cursor != newest:
             continue
-        event = _taken_event(gh, number, pull, comments, holds, one, takes_it, changes)
+        event = _taken_event(gh, number, pull, comments, holds, one, takes_it, changes, doc)
         if event is not None and protocol.check(event, "event.schema.json", "event"):
             event = None
         if event is not None:
@@ -2500,6 +2514,30 @@ def _requirements_reply(gh, number, comments, doc):
     return progress.sanitised(notice)
 
 
+# The reasons the engine waits for a person after a plan that it cannot split.
+SPLIT_WAITS = ("splitDepth", "tooManyParts", "noParts", "partTitles")
+
+
+def split_wait(reason, parts, most_parts, most_depth):
+    """What a person does when the engine stops a plan that is too large for `reason`, one of
+    `SPLIT_WAITS`, in autopilot's words: the plan lists `parts` parts, autopilot files at most
+    `most_parts` and splits down to `most_depth` levels. `nexkit status` and the mention after the
+    plan's report word it alike. Any other `reason` is read as `partTitles`."""
+    if reason == "splitDepth":
+        # Its scope was set levels above, so a person splits it on, or implements it.
+        depth = autopilot.DEPTH_REASON.format(depth=most_depth)
+        return autopilot.person(autopilot.DEPTH_DO, depth)
+    if reason == "tooManyParts":
+        why = f"its plan has {parts} parts again, and autopilot files at most {most_parts}"
+        return autopilot.person(autopilot.SPLIT_DO, why)
+    if reason == "noParts":
+        why = "its plan is too large for one session and suggests no parts again"
+        return autopilot.person(autopilot.SPLIT_DO, why)
+    return autopilot.person(
+        autopilot.SPLIT_DO, "the parts of its plan are titled like the issue again"
+    )
+
+
 class _PlanView:
     """What autopilot does for one answer of the engine after a plan, in the GitHub host's own
     words. `limits` is `autopilot.max_parts` and `autopilot.max_depth`, which its notes and
@@ -2725,22 +2763,8 @@ class _PlanView:
             # The plan is too large, and the engine splits an item with a change only from the
             # plan that a round which ran out of time asked for.
             text = TOO_LARGE
-        elif reason == "splitDepth":
-            # Its scope was set levels above, so a person splits it on, or implements it.
-            text = autopilot.person(
-                autopilot.DEPTH_DO, autopilot.DEPTH_REASON.format(depth=self.most_depth)
-            )
-        elif reason == "tooManyParts":
-            parts, most = self.parts(), self.most_parts
-            why = f"its plan has {parts} parts again, and autopilot files at most {most}"
-            text = autopilot.person(autopilot.SPLIT_DO, why)
-        elif reason == "noParts":
-            why = "its plan is too large for one session and suggests no parts again"
-            text = autopilot.person(autopilot.SPLIT_DO, why)
-        elif reason == "partTitles":
-            text = autopilot.person(
-                autopilot.SPLIT_DO, "the parts of its plan are titled like the issue again"
-            )
+        elif reason in SPLIT_WAITS:
+            text = split_wait(reason, self.parts(), self.most_parts, self.most_depth)
         else:
             raise Unfit(f"The engine waits for a person for {reason!r} after a plan.")
         return self.step("waits", text)
@@ -2758,20 +2782,17 @@ def _plan_version(gh, cfg, number):
     return None
 
 
-def plan_carried_on(gh, cfg, issue, decision, output, ran=None, write=False):
-    """Whether autopilot carries on after the plan `output` that a run of `decision` posted,
-    as the engine decides what follows it, so that `report` mentions nobody. The plan's result
-    is sent once, naming the plan run that the item's stored state holds (`pending_id`), and the
-    engine's answer is stored (`decide`) whatever it is: a clean plan and one that finds no
-    change too. A plan that finds no change carries on whatever else it says, also when the
-    engine refuses it. A recommended answer that only closes the issue needs a person, whom
-    `report` mentions: the sweep finds that mention since the run (`autopilot.mentioned`), so it
-    mentions nobody again. With `write`, which only `report` passes, the answer is stored.
-    Raises `Refused`: with no configuration, and when the engine takes the result for nothing,
-    since no plan run of the item waits for it."""
+def plan_finished(gh, cfg, number, output, ran=None, write=False):
+    """The engine's actions after the plan `output` that a run posted for work item `number`: the
+    plan's result is sent once, naming the plan run that the item's stored state holds
+    (`pending_id`), under the item's own policies, as a person's command gets them: autopilot's
+    only when it takes the item (`item_taken`). The answer is stored (`decide`) whatever it is,
+    for a clean plan and one that finds no change too, and it serves both the person's mention
+    (`report._planned`) and autopilot's carry-on (`plan_carries_on`). With `write`, which only
+    `report` passes, the answer is stored. Raises `Refused`: with no configuration, and when the
+    engine takes the result for nothing, since no plan run of the item waits for it."""
     if cfg is None:
         raise Unread(NO_CONFIG)
-    number = issue["number"]
     data = plan_record(output)
     version = _plan_version(gh, cfg, number)
     result = {**spent(ran), "changeVersion": version, "output": plan_output({}, data, {})}
@@ -2783,63 +2804,37 @@ def plan_carried_on(gh, cfg, issue, decision, output, ran=None, write=False):
         changeVersion=version,
         result=result,
     )
-    sent = ("runAgent", "plan")
-    try:
-        _, actions, changed = decide(
-            gh, cfg, number, event, action=sent, write=write, with_changed=True
-        )
-        if not changed:
-            raise Unfit("The item has no plan run that this result answers.")
-    except Refused:
-        if filled(output.get("no_change")):
-            return True
-        raise
-    if filled(output.get("no_change")):
-        return True
-    kinds = {action["kind"]: action for action in actions}
-    if "runAgent" in kinds:
-        return kinds["runAgent"]["stage"] == "plan"
-    return "needPerson" not in kinds
-
-
-def plan_waits_for(output, gh=None, cfg=None, number=None):
-    """Why the plan `output` that a run posted waits for a person without automatic approval,
-    as the engine's attention names it: `approval`, of a plan that is too large, finds no
-    change or is clean, `handMadeChange` or `question`. A plan whose questions name no
-    question still asks: the host adds one empty question for the engine. It is decided on the
-    item's stored document
-    (`decide`), and it never stores: it asks what the plan waits for under no automatic
-    approval, which is not the item's own answer. Raises `Refused`: without GitHub, a
-    configuration or an item number, where the engine is not asked, and when the engine takes
-    the result for nothing, since no plan run of the item waits for it."""
-    if gh is None or cfg is None or number is None:
-        raise Unread(NO_CONFIG)
-    data = plan_record(output)
-    found = plan_output({}, data, {})
-    if output.get("questions") and not found["questions"]:
-        found["questions"] = [{"question": "", "options": [], "recommended": 0, "closes": 0}]
-    version = _plan_version(gh, cfg, number)
-    result = {**AGENT, "changeVersion": version, "output": found}
-    event = _event(
-        "actionFinished",
-        number,
-        None,
-        "plan",
-        changeVersion=version,
-        result=result,
-    )
-    answer, _, changed = decide(
+    _, actions, changed = decide(
         gh,
         cfg,
         number,
         event,
-        found_policies={},
+        found_policies=policies(cfg, taken=item_taken(gh, cfg, number)),
         action=("runAgent", "plan"),
+        write=write,
         with_changed=True,
     )
     if not changed:
         raise Unfit("The item has no plan run that this result answers.")
-    return (answer["attention"] or {}).get("reason")
+    return actions
+
+
+def plan_carries_on(output, actions):
+    """Whether autopilot carries on after the plan `output`, as the engine's `actions` after it
+    (`plan_finished`) decide, so that `report` mentions nobody: a plan that finds no change
+    carries on whatever else it says, also when the engine refused it (`actions` None). Otherwise
+    the engine carries on when it starts something other than the implement round, or closes or
+    splits the item, and a person is needed when it asks for one. A recommended answer that only
+    closes the issue needs a person, whom `report` mentions: the sweep finds that mention since
+    the run (`autopilot.mentioned`), so it mentions nobody again."""
+    if filled(output.get("no_change")):
+        return True
+    if actions is None:
+        return False
+    kinds = {action["kind"]: action for action in actions}
+    if "runAgent" in kinds:
+        return kinds["runAgent"]["stage"] == "plan"
+    return "needPerson" not in kinds
 
 
 def _lifted_blockers(gh, cfg, issue, doc):
@@ -3754,7 +3749,7 @@ def command(
             "what": what,
             "by": person,
             "note": note,
-            "plan": str(plan["id"]) if plan and what == "go" else None,
+            "plan": go_plan(stored(gh, cfg, item)[1], plan) if plan and what == "go" else None,
         }
         request = _event("requested", item, None, name, **found)
     pull = int(change["id"]) if change else None
@@ -3993,11 +3988,11 @@ def _on_base(gh, cfg, item, observed, pull):
 # round starts, a fix round that carries a writer's change of requirements starts (`carry_on`),
 # the item waits for the base branch's failure to end, or a hold keeps it back; or a person
 # decides what still fails. A round that passes while a writer's change of requirements stands
-# and no fix round is pending to carry it ends as `carry_waits`: it is `ready` for the report, and
-# its text says that only a fix request or a review that requests changes carries the change on.
+# and no fix round carries it ends as `ready` too: the engine's `needPerson` has the cause
+# `requirementsUncarried`, which `round_ended` hands out as `seen["cause"]`, and says that only a
+# fix request or a review that requests changes carries the change on.
 ROUND_ENDS = (
     "ready",
-    "carry_waits",
     "merge",
     "held_merge",
     "auto_fix",
@@ -4096,7 +4091,8 @@ def after_round(
     and checked the same head again, `wait` what a fix round would wait for while the base
     branch has the same failure (`autopilot.ci_wait`), and `label` the label that holds the
     issue. `seen`, a dict, gets the checks that failed the same way before and after a fix round
-    as `repeated`, and the automatic fix rounds used after the answer as `counted` (`round_ended`).
+    as `repeated`, and the automatic fix rounds used after the answer as `counted`, with the
+    `cause` of the engine's `needPerson` (`round_ended`).
     With `write`, which only `report` passes, the answers are stored (`round_ended`). Raises
     `Refused`."""
     end, repeated = round_ended(
@@ -4173,7 +4169,9 @@ def round_ended(
     rounds used, the runs again of a transient review and the checks of the round before are the
     stored `rounds` and `again`: the round's command and the pull request's state comment count
     for nothing here. `seen`, a dict, gets the automatic fix rounds used after the answer as
-    `counted`, which the round's comment shows. Raises `Refused`."""
+    `counted`, which the round's comment shows, and the `cause` of the engine's `needPerson`, or
+    None: `requirementsUncarried` says that a change of requirements waits and only a fix request
+    or a review that requests changes carries it on, which no approval ends. Raises `Refused`."""
     number = decision["issue"]
     found = policies(cfg)
     kind, given = review
@@ -4265,6 +4263,7 @@ def round_ended(
     answer = {"state": state, "actions": actions}
     if seen is not None:
         seen["counted"] = state["rounds"]["counted"]
+        seen["cause"] = next((a.get("cause") for a in actions if a["kind"] == "needPerson"), None)
     if kind == "transient":
         return _transient_answer(state, actions, "review"), _repeated(answer)
     person = bool(decision.get("person"))
@@ -4365,19 +4364,6 @@ def _review_output(review):
     }
 
 
-def requirements_uncarried(state):
-    """Whether the state document `state` holds a writer's change of requirements that no fix
-    round is pending to carry on: only a person's `/nexkit fix` or a review that requests changes
-    carries it then, and no approval or tick ends it."""
-    return (
-        bool(state)
-        and "requirementsChanged" in state
-        and not any(
-            a["kind"] == "runAgent" and a.get("stage") == "fix" for a in state.get("pending") or []
-        )
-    )
-
-
 def _round_end(answer, recheck):
     """`ROUND_ENDS`' name for the engine's `answer` after a round's review."""
     state, actions = answer["state"], answer["actions"]
@@ -4398,8 +4384,6 @@ def _round_end(answer, recheck):
     reason = (kinds.get("needPerson") or {}).get("reason")
     if reason == "roundsUsedUp":
         return "recheck_failed" if recheck else "needs_human"
-    if reason == "accept" and requirements_uncarried(state):
-        return "carry_waits"
     if reason in ("accept", "unverifiableCriterion", "personChecklistItem"):
         return "ready"
     raise Unfit(
@@ -5234,8 +5218,8 @@ def stopped_counts(gh, cfg, issue, pr, head, by_host, write=False):
     stopped before its review ended (`by_host`), such as for an agent it may not run, a change
     already on the base branch, or checks that the base branch's move stopped, gives its count
     back when the stored `rounds.automatic` marks it and the stored state still holds its pending
-    fix run or checks (`machine.give_back`); a round whose agent stopped by itself keeps it
-    (`report._stop_round`). The count is the stored `rounds.counted`.
+    fix run or checks (`machine.give_back`), under the item's own policies; a round whose agent
+    stopped by itself keeps it (`report._stop_round`). The count is the stored `rounds.counted`.
     The host's own stops, and what follows them, stay the host's, so the host reports one as
     `stopped`; no policy decides a stop. With `write`, which only a run of the item's group
     passes, the answer is stored (`decide`). The push run's and the sweep's groups never store it:
@@ -5266,7 +5250,10 @@ def stopped_counts(gh, cfg, issue, pr, head, by_host, write=False):
         fields = {"changeVersion": version, "result": result}
         event = _event("actionFinished", issue, None, f"stop-{pr}-{version}", **fields)
         action = ("runAgent", "fix")
-    state, _ = decide(gh, cfg, issue, event, pull=pr, found_policies={}, action=action, write=write)
+    found = policies(cfg, taken=item_taken(gh, cfg, issue)) if cfg is not None else None
+    state, _ = decide(
+        gh, cfg, issue, event, pull=pr, found_policies=found, action=action, write=write
+    )
     return state["rounds"]["counted"]
 
 

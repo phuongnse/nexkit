@@ -24,7 +24,7 @@ PULL = 6
 # The functions of `nexkit/host.py` whose waits this test covers besides all of autopilot.py: the
 # waits that the host builds for autopilot. The others of host.py stay with the tests of the
 # engine's refusals.
-HOST_WAITS = {"_PlanView.waits", "vouched", "stopped", "_lost_attention"}
+HOST_WAITS = {"split_wait", "vouched", "stopped", "_lost_attention"}
 
 # The action that `route` decides for each command that a step names.
 STARTS = {
@@ -153,16 +153,16 @@ CASES = {
     ("autopilot", "split_refused", "TIMED_OUT_DO", 2): [
         ("timed_out_at_depth", ("comment the cause",)),
     ],
-    ("host", "_PlanView.waits", "autopilot.DEPTH_DO", 1): [
+    ("host", "split_wait", "autopilot.DEPTH_DO", 1): [
         ("too_deep", ("split it by hand",)),
     ],
-    ("host", "_PlanView.waits", "autopilot.SPLIT_DO", 1): [
+    ("host", "split_wait", "autopilot.SPLIT_DO", 1): [
         ("too_many_parts", ("split", "comment a smaller issue")),
     ],
-    ("host", "_PlanView.waits", "autopilot.SPLIT_DO", 2): [
+    ("host", "split_wait", "autopilot.SPLIT_DO", 2): [
         ("no_parts", ("split", "comment a smaller issue")),
     ],
-    ("host", "_PlanView.waits", "autopilot.SPLIT_DO", 3): [
+    ("host", "split_wait", "autopilot.SPLIT_DO", 3): [
         ("part_titles", ("split", "comment a smaller issue")),
     ],
 }
@@ -287,10 +287,8 @@ class CoverageTests(unittest.TestCase):
         )
         self.assertEqual(uncovered(["do this {x}"], ["do this 3, then"]), [])
 
-    def test_the_finder_reports_the_four_waits_of_the_plan_view(self):
-        found = [
-            site for site in reasons.found() if site[:3] == ("host", "_PlanView.waits", "person")
-        ]
+    def test_the_finder_reports_the_four_waits_of_a_plan_that_is_too_large(self):
+        found = [site for site in reasons.found() if site[:3] == ("host", "split_wait", "person")]
         self.assertEqual(
             [site[3] for site in sorted(found, key=lambda site: site[4])],
             [

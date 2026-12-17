@@ -12,10 +12,12 @@ D10 split that loop into an engine that decides what happens next to a work item
 decide where the work lives and how each step is carried out. The GitHub host read the second half
 widely. Beside the engine's state it kept a second model of each item: counts of its own, outcomes
 in its run comments that it chose the next step from, and a record of the commands autopilot
-started. It also acted on engine answers it never stored, called the engine with policies changed
-to steer the answer, and derived from the stored state the reason it told a person. Where the two
-models disagreed, an item stopped with nothing running, or a person was told a step that did not
-clear the wait. A second host, inside an application, would have had to copy each of these
+started.
+
+The GitHub host also acted on engine answers it never stored, called the engine with policies
+changed to steer the answer, and derived from the stored state the reason it told a person. Where
+the two models disagreed, an item stopped with nothing running, or a person was told a step that
+did not clear the wait. A second host, inside an application, would have had to copy each of these
 decisions.
 
 ## Decision
@@ -43,9 +45,7 @@ The detail is in [The engine: Why](../engine.md#why) and
   engine as an event or a result. A fact that no event carries yet is a new event or result in the
   protocol, not a check in the host.
 - A bug in what happens next to an item is fixed in the engine, even when it shows on one host.
-- The GitHub host still holds decisions that this rules out. The milestone *The host only carries
-  out* on the [roadmap](../roadmap.md) moves them into the engine, and until it ends a host change
-  adds no new one.
+- A decision that a host still holds moves into the engine, and a host change adds no new one.
 - Each new host needs its own tests of how it carries out the engine's answers.
 
 ## Alternatives

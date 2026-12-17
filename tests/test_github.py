@@ -81,6 +81,28 @@ class IssueEditsTests(unittest.TestCase):
         self.assertEqual(self.edits([], more=True), [("", None)])
 
 
+class IssueCloserTests(unittest.TestCase):
+    def closer(self, nodes):
+        gh = GitHub(repository="acme/app", token="t")
+        data = {"repository": {"issue": {"timelineItems": {"nodes": nodes}}}}
+        with mock.patch.object(gh, "graphql", return_value=data):
+            return gh.issue_closer(5)
+
+    def test_a_commit_that_closed_the_issue_is_its_closer(self):
+        node = {"closer": {"__typename": "Commit", "oid": "a" * 40}}
+        self.assertEqual(self.closer([node]), "a" * 40)
+
+    def test_a_pull_request_that_closed_the_issue_gives_its_merge_commit(self):
+        merged = {"closer": {"__typename": "PullRequest", "mergeCommit": {"oid": "b" * 40}}}
+        unmerged = {"closer": {"__typename": "PullRequest", "mergeCommit": None}}
+        self.assertEqual(self.closer([merged]), "b" * 40)
+        self.assertIsNone(self.closer([unmerged]))
+
+    def test_an_issue_closed_by_a_person_has_no_closer(self):
+        self.assertIsNone(self.closer([{"closer": None}]))
+        self.assertIsNone(self.closer([]))
+
+
 class CommentEditorsTests(unittest.TestCase):
     def setUp(self):
         self.gh = GitHub(repository="acme/app", token="t")

@@ -4128,10 +4128,12 @@ def ci_issues(gh, since):
 
 def _ci_records(gh, workflow, issues):
     """What the issues that autopilot opened for `workflow`, open or closed, hold: the
-    open bug issue, the open and the latest closed issue of each flaky failure, the commits
+    open bug issue, the latest closed bug issue, the open and the latest closed issue of each
+    flaky failure, the commits
     bug issues report, the attempts recorded for each run, and for each run a bug issue
     reports, that issue's number. `issues` comes from `ci_issues`."""
     found = {"bug": None, "open": {}, "closed": {}, "shas": set(), "seen": {}, "reporter": {}}
+    found["closed_bug"] = None
     # A failed step's issue, whichever workflow opened it (see `_issue_of`).
     found.update(any_open={}, any_closed={})
     # A test's issue, whichever workflow or check opened it, and the "run.attempt" of the runs
@@ -4149,6 +4151,8 @@ def _ci_records(gh, workflow, issues):
             continue
         if bug and state == "open" and found["bug"] is None:
             found["bug"] = issue
+        elif bug and state == "closed" and found["closed_bug"] is None:
+            found["closed_bug"] = issue
         elif not bug and flaky_failure(issue):
             found[state].setdefault(flaky_failure(issue), issue)
         texts = [issue.get("body") or ""]
@@ -4967,11 +4971,48 @@ def record_flaky_tests(gh, cfg, where, source, branch, known, tests, run, attemp
     return lines
 
 
+def _fixed_by(gh, known, run):
+    """The latest closed bug issue of the workflow and the commit that closed it, when that
+    commit comes strictly after the run's commit, so a merge already fixed the failure; else
+    None. A 404 or 422 from GitHub, which cannot name or compare the commits, gives None."""
+    issue = known.get("closed_bug")
+    sha = run.get("head_sha") or ""
+    if not issue or not sha:
+        return None
+    try:
+        closer = gh.issue_closer(issue["number"])
+        if not closer or closer == sha:
+            return None
+        found = gh.compare(sha, closer)
+    except GitHubError as exc:
+        if exc.status in (404, 422):
+            return None
+        raise
+    if found.get("status") == "ahead" and not found.get("behind_by"):
+        return issue, closer
+    return None
+
+
 def _report_failure(gh, cfg, where, workflow, branch, known, run):
     """Report a red branch's run: open its bug issue, or comment on the open one, within
-    GitHub's limit on a text's length."""
+    GitHub's limit on a text's length. With no open issue, a run on a commit from before the
+    commit that closed the workflow's latest closed issue is commented on that closed issue,
+    as the merge already fixed it."""
     issue = known["bug"]
-    if issue:
+    fixed = None if issue else _fixed_by(gh, known, run)
+    if fixed:
+        issue, closer = fixed
+        start = (
+            f"It failed on {run.get('head_sha')}, a commit from before {closer}, which closed "
+            "this issue, so NexKit opens no new issue. A failure on a commit with that fix "
+            "opens one.\n\n"
+        )
+        text = _failure_text(gh, workflow, run, branch, known, TEXT_LIMIT - len(start))
+        gh.comment(issue["number"], f"{start}{text}")
+        line = (
+            f"`{workflow}` failed on a commit from before the fix; commented on #{issue['number']}."
+        )
+    elif issue:
         start = "It fails again on a newer commit.\n\n"
         text = _failure_text(gh, workflow, run, branch, known, TEXT_LIMIT - len(start))
         gh.comment(issue["number"], f"{start}{text}")
@@ -5156,10 +5197,12 @@ def check_ci(gh, cfg, where, branch, now=None):
     """For each workflow that sweeps watch (`watched_workflows`), whatever started its
     runs, its completed runs on the default branch that a sweep has not looked at. When
     the latest run fails, its failed jobs run once more, and a second failure opens a bug
-    issue in scope, or comments on the one still open; a later attempt that passes says
-    so there. A run that passed only when run again, or that failed and a newer run
-    overtook, is recorded on an issue for each of its failures, as its failed jobs' error
-    annotations name them. Markers in those issues record each run and attempt once.
+    issue in scope, or comments on the one still open; a failure on a commit from before the
+    one that closed the workflow's latest closed issue is a comment on that closed issue, with
+    no new one. A later attempt that passes says so there. A run that passed only when run
+    again, or that failed and a newer run overtook, is recorded on an issue for each of its
+    failures, as its failed jobs' error annotations name them. Markers in those issues record
+    each run and attempt once.
     Returns lines for the job log."""
     since = (now or datetime.now(UTC)) - CI_LOOK_BACK
     lines = []

@@ -331,6 +331,7 @@ class FakeGitHub:
         # branch -> shas of its commits, oldest first, for the branches a test seeds here:
         # each merge into one adds a commit, and a comparison counts them.
         self.history = {}
+        self.closers = {}  # issue number -> sha of the commit that closed it
         self.own_commits = {}  # pull request number -> its commits, oldest first
         self.commit_files = {}  # commit sha -> the files it changed
         self.path_history = {}  # path -> shas of the commits that changed it, newest first
@@ -673,6 +674,9 @@ class FakeGitHub:
 
     def issue_edits(self, number):
         return list(self.edits.get(number, []))
+
+    def issue_closer(self, number):
+        return self.closers.get(number)
 
     def issue_revisions(self, number):
         if "pull_request" in self.issues.get(number, {}):

@@ -137,6 +137,28 @@ query($owner: String!, $name: String!, $number: Int!) {
 """
 
 
+# What closed an issue, last: a commit, or a pull request, whose merge commit is the one.
+CLOSER_QUERY = """
+query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    issue(number: $number) {
+      timelineItems(itemTypes: [CLOSED_EVENT], last: 1) {
+        nodes {
+          ... on ClosedEvent {
+            closer {
+              __typename
+              ... on Commit { oid }
+              ... on PullRequest { mergeCommit { oid } }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+"""
+
+
 # Who edited each of some comments: `nodes` answers in the order of `ids`, null for an id that
 # is no comment. Beyond a first page, a query for one comment follows with `after`.
 COMMENT_EDITS_QUERY = """
@@ -674,6 +696,21 @@ class GitHub:
                 login = (event.get("actor") or {}).get("login") or ""
                 changes.append((login, event.get("created_at")))
         return changes
+
+    def issue_closer(self, number):
+        """The sha of the commit that last closed an issue: the commit itself, or the merge
+        commit of the pull request that closed it. None when something else closed it, such
+        as a person, or when GitHub names no commit."""
+        owner, name = self.repository.split("/")
+        found = self.graphql(CLOSER_QUERY, {"owner": owner, "name": name, "number": number})
+        issue = (found.get("repository") or {}).get("issue") or {}
+        for node in (issue.get("timelineItems") or {}).get("nodes") or []:
+            closer = (node or {}).get("closer") or {}
+            if closer.get("__typename") == "Commit":
+                return closer.get("oid") or None
+            if closer.get("__typename") == "PullRequest":
+                return (closer.get("mergeCommit") or {}).get("oid") or None
+        return None
 
     def issue_editors(self, number):
         """The logins of everyone who changed an issue's text or title (see `issue_edits`)."""

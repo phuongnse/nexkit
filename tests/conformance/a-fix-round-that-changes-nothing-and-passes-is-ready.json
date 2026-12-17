@@ -165,7 +165,11 @@
       ],
       "expect": {
         "attention.reason": "accept"
-      }
+      },
+      "absent": [
+        "attention.cause",
+        "pending.0.cause"
+      ]
     }
   ]
 }

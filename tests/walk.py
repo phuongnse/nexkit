@@ -1313,9 +1313,22 @@ class Walker:
         attention = new["attention"] or {}
         for action in new["pending"]:
             if action["kind"] == "needPerson":
-                told = (action["reason"], action["text"], action["ref"])
-                if told != (attention.get("reason"), attention.get("text"), attention.get("ref")):
+                told = (action["reason"], action["text"], action["ref"], action.get("cause"))
+                held = (
+                    attention.get("reason"),
+                    attention.get("text"),
+                    attention.get("ref"),
+                    attention.get("cause"),
+                )
+                if told != held:
                     flag("outbox", "a notice no longer stands", info)
+        if attention.get("cause") == "requirementsUncarried" and not (
+            attention.get("reason") == "accept"
+            and new["state"] == "ready"
+            and "requirementsChanged" in new
+            and not any(a["kind"] == "runAgent" and a["stage"] == "fix" for a in new["pending"])
+        ):
+            flag("outbox", "a cause of an uncarried change of requirements does not stand", info)
         # carried
         if new["state"] not in tc.FINAL:
             carried = [a for a in new["pending"] if a["kind"] in tc.WORK]

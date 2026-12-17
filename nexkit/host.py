@@ -302,10 +302,10 @@ engine answers. When the stored state already holds that name, because `take` st
 the item's group, the stored answer is carried out and the engine is not asked again: a pending
 `accept` merges (so does a hold on the accepting item, which `merge_approved` then says), and
 attention `accept` accepts the items, unless a change of requirements stands, which no approval
-ends (`requirements_uncarried` names the one that no fix round carries, where the approval's own
-run replies on the pull request). A hold, an implement round that still runs, a pull request
-with no round and a round whose outcome takes no approval stay the host's. An engine that refuses to
-answer leaves GitHub as it was.
+ends (the engine's `needPerson` names the one that no fix round carries with its cause
+`requirementsUncarried`, where the approval's own run replies on the pull request). A hold, an
+implement round that still runs, a pull request with no round and a round whose outcome takes no
+approval stay the host's. An engine that refuses to answer leaves GitHub as it was.
 
 It decides which of the issues that may start do, and in what order, too (`sweep`, called by
 `autopilot.preview`): the start steps without a pull request go to the engine's `sweep` call, with
@@ -3993,11 +3993,11 @@ def _on_base(gh, cfg, item, observed, pull):
 # round starts, a fix round that carries a writer's change of requirements starts (`carry_on`),
 # the item waits for the base branch's failure to end, or a hold keeps it back; or a person
 # decides what still fails. A round that passes while a writer's change of requirements stands
-# and no fix round is pending to carry it ends as `carry_waits`: it is `ready` for the report, and
-# its text says that only a fix request or a review that requests changes carries the change on.
+# and no fix round carries it ends as `ready` too: the engine's `needPerson` has the cause
+# `requirementsUncarried`, which `round_ended` hands out as `seen["cause"]`, and says that only a
+# fix request or a review that requests changes carries the change on.
 ROUND_ENDS = (
     "ready",
-    "carry_waits",
     "merge",
     "held_merge",
     "auto_fix",
@@ -4096,7 +4096,8 @@ def after_round(
     and checked the same head again, `wait` what a fix round would wait for while the base
     branch has the same failure (`autopilot.ci_wait`), and `label` the label that holds the
     issue. `seen`, a dict, gets the checks that failed the same way before and after a fix round
-    as `repeated`, and the automatic fix rounds used after the answer as `counted` (`round_ended`).
+    as `repeated`, and the automatic fix rounds used after the answer as `counted`, with the
+    `cause` of the engine's `needPerson` (`round_ended`).
     With `write`, which only `report` passes, the answers are stored (`round_ended`). Raises
     `Refused`."""
     end, repeated = round_ended(
@@ -4173,7 +4174,9 @@ def round_ended(
     rounds used, the runs again of a transient review and the checks of the round before are the
     stored `rounds` and `again`: the round's command and the pull request's state comment count
     for nothing here. `seen`, a dict, gets the automatic fix rounds used after the answer as
-    `counted`, which the round's comment shows. Raises `Refused`."""
+    `counted`, which the round's comment shows, and the `cause` of the engine's `needPerson`, or
+    None: `requirementsUncarried` says that a change of requirements waits and only a fix request
+    or a review that requests changes carries it on, which no approval ends. Raises `Refused`."""
     number = decision["issue"]
     found = policies(cfg)
     kind, given = review
@@ -4265,6 +4268,7 @@ def round_ended(
     answer = {"state": state, "actions": actions}
     if seen is not None:
         seen["counted"] = state["rounds"]["counted"]
+        seen["cause"] = next((a.get("cause") for a in actions if a["kind"] == "needPerson"), None)
     if kind == "transient":
         return _transient_answer(state, actions, "review"), _repeated(answer)
     person = bool(decision.get("person"))
@@ -4365,19 +4369,6 @@ def _review_output(review):
     }
 
 
-def requirements_uncarried(state):
-    """Whether the state document `state` holds a writer's change of requirements that no fix
-    round is pending to carry on: only a person's `/nexkit fix` or a review that requests changes
-    carries it then, and no approval or tick ends it."""
-    return (
-        bool(state)
-        and "requirementsChanged" in state
-        and not any(
-            a["kind"] == "runAgent" and a.get("stage") == "fix" for a in state.get("pending") or []
-        )
-    )
-
-
 def _round_end(answer, recheck):
     """`ROUND_ENDS`' name for the engine's `answer` after a round's review."""
     state, actions = answer["state"], answer["actions"]
@@ -4398,8 +4389,6 @@ def _round_end(answer, recheck):
     reason = (kinds.get("needPerson") or {}).get("reason")
     if reason == "roundsUsedUp":
         return "recheck_failed" if recheck else "needs_human"
-    if reason == "accept" and requirements_uncarried(state):
-        return "carry_waits"
     if reason in ("accept", "unverifiableCriterion", "personChecklistItem"):
         return "ready"
     raise Unfit(

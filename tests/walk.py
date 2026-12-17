@@ -193,6 +193,10 @@ REFUSED = 0.1
 # The events of a person's that start a round the person asked for.
 PERSONS = ("requested", "changesRequested", "answered", "commented", "textChanged")
 ROLES = ["decides", "writer", "reader", "outside"]
+# The waits that pause a run for a time or a limit's reset, which its tick ends.
+TIMED_LIMITS = ("time", "usageLimit", "githubLimit")
+# The waits whose end starts a due or carried fix round.
+ENDS = {"baseFailure", "start", *TIMED_LIMITS}
 # How long after the first refusal for required checks a walk's tick comes: around the six
 # hours that end the wait.
 TICKS = [0, 3600, 5 * 3600 + 3540, 6 * 3600, 6 * 3600 + 1, 7 * 3600]
@@ -758,6 +762,9 @@ class Walker:
             # that the walks that never lose work this way draw what they drew before.
             if random.Random(f"{state['revision']}{lost['id']}").random() < 0.2:
                 event["limit"] = {"reset": "2026-11-25T04:40:00Z"}
+                # GitHub's rate limit stopped it (protocol 1.10), from a stream of its own again.
+                if random.Random(f"for{state['revision']}{lost['id']}").random() < 0.5:
+                    event["limit"]["for"] = "githubLimit"
             # The host lets work start again (protocol 1.4). A stream of its own again.
             if random.Random(f"again{state['revision']}{lost['id']}").random() < 0.3:
                 event["startAgain"] = True
@@ -1127,9 +1134,8 @@ class Walker:
             return
         before, after = state.get("again") or {}, new.get("again") or {}
         reset = event["limit"]["reset"]
-        wait = next(
-            (w for w in new["waits"] if w["for"] == "usageLimit" and w["until"] == reset), None
-        )
+        kind = event["limit"].get("for", "usageLimit")
+        wait = next((w for w in new["waits"] if w["for"] == kind and w["until"] == reset), None)
         if new["state"] != state["state"]:
             flag("lost", "a lost run with a limit moved the item", info)
         if wait is None:
@@ -1341,7 +1347,7 @@ class Walker:
                 a["kind"] in ("runAgent", "publish", "replaceChange", "updateChange")
                 for a in new["pending"]
             )
-            if not running and not (kept or waits & {"baseFailure", "start", "time", "usageLimit"}):
+            if not running and not (kept or waits & ENDS):
                 flag("carried", "fixing with nothing to run", info)
         if new["state"] == "accepting":
             accepts = [a for a in new["pending"] if a["kind"] in ("accept", "updateChange")]
@@ -1450,7 +1456,7 @@ class Walker:
                 flag("due", "due outside fixing", info)
             if any(a["kind"] in ("runAgent", "publish") for a in new["pending"]):
                 flag("due", "due with a run pending", info)
-            if not (kept or waits & {"baseFailure", "start", "time", "usageLimit"}):
+            if not (kept or waits & ENDS):
                 flag("due", "a due round that nothing ends", info)
         if rounds.get("automatic"):
             if new["state"] not in ("fixing", "checking", "reviewing"):
@@ -1730,13 +1736,11 @@ class Walker:
                 flag("usage-limit", "a usage limit counted", info)
         if event["kind"] == "requested" and event["what"] in ("fix", "review"):
             paused = state["state"] == "reviewing" and state["change"]
-            paused = paused and any(w["for"] in ("time", "usageLimit") for w in state["waits"])
+            paused = paused and any(w["for"] in TIMED_LIMITS for w in state["waits"])
             paused = paused and not any(a["kind"] == "runAgent" for a in state["pending"])
             paused = paused and (event["what"] == "review" or state["itemKind"] != "reviewOnly")
             if paused:
-                if not answer["changed"] or any(
-                    w["for"] in ("time", "usageLimit") for w in new["waits"]
-                ):
+                if not answer["changed"] or any(w["for"] in TIMED_LIMITS for w in new["waits"]):
                     flag(
                         "usage-limit",
                         "a fix or review request does not replace a paused review's wait",

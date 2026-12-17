@@ -32,6 +32,7 @@ files in its `bin/` folder.
 | `item_state.py` | Work items' state documents, in App comments, with the cursor of what the host took |
 | `host.py`, `program.py` | The GitHub host's calls of the engine's `step` and `sweep`, and its taking of an item's events from their sources; the client that runs the engine program for them and for the agent step's `prompt` |
 | `maintain.py`, `usage.py`, `autopilot.py` | Work after other events; runs paused at a usage limit; autopilot sweeps |
+| `pauses.py` | The table of limit waits, keyed by a wait's `for`, and the texts that show them |
 | `config.py`, `globs.py`, `scaffold.py`, `app.py` | Config schema and path globs; `nexkit init` and `doctor`; the GitHub App |
 | `status.py`, `snapshot.py`, `pin.py`, `github.py`, `gitutil.py` | `nexkit status` and its batched reads; the pinned release; REST, GraphQL and git helpers |
 | `schema.py`, `redact.py`, `runlog.py`, `textutil.py` | Result validation, secret removal, run log; the text limits and shortening that the host and the engine share |
@@ -108,6 +109,10 @@ a command are skipped. `route` also takes the item's waiting events from their s
 that waits for a round. The sweep's step run does the same, and a preview adds none.
 [One run, ten jobs](how-it-works.md#one-run-ten-jobs) says what each job does and lists
 every trigger of `maintain`.
+
+Before `report` sends the end of a pull request's round, it also takes the writers' comments and
+edits from while the round ran, so the engine decides that end with them.
+It leaves the first command, review or label change for that event's own run.
 
 ## Tokens and secrets
 

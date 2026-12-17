@@ -17,7 +17,7 @@ import time
 import zipfile
 from datetime import UTC, datetime, timedelta
 
-from . import autopilot, progress
+from . import autopilot, pauses, progress
 from .autopilot import in_repository
 from .config import DEFAULTS, setting
 from .github import GitHubError
@@ -33,6 +33,8 @@ from .route import (
     implementing,
     issue_from_branch,
     moved_head,
+    resume_kind,
+    resume_of,
 )
 from .runtimes import DEFAULT_AGENT
 from .state import (
@@ -637,11 +639,17 @@ def _resume(gh, cfg, comment, number, run, now, workflow, ref):
     (`host.resumes`), and mark the run comment `comment` as continued. Returns lines."""
     lines = []
     resume = run["resume"]
+    key = pauses.of_run(run)
     inputs = {
         "command": str(resume.get("command") or ""),
         "number": str(resume.get("number") or number),
         "note": str(resume.get("note") or ""),
-        "auto": str(resume.get("auto") or "resume"),
+        "auto": ",".join(
+            resume_kind(key) if resume_of(kind) else kind.strip()
+            for kind in str(resume.get("auto") or "resume").split(",")
+            if kind.strip()
+        )
+        or "resume",
     }
     if not _engine_resumes(gh, cfg, run, number, now, comment, lines, inputs):
         return lines
@@ -662,8 +670,7 @@ def _resume(gh, cfg, comment, number, run, now, workflow, ref):
             f"{resume['retry']} after a transient error."
         )
     else:
-        limit = "GitHub's rate limit" if run.get("limited") else "the usage limit"
-        note = f"Resumed `/nexkit {inputs['command']}`{target} in {link} after {limit}."
+        note = pauses.resumed_note(key, f"`/nexkit {inputs['command']}`{target}", link)
     progress.edit_run(gh, number, comment, run, note)
     lines.append(f"Resumed /nexkit {inputs['command']} on #{inputs['number']}.")
     return lines

@@ -28,8 +28,10 @@ AGAIN = ("close", "cancel", "needPerson", "show", "wait", "withdrawChange")
 WRITES = ("publish", "replaceChange", "updateChange", "accept", "createParts", "withdrawChange")
 # The states of a round, which keep the policies that the round started with.
 ROUND = ("working", "fixing", "checking", "reviewing")
+# The waits for a limit's reset: an agent's usage limit and GitHub's API rate limit.
+LIMITS = ("usageLimit", "githubLimit")
 # The waits that a tick ends: those for a time.
-TIMED = ("time", "usageLimit", "requiredChecks")
+TIMED = ("time", *LIMITS, "requiredChecks")
 # The states that are not final: a marker that only a final state ends stays in each of them.
 OPEN = (
     "new",
@@ -203,7 +205,7 @@ class EngineError(ValueError):
 def blank(item):
     """The state document of a work item before its `created` event."""
     return {
-        "schemaVersion": 5,
+        "schemaVersion": 6,
         "revision": 0,
         "item": item,
         "itemKind": "change",

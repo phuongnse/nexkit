@@ -870,6 +870,11 @@ class PersonsPullRequestTests(ReportCase):
         self.assertEqual(self.gh.updated, [])
         self.assertEqual(self.gh.dispatches, [])
 
+    def test_a_persons_pull_request_takes_no_events_before_its_review_ends(self):
+        self.candidate()
+        with mock.patch("nexkit.host.take", side_effect=AssertionError("took")):
+            self.assertEqual(self.report_person()["outcome"], "person_reviewed")
+
     def test_the_plan_of_the_item_keeps_its_boxes(self):
         # A person's pull request has no plan of NexKit's, whatever its criteria show.
         output = {"summary": "A plan.", "acceptance_criteria": CRITERIA, "implementation_notes": []}
@@ -1972,6 +1977,38 @@ class ReportTests(ReportCase):
         self.assertIn("| 1.3k in (900 cached), 250 out |", row["body"])
         self.assertFalse(self.gh.dispatches)
         self.assertFalse(self.gh.merged)
+
+    def test_the_round_takes_the_writers_changes_before_it_ends(self):
+        self.candidate()
+        with mock.patch("nexkit.host.take", return_value=[]) as take:
+            self.assertEqual(self.run_report()["outcome"], "ready")
+        take.assert_called_once_with(self.gh, make_config(), 5, changes_only=True)
+
+    def warned_by_a_take_that_raises(self, error):
+        """The round of a candidate whose take raises `error` ends as it does without the take, and
+        `report` prints one warning on one line."""
+        self.candidate()
+        with (
+            mock.patch("nexkit.host.take", side_effect=error),
+            mock.patch("nexkit.report.print", create=True) as printed,
+        ):
+            outcome = self.run_report()
+        self.assertEqual(outcome["outcome"], "ready")
+        [row] = self.gh.run_comments(6)
+        self.assertIn("ready for a human decision", row["body"])
+        warnings = [c.args[0] for c in printed.call_args_list if c.args]
+        [warning] = [w for w in warnings if "before the round's end" in w]
+        self.assertTrue(warning.startswith("::warning::Could not take the events of #5 before"))
+        self.assertNotIn("\n", warning)
+
+    def test_a_github_error_in_the_take_is_a_warning_and_the_round_ends_as_before(self):
+        self.warned_by_a_take_that_raises(GitHubError(502, "Bad Gateway\n::x::"))
+
+    def test_a_refusal_in_the_take_is_a_warning_and_the_round_ends_as_before(self):
+        self.warned_by_a_take_that_raises(host.Refused("the engine refused\n::x::"))
+
+    def test_a_take_that_lost_every_write_is_a_warning_and_the_round_ends_as_before(self):
+        self.warned_by_a_take_that_raises(item_state.Moved())
 
     def test_a_round_without_every_count_shows_no_total(self):
         review = review_result()
@@ -3751,6 +3788,7 @@ class ReportTests(ReportCase):
                 "note": "Keep the old endpoint",
                 "auto": "resume",
                 "at": "2026-10-11T04:40:00Z",
+                "for": "usageLimit",
             },
         )
         self.assertIn("⏸️ [paused]", run["body"])

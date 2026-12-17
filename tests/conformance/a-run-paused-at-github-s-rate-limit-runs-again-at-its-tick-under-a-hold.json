@@ -1,0 +1,42 @@
+{
+  "policies": {},
+  "state": {
+    "example": "reviewing",
+    "set": {
+      "pending": [],
+      "hold": true,
+      "waits": [
+        {
+          "id": "w7.1",
+          "for": "githubLimit",
+          "until": "2026-11-23T21:00:00Z",
+          "on": null
+        }
+      ]
+    }
+  },
+  "steps": [
+    {
+      "event": {
+        "kind": "tick",
+        "wait": "w7.1"
+      },
+      "state": "checking",
+      "changed": true,
+      "actions": [
+        "runChecks"
+      ],
+      "expect": {
+        "waits": []
+      }
+    },
+    {
+      "event": {
+        "kind": "released"
+      },
+      "state": "checking",
+      "changed": true,
+      "actions": []
+    }
+  ]
+}

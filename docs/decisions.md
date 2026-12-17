@@ -28,3 +28,4 @@ status means, how a superseded decision is listed and when a change needs one.
 | [D18](decisions/d18-every-change-to-the-state-document-raises-its-schema-version.md) | Every change to the state document raises its schema version | Proposed |
 | [D19](decisions/d19-outside-text-is-untrusted-and-a-ticked-checkbox-keeps-a-comment-nexkits.md) | Outside text is untrusted, and a ticked checkbox keeps a comment NexKit's | Proposed |
 | [D20](decisions/d20-the-engine-makes-every-decision-about-a-work-item-and-a-host-only-reports-and-carries-out.md) | The engine makes every decision about a work item, and a host only reports and carries out | Proposed |
+| [D21](decisions/d21-a-fix-for-one-case-of-a-kind-goes-through-the-kinds-one-mechanism.md) | A fix for one case of a kind goes through the kind's one mechanism | Agreed |

@@ -123,6 +123,10 @@ The protocol is built for delivery at least once, in any order a host's queues g
   or the same checks run again, as the person's when a person started them. A `limit` on any other
   lost action, or on work of another state, changes nothing.
 
+  The limit may name `for`, `usageLimit` or `githubLimit` (protocol 1.10), and the wait is of that
+  kind: `usageLimit` when `for` is missing. A `githubLimit` wait pauses and resumes as a
+  `usageLimit` one does.
+
   A lost publish, replace, update, accept or parts creation moves the item to `failed` and asks a
   person (`outage`), since the engine never repeats such a write on its own. So does every lost
   agent run or checks run under the default `lostWaits`, which is empty, unless the event carries a

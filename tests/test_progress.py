@@ -794,6 +794,48 @@ class PausedRunTests(unittest.TestCase):
         self.assertEqual(play_resume(self.gh, make_config(), now)[0], [])  # once
         self.assertEqual(len(self.gh.dispatches), 1)
 
+    def paused_at_a_rate_limit(self, number, run_id, **record):
+        """A run that GitHub's rate limit paused: `record` holds what its run marker and resume
+        record hold besides the resume record's fields of a plan paused until 04:40."""
+        resume = {"command": "plan", "number": number, "note": "", "auto": "resume"}
+        resume.update(at="2026-10-11T04:40:00Z", **record.pop("resume", {}))
+        run = {"url": f"https://x/runs/{run_id}", "command": "plan", "status": "paused", **record}
+        comment = self.gh.comment(number, render_run({**run, "resume": resume}, "⏸️ Paused."))
+        self.store_paused(number, resume["at"], 0)
+        return comment
+
+    def test_a_resume_after_the_rate_limit_runs_again_as_that_resume(self):
+        now = datetime(2026, 10, 11, 5, 0, tzinfo=UTC)
+        cases = {
+            "a record that names its limit": {"resume": {"for": "githubLimit"}},
+            "a record from before records named it": {"limited": True},
+        }
+        for name, record in cases.items():
+            with self.subTest(name):
+                self.gh = FakeGitHub()
+                self.gh.add_issue(5)
+                comment = self.paused_at_a_rate_limit(5, 1, **record)
+                self.gh.dispatch_runs["nexkit.yml"] = "https://x/runs/3"
+                lines, _ = play_resume(self.gh, make_config(), now)
+                self.assertEqual(lines, ["Resumed /nexkit plan on #5."])
+                [dispatch] = self.gh.dispatches
+                self.assertEqual(dispatch["inputs"]["auto"], "resume:githubLimit")
+                self.assertIn("after GitHub's API rate limit.", comment["body"])
+                self.assertNotIn("usage limit", comment["body"].split("<!--")[0])
+
+    def test_a_resume_after_the_usage_limit_still_sends_a_bare_resume(self):
+        now = datetime(2026, 10, 11, 5, 0, tzinfo=UTC)
+        for record in ({}, {"resume": {"for": "usageLimit"}}):
+            with self.subTest(record=record):
+                self.gh = FakeGitHub()
+                self.gh.add_issue(5)
+                comment = self.paused_at_a_rate_limit(5, 1, **record)
+                self.gh.dispatch_runs["nexkit.yml"] = "https://x/runs/3"
+                play_resume(self.gh, make_config(), now)
+                [dispatch] = self.gh.dispatches
+                self.assertEqual(dispatch["inputs"]["auto"], "resume")
+                self.assertIn("after the usage limit.", comment["body"])
+
     def test_a_resume_sent_twice_starts_its_command_once(self):
         now = datetime(2026, 10, 11, 5, 0, tzinfo=UTC)
         self.paused(5, 1)

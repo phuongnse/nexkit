@@ -1357,7 +1357,7 @@ def created_state(gh, cfg, number, now=None):
     return {**state, "revision": 1}
 
 
-def take(gh, cfg, number, tries=item_state.TRIES, sleep=time.sleep):
+def take(gh, cfg, number, tries=item_state.TRIES, sleep=time.sleep, changes_only=False):
     """Answer every event of work item `number` that is still at its source after the state
     comment's cursor, oldest first, and give [(event, actions)] of those whose answer was
     stored. A run of an item's concurrency group calls it, so that a command whose run GitHub
@@ -1383,9 +1383,17 @@ def take(gh, cfg, number, tries=item_state.TRIES, sleep=time.sleep):
     Raises `item_state.Moved` when every try to store an answer lost to other writes: the run
     fails, and that event, and those after it, stay at their source for the next run. Raises
     `Refused` when the engine refuses an event or the state, or when someone other than the
-    App changed the state comment: nothing is taken then."""
+    App changed the state comment: nothing is taken then.
+
+    With `changes_only`, which the `report` of a pull request's round passes before it sends the
+    round's end, only a writer's plain comments and edits (`commented` and `textChanged`
+    events) are taken. It stops at the first other event, such as a command, a review or a
+    label change, and leaves that event and those after it at their source for the run that
+    event starts, since a command that an earlier run took gets no run to carry it out. It takes
+    nothing while the state holds questions, since a comment is then taken as an answer that
+    only `route` carries out."""
     try:
-        return _take(gh, cfg, number, tries, sleep)
+        return _take(gh, cfg, number, tries, sleep, changes_only)
     except item_state.Edited as edited:
         raise _edited(edited) from None
 
@@ -1458,9 +1466,9 @@ def _untaken(gh, cfg, number, comment, doc, comments):
     return found, found_policies
 
 
-def _take(gh, cfg, number, tries, sleep):
+def _take(gh, cfg, number, tries, sleep, changes_only=False):
     comment, doc = item_state.read(gh, number)
-    if doc is None:
+    if doc is None or (changes_only and doc.get("questions")):
         return []
     comments = gh.comments(number)
     untaken, found_policies = _untaken(gh, cfg, number, comment, doc, comments)
@@ -1485,6 +1493,8 @@ def _take(gh, cfg, number, tries, sleep):
     filed = []
     taken = []
     for one, event in untaken:
+        if changes_only and event["kind"] not in ("commented", "textChanged"):
+            break
         if event["kind"] in ("requested", "changesRequested") and is_closed(one.on):
             # A command on a closed issue or pull request is refused before the engine is asked
             # (`route._decide`), so it never reaches the stored state: `take` only moves the
@@ -4092,7 +4102,8 @@ def after_round(
     branch has the same failure (`autopilot.ci_wait`), and `label` the label that holds the
     issue. `seen`, a dict, gets the checks that failed the same way before and after a fix round
     as `repeated`, and the automatic fix rounds used after the answer as `counted`, with the
-    `cause` of the engine's `needPerson` (`round_ended`).
+    `cause` of the engine's `needPerson`, and whether NexKit's merge went through already, as
+    `merged` (`round_ended`).
     With `write`, which only `report` passes, the answers are stored (`round_ended`). Raises
     `Refused`."""
     end, repeated = round_ended(
@@ -4159,7 +4170,10 @@ def round_ended(
     state with neither raises `Refused`, and nothing is stored, unless it holds this run's review
     event for the round, as after a `report` that GitHub's rate limit stopped and `report-wait`
     ran again: then nothing is sent, and the answer that the state and its pending actions hold
-    is carried out. A round with no state to decide on raises `Refused` too. The two results are
+    is carried out. When that state holds this pull request's `accept` result, `seen["merged"]` says
+    so, and an `accepted` state ends the round as `merge`: NexKit's merge went through before the
+    stop. A merge by a person stores no such result. A round with no state to decide on raises
+    `Refused` too. The two results are
     events that GitHub shows apart, and each is stored as its own revision (`decide`) by the
     `report` of the item's group, which passes `write`, since the ids that the engine gives hold
     the revision they were decided on. Without `write`, or with no state comment, nothing is
@@ -4186,6 +4200,9 @@ def round_ended(
     checking = any(action["kind"] == "runChecks" for action in pending)
     review_run = [a for a in pending if a["kind"] == "runAgent" and a.get("stage") == "review"]
     stored_round = not checking and not review_run and _review_stored(doc, base)
+    merged = stored_round and _accept_stored(doc, pr)
+    if seen is not None:
+        seen["merged"] = merged
     if not checking and not review_run and not stored_round:
         why = f"The stored state of #{number} waits for neither the round's checks nor its review."
         raise Unfit(why)
@@ -4268,13 +4285,20 @@ def round_ended(
         return _transient_answer(state, actions, "review"), _repeated(answer)
     person = bool(decision.get("person"))
     if kind == "done" and not person:
-        return _round_end(answer, recheck), _repeated(answer)
+        return _round_end(answer, recheck, merged), _repeated(answer)
     return _review_end(answer, kind, person), _repeated(answer)
 
 
 def _review_stored(doc, base):
     """Whether the state's recent events hold the review result sent in this run for `base`."""
     prefix = f"round-review-{base}-"
+    return any(str(name).startswith(prefix) for name in doc.get("recentEvents") or [])
+
+
+def _accept_stored(doc, pr):
+    """Whether the state's recent events hold the result of NexKit's merge of the pull request
+    `pr`, the id that `accept_answer` gives it."""
+    prefix = f"accept-{pr}-"
     return any(str(name).startswith(prefix) for name in doc.get("recentEvents") or [])
 
 
@@ -4572,9 +4596,13 @@ def attention_words(attention, state, pull=None, base=None):
     return do if isinstance(do, str) else autopilot.person(*do)
 
 
-def _round_end(answer, recheck):
-    """`ROUND_ENDS`' name for the engine's `answer` after a round's review."""
+def _round_end(answer, recheck, merged=False):
+    """`ROUND_ENDS`' name for the engine's `answer` after a round's review. With `merged`, the
+    stored state holds the result of NexKit's merge of the pull request (`_accept_stored`): an
+    `accepted` state then ends the round as `merge`, which carries out what is left of it."""
     state, actions = answer["state"], answer["actions"]
+    if merged and state["state"] == "accepted":
+        return "merge"
     kinds = {action["kind"]: action for action in actions}
     if "accept" in kinds:
         return "merge"
@@ -4585,10 +4613,11 @@ def _round_end(answer, recheck):
         # A person's round counts no automatic round: it carries a writer's change of requirements
         # that came while this round ran, which autopilot's sweep starts as it starts the first.
         return "carry_on" if person and "requirementsChanged" in state else "auto_fix"
-    if state["state"] == "fixing" and any(w["for"] == "baseFailure" for w in state["waits"]):
-        return "ci_waiting"
-    if state["state"] == "fixing" and state["hold"]:
-        return "held_fix"
+    if state["state"] == "fixing":
+        if any(w["for"] == "baseFailure" for w in state["waits"]):
+            return "ci_waiting"
+        if state["hold"]:
+            return "held_fix"
     reason = (kinds.get("needPerson") or {}).get("reason")
     if reason == "roundsUsedUp":
         return "recheck_failed" if recheck else "needs_human"
@@ -6276,6 +6305,7 @@ def _limit_waits(issue, fields, person, shown, due, extra):
         "note": fields.get("note") or "",
         "auto": ",".join(kinds),
         "at": usage.iso(due),
+        "for": "githubLimit",
     }
     reason = (
         f"GitHub's rate limit stopped the run's report; {shown} runs again after {due:%H:%M} UTC"

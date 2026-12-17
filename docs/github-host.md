@@ -58,6 +58,8 @@ The text of each revision comes from GitHub's edit history. A run takes only the
 
 `nexkit route`, the first job of every run in the group, takes the events before the run's own work. It fails the run when every write loses, and the event stays for the next run.
 
+The `report` job of a pull request's round takes the writers' plain comments and edits that came while the round ran, before it sends the round's end (`host.take` with `changes_only`). It stops at the first command, review or hold-label change, which waits for its own run, and takes nothing while the state holds a round's questions. A failed take only warns.
+
 A command whose run was replaced is answered by the run that ran. `nexkit route` carries out the answer that `take` stored for the run's own command and does not send the command to the engine again, which would be a duplicate: each command is stored as one revision.
 
 - A command that an earlier run took starts nothing and gets no reply.
@@ -128,9 +130,7 @@ When only collaborators' plain comments came after the plan and no edit, also fo
 
 The step run takes the events, stores that round and starts it as `/nexkit fix` with the `auto` input `autopilot,requirements`, and nothing counts it. The note holds the diffs of edits and the plain comments of writers since the first change it carries, each with its author, redacted, with markers inert, clipped as a fix round's note is (`host.requirements_note`). Autopilot's record names the newest author and links the change.
 
-A change that comes after it began gets one round after it (`carry_on`), and one that came before is in its note. An automatic round carries no change: when one waits, its comment says that a change it did not carry starts a fix round next.
-
-`report.merge_pull` takes the events before `gh.merge` and does not merge while the stored state holds `requirementsChanged`: the round ends as `carry_on` when the engine stored a person's fix round, and as `merge_refused`, with `/nexkit fix <the change>` as its step, otherwise. It sends the engine nothing: its answer to the change cancelled the accept. A take that fails only warns, and the merge decides on the stored state.
+A change that comes after it began, and that `report` takes before the round's end, gets one round after it (`carry_on`) with no approval asked, and one that came before is in its note. An automatic round carries no change: when one waits, its comment says that a change it did not carry starts a fix round next.
 
 Next, `report._split_guard` asks `autopilot.split_above` for the nearest issue above the part that is being planned again or revised (`split_moving`) or that a writer changed after its plan (`_writer_changed`). It walks up only while each link is a part that autopilot filed, and only with autopilot on. It stops at the first closed issue, which holds nothing. When it names one, the round ends as `split_waiting`, with that issue's number in its comment. The merge is not made and the engine is told nothing: the pending `accept` stays, and the merge answers it later.
 
@@ -144,9 +144,9 @@ GitHub shows a round's checks and its review separately, so each is stored as it
 
 - With the round's checks pending, a hold goes first while the state is not held, then the checks' result and then the review's.
 - With the checks pending again, as after a usage limit or a transient stop of the review, which the engine runs again as its checks first, the new run's checks and then the review's result go, and the round is decided on them. With the review's agent pending after a run that was lost, only the review's result goes.
-- With neither, the round waits for a person with that reason. The exception is a `report` run again in the same run, as after GitHub's rate limit stopped it, whose review result is already stored: it sends nothing and carries out the answer that the stored state holds.
+- With neither, the round waits for a person with that reason. The exception is a `report` run again in the same run, as after GitHub's rate limit stopped it, whose review result is stored: it sends nothing and carries out the stored answer. After NexKit's merge went through, that ends the round `merged` and starts no `merge.after_workflows` run again.
 
-The automatic fix rounds used, a transient review's runs again and the conflict rounds used are the stored counts. The pull request's state comment keeps no count. The round's comment shows "Starting automatic fix round X of `fix.max_auto_rounds`", with X the stored `rounds.counted` after the engine's answer. A round that the host stopped gives its count back, so the next round shows the same number.
+The automatic fix rounds used, a transient review's runs again and the conflict rounds used are the stored counts. The pull request's state comment keeps none. The round's comment shows "Starting automatic fix round X of `fix.max_auto_rounds`", with X the stored `rounds.counted` after the engine's answer. A round that the host stopped gives its count back.
 
 ### Count a conflict round and a branch update
 

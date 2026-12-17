@@ -8,7 +8,7 @@ from unittest import mock
 from nexkit import autopilot
 from tests import host_walk
 
-# Walks of the fixed seed 1657, about 25 seconds.
+# Walks of the fixed seed 1657, about 30 seconds in the unit tests.
 WALKS = 30
 SEED = 1657
 
@@ -52,6 +52,37 @@ class SampleTests(unittest.TestCase):
             found = host_walk.sample(5, SEED)
         self.assertGreater(found["problems"]["stuck"], 0, report(found))
         self.assertIn("stuck with nothing running", found["examples"]["stuck"]["text"])
+
+
+# A story of a lost resume. Walk 0 plays it: the plan's run leads autopilot to start `go`, which
+# pauses at the usage limit. GitHub never runs the waiting run for that pause, and a scheduled run
+# follows. The results are the plan, which is done, and the paused `go`.
+STORY = ["dispatch-lost:resume", "command-plan", "schedule"]
+STORY_RESULTS = ["done", "paused-reset"]
+STORY_WALK = 0
+
+
+def lost_resume(trail):
+    return any("GitHub never runs resume" in line for line in trail)
+
+
+class StoryTests(unittest.TestCase):
+    def test_a_scheduled_run_that_resumes_nothing_leaves_a_lost_resume_stuck(self):
+        # The scheduled run starts no waiting run, so the paused command waits with nothing running.
+        with mock.patch("nexkit.maintain.check_paused", lambda *args, **kwargs: []):
+            rule, _, text, trail, _ = host_walk.walk(
+                STORY_WALK, SEED, 10, kinds=STORY, results=STORY_RESULTS
+            )
+        self.assertTrue(lost_resume(trail), trail)
+        self.assertEqual(rule, "stuck", text)
+        self.assertIn("stuck with nothing running:", text)
+
+    def test_the_same_story_breaks_no_rule_when_the_scheduled_run_resumes_the_command(self):
+        rule, _, text, trail, _ = host_walk.walk(
+            STORY_WALK, SEED, 10, kinds=STORY, results=STORY_RESULTS
+        )
+        self.assertTrue(lost_resume(trail), trail)
+        self.assertIsNone(rule, text)
 
 
 class WalkerTests(unittest.TestCase):

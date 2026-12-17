@@ -986,6 +986,9 @@ def _decide(
     `observe_conflict` says that this is the first dispatch of a conflict round, which its own
     run counts in the item's state (`host.command`), unless the same conflict was tried
     already: then the answer is `none` before the engine is asked, and the stored state stays.
+    When the engine then starts no round, the answer is `none` with no reply, since no person
+    waits for it (`host.conflict_refusal` gives the reason for the run's log); a person's own
+    command that the engine refuses gets its reply.
     `updated` says that this is the first dispatch of the review after NexKit updated a
     pull request's branch (`maintain.update_branch`), which its own run stores in the item's
     state (`host.command`), except for a person's pull request. `automatic` says that this is
@@ -1093,6 +1096,11 @@ def _decide(
                 "head": pull["head"]["sha"],
                 "merge_base": merged,
             }
+        if answer != PR_COMMANDS[command] and observe_conflict:
+            # NexKit's own first dispatch of a conflict round, which the engine refuses: no
+            # person waits for a reply, and the step for used-up rounds is `nexkit status`'s and
+            # the sweep's. The run ends quietly and its log says why.
+            return _none(host.conflict_refusal(gh, cfg, item, number, pull["base"]["ref"]))
         if answer != PR_COMMANDS[command]:
             return {
                 **_none(_refusal(host, gh, cfg, item, command, None if person else number), number),

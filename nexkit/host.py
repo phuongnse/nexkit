@@ -133,7 +133,8 @@ fails to start after a stop (`stop_failed`) stay the host's. The push run, the s
 item's merge only preview that answer, in groups of their own. The conflict round that they dispatch
 is counted by its own run in the item's group (`command`): it sends the same observation with the
 answer stored, so that the stored conflict rounds used are current before the round starts, and the
-round starts only when the engine answers one. The review after the push run's update stores the
+round starts only when the engine answers one, and a refusal ends the run with no reply
+(`route`: no person waits for it). The review after the push run's update stores the
 observation that the stopped head was behind and then the update's result, so that the stored
 updates used are current too. When the push run stopped the checks of an automatic fix round that
 counts, the stored state is still `checking` with the round's `rounds.automatic`, and the engine
@@ -752,6 +753,29 @@ def refused_parts(error, pull=None, at=None):
     if pull and at:
         do = AT_STEPS[at].get(cause, do)
     return do.format(pull=pull) if pull else do, why
+
+
+def conflict_refusal(gh, cfg, item, pull, base):
+    """Why the engine started no round for NexKit's own first dispatch of a conflict round on
+    pull request `pull`, for the log of the run that ends quietly (`route._decide`). It says the
+    automatic conflict rounds are used up when the stored `rounds.conflicts` reached
+    `conflicts.max_rounds`, and otherwise that a person decides. It reads the stored state and
+    changes nothing."""
+    try:
+        doc = stored(gh, cfg, item)[1]
+    except Refused:
+        doc = None
+    used = int(((doc or {}).get("rounds") or {}).get("conflicts") or 0)
+    limit = cfg["conflicts"]["max_rounds"]
+    if used >= limit:
+        return (
+            f"#{pull} conflicts with `{base}`, but its {limit} automatic conflict rounds are "
+            "used up, so NexKit started no round and a person decides."
+        )
+    return (
+        f"#{pull} conflicts with `{base}`. NexKit's engine started no conflict round for it, "
+        "so a person decides."
+    )
 
 
 def command_refusal(gh, cfg, item, command, pull=None):
@@ -3651,7 +3675,8 @@ def command(
     the run sends the observation that the head conflicts through `base_moved` with `write`, named
     `dispatch-<run id>`, with the configuration's policies and `conflicts.auto_resolve` on, as the
     push run previewed it, and stores the answer, one more conflict round used and the fix round
-    pending. The round starts only when the engine answers one (`fix`), and `refused` otherwise.
+    pending. The round starts only when the engine answers one (`fix`), and `refused` otherwise;
+    `route` then ends the run with no reply (`conflict_refusal` gives the reason for the log).
     The review that follows a branch update (`updated`, which `route` sets for a `review`
     dispatch whose `auto` input names `carry` and neither `resumed` nor `retry`) stores that
     update first (`_branch_updated`), before it looks for a pending action, and starts when the

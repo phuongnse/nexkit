@@ -11,8 +11,9 @@ and resumed by code and text of its own.
 
 So each new case was fixed where it showed. GitHub's rate limit, for one, broke NexKit at three
 places in turn: while a job read the stored state, at one call of a report, and in a writer's
-command, which then waited for the writer while a usage limit paused and resumed by itself. Each
-got a fix of its own. One fix named the same failure at the next call and left it open, and a
+command, which then waited for the writer while a usage limit paused and resumed by itself.
+
+Each got a fix of its own. One fix named the same failure at the next call and left it open, and a
 resumed round told people "usage limit" for every limit. Nothing asked a plan or a review to look
 for the kind, so the next plan for one more case fixed only that case again.
 

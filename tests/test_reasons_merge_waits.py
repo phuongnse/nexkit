@@ -379,7 +379,9 @@ class MergeWaitTests(MergeWaitCase):
                 if name in NO_REASON:
                     self.assert_names_no_reason(stop)
                 else:
-                    listed = (stop.pull or 5) in self.listed(stop) or stop.reply in words
+                    stored = self.stored_words(stop)
+                    listed = stored is not None and self.listed_words(stop) == stored
+                    listed = listed or stop.reply in words
                     self.assertTrue(listed, "the item is not listed")
                 if pair:
                     self.assertTrue(reasons.pairs(modules=("report",))[pair].match(stop.reply))

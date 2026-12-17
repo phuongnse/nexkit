@@ -203,7 +203,7 @@ class MergeRuleTests(OutcomeCase):
                 with self.subTest(site=site, option=number):
                     stop = self.refused(site)
                     self.assertTrue(patterns[site].match(stop.reply), stop.reply)
-                    self.assertIn(6, self.listed(stop), "the item is not listed")
+                    self.assert_listed(stop)
                     self.assertEqual(self.merged(), [])
                     if callable(option):
                         option(self, stop)

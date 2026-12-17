@@ -671,6 +671,28 @@ class OutcomeCase(ReportCase):
         want = stop.pull or 5
         return next((i["reason"] for i in self.entries(stop) if i["number"] == want), None)
 
+    def stored_words(self, stop):
+        """What the host's table says for the reason that the stored state of the case's issue
+        names: its `attention`, else its pending `needPerson` action. None when it names none."""
+        try:
+            doc = item_state.find(self.gh.comments(5))[1] or {}
+        except (item_state.Edited, item_state.StateError):
+            return None
+        attention = doc.get("attention") or next(
+            (a for a in doc.get("pending") or [] if a.get("kind") == "needPerson"), None
+        )
+        if attention is None:
+            return None
+        base = self.gh.pulls[stop.pull]["base"]["ref"] if stop.pull else None
+        return host.attention_words(attention, doc, pull=stop.pull, base=base)
+
+    def assert_listed(self, stop):
+        """`nexkit status` lists the item of the case, a pull request else its issue, with the
+        words of the reason that its stored state names, as `host.attention_words` words it."""
+        words = self.stored_words(stop)
+        self.assertIsNotNone(words, "the stored state names no reason")
+        self.assertEqual(self.listed_words(stop), words, "the item is not listed with its reason")
+
     def assert_names_no_reason(self, stop):
         """The stored state of the case's issue names no reason for a person, and `nexkit status`
         lists nothing for it: the case is one of `NO_REASON`."""
@@ -685,7 +707,11 @@ class OutcomeCase(ReportCase):
     def follow(self, stop, only):
         """Follow the steps `only` of the mention of `stop` and check what each did."""
         again = stop.again
-        before = self.listed(stop)
+        acts = [s for s in only if s in reasons.ACTIONS and s not in reasons.PREPARE]
+        if acts and stop.name not in NO_REASON:
+            # Status lists the item, with the words of the reason its stored state names, before
+            # the step, and no longer after it.
+            self.assert_listed(stop)
         if stop.clear:
             stop.clear()
         followed = reasons.follow(
@@ -704,11 +730,9 @@ class OutcomeCase(ReportCase):
             if step in reasons.ACTIONS and stop.name in NO_REASON:
                 self.assert_names_no_reason(stop)
                 continue
-            if step in reasons.ACTIONS:
-                self.assertIn(stop.pull or 5, before, f"{step}: the item was not listed before")
-            else:
+            if step not in reasons.ACTIONS:
                 self.assertEqual(found["action"], reasons.STARTS[step], (step, found))
-        if any(step in reasons.ACTIONS and step not in reasons.PREPARE for step in only):
+        if acts:
             self.assertNotIn(stop.pull or 5, self.listed(stop), f"{only}: the item is still listed")
 
 
@@ -967,7 +991,7 @@ class OutcomeTests(OutcomeCase):
 
     def test_a_criterion_that_a_person_confirms_by_approving_is_merged_when_the_queue_runs(self):
         stop = self.stopped("ready, criteria to confirm, merge.auto on")
-        self.assertIn(6, self.listed(stop))
+        self.assert_listed(stop)
         [(step, found)] = reasons.follow(self.gh, stop.cfg, 5, stop.reply, 6, actions=True)
         self.assertEqual((step, found["action"]), ("approve", "maintain"))
         # The approval only sends a step to the item's queue: nothing merges before it runs.
@@ -1057,7 +1081,7 @@ class OutcomeTests(OutcomeCase):
         ):
             with self.subTest(case=name, step=step):
                 stop = self.stopped(name)
-                self.assertIn(6, self.listed(stop))
+                self.assert_listed(stop)
                 reasons.follow(self.gh, stop.cfg, 5, stop.reply, 6, only=step, actions=True)
                 self.assertNotIn(6, self.listed(stop))
                 self.assertNotEqual(self.gh.pulls[6]["state"], "open")

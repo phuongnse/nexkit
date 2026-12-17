@@ -6464,6 +6464,48 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(len(pipe.gh.issues), before)
         self.assertEqual(len(pipe.gh.comments(flaky["number"])), records)
 
+    def test_a_failure_from_before_a_fix_is_recorded_on_the_closed_issue_and_never_as_flaky(self):
+        def script(pipe, inputs):
+            return plan() if inputs["command"] == "plan" else done()
+
+        pipe = Pipeline(self, config(merge={"after_workflows": ["ci.yml"]}), script)
+        old, fix = "e" * 40, "f" * 40
+        # The issue for this failure closed with the merge `fix`, whose parent is `old`.
+        closed = pipe.gh.create_issue(
+            "ci.yml fails on main",
+            f"{autopilot.CI_BUG_PREFIX}ci.yml -->\n{autopilot.CI_SHA_PREFIX}{'d' * 40} -->",
+            None,
+            ["bug", autopilot.CI_LABEL],
+        )
+        pipe.gh.close_issue(closed["number"])
+        pipe.gh.closers[closed["number"]] = fix
+        pipe.gh.history[fix] = [old, fix]
+        run = {
+            "id": 50,
+            "head_branch": "main",
+            "head_repository": {"full_name": "acme/app"},
+            "event": "push",
+            "head_sha": old,
+            "status": "completed",
+            "conclusion": "failure",
+            "run_attempt": 2,
+            "html_url": "https://github.com/acme/app/actions/runs/50",
+            "created_at": autopilot.iso(datetime.now(autopilot.UTC)),
+        }
+        pipe.gh.workflow_history["ci.yml"] = [run]
+        pipe.gh.jobs[50] = [{"id": 501, "name": "build", "conclusion": "failure"}]
+        before = set(pipe.gh.issues)
+        pipe.sweep()
+        self.assertEqual(set(pipe.gh.issues), before)
+        [note] = pipe.gh.comments_matching(closed["number"], "It failed on")
+        # A newer run on the fix passes and overtakes the failed one.
+        newer = {**run, "id": 51, "head_sha": fix, "conclusion": "success", "run_attempt": 1}
+        pipe.gh.workflow_history["ci.yml"].append(newer)
+        pipe.sweep()
+        self.assertEqual(set(pipe.gh.issues), before)
+        self.assertEqual(pipe.gh.comments_matching(closed["number"], "It failed on"), [note])
+        self.assertEqual(len(pipe.gh.comments(closed["number"])), 1)
+
     def test_a_round_records_the_flaky_tests_of_its_passing_checks_on_one_issue(self):
         flaky = {
             "test": "checkout.spec.ts::pays",

@@ -3784,6 +3784,68 @@ class CITests(AutopilotCase):
         self.assert_whole_record(comment["body"])
         self.assertIn("This report is shortened", comment["body"])
 
+    def closed_bug(self, closer=None):
+        """A closed `nexkit:ci` issue of `ci.yml`, closed by the commit `closer` if given."""
+        old = f"{autopilot.CI_SHA_PREFIX}{'d' * 40} -->"
+        bug = self.gh.create_issue(
+            "ci.yml fails on main", f"{autopilot.CI_BUG_PREFIX}ci.yml -->\n{old}"
+        )
+        self.gh.close_issue(bug["number"])
+        if closer:
+            self.gh.closers[bug["number"]] = closer
+        return bug
+
+    def test_a_failure_from_before_the_commit_that_closed_the_last_issue_is_commented_on_it(self):
+        fix = "f" * 40
+        bug = self.closed_bug(closer=fix)
+        self.gh.history[fix] = [self.SHA, fix]
+        self.ci_run(attempt=2)
+        self.failed_jobs()
+        self.sweep()
+        self.assertEqual(self.bugs(), [bug])
+        [comment] = self.gh.comments_matching(bug["number"], "It failed on")
+        start = (
+            f"It failed on {self.SHA}, a commit from before {fix}, which closed this issue, "
+            "so NexKit opens no new issue. A failure on a commit with that fix opens one.\n\n"
+        )
+        self.assertTrue(comment["body"].startswith(start))
+        self.assertLessEqual(len(comment["body"]), TEXT_LIMIT)
+        self.assert_whole_record(comment["body"])
+        # The run is recorded, so a later sweep adds nothing.
+        self.sweep()
+        self.assertEqual(self.bugs(), [bug])
+        self.assertEqual(len(self.gh.comments_matching(bug["number"], "It failed on")), 1)
+
+    def test_a_failure_on_the_closing_commit_or_after_it_or_off_its_line_opens_an_issue(self):
+        fix = "f" * 40
+        later = {"status": "behind", "ahead_by": 0, "behind_by": 2}
+        diverged = {"status": "diverged", "ahead_by": 1, "behind_by": 1}
+        for name, sha, found in (
+            ("the closing commit", fix, None),
+            ("a later commit", "a" * 40, later),
+            ("another line", self.SHA, diverged),
+        ):
+            with self.subTest(name):
+                self.setUp()
+                old = self.closed_bug(closer=fix)
+                if found:
+                    self.gh.compares[(sha, fix)] = found
+                self.ci_run(attempt=2, sha=sha)
+                self.failed_jobs()
+                self.sweep()
+                [bug] = [b for b in self.bugs() if b["state"] == "open"]
+                self.assertNotEqual(bug["number"], old["number"])
+                self.assertEqual(self.gh.comments_matching(old["number"], "It failed on"), [])
+
+    def test_a_bug_issue_closed_with_no_closing_commit_leaves_a_new_failure_to_a_new_issue(self):
+        old = self.closed_bug()
+        self.ci_run(attempt=2)
+        self.failed_jobs()
+        self.sweep()
+        [bug] = [b for b in self.bugs() if b["state"] == "open"]
+        self.assertNotEqual(bug["number"], old["number"])
+        self.assertEqual(self.gh.comments_matching(old["number"], "It failed on"), [])
+
     def test_a_report_that_does_not_fit_without_logs_lists_fewer_annotations_then_jobs(self):
         run = self.ci_run(attempt=2)
         self.failed_jobs(count=4, notes=5)

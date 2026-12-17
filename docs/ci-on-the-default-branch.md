@@ -16,7 +16,9 @@ The step an excerpt shows is the first whose command failed or ran out of time, 
 
 A report, in the issue or a comment, always fits GitHub's 65,536 characters, with its markers whole. When the whole report does not fit, the log excerpts share what is left, each at most as long as the others. When it does not fit even without them, each job lists fewer error annotations, then each attempt lists fewer failed jobs. A shortened report says what it left out, and the run's links lead to all of it. A round on the issue downloads the evidence of the runs its marker records (see [Evidence from CI runs](checks.md#evidence-from-ci-runs)).
 
-Each report holds a marker with its commit, so a commit is reported once. A newer failing commit adds a comment to the open issue. When a later attempt of a reported run passes, autopilot says which attempt passed, in a comment on that issue. Each report also records the commands that failed in the run's latest failed attempt, and the tests its failed jobs' error annotations name. Pull requests that fail the same way wait on them (see [Failing checks the default branch has](base-branch.md#failing-checks-the-default-branch-has)).
+Each report holds a marker with its commit, so a commit is reported once. A newer failing commit adds a comment to the open issue. With no open issue, a failure on a commit from before the commit that closed the workflow's last issue is a comment on that closed issue, since that merge fixed it. A failure on that commit or a later one opens a new issue.
+
+When a later attempt of a reported run passes, autopilot says which attempt passed, in a comment on that issue. Each report also records the commands that failed in the run's latest failed attempt, and the tests its failed jobs' error annotations name. Pull requests that fail the same way wait on them (see [Failing checks the default branch has](base-branch.md#failing-checks-the-default-branch-has)).
 
 ## Flaky runs
 

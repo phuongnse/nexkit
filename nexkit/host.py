@@ -764,11 +764,16 @@ def conflict_refusal(gh, cfg, item, pull, base):
     pull request `pull`, for the log of the run that ends quietly (`route._decide`). It says the
     automatic conflict rounds are used up when the stored `rounds.conflicts` reached
     `conflicts.max_rounds`, and otherwise that a person decides. It reads the stored state and
-    changes nothing."""
+    changes nothing. When GitHub cannot be read, the line says so and names no used-up rounds."""
     try:
         doc = stored(gh, cfg, item)[1]
     except Refused:
         doc = None
+    except GitHubError as error:
+        return (
+            f"#{pull} conflicts with `{base}`, but NexKit could not read its stored state, "
+            f"so it started no round: {error}"
+        )
     used = int(((doc or {}).get("rounds") or {}).get("conflicts") or 0)
     limit = cfg["conflicts"]["max_rounds"]
     if used >= limit:
@@ -794,7 +799,9 @@ def command_refusal(gh, cfg, item, command, pull=None):
     again, so the reply names merging the pull request, or a push followed by `/nexkit review`
     (`DECLINED_MERGE_DO`). Without a pull request, a started run is waited for, and an autopilot
     sweep lets a run that has not started go. For a `go` with no run pending, `/nexkit plan` plans
-    the issue again. Otherwise the reply says to report a NexKit issue (`Unfit`)."""
+    the issue again. Otherwise the reply says to report a NexKit issue (`Unfit`). When GitHub
+    cannot be read, it says to comment the command again once GitHub answers (`Unread`), never
+    to report a NexKit issue."""
     nothing = f"it starts nothing for `/nexkit {command}`"
     # Without a pull request, the reply names no `/nexkit` command that it did not choose.
     asked = f"`/nexkit {command}`" if pull else "this command"
@@ -802,6 +809,8 @@ def command_refusal(gh, cfg, item, command, pull=None):
         doc = stored(gh, cfg, item)[1]
     except Refused:
         doc = None
+    except GitHubError as error:
+        return refused_reason(Unread(f"GitHub could not be read for #{item}: {error}"), pull)
     doc = doc or {}
     run = next((a for a in doc.get("pending") or [] if a["kind"] == "runAgent"), None)
     state = doc.get("state")
@@ -1674,38 +1683,39 @@ def _pending_action(state, kind):
     raise Unfit(f"The item has no pending {kind} to answer.")
 
 
-def stored(gh, cfg, number, *, unread=False):
+def stored(gh, cfg, number):
     """(comment, document) of work item `number`: its state comment and the document stored
     in it, or (None, document) with the first state that `created_state` builds in memory when
-    it has none, and (None, None) when the engine refuses that state, the comment holds a
-    document that cannot be read or that the schema refuses, or GitHub cannot be read. Nothing
-    is stored. With `unread`, a GitHub error raises `Unread` instead of giving (None, None), so
-    that a caller who decides on the state can tell GitHub's refusal from a state that does not
-    fit; the `Unread`'s `__cause__` is that `GitHubError`. Raises `Refused` when someone other
-    than the App changed the comment, which a writer's `/nexkit plan` or `/nexkit go` sets aside
-    first (`set_aside_state`)."""
-
-    def refuse(error):
-        if unread:
-            raise Unread(f"GitHub could not be read for #{number}: {error}") from error
-        return None, None
-
+    it has none, and (None, None) when the engine refuses that state or the comment holds a
+    document that cannot be read or that the schema refuses. Nothing is stored. A `GitHubError`
+    (a rate limit, a server error, a dropped connection) reaches the caller unchanged, never as
+    (None, None), so that no caller reads GitHub's refusal as a state that does not fit. A
+    caller whose answer goes to route or to the engine uses `stored_or_unread`. Raises `Refused`
+    when someone other than the App changed the comment, which a writer's `/nexkit plan` or
+    `/nexkit go` sets aside first (`set_aside_state`)."""
     try:
         comment, doc = item_state.read(gh, number)
     except item_state.Edited as edited:
         raise _edited(edited) from None
     except item_state.StateError:
         return None, None
-    except GitHubError as error:
-        return refuse(error)
     if doc is not None:
         return comment, doc
     try:
         return None, created_state(gh, cfg, number)
     except (item_state.StateError, ValueError, Refused):
         return None, None
+
+
+def stored_or_unread(gh, cfg, number):
+    """`stored`, with a `GitHubError` turned into `Unread` (whose `__cause__` is that error),
+    for a caller whose answer goes to route or to the engine: route catches `Refused`, of which
+    `Unread` is one, and replies with the step for GitHub that cannot be read, never with the
+    step to report a NexKit issue."""
+    try:
+        return stored(gh, cfg, number)
     except GitHubError as error:
-        return refuse(error)
+        raise Unread(f"GitHub could not be read for #{number}: {error}") from error
 
 
 def rounds_used(gh, cfg, issue):
@@ -1762,7 +1772,7 @@ def decide_all(
     `until`, when given. `found_policies` default to the configuration's. With no `cfg` it raises
     `Refused` and reads nothing, since the created state and the policies need a configuration, and
     with a configuration but no state that can be read or fit it raises `Unfit`. A GitHub error
-    while the state is read raises `Unread` (`stored` with `unread`).
+    while the state is read raises `Unread` (`stored_or_unread`).
 
     The state is the one after the last event, at the revision that was read plus one when
     anything changed (`item_state.one_revision`, the rule of every answer that `item_state.apply`
@@ -1800,7 +1810,7 @@ def decide_all(
     def given():
         return last[0] if with_changed else last[0][:2]
 
-    comment, doc = stored(gh, cfg, number, unread=True)
+    comment, doc = stored_or_unread(gh, cfg, number)
     if not write or comment is None:
         answer(doc)
         return given()
@@ -3600,7 +3610,7 @@ def closing_command(gh, cfg, number, note, comments, source_id, *, branch, by=No
     else:
         pulls = gh.open_pulls(branch)
         pull = pulls[0]["number"] if pulls else None
-        _, doc = stored(gh, cfg, number)
+        _, doc = stored_or_unread(gh, cfg, number)
         if doc is None or name in doc["recentEvents"]:
             return None
         event = _closing_pick(doc, note, _person(by, "writer"), number, None, name)
@@ -3764,7 +3774,9 @@ def command(
             "what": what,
             "by": person,
             "note": note,
-            "plan": go_plan(stored(gh, cfg, item)[1], plan) if plan and what == "go" else None,
+            "plan": (
+                go_plan(stored_or_unread(gh, cfg, item)[1], plan) if plan and what == "go" else None
+            ),
         }
         request = _event("requested", item, None, name, **found)
     pull = int(change["id"]) if change else None
@@ -3777,7 +3789,7 @@ def command(
             return "refused"
         _began_round(gh, cfg, item, pull, name, mine[0])
         return starts(mine[0]) or "refused"
-    _, seen_doc = stored(gh, cfg, item)
+    _, seen_doc = stored_or_unread(gh, cfg, item)
     if sourced and seen_doc is not None and {name, f"{name}-moved"} & set(seen_doc["recentEvents"]):
         # The `-moved` observation of a head (`_moved_head`) that started the checks is stored
         # while the request that it came with, refused as already checking, is not.
@@ -3788,7 +3800,7 @@ def command(
     ):
         return "refused"
     if not sourced and updated and what == "review" and change:
-        comment, found = stored(gh, cfg, item)
+        comment, found = stored_or_unread(gh, cfg, item)
         if comment is not None:
             # Before the base branch is asked and before `_carried`: the engine holds what it
             # observes of the head while the update is pending, and the checks of the round that
@@ -3801,7 +3813,7 @@ def command(
         return "noChange"
     first_round = False
     if not sourced:
-        comment, found = stored(gh, cfg, item)
+        comment, found = stored_or_unread(gh, cfg, item)
         action = _carried(found, what) if dispatched else None
         if action:
             # The run has begun: a person's comment from now on leaves the action as it is. The
@@ -4211,7 +4223,7 @@ def round_ended(
     found = policies(cfg)
     kind, given = review
     options = {"pull": pr, "found_policies": found, "write": write}
-    comment, doc = stored(gh, cfg, number, unread=True)
+    comment, doc = stored(gh, cfg, number)
     if doc is None:
         raise Unfit("The item has no state to decide on.")
     run = _run_event_id()
@@ -4570,7 +4582,7 @@ def _decided(gh, cfg, issue, pull, events, write, found_policies=None):
             found += one(state) if callable(one) else [one]
         return found
 
-    comment = stored(gh, cfg, issue)[0] if write and len(events) > 1 else None
+    comment = stored_or_unread(gh, cfg, issue)[0] if write and len(events) > 1 else None
     if comment is None:
         state, answers = decide_all(gh, cfg, issue, row, write=write, **options)
         return state, [action for _, found in answers for action in found]

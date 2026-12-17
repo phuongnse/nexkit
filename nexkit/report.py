@@ -2333,7 +2333,7 @@ def _merged_again(gh, cfg, target, row, pull, closed, workflow, default_branch):
 
     refused = None
     try:
-        state = stored(gh, cfg, target["issue"], unread=True)[1]
+        state = stored(gh, cfg, target["issue"])[1]
         if state is None:
             raise Unfit("The item has no state to decide on.")
     except (GitHubError, Refused) as error:

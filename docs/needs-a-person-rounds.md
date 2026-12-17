@@ -20,13 +20,13 @@ The command, or *Request changes* review, did not run. Post it again once the `/
 
 ### An issue closed as `no_change` that still needs a change
 
-Check the run's or plan's finding and its evidence, such as that the failing test passes on the default branch after the commit the finding names. For a failure from outside the repository, check that the logs name the outside cause, and that the run linked as *Passed since* ran the same jobs. When the evidence contradicts the finding, reopen the issue and comment `/nexkit plan <what still needs changing, with the evidence>`.
+Check the run's or plan's finding and its evidence, such as that the failing test passes on the default branch after the commit the finding names. For a failure from outside the repository, check that the logs name the outside cause, and that the run that the line "Passed on `<branch>` since:" links ran the same jobs. When the evidence contradicts the finding, reopen the issue and comment `/nexkit plan <what still needs changing, with the evidence>`.
 
 A blocked round closes its issue only when its one question's recommended option is the one its `closes` names, so a round that recommended waiting never closes it.
 
 ### A pull request closed as `already_on_base` whose change is not on the base branch
 
-NexKit closes a pull request this way only when GitHub shows it changes no file against its base branch, so the base branch now holds its change. The round's comment names the commit that brought the change, when NexKit can tell one. When the issue still needs a change, for example because that commit fixed only part of a CI failure, reopen the issue and comment `/nexkit plan <what still needs changing, with the evidence>`.
+NexKit closes a pull request this way only when the base branch already holds its change. It sees that in GitHub's compare, which lists no changed file, or in a fix round's git merge with the base branch, which leaves the base's files unchanged. [How NexKit finds it](base-branch.md#a-pull-request-brought-up-to-date-that-changes-nothing) gives the detail. The round's comment names the commit that brought the change, when NexKit can tell one. When the issue still needs a change, for example because that commit fixed only part of a CI failure, reopen the issue and comment `/nexkit plan <what still needs changing, with the evidence>`.
 
 ### Conflict rounds used up
 
@@ -52,9 +52,9 @@ NexKit already asked for one split plan, and a part inherits the time-outs of th
 
 When they show no cause, find it first, for example by running the slow check locally; then split the issue by hand with the `request` skill and comment `/nexkit split` on it, or comment a smaller plan. NexKit splits no issue again at the deepest level of parts that [Parts of a split](autopilot.md#parts-of-a-split) allows.
 
-### A usage-limit pause with an unknown reset time
+### A usage-limit pause that NexKit does not resume
 
-NexKit does not resume it (see the [usage limit entry](troubleshooting.md#the-agent-stopped-at-the-accounts-usage-limit)). Comment the command again after the reset.
+NexKit leaves the command to a person only when `usage_limit.resume` is `false`, or when a run that it resumed without a known reset time stopped at the limit again (see the [usage limit entry](troubleshooting.md#the-agent-stopped-at-the-accounts-usage-limit)). An unknown reset time alone still resumes, after `usage_limit.retry_minutes` ([Resuming after the reset](usage-limits.md#resuming-after-the-reset)). Comment the command again after the reset.
 
 ### Every run misses a cache
 

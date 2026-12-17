@@ -1911,9 +1911,9 @@ FROM_RESULT = object()
 
 def limit_reset(result, cfg, resumed=False):
     """The time to give the engine as the reset of a stage that stopped at the usage limit, or
-    None when NexKit does not resume it: `usage_limit.resume` is off, the time is not known, or
-    a run that was resumed blind stopped again, since a limit that never resets must not
-    start a run every hour."""
+    None when NexKit does not resume it: `usage_limit.resume` is off, or a run that was resumed
+    without a known reset time stopped at the limit again, since a limit that never resets
+    must not start a run every hour."""
     if resumed and not result.get("reset_known"):
         return None
     return (result.get("resume_at") or None) if cfg["usage_limit"]["resume"] else None

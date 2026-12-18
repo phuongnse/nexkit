@@ -3763,6 +3763,81 @@ class ReadOnlyToolsTests(unittest.TestCase):
                 )
 
 
+# The lead-in of the list on the agents page of the reasons a link is not read. Each reason as the
+# page words it, with its key in context.NOT_READ, which the code words for the log.
+NOT_READ_LEAD = "NexKit gives one of these reasons:"
+NOT_READ_REASONS = [
+    ("a link to another repository", "repository"),
+    ("a review comment, which NexKit does not read", "review"),
+    ("a discussion, which NexKit does not read", "discussion"),
+    ("a comment, issue or pull request that no collaborator wrote", "outsider"),
+    (
+        "an issue above this one whose text no collaborator wrote and no writer vouched for",
+        "unvouched",
+    ),
+    ("a NexKit plan whose continuation is missing or was changed", "plan"),
+    (
+        "a parent issue that does not have this issue as a part that NexKit or a writer opened",
+        "no part",
+    ),
+    (
+        "an issue that this issue's text names as the one it was split from, "
+        "when NexKit did not make that split",
+        "not split",
+    ),
+    ("a link past the limits", "limit"),
+    ("a text that could not be read", "unread"),
+]
+# The functions of nexkit/context.py that write a line of *Links NexKit did not read*, and the
+# lists they write to. Each line they add, and each reason they return, takes its text from
+# context.NOT_READ.
+NOT_READ_FUNCTIONS = ("ancestors", "_references", "_linked_comment", "_linked_issue", "linked")
+NOT_READ_LISTS = ("skipped", "lines", "beyond")
+
+
+def not_read_entries():
+    """The entries of the list under NOT_READ_LEAD on docs/agents-and-profiles.md, without `- `."""
+    lines = ACCESS_PAGE.read_text().splitlines()
+    start = next((i + 1 for i, line in enumerate(lines) if line == NOT_READ_LEAD), len(lines))
+    entries = []
+    for line in lines[start:]:
+        if not entries and not line:
+            continue  # the blank line that comes between the lead-in and the list
+        if not line.startswith("- "):
+            break
+        entries.append(line[2:])
+    return entries
+
+
+def not_read_arguments(function):
+    """The arguments of the lines a function of nexkit/context.py adds to a list of
+    NOT_READ_LISTS, and the reasons it returns with `None`."""
+    tree = ast.parse(inspect.getsource(function))
+    found = []
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "append"
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id in NOT_READ_LISTS
+            and len(node.args) == 1
+        ):
+            found.append(node.args[0])
+        elif (
+            isinstance(node, ast.Return)
+            and isinstance(node.value, ast.Tuple)
+            and len(node.value.elts) == 2
+            and isinstance(node.value.elts[0], ast.Constant)
+            and node.value.elts[0].value is None
+        ):
+            reason = node.value.elts[1]
+            # `return None, []` says that nothing was read, which is no reason.
+            if not (isinstance(reason, ast.List) and not reason.elts):
+                found.append(reason)
+    return found
+
+
 class OptionalFieldsTests(unittest.TestCase):
     def test_the_page_lists_each_optional_result_field_and_no_other(self):
         # Lines are wrapped, so the page is searched with its spaces made one each.
@@ -3782,6 +3857,40 @@ class OptionalFieldsTests(unittest.TestCase):
         for field in sorted(set(listed) - code):
             with self.subTest(field=field):
                 self.fail(f"{page} lists {field!r}, which agent.OPTIONAL does not define")
+
+    def test_the_page_lists_each_reason_a_link_is_not_read_and_no_other(self):
+        page = f"docs/{ACCESS_PAGE.name}"
+        entries = not_read_entries()
+        if not entries:
+            self.fail(f"{page} has no list under {NOT_READ_LEAD!r}")
+        pairs = [words for words, _ in NOT_READ_REASONS]
+        keys = [key for _, key in NOT_READ_REASONS]
+        for entry in sorted({e for e in entries if entries.count(e) > 1}):
+            with self.subTest(entry=entry):
+                self.fail(f"{page} lists {entry!r} more than once")
+        for entry in entries:
+            with self.subTest(entry=entry):
+                self.assertIn(entry, pairs, f"{page} lists {entry!r}, which NOT_READ_REASONS lacks")
+        for entry in pairs:
+            with self.subTest(entry=entry):
+                self.assertIn(entry, entries, f"{page} does not list {entry!r}")
+        for key in sorted(set(context.NOT_READ) - set(keys)):
+            with self.subTest(key=key):
+                self.fail(f"context.NOT_READ has {key!r}, which NOT_READ_REASONS does not pair")
+        for key in sorted(set(keys) - set(context.NOT_READ)):
+            with self.subTest(key=key):
+                self.fail(f"NOT_READ_REASONS pairs {key!r}, which context.NOT_READ does not have")
+        # Each line that the code writes as not read takes its reason from context.NOT_READ, so
+        # a new reason cannot skip the list above.
+        for name in NOT_READ_FUNCTIONS:
+            for arg in not_read_arguments(getattr(context, name)):
+                source = ast.unparse(arg)
+                with self.subTest(function=name, argument=source):
+                    self.assertTrue(
+                        isinstance(arg, ast.Name) or "NOT_READ[" in source,
+                        f"context.{name} gives {source} as a reason a link is not read, "
+                        "which context.NOT_READ does not give",
+                    )
 
 
 class AnnotationsTests(unittest.TestCase):

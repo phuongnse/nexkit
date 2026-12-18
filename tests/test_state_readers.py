@@ -92,6 +92,27 @@ def vouched(gh, cfg):
     return lambda: host.vouched(gh, cfg, gh.issues[5], comment, run, {}, {}, write=True)
 
 
+def limited(gh, cfg):
+    d = decision("fix", pr=6, target=6, head=HEAD)
+    return lambda: host.stage_limited(gh, cfg, d, None, write=True)
+
+
+def transient(gh, cfg):
+    d = decision("fix", pr=6, target=6, head=HEAD)
+    return lambda: host.stage_transient(gh, cfg, d, NOW, "Bad Gateway", write=True)
+
+
+def setup_update(gh, cfg):
+    d = decision("fix", pr=6, target=6, head=HEAD)
+    return lambda: host.setup_updated(gh, cfg, d, "c" * 40, write=True)
+
+
+def carried_on(gh, cfg):
+    d = decision("fix", pr=6, target=6, head=HEAD)
+    agent = {"status": "blocked", "output": {}}
+    return lambda: host.stop_carried_on(gh, cfg, gh.issues[5], d, agent, write=True)
+
+
 def lost_again(gh, cfg):
     record = {"command": "go", "target": 5, "at": "2026-10-11T04:50:00Z", "tries": 1}
     fields = {"command": "go", "target": 5, "note": "", "remember": {}}
@@ -221,6 +242,10 @@ READERS = {
         gh, cfg, 5, 6, HEAD, False, write=True
     ),
     "host.lost_again": lost_again,
+    "host.setup_updated": setup_update,
+    "host.stage_limited": limited,
+    "host.stage_transient": transient,
+    "host.stop_carried_on": carried_on,
     "maintain._conflict_rounds_stored": lambda gh, cfg: lambda: maintain._conflict_rounds_stored(
         gh, 5
     ),
@@ -229,6 +254,7 @@ READERS = {
     "report._updates_used": lambda gh, cfg: lambda: report._updates_used(gh, cfg, {"issue": 5}),
     "report._merged_again": merged_again,
     "report._requirements_guard": requirements_guard,
+    "status._issue_state": lambda gh, cfg: lambda: status._issue_state(comments(gh)),
     "status._stored_state": lambda gh, cfg: lambda: status._stored_state(gh, gh.pulls[6]),
 }
 

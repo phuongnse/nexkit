@@ -266,6 +266,24 @@ MUTANTS = {
         "old": """if rounds.pop("automatic", None) and not ran:""",
         "new": """if rounds.pop("automatic", None) and False:""",
     },
+    # A round marked `toCount` that ran is not counted. The conformance suite sees it.
+    "to-count-never-counts": {
+        "path": PLUMBING,
+        "old": """if rounds.pop("toCount", None) and ran:""",
+        "new": """if rounds.pop("toCount", None) and False:""",
+    },
+    # A round marked `toCount` that never ran is counted. The conformance suite sees it.
+    "lost-to-count-counts": {
+        "path": PLUMBING,
+        "old": """if rounds.pop("toCount", None) and ran:""",
+        "new": """if rounds.pop("toCount", None) and True:""",
+    },
+    # A round marked `toCount` is no automatic round: it diagnoses nothing when it restarts.
+    "automatic-round-ignores-to-count": {
+        "path": PLUMBING,
+        "old": """return bool(rounds.get("toCount") or rounds.get("automatic"))""",
+        "new": """return bool(rounds.get("automatic"))""",
+    },
     # A round lost until `outage` keeps its count. The conformance suite and the walker see it.
     "lost-outage-keeps-the-count": {
         "path": AGAIN_RULES,

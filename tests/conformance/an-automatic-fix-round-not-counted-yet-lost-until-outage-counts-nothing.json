@@ -1,0 +1,69 @@
+{
+  "policies": {
+    "fixRounds": 2,
+    "lostWaits": [
+      0
+    ]
+  },
+  "state": {
+    "example": "fixing",
+    "set": {
+      "rounds": {
+        "started": 2,
+        "counted": 1,
+        "conflicts": 0,
+        "signatures": [
+          "FAIL A"
+        ],
+        "findings": [],
+        "criteria": [],
+        "checklist": [],
+        "toCount": true,
+        "repeated": [
+          "test"
+        ]
+      }
+    }
+  },
+  "steps": [
+    {
+      "event": {
+        "kind": "actionLost",
+        "action": "runAgent"
+      },
+      "state": "fixing",
+      "changed": true,
+      "actions": [
+        "runAgent"
+      ],
+      "expect": {
+        "rounds.counted": 1,
+        "rounds.toCount": true,
+        "again.lost": 1,
+        "pending.-1.diagnose": [
+          "test"
+        ]
+      }
+    },
+    {
+      "event": {
+        "kind": "actionLost",
+        "action": "runAgent"
+      },
+      "state": "failed",
+      "changed": true,
+      "actions": [
+        "needPerson"
+      ],
+      "expect": {
+        "rounds.counted": 1,
+        "attention.reason": "outage"
+      },
+      "absent": [
+        "rounds.toCount",
+        "rounds.automatic"
+      ],
+      "note": "An automatic fix round that was not counted yet and is lost until a person decides never ran, so it counts nothing."
+    }
+  ]
+}

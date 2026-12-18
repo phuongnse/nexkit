@@ -5,7 +5,7 @@
   "type": "object",
   "properties": {
     "schemaVersion": {
-      "const": 6
+      "const": 7
     },
     "revision": {
       "type": "integer"
@@ -553,7 +553,12 @@
           "const": true
         },
         "automatic": {
-          "$comment": "The fix round under way is an automatic one that `counted` holds, until its review ends: one that the engine stops before then gives its count back, such as when a conflict round takes over or a person makes a new version while its agent runs. A person's new version after the round published keeps the count.",
+          "$comment": "The fix round under way is an automatic one that `counted` already holds, counted when it started, as stored before version 7, until its review ends: one that the engine stops before then gives its count back, such as when a conflict round takes over or a person makes a new version while its agent runs. A person's new version after the round published keeps the count.",
+          "const": true
+        },
+        "toCount": {
+          "$comment": "The fix round under way is an automatic one that `counted` does not hold yet, until it ends: `end_round` counts it once it ran, and counts nothing for one that never ran, such as one lost, cancelled or stopped before it ran to its end.",
+          "x-since": "1.10",
           "const": true
         },
         "failing": {

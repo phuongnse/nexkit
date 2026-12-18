@@ -14,7 +14,7 @@ import sys
 import tempfile
 import textwrap
 from collections import defaultdict
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
@@ -210,29 +210,56 @@ def play_resume(gh, cfg, now=None, workflow="nexkit.yml", ref="main"):
     return found, upcoming
 
 
-@contextlib.contextmanager
-def frozen_clock(at, *modules):
-    """While it runs, every module of `nexkit` and `tests`, and the modules named in `modules`
-    (a script is `__main__`), read `at` as the time that `datetime.now` gives, so that the
-    same events play the same in every run."""
+# The real `datetime` class. `clock` patches the name `datetime` in the modules, so its own base
+# time must not read the patched name.
+REAL_DATETIME = datetime
 
-    class Clock(datetime):
-        """`datetime`, whose `now` is `at`."""
+
+@contextlib.contextmanager
+def clock(at=None, *modules):
+    """While it runs, every module of `nexkit` and `tests`, and the modules named in `modules`
+    (a script is `__main__`), read one clock for `datetime.now`. It yields the `Clock` class, whose
+    `move` lets time pass: the time that `now` gives moves on by what `move` adds. Its base is `at`,
+    or the real time when `at` is None, so that the same events play the same in every run when a
+    test gives `at`."""
+
+    class Clock(REAL_DATETIME):
+        """`datetime`, whose `now` is its base time plus what `move` has added."""
+
+        moved = timedelta(0)
+
+        @classmethod
+        def move(cls, step):
+            cls.moved += step
 
         @classmethod
         def now(cls, tz=None):
-            return at.astimezone(tz) if tz else at.replace(tzinfo=None)
+            if at is None:
+                return REAL_DATETIME.now(tz) + cls.moved
+            base = at + cls.moved
+            return base.astimezone(tz) if tz else base.replace(tzinfo=None)
 
     names = [
         name
         for name, module in list(sys.modules.items())
         if (name.split(".")[0] in ("nexkit", "tests") or name in modules)
-        and getattr(module, "datetime", None) is datetime
+        and getattr(module, "datetime", None) is REAL_DATETIME
     ]
     with contextlib.ExitStack() as stack:
         for name in names:
             stack.enter_context(mock.patch.object(sys.modules[name], "datetime", Clock))
-        yield
+        yield Clock
+
+
+def frozen_clock(at, *modules):
+    """`clock` with a base time `at`: the time moves on only as the test moves it."""
+    return clock(at, *modules)
+
+
+def installed_clock():
+    """The Clock that a `clock` patched in, or None."""
+    found = getattr(sys.modules.get("nexkit.autopilot"), "datetime", None)
+    return found if hasattr(found, "move") else None
 
 
 # What a stage's agent gives that fits its result schema, so that the host stores the round's

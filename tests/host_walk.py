@@ -39,8 +39,9 @@ unchanged after the step and the runs that it started. A push, a blocker mark an
 reach NexKit only at its next sweep, so no mention is checked until a sweep runs (`UNSEEN`). A
 followed push does the same.
 
-Walk W of seed S plays the same events whatever else runs. Every walk reads one fixed clock
-(`support.frozen_clock`), so the same seed also plays the same events in every run. A broken rule
+Walk W of seed S plays the same events whatever else runs. Every walk's clock starts at one fixed
+time (`CLOCK`) and moves on only as `Pipeline.later` lets time pass in the walk, so the same seed
+also plays the same events in every run. A broken rule
 prints `--walk W --seed S`, and `--show` prints its steps, which can become a scenario in
 `tests/test_scenarios.py`. It prints how often each rule broke, with one example, and exits 1 when
 one broke that `KNOWN` does not list.
@@ -130,10 +131,6 @@ NOT_FILED_WAIT_PLAN = (
     "not filed yet: a wait for a person names `/nexkit plan` on an issue whose pull request is "
     "open, which the engine refuses and answers with `/nexkit fix`, so the step starts nothing"
 )
-NOT_FILED_RATE_REPORT = (
-    "not filed yet: after a run's report that GitHub's rate limit stopped, with no reset, the "
-    "issue stays active with its pull request open and nothing running, and a sweep starts nothing"
-)
 # The walks of seed 1657 below 200 that break a rule in today's host, grouped by their cause.
 # `--walk W --seed 1657 --show` plays one of them again.
 LOST_STARTS = (8, 17, 20, 22, 40, 43, 52, 54, 69, 81, 95, 104, 108, 121, 126, 128, 134)
@@ -146,7 +143,6 @@ STARTED_RUNS = (70, 142, 196)
 GO_PLANS = (60, 192)
 REPLY_PLANS = (10, 16, 19, 87, 105, 158, 177, 192)
 WAIT_PLANS = (195,)
-RATE_REPORTS = (67,)
 KNOWN = {
     **{("stuck", 1657, w): NOT_FILED_LOST_START for w in LOST_STARTS},
     **{("stuck", 1657, w): NOT_FILED_UNREPORTED_WAIT for w in UNREPORTED_WAITS},
@@ -156,7 +152,6 @@ KNOWN = {
     **{("step", 1657, w): NOT_FILED_GO_PLAN for w in GO_PLANS},
     **{("step", 1657, w): NOT_FILED_REPLY_PLAN for w in REPLY_PLANS},
     **{("step", 1657, w): NOT_FILED_WAIT_PLAN for w in WAIT_PLANS},
-    **{("stuck", 1657, w): NOT_FILED_RATE_REPORT for w in RATE_REPORTS},
 }
 
 # The events of a walk, which the sample of the unit tests must play at least once each.
@@ -267,9 +262,10 @@ class Step(Exception):
     state as they were."""
 
 
-# The time that every walk sees. NexKit and the scenarios read the clock with `datetime.now`, so a
-# walk that read the wall clock could break a rule in one run and not in the next, with its seed the
-# same. `Pipeline.later` still moves the stored times, as it always did.
+# The time that every walk starts at. NexKit and the scenarios read the clock with `datetime.now`,
+# so a walk that read the wall clock could break a rule in one run and not in the next, with its
+# seed the same. The clock moves on only as `Pipeline.later` lets time pass, and `later` moves the
+# stored times back as well.
 CLOCK = datetime(2026, 12, 17, 12, 0, 0, tzinfo=UTC)
 
 

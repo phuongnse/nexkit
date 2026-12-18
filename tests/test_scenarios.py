@@ -35,6 +35,7 @@ from nexkit import (
     change_check,
     cli,
     dispatches,
+    github,
     host,
     item_state,
     pauses,
@@ -299,8 +300,13 @@ class Pipeline:
         self.catch_up = True
         # What may read Dependabot alerts in a sweep, when the App may.
         self.alerts = None
-        # How much time `later` moved on.
+        # How much time `later` let pass, and how much of it moved the stored times back.
         self.elapsed = timedelta(0)
+        self.shifted = timedelta(0)
+        self.moves = 0
+        # The clock that `nexkit` reads: the one a walk installed, or the real time, which a
+        # scenario reads as it always did, moved on by `later`.
+        self.clock = support.installed_clock() or test.enterContext(support.clock())
 
     def posted(self, number, body):
         """A comment, posted now: how recent a round's comment is tells whether the round
@@ -588,11 +594,11 @@ class Pipeline:
         if calls:
             due.append(calls)
         if due and min(due) > now:
-            before = self.elapsed
+            before = self.shifted
             # It waits until the first comes due, or until its own deadline.
             self.later(min(min(due), now + timedelta(minutes=longest_reach(self.cfg))) - now)
             if calls:
-                decision["calls"] = autopilot.iso(calls - (self.elapsed - before))
+                decision["calls"] = autopilot.iso(calls - (self.shifted - before))
         before = len(self.gh.dispatches)
         maintain(self.gh, decision, self.cfg, workflow="nexkit.yml", ref="main")
         self.waits.append([d["inputs"]["command"] for d in self.gh.dispatches[before:]])
@@ -1024,15 +1030,17 @@ class Pipeline:
         return sha
 
     def later(self, step):
-        """Move every record and comment of NexKit, and the time each issue closed, back by
-        `step`, as if that much time passed. Each call adds two seconds more than the one
-        before, so that two waits that end within the same real second, or on either side of a
-        real second's turn, still end at different times, as the waits of a real clock do: the
-        engine names a resume by its time and ignores a time that it has seen. One second more
-        would not do, since a turn of the real second between two waits takes it back."""
-        self.moves = getattr(self, "moves", 0) + 1
-        step += timedelta(seconds=2 * self.moves)
-        self.elapsed += step
+        """Let `step` pass: move every record and comment of NexKit, and the time each issue closed,
+        back by `step`, and move the clock that NexKit reads on by a little more. Each call moves
+        the clock two seconds more than the one before. So a time that NexKit takes from its clock
+        after a wait is later than any it took before, as on GitHub, even when the waits fall in
+        the same real second: the engine names a resume by its time and ignores a time that it has
+        seen."""
+        self.moves += 1
+        extra = timedelta(seconds=2 * self.moves)
+        self.clock.move(extra)
+        self.elapsed += step + extra
+        self.shifted += step
         for issue in self.gh.issues.values():
             if issue.get("closed_at"):
                 at = datetime.fromisoformat(issue["closed_at"].replace("Z", "+00:00"))
@@ -4020,7 +4028,8 @@ class ScenarioTests(unittest.TestCase):
         def script(pipe, inputs):
             if inputs["command"] == "plan":
                 return plan()
-            started.append(datetime.now(UTC) + pipe.elapsed)
+            # The clock moves on by part of what `later` lets pass: the rest is in `shifted`.
+            started.append(datetime.now(UTC) + pipe.shifted)
             return error(transient=True) if next(tries) < 2 else done()
 
         pipe = Pipeline(self, config(), script)
@@ -5107,6 +5116,42 @@ class ScenarioTests(unittest.TestCase):
         self.assertLess(pipe.elapsed, timedelta(minutes=70))
         self.assertEqual(self.lost_count(pipe), 0)
         pipe.check(quiet=True)
+
+    def test_two_rate_limits_in_a_row_with_no_reset_each_wait_and_run_again(self):
+        # Under a frozen clock both stops fall in one second. The second stop would get the first
+        # one's reset, and the engine would ignore its event, unless `later` moves the clock on.
+        with support.frozen_clock(datetime(2026, 12, 17, 12, tzinfo=UTC)):
+            pipe, losses = self.rate_limited_go([None, None])
+        self.assertEqual(
+            [(c, n, o) for c, n, o in pipe.played],
+            [
+                ("plan", 5, "planned"),
+                ("go", 5, "unreported"),
+                ("review", 6, "unreported"),
+                ("review", 6, "merged"),
+            ],
+        )
+        self.assertEqual(pipe.gh.issues[5]["state"], "closed")
+        paused = [
+            c
+            for n in (5, 6)
+            for c in pipe.gh.comments_matching(n, "NexKit could not read when it resets")
+        ]
+        self.assertEqual(len(paused), 2)
+        for number in (5, 6):
+            self.assertFalse(pipe.gh.comments_matching(number, "a person is needed"))
+            mentions = [c for c in pipe.gh.comments(number) if "@" in c["body"]]
+            self.assertTrue(all("autopilot-done" in c["body"] for c in mentions))
+        self.assertEqual(set(losses), {0})
+        self.assertEqual(self.lost_count(pipe), 0)
+        pipe.check(quiet=True)
+
+    def test_time_that_later_lets_pass_moves_the_clock_that_nexkit_reads(self):
+        with support.frozen_clock(datetime(2026, 12, 17, 12, tzinfo=UTC)):
+            pipe = Pipeline(self, config(), lambda pipe, inputs: done())
+            before = github._now()
+            pipe.later(timedelta(minutes=5))
+            self.assertGreater(github._now(), before)
 
     def test_a_third_rate_limited_run_in_a_row_is_a_lost_run(self):
         limit = timedelta(minutes=30)

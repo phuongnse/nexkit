@@ -118,10 +118,6 @@ NOT_FILED_STARTED_RUN = (
     "not filed yet: a run that has ended still holds its agent run as started, so a reply says to "
     "wait for that run to end, and no run is left to end, so the command is refused again"
 )
-NOT_FILED_GO_PLAN = (
-    "not filed yet: a refused `/nexkit go` with nothing pending says to comment `/nexkit plan`, "
-    "which the engine refuses as unfit in that state, so the reply's step starts nothing"
-)
 NOT_FILED_REPLY_PLAN = (
     "not filed yet: a refused `/nexkit go` says to comment `/nexkit plan`, which the engine "
     "refuses in that state, and the reply to that refusal says to report a NexKit issue, so the "
@@ -139,9 +135,8 @@ LOST_STARTS += (34, 50, 92, 94, 124, 125, 130, 163, 181)
 UNREPORTED_WAITS = (9, 41, 64, 140, 180)
 UNREPORTED_PULLS = (53, 167)
 LONG_EVENTS = (58,)
-STARTED_RUNS = (70, 142, 196)
-GO_PLANS = (60, 192)
-REPLY_PLANS = (10, 16, 19, 87, 105, 158, 177, 192)
+STARTED_RUNS = (70, 196)
+REPLY_PLANS = (10, 16, 19, 87, 105, 158, 177, 190, 192)
 WAIT_PLANS = (195,)
 KNOWN = {
     **{("stuck", 1657, w): NOT_FILED_LOST_START for w in LOST_STARTS},
@@ -149,7 +144,6 @@ KNOWN = {
     **{("stuck", 1657, w): NOT_FILED_UNREPORTED_PULL for w in UNREPORTED_PULLS},
     **{("loop", 1657, w): NOT_FILED_LONG_EVENT for w in LONG_EVENTS},
     **{("step", 1657, w): NOT_FILED_STARTED_RUN for w in STARTED_RUNS},
-    **{("step", 1657, w): NOT_FILED_GO_PLAN for w in GO_PLANS},
     **{("step", 1657, w): NOT_FILED_REPLY_PLAN for w in REPLY_PLANS},
     **{("step", 1657, w): NOT_FILED_WAIT_PLAN for w in WAIT_PLANS},
 }

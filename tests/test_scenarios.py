@@ -5377,7 +5377,7 @@ class ScenarioTests(unittest.TestCase):
         [step] = [s for s in autopilot.preview(pipe.gh, pipe.cfg)[1] if s["number"] == 5]
         self.assertEqual(step["state"], "waits")
         self.assertIn(text, step["reason"])
-        self.assertNotIn("did not run", step["reason"])
+        self.assertNotIn("that autopilot started did not run", step["reason"])
         pipe.check(quiet=True)
 
     def test_a_run_that_ends_without_a_report_moves_on_at_its_own_end(self):

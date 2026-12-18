@@ -4877,9 +4877,15 @@ def _failed_words(attention, state, pull, base):
     return do, _engine_text(why, attention)
 
 
+def outage_do(pull=None):
+    """The one step after an outage, for `nexkit status`, `_lost_attention` and
+    `autopilot.step_lost`: the engine moved the item to `failed`, so the step is one that it
+    takes there."""
+    return autopilot.OUTAGE_PULL_DO.format(pull=pull) if pull else autopilot.OUTAGE_DO
+
+
 def _outage_words(attention, state, pull, base):
-    do = autopilot.OUTAGE_DO.format(command="the dispatched run")
-    return do, _engine_text("GitHub lost the run that NexKit dispatched", attention)
+    return outage_do(pull), _engine_text("GitHub lost the run that NexKit dispatched", attention)
 
 
 def _unknown_words(attention, state, pull, base):
@@ -6621,7 +6627,7 @@ def lost_again(
     action = (pending["kind"], pending.get("stage")) if pending else None
     again = doc.get("again") or {}
     wait = next((w for w in doc.get("waits") or [] if w["for"] in ("time", *pauses.PAUSES)), None)
-    rest = (extra, person, label)
+    rest = (extra, person, label, pull)
     updating = None
     if pending is None and pull is not None and stage == "review":
         # The review that a branch update starts stores the update's result (`command`,
@@ -6743,7 +6749,7 @@ def lost_again(
         actions = _held(doc)
         if any(one["kind"] in ("runAgent", "runChecks") for one in actions):
             raise Unfit(f"The item's stored state holds no pending run of {shown}.")
-        return _lost_attention(issue, actions, again.get("lost", 0), what, shown, record, *rest)
+        return _lost_attention(issue, actions, again.get("lost", 0), what, record, *rest)
     state, answers = kept
     actions = [item for _, found_actions in answers for item in found_actions]
     late = [
@@ -6777,7 +6783,7 @@ def lost_again(
                 # A person's command runs again as theirs, as after any limit wait.
                 fields = {**fields, "auto": resume_kind("githubLimit")}
         return autopilot._step(issue, "start", reason, **{**fields, "remember": remember}, **extra)
-    return _lost_attention(issue, actions, tries, what, shown, record, *rest)
+    return _lost_attention(issue, actions, tries, what, record, *rest)
 
 
 def _stored_step(issue, kind, reason, **fields):
@@ -6786,28 +6792,26 @@ def _stored_step(issue, kind, reason, **fields):
     return autopilot._step(issue, kind, reason, **fields)
 
 
-def _lost_attention(issue, actions, tries, what, shown, record, extra, person, label):
+def _lost_attention(issue, actions, tries, what, record, extra, person, label, pull):
     """The step for a lost command that the engine starts no run for, as `actions` say, after
     `tries` losses counted before this one: a person is needed after an outage, the label holds
     the start back, or the engine answered something that it cannot (`Refused`)."""
     kinds = {action["kind"]: action for action in actions}
     if (kinds.get("needPerson") or {}).get("reason") == "outage":
+        do = outage_do(pull)
         if person:
             if not extra:
                 return None
             return autopilot._step(
-                issue, "waits", autopilot.person(autopilot.LOST_DO, autopilot.REPORTLESS), **extra
+                issue, "waits", autopilot.person(do, autopilot.REPORTLESS), **extra
             )
         if record.get("once"):
             why = f"{what}, after autopilot started it once more"
-            return autopilot._step(
-                issue, "waits", autopilot.person(autopilot.LOST_DO, why), **extra
-            )
+            return autopilot._step(issue, "waits", autopilot.person(do, why), **extra)
         why = (
             f"{what}, {tries + 1} times: GitHub created no job for it, or ended its run "
             "without a report, as it does while GitHub Actions has an outage"
         )
-        do = autopilot.OUTAGE_DO.format(command=shown)
         return autopilot._step(issue, "waits", autopilot.person(do, why), **extra)
     if label:
         return autopilot._step(issue, "held", autopilot.held_reason(label), running=False)

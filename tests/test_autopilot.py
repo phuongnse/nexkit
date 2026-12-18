@@ -1066,7 +1066,7 @@ class SweepTests(AutopilotCase):
         step = autopilot.assess(self.gh, self.cfg, self.gh.issues[5], {}, write=True)
         self.assertEqual((step["state"], step["command"]), ("start", "plan"))
         self.assertIn(refusal, step["reason"])
-        self.assertNotIn("did not run", step["reason"])
+        self.assertNotIn("that autopilot started did not run", step["reason"])
         self.gh.dispatch_runs["nexkit.yml"] = "https://github.com/acme/app/actions/runs/78"
         autopilot.start(self.gh, step, "nexkit.yml", "main")
         self.gh.runs[78] = {"status": "completed", "conclusion": "cancelled"}
@@ -1077,7 +1077,7 @@ class SweepTests(AutopilotCase):
         self.assertEqual((step["state"], step["person"]), ("waits", True))
         self.assertIn(refusal, step["reason"])
         self.assertIn("after autopilot started it once more", step["reason"])
-        self.assertNotIn("did not run", step["reason"])
+        self.assertNotIn("that autopilot started did not run", step["reason"])
         self.assertEqual(self.started(), [("plan", 5)] * 2)
 
     def test_a_refusal_on_a_pull_request_is_stored_in_the_record_of_its_issue(self):
@@ -1179,7 +1179,7 @@ class SweepTests(AutopilotCase):
         self.run_comment(6, "go", status="running")
         self.gh.runs[self.runs] = {"status": "completed"}
         steps = {s["number"]: s for s in autopilot.preview(self.gh, self.cfg)[1]}
-        reason = autopilot.person(autopilot.LOST_DO, autopilot.REPORTLESS)
+        reason = autopilot.person(host.outage_do(None), autopilot.REPORTLESS)
         self.assertEqual((steps[6]["state"], steps[6]["reason"]), ("waits", reason))
 
     def test_a_go_whose_review_continues_on_its_pull_request_follows_the_pull_request(self):

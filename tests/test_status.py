@@ -15,6 +15,7 @@ from nexkit.report import READY
 from nexkit.state import PLAN_MARKER, profile_record, render_run
 from nexkit.status import collect, render
 from nexkit.usage import iso, shown
+from tests import reasons
 from tests.support import APP, BOT_LOGIN, CLAUDE, FakeGitHub, make_config, store_fields
 
 
@@ -245,6 +246,21 @@ class StatusTests(unittest.TestCase):
                         self.assertNotEqual(words[cause], plain)
             with self.subTest(pull=pull):
                 self.assertEqual(len(set(words.values())), len(words))
+
+    def test_the_outage_row_names_a_command_the_engine_takes_in_failed(self):
+        attention = {
+            "reason": "outage",
+            "text": "An action the host started never reported.",
+            "ref": None,
+        }
+        doc = host.created_state(self.gh, make_config(), 5)
+        plain = host.attention_words(attention, doc)
+        self.assertEqual(reasons.steps(plain), ["plan"])
+        pulled = host.attention_words(attention, doc, 8)
+        self.assertEqual(set(reasons.steps(pulled)), {"fix", "review"})
+        self.assertIn("#8", pulled)
+        for text in (plain, pulled):
+            self.assertNotIn("`/nexkit go`", text)
 
     def test_a_refused_close_is_listed_with_the_close_step(self):
         refused = {

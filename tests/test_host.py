@@ -10001,11 +10001,8 @@ class LostAgainTest(TestCase):
                 found, _ = self.lost("go", 5, tries)
                 self.assertEqual(found["state"], "waits")
                 self.assertIn(f"{tries + 1} times", found["reason"])
-                self.assertTrue(
-                    found["reason"].startswith(
-                        autopilot.OUTAGE_DO.format(command="`/nexkit go`")[:40]
-                    )
-                )
+                self.assertTrue(found["reason"].startswith(host.outage_do(None)))
+                self.assertNotIn("`/nexkit go`", found["reason"])
                 self.assertIn("GitHub created no job for it", found["reason"])
 
     def test_the_stored_count_decides_and_not_autopilots_record(self):
@@ -10026,7 +10023,7 @@ class LostAgainTest(TestCase):
         found, requests = self.lost("fix", 6, 1, record={"once": True})
         self.assertEqual(found["state"], "waits")
         self.assertIn("after autopilot started it once more", found["reason"])
-        self.assertTrue(found["reason"].startswith(autopilot.LOST_DO))
+        self.assertTrue(found["reason"].startswith(host.outage_do(6)))
         found, requests = self.lost("fix", 6, 0)
         self.assertEqual(requests[0][2]["lostWaits"], [0, 30, 60, 120])
 
@@ -10034,7 +10031,7 @@ class LostAgainTest(TestCase):
         stale = {"number": 6, "comment": 9}
         found, requests = self.lost("fix", 6, 0, extra={"stale": stale}, person=True)
         self.assertEqual(found["state"], "waits")
-        self.assertEqual(found["reason"], autopilot.person(autopilot.LOST_DO, self.WHAT))
+        self.assertEqual(found["reason"], autopilot.person(host.outage_do(6), self.WHAT))
         self.assertEqual(found["stale"], stale)
         self.assertEqual(requests[0][2]["lostWaits"], [])
         found, _ = self.lost("fix", 6, 0, person=True)

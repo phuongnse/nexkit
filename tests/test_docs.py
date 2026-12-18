@@ -42,6 +42,7 @@ from nexkit import (
     scaffold,
     state,
     status,
+    sweepreads,
     textutil,
     usage,
 )
@@ -1305,7 +1306,7 @@ class StateArtifactsTests(unittest.TestCase):
             group.startswith(maintain.CHECK_PARTS),
             "the parallel check artifacts no longer start with maintain.CHECK_PARTS",
         )
-        code = {autopilot.RATE_LIMIT, checks.artifact_name(""), group}
+        code = {autopilot.RATE_LIMIT, sweepreads.ARTIFACT, checks.artifact_name(""), group}
         match = STATE_ARTIFACTS.search(STATE_PAGE.read_text())
         self.assertIsNotNone(
             match,

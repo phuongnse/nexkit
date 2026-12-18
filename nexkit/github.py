@@ -702,6 +702,12 @@ class GitHub:
             page += 1
         return items[:limit]
 
+    def artifacts(self, name, limit=10):
+        """The repository's artifacts called `name`, newest first: one page, at most 100."""
+        params = {"name": name, "per_page": min(limit, 100)}
+        found = self.request("GET", f"{self._repo}/actions/artifacts", params=params)
+        return (found or {}).get("artifacts") or []
+
     def paginate(self, path, params=None, limit=1000):
         items, page = [], 1
         while len(items) < limit:

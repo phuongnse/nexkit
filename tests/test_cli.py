@@ -2687,6 +2687,8 @@ class UsageLineTests(unittest.TestCase):
     def test_a_command_that_called_nothing_prints_no_line(self):
         self.assertEqual(self.run_command("finish", spend=False), ("", 0))
 
+    LOADED = "Loaded the saved reads of sweep run 900."
+
     def run_sweep(self, answers):
         """The output of a `maintain` sweep over a real client, whose work reads one URL twice
         and sends a GraphQL query when there are more than two `answers`, which `urlopen`
@@ -2715,13 +2717,19 @@ class UsageLineTests(unittest.TestCase):
             mock.patch("nexkit.cli._config", return_value={}),
             mock.patch("nexkit.dispatches.watch", return_value=[]),
             mock.patch("nexkit.maintain.maintain", work),
+            # The artifact lookup has its own tests, and makes calls of its own.
+            mock.patch("nexkit.sweepreads.load", return_value=self.LOADED),
             mock.patch.dict(os.environ, {"NEXKIT_DEFAULT_BRANCH": "main"}),
             mock.patch("nexkit.github.urlopen", side_effect=opened),
             contextlib.redirect_stdout(out),
         ):
             code = cli.main(["maintain"])
         self.assertEqual(code, 0)
-        return out.getvalue()
+        # The line of the lookup comes first, between stop-commands markers of its own.
+        first = rf"::stop-commands::(\w+)\n{re.escape(self.LOADED)}\n::\1::\n"
+        found = re.match(first, out.getvalue())
+        self.assertTrue(found, out.getvalue())
+        return out.getvalue()[found.end() :]
 
     def test_a_maintain_sweep_prints_its_calls_by_kind_after_the_usage_line(self):
         def answer(body, headers=()):
@@ -2745,6 +2753,134 @@ class UsageLineTests(unittest.TestCase):
             "GitHub API: 3 calls spent; core: 4999 left, resets 14:02 UTC."
             "\nGitHub API calls by kind: 2 GET issues/{n}/comments, 1 POST graphql OpenWork.",
         )
+
+    def sweep_with_file(self, work, task="sweep", load=None, alerts=False, urlopen=None):
+        """(code or the error, the output, the file's JSON or None, the requests sent) of a
+        `maintain` command whose `work` runs in place of `maintain.maintain`, with
+        NEXKIT_SWEEP_READS set. `load` is the lookup's answer; without one the real lookup runs."""
+        sent = []
+
+        def answer(req, timeout=None):
+            sent.append(req.full_url)
+            if urlopen:
+                return urlopen(req)
+            found = mock.MagicMock()
+            found.__enter__.return_value.read.return_value = b"[]"
+            found.__enter__.return_value.headers = {**self.HEADERS, "ETag": f'"{len(sent)}"'}
+            found.__enter__.return_value.status = 200
+            return found
+
+        out = io.StringIO()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "reads.json"
+            env = {"NEXKIT_DEFAULT_BRANCH": "main", "NEXKIT_SWEEP_READS": str(path)}
+            if alerts:
+                env["NEXKIT_ALERTS_TOKEN"] = "alerts"
+            patches = [
+                mock.patch("nexkit.cli._gh", lambda: GitHub(repository="acme/app", token="t")),
+                mock.patch("nexkit.cli._decision", return_value={"task": task}),
+                mock.patch("nexkit.cli._config", return_value={}),
+                mock.patch("nexkit.dispatches.watch", return_value=[]),
+                mock.patch("nexkit.maintain.maintain", work),
+                mock.patch.dict(os.environ, env),
+                mock.patch("nexkit.github.urlopen", side_effect=answer),
+                contextlib.redirect_stdout(out),
+            ]
+            if load:
+                patches.append(mock.patch("nexkit.sweepreads.load", return_value=load))
+            with contextlib.ExitStack() as stack:
+                for patch in patches:
+                    stack.enter_context(patch)
+                try:
+                    code = cli.main(["maintain"])
+                except RuntimeError as exc:
+                    code = exc
+            saved = json.loads(path.read_text()) if path.exists() else None
+        return code, out.getvalue(), saved, sent
+
+    def test_a_maintain_sweep_saves_its_reads_when_the_variable_is_set(self):
+        def work(gh, decision, cfg, **kwargs):
+            gh.request("GET", "/repos/acme/app/issues/5/comments")
+            return []
+
+        code, out, saved, _ = self.sweep_with_file(work, load=self.LOADED)
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            list(saved["reads"]), ["https://api.github.com/repos/acme/app/issues/5/comments"]
+        )
+        self.assertIn("Saved the sweep's reads for the next sweep.", out)
+
+    def test_a_maintain_sweep_that_fails_still_saves_its_reads_and_raises_its_error(self):
+        def work(gh, decision, cfg, **kwargs):
+            gh.request("GET", "/repos/acme/app/issues/5/comments")
+            raise RuntimeError("boom")
+
+        code, out, saved, _ = self.sweep_with_file(work, load=self.LOADED)
+        self.assertEqual(str(code), "boom")
+        self.assertEqual(len(saved["reads"]), 1)
+        self.assertIn("Saved the sweep's reads", out)
+
+    def test_the_alerts_client_reads_are_never_saved(self):
+        def work(gh, decision, cfg, **kwargs):
+            gh.request("GET", "/repos/acme/app/issues/5/comments")
+            kwargs["alerts"].request("GET", "/repos/acme/app/issues/7")
+            return []
+
+        code, _, saved, _ = self.sweep_with_file(work, load=self.LOADED, alerts=True)
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            list(saved["reads"]), ["https://api.github.com/repos/acme/app/issues/5/comments"]
+        )
+
+    def test_a_failed_save_is_a_line_and_keeps_the_sweeps_result(self):
+        def work(gh, decision, cfg, **kwargs):
+            return ["swept"]
+
+        with mock.patch("nexkit.github.GitHub.save_reads", side_effect=OSError("disk full")):
+            code, out, _, _ = self.sweep_with_file(work, load=self.LOADED)
+        self.assertEqual(code, 0)
+        self.assertIn("swept", out)
+        self.assertIn("Could not save the sweep's reads: disk full", out)
+
+    def test_a_failed_save_does_not_hide_the_error_of_the_sweep(self):
+        def work(gh, decision, cfg, **kwargs):
+            raise RuntimeError("boom")
+
+        with mock.patch("nexkit.github.GitHub.save_reads", side_effect=OSError("disk full")):
+            code, out, _, _ = self.sweep_with_file(work, load=self.LOADED)
+        self.assertEqual(str(code), "boom")
+        self.assertIn("disk full", out)
+
+    def test_a_sweep_still_runs_when_the_artifact_lookup_fails(self):
+        ran = []
+
+        def work(gh, decision, cfg, **kwargs):
+            ran.append(decision["task"])
+            return ["swept"]
+
+        def refuse(req):
+            raise HTTPError(req.full_url, 404, "Not Found", self.HEADERS, io.BytesIO(b"{}"))
+
+        code, out, saved, sent = self.sweep_with_file(work, urlopen=refuse)
+        self.assertEqual(code, 0)
+        self.assertEqual(ran, ["sweep"])
+        self.assertEqual(len(sent), 1)
+        self.assertIn("/actions/artifacts?", sent[0])
+        self.assertIn("Could not load the saved reads of an earlier sweep", out)
+        self.assertIn("swept", out)
+        self.assertIsNotNone(saved)
+
+    def test_a_task_other_than_a_sweep_neither_looks_for_the_artifact_nor_saves(self):
+        def work(gh, decision, cfg, **kwargs):
+            gh.request("GET", "/repos/acme/app/issues/5/comments")
+            return []
+
+        code, out, saved, sent = self.sweep_with_file(work, task="step")
+        self.assertEqual(code, 0)
+        self.assertIsNone(saved)
+        self.assertEqual(len(sent), 1)
+        self.assertNotIn("actions/artifacts", sent[0])
+        self.assertNotIn("saved reads", out)
 
     def test_a_job_whose_only_calls_were_answered_304_prints_no_kinds_line(self):
         def command(args):

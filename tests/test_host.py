@@ -8455,6 +8455,20 @@ class StageStopTest(RoundCase):
         self.assertNotIn(outcome["outcome"], ("retry", "retry_waiting", "retry_failed"))
         self.assertIn("refused to decide", outcome["attention"])
 
+    def test_a_paused_fix_round_the_engine_refuses_names_the_steps_of_its_pull_request(self):
+        self.gh.add_pull(6, 5, head_sha=HEAD)
+        d = decision("fix", pr=6, target=6, head=HEAD)
+        with mock.patch.object(host, "stage_limited", side_effect=host.Declined("No.")):
+            outcome, _, _ = self.stop(LIMIT, d=d)
+        self.assertEqual(outcome["outcome"], "paused")
+        row = progress.find_round(self.gh.comments(6), d)[1]
+        self.assertEqual(row["attention"], outcome["attention"])
+        for attention in (outcome["attention"], row["attention"]):
+            self.assertIn("/nexkit fix", attention)
+            self.assertIn("pull request #6", attention)
+            self.assertNotIn("/nexkit plan", attention)
+            self.assertNotIn("/nexkit go", attention)
+
     PUBLISH_ERROR = "GitHub API 403: API rate limit exceeded for installation ID 1"
 
     def report_in_run(self, run, d, cfg, needs):

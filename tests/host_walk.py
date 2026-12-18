@@ -127,9 +127,10 @@ NOT_FILED_REPLY_PLAN = (
     "refuses in that state, and the reply to that refusal says to report a NexKit issue, so the "
     "step starts nothing"
 )
-NOT_FILED_WAIT_PLAN = (
-    "not filed yet: a wait for a person names `/nexkit plan` on an issue whose pull request is "
-    "open, which the engine refuses and answers with `/nexkit fix`, so the step starts nothing"
+NOT_FILED_REFUSED_RESUME = (
+    "not filed yet: the engine refuses the result of a paused fix round whose branch head moved, "
+    "and the reply names `/nexkit fix` on the pull request, but the round's run stays stored "
+    "unstarted, so that command and the sweep that it waits for start nothing"
 )
 # The walks of seed 1657 below 200 that break a rule in today's host, grouped by their cause.
 # `--walk W --seed 1657 --show` plays one of them again.
@@ -142,7 +143,7 @@ LONG_EVENTS = (58,)
 STARTED_RUNS = (70, 142, 196)
 GO_PLANS = (60, 192)
 REPLY_PLANS = (10, 16, 19, 87, 105, 158, 177, 192)
-WAIT_PLANS = (195,)
+REFUSED_RESUMES = (195,)
 KNOWN = {
     **{("stuck", 1657, w): NOT_FILED_LOST_START for w in LOST_STARTS},
     **{("stuck", 1657, w): NOT_FILED_UNREPORTED_WAIT for w in UNREPORTED_WAITS},
@@ -151,7 +152,7 @@ KNOWN = {
     **{("step", 1657, w): NOT_FILED_STARTED_RUN for w in STARTED_RUNS},
     **{("step", 1657, w): NOT_FILED_GO_PLAN for w in GO_PLANS},
     **{("step", 1657, w): NOT_FILED_REPLY_PLAN for w in REPLY_PLANS},
-    **{("step", 1657, w): NOT_FILED_WAIT_PLAN for w in WAIT_PLANS},
+    **{("step", 1657, w): NOT_FILED_REFUSED_RESUME for w in REFUSED_RESUMES},
 }
 
 # The events of a walk, which the sample of the unit tests must play at least once each.

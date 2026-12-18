@@ -783,12 +783,21 @@ def refused_parts(error, pull=None, at=None):
     return do.format(pull=pull) if pull else do, why
 
 
-def conflict_refusal(gh, cfg, item, pull, base):
+def _reason(answer):
+    """The engine's reason that `answer`, a step answer, gives for starting nothing, as
+    `{"reason", "waitFor"?}`, or None when the answer has none. It only passes the fields on."""
+    found = {key: answer[key] for key in ("reason", "waitFor") if key in answer}
+    return found or None
+
+
+def conflict_refusal(gh, cfg, item, pull, base, why=None):
     """Why the engine started no round for NexKit's own first dispatch of a conflict round on
     pull request `pull`, for the log of the run that ends quietly (`route._decide`). It says the
     automatic conflict rounds are used up when the stored `rounds.conflicts` reached
     `conflicts.max_rounds`, and otherwise that a person decides. It reads the stored state and
-    changes nothing. When GitHub cannot be read, the line says so and names no used-up rounds."""
+    changes nothing. When GitHub cannot be read, the line says so and names no used-up rounds.
+    `why` is the engine's reason for the refusal, `{reason, waitFor?}` or None (`command`); it is
+    passed on and not read yet."""
     try:
         doc = stored(gh, cfg, item)[1]
     except Refused:
@@ -811,7 +820,7 @@ def conflict_refusal(gh, cfg, item, pull, base):
     )
 
 
-def command_refusal(gh, cfg, item, command, pull=None):
+def command_refusal(gh, cfg, item, command, pull=None, why=None):
     """The reply to a writer's `/nexkit {command}` on work item `item` for which the engine
     started nothing. It reads the stored state, which it changes in nothing, and names what the
     item holds: the agent run that is pending, with what carries it on, or else the state. A step
@@ -825,7 +834,8 @@ def command_refusal(gh, cfg, item, command, pull=None):
     sweep lets a run that has not started go. For a `go` with no run pending, `/nexkit plan` plans
     the issue again. Otherwise the reply says to report a NexKit issue (`Unfit`). When GitHub
     cannot be read, it says to comment the command again once GitHub answers (`Unread`), never
-    to report a NexKit issue."""
+    to report a NexKit issue. `why` is the engine's reason for the refusal, `{reason, waitFor?}`
+    or None (`command`); it is passed on and not read yet."""
     nothing = f"it starts nothing for `/nexkit {command}`"
     # Without a pull request, the reply names no `/nexkit` command that it did not choose.
     asked = f"`/nexkit {command}`" if pull else "this command"
@@ -1431,9 +1441,10 @@ def created_state(gh, cfg, number, now=None):
 
 def take(gh, cfg, number, tries=item_state.TRIES, sleep=time.sleep, changes_only=False):
     """Answer every event of work item `number` that is still at its source after the state
-    comment's cursor, oldest first, and give [(event, actions)] of those whose answer was
-    stored. A run of an item's concurrency group calls it, so that a command whose run GitHub
-    replaced with a newer one is answered by the run that ran, not lost
+    comment's cursor, oldest first, and give [(event, actions, why)] of those whose answer was
+    stored, `why` being the engine's `{reason, waitFor?}` for the request or None. A run of an
+    item's concurrency group calls it, so that a command whose run GitHub replaced with a newer
+    one is answered by the run that ran, not lost
     (docs/github-host.md#take-and-store-events-one-at-a-time). The sources are a writer's
     `/nexkit` comments, other people's comments, a writer's approving or *Request changes* review
     of the change, and the adding of a label of `autopilot.labels` that holds the item: the
@@ -1609,7 +1620,7 @@ def _take(gh, cfg, number, tries, sleep, changes_only=False):
                 _split_policies(gh, number, found_policies, found["state"], filed),
             )
             changed = changed or found["changed"]
-            stored[:] = [changed, event, blocked]
+            stored[:] = [changed, event, blocked, _reason(found)]
             return found["state"], [*actions, *found["actions"]], changed
 
         state, actions = item_state.apply(
@@ -1627,7 +1638,7 @@ def _take(gh, cfg, number, tries, sleep, changes_only=False):
         if stored and stored[2]:
             _mark_pick(gh, cfg, number, comments, stored[1], one)
         if stored and stored[0]:
-            taken.append((stored[1], actions))
+            taken.append((stored[1], actions, stored[3]))
     return taken
 
 
@@ -1881,6 +1892,7 @@ def decide_all(
     write=False,
     with_changed=False,
     seen=None,
+    reasons=None,
 ):
     """The engine's answers to `events` sent in a row on work item `number`, as (state,
     [(event sent, actions), ...]): decided on the item's stored document, or on the created
@@ -1903,7 +1915,9 @@ def decide_all(
     stores): the row is stored as a single write. See
     `decide` for `write`. With `with_changed` the result is (state, answers, changed). `seen`, a
     dict, gets the `updateWithheld` of the answer that has one, as the answer that is stored
-    gave it (it is cleared when a lost write decides again). Raises `Refused`."""
+    gave it (it is cleared when a lost write decides again). `reasons`, a list, gets the engine's
+    `{reason, waitFor?}` of each answer, or None, in the order of the row (cleared when a lost
+    write decides again). Raises `Refused`."""
     if cfg is None:
         raise Unread(NO_CONFIG)
     found_policies = policies(cfg) if found_policies is None else found_policies
@@ -1916,6 +1930,8 @@ def decide_all(
         read, answers, changed = state, [], False
         if seen is not None:
             seen.pop("updateWithheld", None)
+        if reasons is not None:
+            reasons.clear()
         for index, event in enumerate(rows):
             sent = event
             names = action(rows) if callable(action) else action
@@ -1927,6 +1943,8 @@ def decide_all(
             found = step(state, sent, _split_policies(gh, number, found_policies, state, filed))
             state, changed = found["state"], changed or found.get("changed", False)
             answers.append((sent, found["actions"]))
+            if reasons is not None:
+                reasons.append(_reason(found))
             if seen is not None and "updateWithheld" in found:
                 seen["updateWithheld"] = found["updateWithheld"]
             if until is not None and until(found["actions"]):
@@ -1967,6 +1985,7 @@ def decide(
     wait=None,
     write=False,
     with_changed=False,
+    reasons=None,
 ):
     """The engine's answer to `event` on work item `number`, as (state, actions): decided on
     the item's stored document, or on the created state in memory when it has none (`stored`),
@@ -1983,8 +2002,8 @@ def decide(
     comment, which only `store_created` posts, the answer is a preview and nothing is stored.
     Raises `Refused` when the engine refuses or someone other than the App changed the
     state comment. With `with_changed` the answer is (state, actions, changed): whether the
-    engine took the event as one that changes the state. `decide_all` sends several events in
-    a row."""
+    engine took the event as one that changes the state. `reasons`, a list, gets the engine's
+    `{reason, waitFor?}` for the answer, or None. `decide_all` sends several events in a row."""
     state, answers, changed = decide_all(
         gh,
         cfg,
@@ -1996,6 +2015,7 @@ def decide(
         wait=wait,
         write=write,
         with_changed=True,
+        reasons=reasons,
     )
     if with_changed:
         return state, answers[0][1], changed
@@ -3773,7 +3793,7 @@ def closing_command(gh, cfg, number, note, comments, source_id, *, branch, by=No
     issue's NexKit branch, and `comments` the issue's comments, which hold the questions' link.
 
     The engine's answer is stored by `take`, which sends the command as an `answered` event
-    (`_command_answer`): when it is among `taken`, [(event, actions)] as `take` gives them, the
+    (`_command_answer`): when it is among `taken`, [(event, actions, why)] as `take` gives them, the
     `close` it stored is carried out, and the engine is not asked again, which it would take for a
     duplicate. Otherwise the engine is asked on the item's stored state, or on the created state in
     memory when none is stored, and nothing is stored: a command that an earlier run took is not
@@ -3783,7 +3803,7 @@ def closing_command(gh, cfg, number, note, comments, source_id, *, branch, by=No
     if cfg is None:
         raise Unread(NO_CONFIG)
     name = event_id("comment", source_id)
-    mine = [actions for event, actions in taken or [] if event["id"] == name]
+    mine = [actions for event, actions, _ in taken or [] if event["id"] == name]
     if mine:
         actions = mine[0]
     else:
@@ -3818,6 +3838,15 @@ def starts(actions):
             return "review"
         if action["kind"] == "runAgent" and action["stage"] in STARTS:
             return STARTS[action["stage"]]
+    return None
+
+
+def _started_action(actions):
+    """The first of `actions` that starts a stage (`starts`), a `runAgent` or a `runChecks`, or
+    None when none does."""
+    for action in actions:
+        if starts([action]):
+            return action
     return None
 
 
@@ -3865,6 +3894,7 @@ def command(
     source_id=None,
     dispatched=False,
     carried=None,
+    why=None,
     observe_conflict=False,
     updated=False,
     automatic=False,
@@ -3880,10 +3910,17 @@ def command(
     configuration error before it asks.
 
     The command is carried out from the item's stored state. When `take` answered it in this
-    run (`taken`, [(event, actions)] as `take` gives them), the actions it stored are carried out
-    and the engine is not asked again, which it would take for a duplicate. Otherwise the stored
-    state says whether an earlier run took it (`answered`), and another command taken in this
-    run that already started a stage refuses it.
+    run (`taken`, [(event, actions, why)] as `take` gives them), the actions it stored are carried
+    out and the engine is not asked again, which it would take for a duplicate. Otherwise the
+    stored state says whether an earlier run took it (`answered`), and another command taken in
+    this run that already started a stage refuses it.
+
+    `why`, a list the caller passes like `carried`, gets one entry each time the answer is
+    `refused`, and none for any other answer: the engine's `{reason, waitFor?}` for the request
+    that it refused, kept by `take` for a command it answered, or the host's own `notStarted`
+    with the run to wait for, for a command refused because another command taken in this run
+    started a stage, or `wrongState` when a later edit replaced a go's implement run and started
+    none. The entry is None when the engine gives no reason, such as after a branch update.
 
     After those, NexKit's own `dispatched` command (its `auto` input names a kind) carries out the
     action that the stored state already has pending for it (`_carried`). The run first stores
@@ -3966,25 +4003,31 @@ def command(
         }
         request = _event("requested", item, None, name, **found)
     pull = int(change["id"]) if change else None
-    mine = [actions for event, actions in taken or [] if event["id"] == name]
+
+    def refused(reason):
+        """`refused`, after the `reason` that `why` gets."""
+        if why is not None:
+            why.append(reason)
+        return "refused"
+
+    mine = [(actions, reason) for event, actions, reason in taken or [] if event["id"] == name]
     if mine:
         if observed and _on_base(gh, cfg, item, observed, pull):
             return "noChange"
-        if _cancelled_later(taken, name):
+        cancel = _cancelled_later(taken, name)
+        if cancel:
             # A writer's edit taken after the command replaced its implement round with a plan.
-            return "refused"
-        _began_round(gh, cfg, item, pull, name, mine[0])
-        return starts(mine[0]) or "refused"
+            return refused(cancel)
+        _began_round(gh, cfg, item, pull, name, mine[0][0])
+        return starts(mine[0][0]) or refused(mine[0][1])
     _, seen_doc = stored_or_unread(gh, cfg, item)
     if sourced and seen_doc is not None and {name, f"{name}-moved"} & set(seen_doc["recentEvents"]):
         # The `-moved` observation of a head (`_moved_head`) that started the checks is stored
         # while the request that it came with, refused as already checking, is not.
         return "answered"
-    if any(
-        event["kind"] in ("requested", "changesRequested") and starts(actions)
-        for event, actions in taken or []
-    ):
-        return "refused"
+    for event, actions, _ in taken or []:
+        if event["kind"] in ("requested", "changesRequested") and starts(actions):
+            return refused({"reason": "notStarted", "waitFor": _started_action(actions)})
     if not sourced and updated and what == "review" and change:
         comment, found = stored_or_unread(gh, cfg, item)
         if comment is not None:
@@ -3992,7 +4035,7 @@ def command(
             # observes of the head while the update is pending, and the checks of the round that
             # the update stopped may still be pending, so carrying them out would leave the update
             # uncounted. A change that the update left empty ends the item there.
-            answer = _branch_updated(gh, cfg, item, change, found, empty=bool(observed))
+            answer = _branch_updated(gh, cfg, item, change, found, empty=bool(observed), why=why)
             if answer is not None:
                 return answer
     if observed and _on_base(gh, cfg, item, observed, pull):
@@ -4027,7 +4070,7 @@ def command(
             # read and stored, not the older one.
             found = held
         if observe_conflict and what == "fix" and change:
-            return _conflict_round(gh, cfg, item, change, found)
+            return _conflict_round(gh, cfg, item, change, found, why)
         request = {**request, "id": _dispatch_id(found)}
         if automatic and what == "fix":
             # NexKit's own automatic fix round: the engine marks it as its own, and counts it
@@ -4045,15 +4088,24 @@ def command(
         same = str((seen_doc.get("change") or {}).get("id")) == str(pull)
         moved = _moved_head(item, seen_doc, request, lambda _: change["version"]) if same else None
         row = [moved, request] if moved else row
+    found_reasons = []
     _, answers = decide_all(
-        gh, cfg, item, row, pull=pull, found_policies=found_policies, write=True
+        gh,
+        cfg,
+        item,
+        row,
+        pull=pull,
+        found_policies=found_policies,
+        write=True,
+        reasons=found_reasons,
     )
     actions = [action for _, found in answers for action in found]
     if carried is not None and first_round:
         # The fix run that the engine started names the checks that the round diagnoses.
         fix = [a for a in actions if a["kind"] == "runAgent" and a.get("stage") == "fix"]
         carried.extend(fix[:1])
-    return starts(actions) or "refused"
+    # The last answer is the request's, after any observation of the head.
+    return starts(actions) or refused(found_reasons[-1] if found_reasons else None)
 
 
 def _began_round(gh, cfg, item, pull, name, actions):
@@ -4073,19 +4125,27 @@ def _began_round(gh, cfg, item, pull, name, actions):
 
 
 def _cancelled_later(taken, name):
-    """Whether a later event of `taken`, the (event, actions) pairs that `take` stored in this
-    run, cancels the implement run that the actions of the event `name` started."""
-    ids, cancelled = set(), set()
+    """None when no later event of `taken`, the (event, actions, why) triples that `take` stored in
+    this run, cancels the implement run that the actions of the event `name` started. Otherwise
+    the host's own reason for refusing the go: `notStarted`, with the run that the cancelling event
+    started as `waitFor`, or `wrongState` when that event started none."""
+    ids, cancelled = set(), None
     seen = False
-    for event, actions in taken or []:
+    for event, actions, _ in taken or []:
         if event["id"] == name:
             seen = True
             ids = {
                 a["id"] for a in actions if a["kind"] == "runAgent" and a["stage"] == "implement"
             }
-        elif seen:
-            cancelled |= {a["action"] for a in actions if a["kind"] == "cancel"}
-    return bool(ids & cancelled)
+        elif seen and cancelled is None:
+            if ids & {a["action"] for a in actions if a["kind"] == "cancel"}:
+                cancelled = actions
+    if cancelled is None:
+        return None
+    run = _started_action(cancelled)
+    if run is None:
+        return {"reason": "wrongState"}
+    return {"reason": "notStarted", "waitFor": run}
 
 
 def _latest_round(gh, pull):
@@ -4100,14 +4160,15 @@ def _asked(cfg):
     return {**cfg, "conflicts": {**cfg["conflicts"], "auto_resolve": True}}
 
 
-def _conflict_round(gh, cfg, item, change, found):
+def _conflict_round(gh, cfg, item, change, found, why=None):
     """`fix` when the engine answers a conflict round on the observation that `change`, the
     pull request's `{"id", "version"}`, conflicts with its base branch, which it stores as a
     conflict round under way (`rounds.conflictRound`), else `refused` (`command`). `found` is the
     stored state. When the
     push run stopped the pull request's checks (`maintain.stop_superseded`), the stored state is
     still `checking`, and the engine cancels the checks and gives back the count of an automatic
-    fix round under way, which is never counted (`rounds.toCount`)."""
+    fix round under way, which is never counted (`rounds.toCount`). When it is `refused`, `why`, a
+    list, gets the engine's reason for it, or None."""
     pull = int(change["id"])
     answer = base_moved(
         gh,
@@ -4120,11 +4181,12 @@ def _conflict_round(gh, cfg, item, change, found):
         write=True,
         name=_dispatch_id(found),
         found_policies=policies(_asked(cfg)),
+        why=why,
     )
     return "fix" if answer == "round" else "refused"
 
 
-def _branch_updated(gh, cfg, item, change, found, empty=False):
+def _branch_updated(gh, cfg, item, change, found, empty=False, why=None):
     """`review` when the engine answers the checks of the new head `change` (`{"id", "version"}`)
     after a branch update, which it stores as one more update used (`command`), `noChange` when
     the head, which `empty` says holds no change against the base branch, ends the item, `refused`
@@ -4139,7 +4201,9 @@ def _branch_updated(gh, cfg, item, change, found, empty=False):
     round's count is given back with that observation (`base_moved`). Where the engine answers no
     update, the new head is sent as an observation and the checks run only as the engine asks for
     them. None, so that the dispatch carries out what is pending, for a run that sent these events
-    already, and when the latest round does not record an update from another head."""
+    already, and when the latest round does not record an update from another head. When it is
+    `refused`, `why`, a list, gets the engine's reason for the last answer, which it leaves out
+    for these events, so the entry is None."""
     name = _dispatch_id(found)
     if {name, f"{name}-updated"} & set(found["recentEvents"]):
         return None
@@ -4171,8 +4235,9 @@ def _branch_updated(gh, cfg, item, change, found, empty=False):
         )
         if answer != "update":
             seen = {**head_observed(item, pull, version), "id": f"{name}-head", "empty": empty}
-            state, actions = decide(gh, cfg, item, seen, pull=pull, write=True)
-            return _updated_end(state, actions)
+            reasons = []
+            state, actions = decide(gh, cfg, item, seen, pull=pull, write=True, reasons=reasons)
+            return _updated_refused(_updated_end(state, actions), why, reasons)
     observed = {
         "changeId": change["id"],
         "version": version,
@@ -4192,14 +4257,23 @@ def _branch_updated(gh, cfg, item, change, found, empty=False):
         result=result,
     )
     options = {"pull": pull, "action": ("updateChange",), "write": True}
-    state, actions = decide(gh, cfg, item, event, **options)
-    return _updated_end(state, actions)
+    reasons = []
+    state, actions = decide(gh, cfg, item, event, reasons=reasons, **options)
+    return _updated_refused(_updated_end(state, actions), why, reasons)
 
 
 def _updated_end(state, actions):
     """What `command` does after the engine's answer to a branch update: `noChange` when it ends
     the item, otherwise the stage that it starts, or `refused`."""
     return "noChange" if state["state"] == "noChange" else starts(actions) or "refused"
+
+
+def _updated_refused(answer, why, reasons):
+    """`answer`, the end of a branch update (`_updated_end`); when it is `refused`, `why`, a list
+    or None, gets the reason of the last of `reasons`, the engine's answers, or None."""
+    if answer == "refused" and why is not None:
+        why.append(reasons[-1] if reasons else None)
+    return answer
 
 
 def _on_base(gh, cfg, item, observed, pull):
@@ -5024,6 +5098,7 @@ def base_moved(
     write=False,
     name=None,
     found_policies=None,
+    why=None,
 ):
     """What follows the move of the base branch under the NexKit pull request `pr` of `issue`,
     whose head is `head`, as the engine decides it from the item's stored state alone
@@ -5043,7 +5118,8 @@ def base_moved(
     event's id, which is `base-<pr>-<head>` by default, and `found_policies`, which default to the
     configuration's. When the checks of an automatic fix round under way are stopped, the engine's
     cancel of the pending checks ends the round without a count (`machine.give_back`), as
-    `stopped_counts` decides it for the push run's preview. Raises `Refused`."""
+    `stopped_counts` decides it for the push run's preview. When the answer is `waits`, `why`, a
+    list, gets the engine's `{reason, waitFor?}` for the observation, or None. Raises `Refused`."""
     version = str(head or pr)
     seen = {"changeId": str(pr), "version": version, "conflicts": bool(conflicts)}
     seen.update(merged=False, empty=False)
@@ -5051,13 +5127,16 @@ def base_moved(
         seen["behind"] = True
     event = _event("changeObserved", issue, None, name or f"base-{pr}-{version}", **seen)
     options = {"pull": pr, "found_policies": found_policies, "write": write}
-    _, actions = decide(gh, cfg, issue, event, **options)
+    reasons = []
+    _, actions = decide(gh, cfg, issue, event, reasons=reasons, **options)
     kinds = {action["kind"]: action for action in actions}
     if (kinds.get("runAgent") or {}).get("stage") == "fix":
         return "round"
     if "updateChange" in kinds:
         return "update"
     if not kinds or "needPerson" in kinds:
+        if why is not None:
+            why.append(reasons[0])
         return "waits"
     raise Unfit(f"The engine answers {sorted(kinds)} after a base branch moved.")
 

@@ -1661,7 +1661,7 @@ class TakenCommandTests(unittest.TestCase):
             return real(state, event, found_policies)
 
         with mock.patch("nexkit.host.step", only_began):
-            found = self.route([(self.asked, actions)])
+            found = self.route([(self.asked, actions, None)])
         self.assertEqual((found["action"], found["issue"]), ("plan", 7))
         self.assertEqual(found["comment_id"], 7)
         self.assertEqual(sent, ["actionStarted"])
@@ -1681,7 +1681,7 @@ class TakenCommandTests(unittest.TestCase):
         planning, actions, _ = engine_step(waiting, self.asked)
         self.assertTrue(any(a["kind"] == "runAgent" for a in actions))
         self.gh.issues[7]["state"] = "closed"
-        found = self.route([(self.asked, actions)])
+        found = self.route([(self.asked, actions, None)])
         self.assertEqual((found["action"], found["reason"]), ("none", "The issue is closed"))
         self.assertEqual(found["reply_to"], 7)
 
@@ -1701,7 +1701,7 @@ class TakenCommandTests(unittest.TestCase):
         self.store(planning)
         # This run's own comment is a command that an issue does not take.
         own = comment_event(7, "/nexkit fix")
-        found = self.route([(event, actions)], event=own)
+        found = self.route([(event, actions, None)], event=own)
         self.assertEqual((found["action"], found["comment_id"]), ("plan", asked["id"]))
         self.assertEqual(found["also_reply"]["to"], 7)
         self.assertIn("is not an issue command", found["also_reply"]["reason"])
@@ -1823,7 +1823,7 @@ class EngineStartsTests(unittest.TestCase):
                     "issue_comment",
                     own,
                     cfg=self.cfg,
-                    taken=[(event, actions)],
+                    taken=[(event, actions, None)],
                 )
                 self.assertEqual((found["action"], found["comment_id"]), (command, asked["id"]))
                 self.assertNotIn("also_reply", found)
@@ -1845,7 +1845,7 @@ class EngineStartsTests(unittest.TestCase):
         state, actions, _ = engine_step(read[1], event)
         self.assertTrue(item_state.write(self.gh, 5, state, read))
         own = comment_event(6, "/nexkit fix", on_pull=True, comment_id=99)
-        found = route(self.gh, "issue_comment", own, cfg=self.cfg, taken=[(event, actions)])
+        found = route(self.gh, "issue_comment", own, cfg=self.cfg, taken=[(event, actions, None)])
         self.assertEqual((found["action"], found["comment_id"]), ("review", asked["id"]))
         self.assertEqual(found["also_reply"]["to"], 6)
 

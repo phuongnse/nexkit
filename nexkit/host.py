@@ -282,9 +282,11 @@ state in memory when none is stored, and refuses with no configuration. It first
 gives the issue no event when its blocker closes. It then sends a `requested` start with no
 person, named `start-<n>-<revision>` after the stored revision so that a later start is never taken
 for a duplicate, and dispatches `/nexkit plan` only when the engine answers with a plan run. When
-the stored state still holds the plan run, because its report never reached the engine as after a
-plan that failed, the plan starts again, and the engine is not asked. The host's checks of a hold,
-trust, blockers and waves come first, so the engine is never asked for a held or blocked issue.
+the stored state still holds a plan run that never started, which is the engine's own answer, the
+plan starts and the engine is not asked. A plan run that started never starts again here: a plan
+that stopped reaches the engine as a failure (`stage_stopped`) and waits for a person. The host's
+checks of a hold, trust, blockers and waves come first, so the engine is never asked for a held or
+blocked issue.
 
 It decides what follows a writer's vouch after an untrusted edit stopped a round or a merge
 (`vouched`, called by `autopilot._vouched`): it decides on the item's stored state alone, which

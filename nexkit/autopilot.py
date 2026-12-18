@@ -3306,7 +3306,7 @@ def carries_on(gh, cfg, decision, outcome, agent, ran=None, planned=None):
     if outcome != "agent_blocked":
         return False
     # The blocked plan, which the engine holds as failed. Autopilot answers it as the sweep does
-    # (`_stopped_plan`), with one new plan.
+    # (`_plan_answered`), with one new plan.
     found = {"questions": round_questions(agent)}
     if answers(cfg, found["questions"]) is None or replans(found):
         return False

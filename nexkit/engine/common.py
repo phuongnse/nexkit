@@ -141,6 +141,11 @@ AGAIN_FOR = {
 MARKERS = {
     # Set after the move into `fixing`; issuing the round ends it (`Step.issue_fix`).
     ("rounds", "due"): ((), None),
+    # A conflict round is under way that `conflicts` does not hold yet. `Step.finished_runAgent`
+    # counts it when its agent gave a result (`Step.end_round`). Every move ends it, and one
+    # that finds it still set ends a round whose agent gave no result, which counts nothing.
+    # It comes before the markers of fix rounds, whose ending counts whatever round is under way.
+    ("rounds", "conflictRound"): ((), None),
     # Stored before state schema 7: the round under way is counted already, and gives its count
     # back when it did not run. The engine no longer sets it (`Step.end_round`).
     ("rounds", "automatic"): (COUNTING, None),

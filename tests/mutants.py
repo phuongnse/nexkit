@@ -202,7 +202,7 @@ MUTANTS = {
     # suite sees it.
     "push-gives-back-a-published-round": {
         "path": ACCEPTS,
-        "old": """            if self.state != "fixing":
+        "old": """            if self.state not in ("working", "fixing"):
 """,
         "new": """            if False:
 """,
@@ -327,7 +327,7 @@ MUTANTS = {
     # conformance suite and the walker see it.
     "transient-last-keeps-the-count": {
         "path": AGAIN_RULES,
-        "old": """            if stage in ("fix", "review"):
+        "old": """            if stage in ("implement", "fix", "review"):
                 self.end_round(False)
             self.move("failed")
             self.need(
@@ -340,21 +340,83 @@ MUTANTS = {
     # walker see it.
     "limit-no-reset-keeps-the-count": {
         "path": AGAIN_RULES,
-        "old": """            if stage in ("fix", "review"):
+        "old": """            if stage in ("implement", "fix", "review"):
                 self.end_round(False)
             self.move("failed")
             self.need("failed", limit""",
         "new": """            self.move("failed")
             self.need("failed", limit""",
     },
-    # A conflict round that finds nothing to merge (`upToDate`) gives its conflict round back.
-    # The conformance suite sees it, and the walker only now and then, as few walks reach it.
-    "up-to-date-keeps-the-conflict-round": {
+    # A conflict round is counted when it starts, as before. The conformance suite and the
+    # walker (`counts`) see it.
+    "conflict-round-counts-at-start": {
         "path": ACCEPTS,
-        "old": """            rounds["conflicts"] = max(rounds["conflicts"] - 1, 0)
+        "old": """        if policy == "redo" and left:
+            self.move("working")""",
+        "new": """        if policy == "redo" and left:
+            rounds["conflicts"] += 1
+            self.move("working")""",
+    },
+    # A conflict round is never counted: its agent's result ends the marker with no count. The
+    # conformance suite sees it.
+    "conflict-round-never-counts": {
+        "path": PLUMBING,
+        "old": """if rounds.pop("conflictRound", None) and ran:""",
+        "new": """if rounds.pop("conflictRound", None) and False:""",
+    },
+    # A conflict round that did not run is counted too, as a lost one used to be. The
+    # conformance suite and the walker (`counts`) see it.
+    "lost-conflict-round-counts": {
+        "path": PLUMBING,
+        "old": """if rounds.pop("conflictRound", None) and ran:""",
+        "new": """if rounds.pop("conflictRound", None) and True:""",
+    },
+    # The engine's cancel of a round under `redo` (its implement run, or its replace) ends it
+    # as if it ran. The conformance suite sees it, and the walker (`counts`) now and then.
+    "give-back-ignores-a-redo-round": {
+        "path": PLUMBING,
+        "old": """        work = action["kind"] in ("runChecks", "publish", "replaceChange") or (
+            action["kind"] == "runAgent" and action["stage"] in ("implement", "fix", "review")
+        )
 """,
-        "new": """            pass
+        "new": """        work = action["kind"] in ("runChecks", "publish") or (
+            action["kind"] == "runAgent" and action["stage"] in ("fix", "review")
+        )
 """,
+    },
+    # A move that finds a conflict round still marked counts it, as a round that ran. The
+    # conformance suite sees it (a person's push or the host's stop while it waits to run again).
+    "moved-conflict-round-counts": {
+        "path": PLUMBING,
+        "old": """                if "conflictRound" in self.s["rounds"]:
+                    self.end_round(False)""",
+        "new": """                if "conflictRound" in self.s["rounds"]:
+                    self.end_round(True)""",
+    },
+    # A person's fix or review request counts the conflict round that waits to run again. The
+    # conformance suite sees it.
+    "request-counts-a-waiting-conflict-round": {
+        "path": EVENTS,
+        "old": """        waits = rounds.get("toCount") or rounds.get("conflictRound")""",
+        "new": """        waits = rounds.get("toCount")""",
+    },
+    # A go counts the conflict round that waits to run again, which it replaces. The
+    # conformance suite sees it.
+    "go-counts-a-waiting-conflict-round": {
+        "path": EVENTS,
+        "old": """            self.end_round(not again)
+            self.start_change()""",
+        "new": """            self.end_round(True)
+            self.start_change()""",
+    },
+    # A plan counts the conflict round that waits to run again, which it replaces. The
+    # conformance suite sees it.
+    "plan-counts-a-waiting-conflict-round": {
+        "path": EVENTS,
+        "old": """            self.end_round(not self.waits_to_run_again())
+            self.start_plan()""",
+        "new": """            self.end_round(True)
+            self.start_plan()""",
     },
     # An automatic fix round that ends as `upToDate` gives its count back. The conformance suite
     # and the walker see it.

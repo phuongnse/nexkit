@@ -134,21 +134,21 @@ class ConflictOutcomeTests(unittest.TestCase):
             return sorted(walker.problems)
 
     @staticmethod
-    def states(before, after, conflicts=0, grew=0, reason=None, text=None, hold=False):
-        """An item before a step and after it, its conflict count going from `conflicts` to
-        `conflicts + grew`."""
+    def states(before, after, conflicts=0, began=False, reason=None, text=None, hold=False):
+        """An item before a step and after it, a conflict round under way after it when it
+        `began`: it counts when it ends, so `conflicts` stays."""
         attention = {"reason": reason, "text": text} if reason or text else None
         old = {"state": before, "hold": hold, "attention": None, "rounds": {"conflicts": conflicts}}
         new = {
             "state": after,
             "hold": hold,
             "attention": attention,
-            "rounds": {"conflicts": conflicts + grew},
+            "rounds": {"conflicts": conflicts, **({"conflictRound": True} if began else {})},
         }
         return old, new
 
-    def test_resolve_with_a_round_left_goes_to_fixing_with_one_more(self):
-        old, new = self.states("checking", "fixing", grew=1)
+    def test_resolve_with_a_round_left_goes_to_fixing_with_its_round_under_way(self):
+        old, new = self.states("checking", "fixing", began=True)
         self.assertEqual(self.flagged("resolve", 1, old, new), [])
 
     def test_resolve_with_a_round_left_that_goes_to_ready_is_flagged(self):
@@ -162,11 +162,11 @@ class ConflictOutcomeTests(unittest.TestCase):
         old, new = self.states("checking", "ready", conflicts=1, reason="acceptRefused")
         self.assertEqual(self.flagged("resolve", 1, old, new), [])
 
-    def test_redo_with_a_round_left_goes_to_working_with_one_more(self):
-        old, new = self.states("checking", "working", grew=1)
+    def test_redo_with_a_round_left_goes_to_working_with_its_round_under_way(self):
+        old, new = self.states("checking", "working", began=True)
         self.assertEqual(self.flagged("redo", 1, old, new), [])
 
-    def test_redo_that_does_not_count_its_round_is_flagged(self):
+    def test_redo_that_does_not_start_its_round_is_flagged(self):
         old, new = self.states("checking", "working")
         self.assertEqual(
             self.flagged("redo", 1, old, new),

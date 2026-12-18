@@ -1,0 +1,89 @@
+{
+  "policies": {
+    "conflicts": "resolve",
+    "conflictRounds": 3
+  },
+  "state": {
+    "example": "ready",
+    "set": {
+      "rounds": {
+        "started": 1,
+        "counted": 0,
+        "conflicts": 0,
+        "signatures": [],
+        "findings": [],
+        "criteria": [
+          "met"
+        ],
+        "checklist": [],
+        "lastReview": {
+          "round": 1,
+          "version": "5a54e2b",
+          "verdict": "approve",
+          "findings": []
+        }
+      },
+      "attention": {
+        "reason": "accept",
+        "text": "The change passed, and a person decides its accept.",
+        "ref": null
+      }
+    }
+  },
+  "steps": [
+    {
+      "event": {
+        "kind": "changeObserved",
+        "conflicts": true
+      },
+      "state": "fixing",
+      "changed": true,
+      "actions": [
+        "runAgent"
+      ],
+      "expect": {
+        "rounds.conflicts": 0,
+        "pending.-1.stage": "fix",
+        "rounds.conflictRound": true
+      },
+      "note": "A conflict on a change that passed starts a conflict round, which counts when its agent gives a result."
+    },
+    {
+      "event": {
+        "kind": "actionFinished",
+        "action": "runAgent",
+        "result": "@transient"
+      },
+      "state": "fixing",
+      "changed": true,
+      "actions": [
+        "wait"
+      ],
+      "expect": {
+        "rounds.conflicts": 0,
+        "rounds.conflictRound": true,
+        "again.transient": 1
+      },
+      "note": "The conflict round's fix run stopped on a transient error and waits to run again: its agent gave no result, so nothing is counted."
+    },
+    {
+      "event": {
+        "kind": "changeObserved",
+        "version": "v9"
+      },
+      "state": "checking",
+      "changed": true,
+      "actions": [
+        "cancel",
+        "runChecks"
+      ],
+      "expect": {
+        "rounds.conflicts": 0
+      },
+      "absent": [
+        "rounds.conflictRound"
+      ],
+      "note": "A person's push ends the conflict round that waited to run again, and it counts nothing."
+    }
+  ]
+}

@@ -148,7 +148,8 @@
         "replaceChange"
       ],
       "expect": {
-        "rounds.conflicts": 1
+        "rounds.conflicts": 0,
+        "rounds.conflictRound": true
       }
     },
     {
@@ -185,7 +186,10 @@
       "changed": true,
       "actions": [
         "publish"
-      ]
+      ],
+      "expect": {
+        "rounds.conflicts": 1
+      }
     },
     {
       "event": {

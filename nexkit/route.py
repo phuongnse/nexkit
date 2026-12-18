@@ -637,8 +637,8 @@ def _route(gh, event_name, event, inputs, cfg, taken, problem=None):
                 and not retry_number(kinds)
             ),
             problem=problem,
-            # Only the first dispatch of a conflict round is counted: a resumed or retried one
-            # was counted when it started.
+            # Only the first dispatch of a conflict round is marked under way: a resumed or
+            # retried one is under way already, and counted when its agent gives a result.
             observe_conflict=conflicts and "resumed" not in kinds and not retry_number(kinds),
             # Only the first dispatch of the review after a branch update stores the update.
             updated=(

@@ -141,10 +141,10 @@ class Accepts:
             # A new version starts the wait for required checks afresh.
             self.s.pop("checksSince", None)
             self.s.pop("refusedAcceptable", None)
-            if self.state != "fixing":
+            if self.state not in ("working", "fixing"):
                 # The round published: its change stays under the new version, and its checks
-                # judge it, so its count stands. In `fixing`, `move` still cancels the agent and
-                # `give_back` ends the round without a count.
+                # judge it, so its count stands. In `working` and `fixing`, `move` still cancels
+                # the agent and `give_back` ends the round without a count.
                 self.end_round(True)
             self.check()
             if self.behind_in_checks():
@@ -281,26 +281,15 @@ class Accepts:
     def up_to_date(self, action):
         """End a fix round whose host found that the change merges cleanly into its base: it
         had nothing to do. Clear the conflict observed on this version and the round's record,
-        and count no fix round: an automatic fix round is not counted, as `not_run` does,
-        and a person's fix round never took one. A conflict round, which the record shows (the
-        engine started it, no diagnosis, no automatic fix round, under `resolve`), also gives
-        back the conflict round it was counted as. Go to `ready` when the last review was of
+        and count no round: an automatic fix round is not counted, as `not_run` does, a
+        conflict round is not counted either, and a person's fix round never took a count. Go
+        to `ready` when the last review was of
         this version, did not request changes and left no criterion unmet and no check failing,
         otherwise to the checks of this version."""
         rounds, observed = self.s["rounds"], self.s["observed"]
         if observed and observed["version"] == self.version:
             observed["conflicts"] = False
-        record = rounds.get("fixRound") or {}
-        if (
-            record.get("auto")
-            and not record.get("diagnosis")
-            and not self.automatic_round()
-            and self.p["conflicts"] == "resolve"
-        ):
-            # The round found nothing to merge before any agent ran: it was no conflict round.
-            rounds["conflicts"] = max(rounds["conflicts"] - 1, 0)
-        # Before any `move`, which drops `automatic` and keeps the count: the round never ran
-        # its agent.
+        # Before any `move`, which counts a round that ends: the round never ran its agent.
         self.give_back(action)
         rounds.pop("fixRound", None)
         if self.review_passed():
@@ -384,17 +373,19 @@ class Accepts:
             return self.conflict_held()
         left = self.conflict_round_left()
         if policy == "redo" and left:
-            rounds["conflicts"] += 1
             self.move("working")
+            # Counted when its implement run gives a result (`end_round`).
+            rounds["conflictRound"] = True
             self.do("replaceChange", reason="The change no longer applies to what it was made on.")
         elif policy == "resolve" and left:
             if self.stop_for_budget():
                 return True
-            rounds["conflicts"] += 1
             self.move("fixing")
             # The round that resolves the conflict is no automatic fix round: the count of
             # one whose change conflicts stands, since the round published it.
             self.end_round(True)
+            # Counted when its fix run gives a result (`end_round`).
+            rounds["conflictRound"] = True
             self.run("fix")
         else:
             attention = self.s["attention"] or {}

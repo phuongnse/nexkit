@@ -131,10 +131,10 @@ starts the conflict round, updates the branch, stops the round's checks as `supe
 a person. A hold, the host's other reasons not to start a round and a conflict round or update that
 fails to start after a stop (`stop_failed`) stay the host's. The push run, the schedule and another
 item's merge only preview that answer, in groups of their own. The conflict round that they dispatch
-is counted by its own run in the item's group (`command`): it sends the same observation with the
-answer stored, so that the stored conflict rounds used are current before the round starts, and the
-round starts only when the engine answers one, and a refusal ends the run with no reply
-(`route`: no person waits for it). The review after the push run's update stores the
+is marked under way by its own run in the item's group (`command`): it sends the same
+observation with the answer stored, so that the stored round under way is current before the
+round starts, and the round starts only when the engine answers one, and a refusal ends the run
+with no reply (`route`: no person waits for it). The review after the push run's update stores the
 observation that the stopped head was behind and then the update's result, so that the stored
 updates used are current too. When the push run stopped the checks of an automatic fix round under
 way, the stored state is still `checking` with the round's `rounds.toCount`, and the engine ends
@@ -336,10 +336,11 @@ request, which the engine refuses.
 The run asks the engine nothing else, so the same round dispatched again is never taken for a
 duplicate. The first dispatch of a conflict round with
 nothing pending asks the engine about the conflict instead (`base_moved` with `write`) and
-stores the answer, one more conflict round used, before it starts the round, unless an earlier
-round on the same base commit ended (`route._conflicts_tried`), which `route` drops before the
-engine is asked, so the stored state stays; a resumed or retried round was counted when it
-started. The first dispatch of a review that follows a branch update (its `auto`
+stores the answer, the round marked under way (`rounds.conflictRound`), before it starts the
+round, unless an earlier round on the same base commit ended (`route._conflicts_tried`), which
+`route` drops before the engine is asked, so the stored state stays; a resumed or retried round is
+under way already. The engine counts the round, in `rounds.conflicts`, when its agent's result is
+stored. The first dispatch of a review that follows a branch update (its `auto`
 input names `carry`, and neither `resumed` nor `retry`) stores the update before it looks for a
 pending action, and starts the checks only as the engine answers them (`_branch_updated`). Any
 other command, a person's own dispatch and a dispatch with nothing pending too, is a new request,
@@ -419,8 +420,9 @@ for a hold or the base branch (`released`, `base_passes`) and which rounds count
 The checks and the review of a round are two events that GitHub shows apart, so `round_ended` stores
 two revisions, and so does a wait's end that has a head to observe first. The conflict rounds used
 are the stored `rounds` (`_stored_count`). A conflict round that the push run, the schedule, another
-item's merge or a round's report starts is counted by the run it starts (`command`), so the stored
-count is current when the next decision reads it.
+item's merge or a round's report starts is marked under way by the run it starts (`command`), and
+counted when its agent's result is stored, so the stored count is current when the next decision
+reads it.
 
 The plan's `report` sends the plan's result once for every item with a stored state, under the
 item's own policies (`plan_finished`), naming the plan run that the stored outbox holds
@@ -3843,8 +3845,9 @@ def command(
     reaches here and the stored state stays) is counted here, by its own run in the item's group:
     the run sends the observation that the head conflicts through `base_moved` with `write`, named
     `dispatch-<run id>`, with the configuration's policies and `conflicts.auto_resolve` on, as the
-    push run previewed it, and stores the answer, one more conflict round used and the fix round
-    pending. The round starts only when the engine answers one (`fix`), and `refused` otherwise;
+    push run previewed it, and stores the answer, the round marked under way and the fix round
+    pending, which the engine counts when its agent's result is stored. The round starts only
+    when the engine answers one (`fix`), and `refused` otherwise;
     `route` then ends the run with no reply (`conflict_refusal` gives the reason for the log).
     The review that follows a branch update (`updated`, which `route` sets for a `review`
     dispatch whose `auto` input names `carry` and neither `resumed` nor `retry`) stores that
@@ -4027,8 +4030,9 @@ def _asked(cfg):
 
 def _conflict_round(gh, cfg, item, change, found):
     """`fix` when the engine answers a conflict round on the observation that `change`, the
-    pull request's `{"id", "version"}`, conflicts with its base branch, which it stores as one
-    more conflict round used, else `refused` (`command`). `found` is the stored state. When the
+    pull request's `{"id", "version"}`, conflicts with its base branch, which it stores as a
+    conflict round under way (`rounds.conflictRound`), else `refused` (`command`). `found` is the
+    stored state. When the
     push run stopped the pull request's checks (`maintain.stop_superseded`), the stored state is
     still `checking`, and the engine cancels the checks and gives back the count of an automatic
     fix round under way, which is never counted (`rounds.toCount`)."""
@@ -5665,7 +5669,8 @@ def conflict_up_to_date(gh, cfg, decision, write=False):
     `personChecklistItem`), and `review` when its last checks and review were of another head or
     did not pass, so it runs the checks again on this head. The stored state decides which, and
     nothing else: the round counts no automatic fix round, so `rounds.counted` stays, and a
-    conflict round gives back the conflict round it was counted as (`rounds.conflicts`). The result
+    conflict round counts no conflict round either (`rounds.conflicts`), since its agent never
+    ran. The result
     is the pending fix run's, with `upToDate`; its id holds the pull request, its head and the
     run (`_run_event_id`), because the engine drops an event whose id is among its last twenty,
     so a second conflict round on the same head that also found nothing to do is not taken for a

@@ -123,10 +123,10 @@ def current_state(state, where="state"):
     version is checked against its own schema (`STEPS`) and, when it fits, goes up one version
     and is checked against that version's schema in turn, until it is current: versions 2, 3, 4
     and 5 each add only an optional field, version 6 a value of `waits[].for` and version 7 the
-    optional `rounds.toCount`, so the rest of an earlier document is already a later one. A
-    broken one is returned as it was, with its problems. A document of any other version,
-    including a `schemaVersion` that is no integer (`True` is not a 1), passes through
-    unchanged, for the current schema to check."""
+    optional `rounds.toCount` and `rounds.conflictRound`, so the rest of an earlier document is
+    already a later one. A broken one is returned as it was, with its problems. A document of
+    any other version, including a `schemaVersion` that is no integer (`True` is not a 1), passes
+    through unchanged, for the current schema to check."""
     version = state.get("schemaVersion") if isinstance(state, dict) else None
     stepped = state
     while type(version) is int and version in STEPS:

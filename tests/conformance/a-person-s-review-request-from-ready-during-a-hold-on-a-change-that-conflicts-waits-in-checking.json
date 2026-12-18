@@ -45,8 +45,9 @@
         "runAgent"
       ],
       "expect": {
-        "rounds.conflicts": 1,
-        "pending.-1.stage": "fix"
+        "rounds.conflicts": 0,
+        "pending.-1.stage": "fix",
+        "rounds.conflictRound": true
       }
     }
   ]

@@ -43,7 +43,14 @@
             "id": "308",
             "version": "v1"
           },
-          "refused": null
+          "refused": null,
+          "observed": {
+            "changeId": "308",
+            "version": "v1",
+            "conflicts": false,
+            "merged": false,
+            "empty": false
+          }
         }
       },
       "state": "checking",
@@ -96,8 +103,9 @@
         "runAgent"
       ],
       "expect": {
-        "rounds.conflicts": 1,
-        "rounds.counted": 0
+        "rounds.conflicts": 0,
+        "rounds.counted": 0,
+        "rounds.conflictRound": true
       }
     }
   ]

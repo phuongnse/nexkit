@@ -137,8 +137,9 @@
         "runAgent"
       ],
       "expect": {
-        "rounds.conflicts": 1,
-        "pending.-1.diagnose": []
+        "rounds.conflicts": 0,
+        "pending.-1.diagnose": [],
+        "rounds.conflictRound": true
       }
     },
     {
@@ -151,7 +152,10 @@
       "changed": true,
       "actions": [
         "publish"
-      ]
+      ],
+      "expect": {
+        "rounds.conflicts": 1
+      }
     },
     {
       "event": {

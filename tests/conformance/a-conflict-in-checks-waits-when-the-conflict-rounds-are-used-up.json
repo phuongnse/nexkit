@@ -43,7 +43,14 @@
             "id": "308",
             "version": "v1"
           },
-          "refused": null
+          "refused": null,
+          "observed": {
+            "changeId": "308",
+            "version": "v1",
+            "conflicts": false,
+            "merged": false,
+            "empty": false
+          }
         }
       },
       "state": "checking",
@@ -65,7 +72,8 @@
         "runAgent"
       ],
       "expect": {
-        "rounds.conflicts": 1
+        "rounds.conflicts": 0,
+        "rounds.conflictRound": true
       }
     },
     {
@@ -78,7 +86,10 @@
       "changed": true,
       "actions": [
         "publish"
-      ]
+      ],
+      "expect": {
+        "rounds.conflicts": 1
+      }
     },
     {
       "event": {
@@ -89,7 +100,14 @@
             "id": "308",
             "version": "v2"
           },
-          "refused": null
+          "refused": null,
+          "observed": {
+            "changeId": "308",
+            "version": "v2",
+            "conflicts": false,
+            "merged": false,
+            "empty": false
+          }
         }
       },
       "state": "checking",

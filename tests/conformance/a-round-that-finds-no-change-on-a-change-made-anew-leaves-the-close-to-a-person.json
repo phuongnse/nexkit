@@ -107,7 +107,8 @@
         "needPerson"
       ],
       "expect": {
-        "attention.reason": "closeRecommended"
+        "attention.reason": "closeRecommended",
+        "rounds.conflicts": 1
       }
     }
   ]

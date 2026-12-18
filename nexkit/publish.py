@@ -6,13 +6,14 @@ agent's patch with git and calls the GitHub API.
 
 from __future__ import annotations
 
+import json
 import re
 import sys
 from pathlib import Path
 
 from . import config as configuration
 from .github import GitHubError
-from .gitutil import git, git_retrying, is_ancestor, merge_tree, names
+from .gitutil import GitError, git, git_retrying, is_ancestor, merge_tree, names
 from .runlog import stage_agent
 from .schema import filled
 from .state import (
@@ -719,6 +720,29 @@ def publish(gh, decision, result, context, cfg, repo, out_dir):
         pr = pull["number"]
         copy_issue_fields(gh, cfg, decision["issue"], pr)
     return {"published": True, "pr": pr, "head": head, **found}
+
+
+def run_job(gh, decision, result, context, cfg, repo, out_dir):
+    """The publish job's outcome: publish the result, print the outcome, and store the round
+    when the commit was pushed. An error that ends the job's work is the outcome, not a raise:
+    `published` is false, with `transient` when every try failed on a server error, a rate
+    limit or a dropped connection."""
+    stored = False
+    try:
+        outcome = publish(gh, decision, result, context, cfg, repo, out_dir)
+        stored = True
+    except (PublishError, GitError, GitHubError) as exc:
+        outcome = {"published": False, "error": str(exc)}
+        if isinstance(exc, BranchMovedError):
+            outcome["moved"] = True
+        if getattr(exc, "transient", False):
+            # Every try failed on a server error, a rate limit or a dropped connection.
+            outcome["transient"] = True
+    print(json.dumps(outcome, indent=2))
+    if stored:
+        # The commit is pushed: the state waits for its checks while they run.
+        store_round(gh, cfg, decision, result, outcome, out_dir)
+    return outcome
 
 
 def store_round(gh, cfg, decision, result, outcome, out_dir):

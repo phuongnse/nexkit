@@ -19,7 +19,7 @@ from unittest import mock
 from nexkit import autopilot, context, host, item_state, maintain, report, status
 from nexkit.github import GitHubError
 from nexkit.state import render_run
-from tests import answers
+from tests import answers, support
 from tests.support import FakeGitHub, make_config, shown
 from tests.test_host import HEAD, round_stored
 from tests.test_report import decision
@@ -98,6 +98,38 @@ def lost_again(gh, cfg):
     return lambda: host.lost_again(
         gh, cfg, gh.issues[5], record, NOW, "GitHub never started it", fields, write=True
     )
+
+
+def stage_stop(gh, cfg, action="plan", **fields):
+    """The decision of a stage on its way, stored as a new run's first state, for the stop of
+    a stage that reads the stored state before it sends anything."""
+    d = decision(action, **fields)
+    for comment in list(gh.issue_comments[5]):
+        if item_state.PREFIX in comment["body"]:
+            gh.issue_comments[5].remove(comment)
+    support.plan_running(gh, cfg, 5)
+    return d
+
+
+def stage_transient(gh, cfg):
+    d = stage_stop(gh, cfg)
+    return lambda: host.stage_transient(gh, cfg, d, NOW, "Overloaded", write=True)
+
+
+def stage_limited(gh, cfg):
+    d = stage_stop(gh, cfg)
+    return lambda: host.stage_limited(gh, cfg, d, None, write=True)
+
+
+def setup_updated(gh, cfg):
+    d = stage_stop(gh, cfg)
+    d.update(action="fix", pr=6)
+    return lambda: host.setup_updated(gh, cfg, d, HEAD, write=True)
+
+
+def stop_carried_on(gh, cfg):
+    d = stage_stop(gh, cfg)
+    return lambda: host.stop_carried_on(gh, cfg, gh.issues[5], d, {"status": "error"}, write=True)
 
 
 def conflict_wait(gh, cfg):
@@ -210,6 +242,10 @@ READERS = {
         gh, cfg, 5, {"status": "error"}, write=True
     ),
     "host.stopped": stopped,
+    "host.stage_transient": stage_transient,
+    "host.stage_limited": stage_limited,
+    "host.setup_updated": setup_updated,
+    "host.stop_carried_on": stop_carried_on,
     "host.closing_command": closing_command,
     "host.command": command,
     "host.round_published": round_published,
@@ -229,6 +265,7 @@ READERS = {
     "report._updates_used": lambda gh, cfg: lambda: report._updates_used(gh, cfg, {"issue": 5}),
     "report._merged_again": merged_again,
     "report._requirements_guard": requirements_guard,
+    "status._issue_state": lambda gh, cfg: lambda: status._issue_state(comments(gh)),
     "status._stored_state": lambda gh, cfg: lambda: status._stored_state(gh, gh.pulls[6]),
 }
 

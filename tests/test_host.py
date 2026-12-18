@@ -7769,10 +7769,13 @@ class StageStopTest(RoundCase):
                 support.store_steps(self.gh, cfg or make_config(), 5, [held])
         elif d["action"] == "implement" and d.get("pr") is None:
             doc = host.created_state(self.gh, cfg or make_config(), 5)
-            doc.update(state="working", pending=[engine_run("implement", None)])
+            rounds = {**doc["rounds"], "started": 1}
+            doc.update(
+                state="working", rounds=rounds, waits=[], pending=[engine_run("implement", None)]
+            )
             assert item_state.write(self.gh, 5, doc, (None, None))
         else:
-            super().store_round(d, cfg, head, published)
+            RoundCase.store_round(self, d, cfg, head, published)
 
     def fresh(self, d, cfg):
         """Store the stage of `d` on its way as a new run's first state. The item's state is
@@ -8063,6 +8066,235 @@ class StageStopTest(RoundCase):
         self.assertEqual(doc["state"], "fixing")
         self.assertEqual([w["for"] for w in doc["waits"]], ["time"])
         self.assertIsNone(doc["attention"])
+
+
+# The positions of the stage-stop rounds that a stop makes fail, as (scenario, status, method, n),
+# each with its cause. The plan is that it stays empty.
+STAGE_KNOWN = {}
+
+
+class StageStopStoppedTest(RoundCase):
+    """`report` stopped at any of its GitHub calls after a stage stop, then run again in the same
+    run, as `report-wait` runs it, leaves a stop that runs its command again once after the wait,
+    mentions nobody and, when it was stopped, ends as one that nothing stopped. The resume runs
+    are played before and after the wait, as the item's queue runs them."""
+
+    # A frozen clock, so that the stored wait and the round's comment hold the same time in each
+    # replay. It is before the usage limit's reset, which `LIMIT` gives.
+    AT = datetime(2026, 10, 11, 4, 0, 0, tzinfo=UTC)
+    TIME = "%Y-%m-%dT%H:%M:%SZ"
+    PUBLISH_ERROR = StageStopTest.PUBLISH_ERROR
+    TRANSIENT = StageStopTest.TRANSIENT
+    # (stage's decision, the agent's result, whether publish stopped, the command that runs again)
+    SCENARIOS = {
+        "plan_publish": ("plan", None, True, "plan"),
+        "implement_publish": ("implement", None, True, "go"),
+        "fix_publish": ("fix", None, True, "fix"),
+        "implement_agent": ("implement", TRANSIENT, False, "go"),
+        "plan_limit": ("plan", LIMIT, False, "plan"),
+    }
+    ERRORS = ReportStoppedTest.ERRORS
+    swept = None
+    store_round = StageStopTest.store_round
+    fresh = StageStopTest.fresh
+
+    def stage(self, scenario):
+        """(decision, configuration, needs) of the stage of `scenario`, on its way and stored."""
+        action, result, publish, _ = self.SCENARIOS[scenario]
+        d = decision(action)
+        if action == "fix":
+            self.gh.add_pull(6, 5, head_sha=HEAD)
+            d = decision("fix", pr=6, target=6, head=HEAD)
+        needs = {}
+        if publish:
+            result = {"status": "done", "output": {}}
+            stop = {"published": False, "transient": True, "error": self.PUBLISH_ERROR}
+            needs = {"publish": {"outputs": {"result": json.dumps(stop)}}}
+        cfg = make_config()
+        self.write("nexkit-agent", "result.json", result)
+        progress.start(self.gh, d)
+        self.fresh(d, cfg)
+        return d, cfg, needs
+
+    def started(self):
+        """The dispatches that start a command: a run that only waits for a reset or sends a step
+        starts none."""
+        return [
+            d["inputs"]
+            for d in self.gh.dispatches
+            if d["inputs"]["command"] not in ("resume", "step")
+        ]
+
+    def bodies(self):
+        return {n: [c["body"] for c in self.gh.comments(n)] for n in (5, 6)}
+
+    def play(self, scenario, at=None, error=None):
+        """The stage of `scenario` on a new fake, with `report` stopped at call `at` (a method and
+        the n-th call of it) by `error` and run again when that stopped it. Then the resume runs
+        before and after the wait."""
+        self.gh = FakeGitHub()
+        self.gh.add_issue(5)
+        found = {"stopped": False, "error": None}
+        with support.frozen_clock(self.AT):
+            d, cfg, needs = self.stage(scenario)
+            stopping = support.Stopping(self.gh, at, error)
+
+            def run(gh, run_id):
+                with (
+                    mock.patch.dict(os.environ, {"GITHUB_RUN_ID": run_id}),
+                    contextlib.redirect_stdout(io.StringIO()),
+                    contextlib.redirect_stderr(io.StringIO()),
+                ):
+                    return report(
+                        gh,
+                        d,
+                        cfg,
+                        needs,
+                        self.artifacts,
+                        workflow_ref=WORKFLOW,
+                        default_branch="main",
+                    )
+
+            try:
+                try:
+                    found["outcome"] = run(stopping, "4242")
+                except Exception:  # The job failed: `report-wait` runs it again in the same run.
+                    found["stopped"] = True
+                    found["outcome"] = run(self.gh, "4242")
+                found["calls"] = stopping.calls
+                found["reported"] = (item_state.read(self.gh, 5)[1], self.bodies())
+                found["before_wait"] = self.started()
+                until = datetime.strptime(found["outcome"]["resume_at"], self.TIME)
+                until = until.replace(tzinfo=UTC)
+                with mock.patch.dict(os.environ, {"GITHUB_RUN_ID": "4343"}):
+                    play_resume(self.gh, cfg, until - timedelta(minutes=1))
+                    found["before"] = self.started()
+                    play_resume(self.gh, cfg, until + timedelta(minutes=1))
+                found["after"] = self.started()
+            except Exception as raised:  # One position that breaks does not stop the sweep.
+                found["error"] = f"{type(raised).__name__}: {raised}"
+        found.setdefault("calls", stopping.calls)
+        found["state"] = item_state.read(self.gh, 5)[1]
+        found["comments"] = self.bodies()
+        return found
+
+    def fails(self, replay, clean, scenario):
+        """Why `replay` does not leave a stage stop that runs its command again once after the
+        wait, as a list: empty when it does."""
+        why = []
+        if replay["error"]:
+            why.append(replay["error"])
+            return why
+        command = self.SCENARIOS[scenario][3]
+        if replay["before_wait"] or replay["before"]:
+            why.append("a command started before the wait ended")
+        [expected] = clean["after"]
+        if replay["after"] != [expected] or expected["command"] != command:
+            why.append(f"the command did not start once after the wait: {replay['after']}")
+        for bodies in replay["comments"].values():
+            for body in bodies:
+                if "@" in body:
+                    why.append("a comment mentions someone")
+                if host.UNFIT_DO in shown(body):
+                    why.append("a comment holds the step to report a NexKit bug")
+        if replay["outcome"]["attention"]:
+            why.append(f"a person is needed: {replay['outcome']['attention']}")
+        if replay["stopped"] and (
+            replay["state"] != clean["state"] or replay["comments"] != clean["comments"]
+        ):
+            why.append("the state or the comments differ from a stop that nothing interrupted")
+        return why
+
+    def sweep(self):
+        """Every replay, by (scenario, status, method, n), played once for the class: its result
+        and why it fails, as a list."""
+        if type(self).swept is None:
+            found = {}
+            for scenario in self.SCENARIOS:
+                clean = self.play(scenario)
+                again = self.play(scenario)
+                for field in again:
+                    self.assertEqual(clean[field], again[field], f"{scenario} {field}")
+                for index, method in enumerate(clean["calls"]):
+                    at = (method, clean["calls"][:index].count(method))
+                    for status, make in self.ERRORS.items():
+                        replay = self.play(scenario, at, make())
+                        found[(scenario, status, *at)] = {
+                            "replay": replay,
+                            "why": self.fails(replay, clean, scenario),
+                        }
+            type(self).swept = found
+        return type(self).swept
+
+    def test_each_round_waits_and_starts_its_command_after_the_wait(self):
+        for scenario, (_, _, _, command) in self.SCENARIOS.items():
+            with self.subTest(scenario=scenario):
+                clean = self.play(scenario)
+                self.assertIsNone(clean["error"])
+                self.assertIn(clean["outcome"]["outcome"], ("retry_waiting", "paused"))
+                self.assertEqual(clean["before_wait"], [])
+                self.assertEqual(clean["before"], [])
+                [started] = clean["after"]
+                self.assertEqual(started["command"], command)
+
+    @staticmethod
+    def failing_first_read(error):
+        """A `host.stored_or_unread` that raises `Unread` from `error` on its first call only."""
+        read, reads = host.stored_or_unread, []
+
+        def failing(*args, **kwargs):
+            reads.append(args)
+            if len(reads) == 1:
+                raise host.Unread("x") from error
+            return read(*args, **kwargs)
+
+        return failing
+
+    def test_a_stop_at_the_state_read_of_a_stage_stop_fails_the_report_and_runs_again(self):
+        error = GitHubError(403, "API rate limit exceeded for installation ID 1")
+        for scenario in ("implement_publish", "plan_limit"):
+            with self.subTest(scenario=scenario):
+                clean = self.play(scenario)
+                self.gh = FakeGitHub()
+                self.gh.add_issue(5)
+                with support.frozen_clock(self.AT):
+                    d, cfg, needs = self.stage(scenario)
+                    failing = self.failing_first_read(error)
+                    with mock.patch.object(host, "stored_or_unread", side_effect=failing):
+                        with self.assertRaises(GitHubError) as raised:
+                            self.report_in_run("4242", d, cfg, needs)
+                    self.assertIs(raised.exception, error)
+                    again = self.report_in_run("4242", d, cfg, needs)
+                self.assertIsNone(again["attention"])
+                for bodies in self.bodies().values():
+                    for body in bodies:
+                        self.assertNotIn("@", body)
+                self.assertEqual(again["resume_at"], clean["outcome"]["resume_at"])
+                self.assertEqual(item_state.read(self.gh, 5)[1], clean["reported"][0])
+                self.assertEqual(self.bodies(), clean["reported"][1])
+                until = datetime.strptime(again["resume_at"], self.TIME).replace(tzinfo=UTC)
+                with mock.patch.dict(os.environ, {"GITHUB_RUN_ID": "4343"}):
+                    play_resume(self.gh, cfg, until + timedelta(minutes=1))
+                self.assertEqual(self.started(), clean["after"])
+
+    report_in_run = StageStopTest.report_in_run
+
+    def test_a_report_stopped_at_any_call_after_a_stage_stop_runs_the_command_after_the_wait(
+        self,
+    ):
+        for key, found in self.sweep().items():
+            if key in STAGE_KNOWN:
+                continue
+            with self.subTest(key=key):
+                self.assertEqual(found["why"], [])
+
+    def test_each_listed_stage_position_is_recorded_and_still_fails(self):
+        swept = self.sweep()
+        for key, reason in STAGE_KNOWN.items():
+            with self.subTest(key=key):
+                self.assertTrue(reason.startswith("not filed yet:"))
+                self.assertTrue(key in swept, "the round no longer makes this call")
+                self.assertTrue(swept[key]["why"], "this position passes now")
 
 
 class ResumeTest(ReportCase):

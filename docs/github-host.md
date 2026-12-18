@@ -119,6 +119,8 @@ A plan, implement or fix stage that stopped on a transient error, in its agent o
 
 A `report` run again in the same run, as after GitHub's rate limit stopped it, finds this run's events among the stored recent events (`host._ran_here`). It sends nothing and carries out the wait the state holds, with the same round comment, resume time and mention as a report that was never stopped. When a later event came after this run's, such as a resume or a person's command, it starts nothing, mentions no one and says in the round's comment that the item moved on. A state with none of this run's events is refused.
 
+A GitHub error while a stage stop reads the item's state fails the `report`, as at any other GitHub call, so `report-wait` runs it again. Only a state that cannot be read or does not fit waits for a person.
+
 After the update of a branch that follows a `setup` failure, a `report` run again in the same run finds the stored state holding the update's result too. It reads the new head from the pull request, shows the update in the round's comment and does not start the fix again, since the first try may have started it.
 
 A `report` run again in the same run posts the round's review on the pull request once. Each review of NexKit's App starts with a hidden line that names its workflow run (`nexkit:review-run`). Before it posts, `report` reads the pull request's reviews and posts nothing when the App already posted one on the same head with this run's line and exactly the same text. A review by anyone else, one of another run and one that someone edited do not count. When GitHub stops that read, `report` fails like at any other GitHub call, and its second try reads again.

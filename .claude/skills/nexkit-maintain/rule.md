@@ -1,8 +1,8 @@
 # Change a rule or the process
 
-A lesson, such as one from an incident, can become a rule or a change to how work is done. Its
-rules are in [Changing a rule](../../../docs/delivery.md#changing-a-rule), and each step below
-links the rule it applies.
+Use this task when the owner wants a lesson turned into a rule or a change to the way work is
+done. The rules for it are in [Changing a rule](../../../docs/delivery.md#changing-a-rule), and
+each step below links the rule it applies.
 
 1. **State the lesson as one rule.** Write it as one rule about behaviour or a way of working, in a
    sentence that a reader can check.

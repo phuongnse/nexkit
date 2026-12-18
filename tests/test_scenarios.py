@@ -508,21 +508,22 @@ class Pipeline:
 
         return self.job(work)
 
-    def approve(self, commit=None, login="olivia", at=None):
-        """A writer's approval of pull request 6 on `commit` (its head by default): the review
-        GitHub holds, submitted at `at` when given, and the run of the approval, which sends a
-        `step` into the issue's queue. Returns the lines of that run."""
-        pull = self.gh.pulls[6]
+    def approve(self, commit=None, login="olivia", at=None, pull=6):
+        """A writer's approval of pull request `pull` (6 by default) on `commit` (its head by
+        default): the review GitHub
+        holds, submitted at `at` when given, and the run of the approval, which sends a `step`
+        into the issue's queue. Returns the lines of that run."""
+        number, pull = pull, self.gh.pulls[pull]
         review = {
             # Numbered by the approvals alone: the App's own reviews are listed too.
-            "id": 9000 + sum(1 for r in self.gh.pr_reviews[6] if r["id"] >= 9000),
+            "id": 9000 + sum(1 for r in self.gh.pr_reviews[number] if r["id"] >= 9000),
             "state": "APPROVED",
             "user": {"login": login},
             "commit_id": commit or pull["head"]["sha"],
         }
         if at:
             review["submitted_at"] = at
-        self.gh.pr_reviews[6].append(review)
+        self.gh.pr_reviews[number].append(review)
         event = {
             "action": "submitted",
             "review": {**review, "state": "approved"},
@@ -7223,6 +7224,46 @@ class ScenarioTests(unittest.TestCase):
         self.assertIn(message, mention["body"])
         self.assertIn("/nexkit review", mention["body"])
         self.assertFalse([c for c in pipe.gh.run_comments(pull) if c["run"].get("limited")])
+
+    def test_an_approval_whose_merge_meets_a_rate_limit_waits_and_merges_after_it(self):
+        pipe = self.part_whose_merge_reads_the_issues_above(
+            GitHubError(403, "Resource not accessible by integration")
+        )
+        [pull] = pipe.gh.pulls
+        # The one request for a person. The approval's own line in the round's comment names
+        # the approver, as for every approval, and asks nothing.
+        asked = len(pipe.gh.comments_matching(pull, "a person is needed"))
+        self.assertEqual(asked, 1)
+        reset = datetime(2026, 12, 18, 1, 1, tzinfo=UTC)
+        limit = GitHubError(403, "API rate limit exceeded for installation ID 1.", reset)
+        with mock.patch.object(autopilot, "split_above", side_effect=limit):
+            pipe.approve(pull=pull)
+            pipe.drain()
+        self.assertEqual(pipe.gh.merged, [])
+        self.assertEqual(pipe.gh.run_comments(pull)[-1]["run"]["outcome"], "split_waiting")
+        body = pipe.gh.run_comments(pull)[-1]["body"]
+        self.assertIn("API rate limit exceeded for installation ID 1.", body)
+        self.assertIn(f"{reset:%H:%M} UTC", body)
+        self.assertEqual(len(pipe.gh.comments_matching(pull, "a person is needed")), asked)
+        self.assertNotIn("attention", pipe.gh.run_comments(pull)[-1]["run"])
+        self.assertEqual(len(pipe.gh.comments_matching(6, "@olivia")), 0)
+        # The engine heard nothing, so the part's pending `accept` still answers the merge.
+        kinds = [a["kind"] for a in item_state.read(pipe.gh, 6)[1]["pending"]]
+        self.assertIn("accept", kinds)
+        reviews = len(pipe.gh.pr_reviews[pull])
+        commands = len(pipe.gh.dispatches)
+        pipe.play()
+        self.assertEqual([m[0] for m in pipe.gh.merged].count(pull), 1)
+        self.assertEqual(
+            (pipe.gh.issues[6]["state"], pipe.gh.issues[6]["state_reason"]), ("closed", "completed")
+        )
+        self.assertEqual(len(pipe.gh.comments_matching(pull, "a person is needed")), asked)
+        self.assertEqual(len(pipe.gh.pr_reviews[pull]), reviews)
+        sent = [d["inputs"] for d in pipe.gh.dispatches[commands:] if d["inputs"]["number"] == "6"]
+        later = [inputs["command"] for inputs in sent]
+        self.assertTrue(later)
+        self.assertTrue(all(command in ("step", "autopilot") for command in later), later)
+        pipe.check(quiet=True)
 
     def test_a_merged_part_stays_merged_and_untouched_when_the_new_plan_adds_a_part(self):
         def revision(pipe):

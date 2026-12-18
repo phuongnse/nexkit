@@ -2449,14 +2449,24 @@ def _split_guard(gh, cfg, target, issue, message):
     engine hears nothing: its pending `accept` stays, and the merge answers it. The merge never
     goes on blind, since it could land a part that the re-plan is about to change. A transient
     stop of the round's own read fails `report`, which `cli.cmd_report` records and `report-wait`
-    runs again. Any other error, or any error on a later try (`tried_again`, set by
-    `merge_waiting`), stops the merge as `merge_refused`."""
+    runs again. On a later try (`tried_again`, set by `merge_waiting`) a transient stop waits as
+    `split_waiting` too, with no person asked, since autopilot's sweep
+    (`autopilot._split_wait_step`) reads again and sends the merge. Any other error stops the
+    merge as `merge_refused`."""
     try:
         above = autopilot.split_above(gh, cfg, issue)
     except GitHubError as exc:
         if exc.transient and not target.get("tried_again"):
             raise
         number = target["issue"]
+        if exc.transient:
+            after = f" after {exc.reset:%H:%M} UTC" if exc.reset else ""
+            message += (
+                f" NexKit did not merge it yet, and autopilot's next sweep tries the merge "
+                f"again{after}. GitHub stopped its read of the issues above #{number}: "
+                + textutil.ended(autopilot.quoted(exc))
+            )
+            return autopilot.SPLIT_WAITING, message.strip()
         message += f" NexKit did not merge it: it could not read the issues above #{number}: {exc}"
         found = (
             "comment `/nexkit review` on the pull request to try the merge again",

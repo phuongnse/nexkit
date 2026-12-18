@@ -26,7 +26,7 @@ Each `resume` run holds a runner the whole time, which is billed on private repo
 
 When NexKit cannot read the reset time, it tries again after `usage_limit.retry_minutes`, and says so. If that run stops at the limit again, it waits for a person. A limit that never resets cannot restart a run again and again.
 
-A run whose `report` GitHub's rate limit stopped, and that did not wait for the reset in the job ([Failure handling](failure-handling.md#failure-handling)), resumes the same way, after its reset: the engine stores a `githubLimit` wait for it, which the table below shows and resumes like a usage limit's. The run also waits for a reset of the App's API calls that a sweep gave it, then starts a sweep ([Calls left](autopilot.md#calls-left-of-githubs-api)). A run that starts after that reset does neither.
+A run whose `report` GitHub's rate limit stopped, and that did not wait for the reset in the job ([Failure handling](failure-handling.md#failure-handling)), pauses and resumes the same way as a usage limit, after its reset: the engine stores a `githubLimit` wait for it, which the table below shows and resumes like a usage limit's. The run also waits for a reset of the App's API calls that a sweep gave it, then starts a sweep ([Calls left](autopilot.md#calls-left-of-githubs-api)). A run that starts after that reset does neither.
 
 A review that stopped after its round published a commit resumes as `/nexkit review`, since the commit is already there. That run runs the checks again, and the engine decides the round on them, not on the checks of the paused round: a change whose checks now pass and whose review approves goes on without a fix round. A resumed round shows `(resumed)` and does not count toward `fix.max_auto_rounds`. If it hits the limit again, it pauses again.
 
@@ -35,6 +35,10 @@ A review that stopped after its round published a commit resumes as `/nexkit rev
 The run's comment shows ⏸️, the CLI's message with the reset time, and when NexKit runs the command again. `nexkit/checks` and `nexkit/review` stay `pending`, and nothing is published from the stage that stopped. NexKit recognises the limit only from the CLI's own message, never from what the model wrote, so an issue about rate limits cannot pause a run.
 
 Every text of a limit's pause comes from one table, keyed by the `for` of the wait, in `nexkit/pauses.py`: the ⏸️ line, the pending status, the "Resumed" note and the **Why** of the round that runs again. It has a row for the usage limit and one for GitHub's API rate limit. The resumed round shows `(resumed)`, and its **Why** names the limit that stopped it, as "NexKit started it again after the usage limit reset" or "NexKit started it again after GitHub's API rate limit reset". A new limit is one new `for` value and one row.
+
+While `report` waits in its job for GitHub's rate limit, because the reset is known and at most 65 minutes away, the round comment shows the same ⏸️ line from the table. `report` makes one try to write it, before the job goes on to its wait, and the run's marker stays `running`, so a sweep still finds the run if the wait fails.
+
+When GitHub refuses the write, as it may when the limit leaves NexKit no call, the comment shows ⏳ until `report` runs again. That `report` rewrites the round comment, and the line goes away. A reset that is unknown or farther away gets no line from the job: a sweep pauses that run, as above.
 
 Once the command runs again, the comment shows ⏭️ `continued` instead of ⏸️. It says how: resumed in a new run (linked), or replaced by a later command. A new command on the same issue or pull request replaces the paused one, which is then not resumed. When `/nexkit go` paused at its pull request's review, the issue's comment shows ⏭️ once a round starts on the pull request.
 

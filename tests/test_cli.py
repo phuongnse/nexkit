@@ -13,7 +13,19 @@ from unittest import mock
 
 import nexkit
 import nexkit.config
-from nexkit import app, autopilot, cli, dispatches, host, item_state, maintain, route, scaffold
+from nexkit import (
+    app,
+    autopilot,
+    cli,
+    dispatches,
+    host,
+    item_state,
+    maintain,
+    pauses,
+    progress,
+    route,
+    scaffold,
+)
 from nexkit.github import GitHub, GitHubError
 from nexkit.globs import branch_matches
 from nexkit.runtimes import DECLARED_SECRETS, RUNTIMES, SECRET_SLOTS
@@ -21,11 +33,14 @@ from nexkit.state import (
     ACTIONS_BOT,
     BOT_LOGINS,
     PLAN_MARKER,
+    RUNNING,
+    SUCCESS,
     by_bot,
     check_fingerprint,
     empty_state,
     render_state,
     setup_fingerprint,
+    with_run,
 )
 from tests.support import (
     APP,
@@ -2057,16 +2072,21 @@ class PipelineCommandTests(unittest.TestCase):
                     self.assertEqual(cli.main(["maintain", "--wait"]), 0)
                 self.assertEqual(wait.call_args.kwargs["calls"], expected)
 
-    def run_report_failing(self, error):
+    def run_report_failing(self, error, decision=None):
         """`nexkit report` in a fresh working directory, its report failing with `error`:
         the error it raised, and that directory."""
         work = self.root / "work"
         work.mkdir()
-        env = {"NEXKIT_DEFAULT_BRANCH": "main", "NEXKIT_NEEDS": "{}"}
+        env = {
+            "NEXKIT_DEFAULT_BRANCH": "main",
+            "NEXKIT_NEEDS": "{}",
+            "GITHUB_REPOSITORY": "acme/app",
+            "GITHUB_RUN_ID": "77",
+        }
         with (
             contextlib.chdir(work),
             mock.patch.dict(os.environ, env),
-            mock.patch.object(cli, "_decision", return_value={}),
+            mock.patch.object(cli, "_decision", return_value=decision or {}),
             mock.patch.object(cli, "_config", return_value={}),
             mock.patch("nexkit.report.report", side_effect=error),
             self.assertRaises(GitHubError) as raised,
@@ -2092,6 +2112,74 @@ class PipelineCommandTests(unittest.TestCase):
             with self.subTest(status=error.status):
                 self.run_report_failing(error)
                 self.assertFalse((self.root / "work/nexkit-rate-limit").exists())
+                shutil.rmtree(self.root / "work")
+
+    def running_round(self):
+        """Issue 5 with the comment of this run's `plan` round, running, as `start` posts it."""
+        decision = {"action": "plan", "issue": 5}
+        with mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "acme/app", "GITHUB_RUN_ID": "77"}):
+            progress.start(self.gh, decision)
+        return decision
+
+    def rate_limit_in(self, minutes):
+        now = datetime.now(UTC).replace(microsecond=0)
+        return GitHubError(403, "API rate limit exceeded", reset=now + timedelta(minutes=minutes))
+
+    def test_report_waiting_for_a_rate_limit_shows_its_paused_line(self):
+        decision = self.running_round()
+        error = self.rate_limit_in(10)
+        raised, work = self.run_report_failing(error, decision)
+        self.assertIs(raised, error)
+        (comment,) = self.gh.run_comments(5)
+        line = pauses.paused_line("githubLimit", "`/nexkit plan`", autopilot.iso(error.reset), True)
+        self.assertIn(line, comment["body"])
+        self.assertEqual(comment["run"]["status"], "running")
+        record = json.loads((work / "nexkit-rate-limit" / "limit.json").read_text())
+        self.assertEqual(record, {"reset": autopilot.iso(error.reset)})
+        self.assertEqual(self.gh.waits, ())  # one try
+
+    def test_the_paused_line_is_written_once(self):
+        decision = self.running_round()
+        error = self.rate_limit_in(10)
+        self.run_report_failing(error, decision)
+        shutil.rmtree(self.root / "work")
+        with mock.patch.object(self.gh, "update_comment") as update:
+            self.run_report_failing(error, decision)
+        update.assert_not_called()
+
+    def test_a_refused_paused_line_leaves_the_record_and_the_error(self):
+        decision = self.running_round()
+        before = self.gh.run_comments(5)[0]["body"]
+        error = self.rate_limit_in(10)
+        refused = GitHubError(403, "Resource not accessible by integration")
+        warned = io.StringIO()
+        with (
+            mock.patch.object(self.gh, "update_comment", side_effect=refused),
+            contextlib.redirect_stderr(warned),
+        ):
+            raised, work = self.run_report_failing(error, decision)
+        self.assertIs(raised, error)
+        self.assertIn("could not show GitHub's rate limit", warned.getvalue())
+        record = json.loads((work / "nexkit-rate-limit" / "limit.json").read_text())
+        self.assertEqual(record, {"reset": autopilot.iso(error.reset)})
+        self.assertEqual(self.gh.run_comments(5)[0]["body"], before)
+
+    def test_no_paused_line_for_a_reset_a_sweep_pauses_or_a_round_that_is_over(self):
+        decision = self.running_round()
+        ended = self.rate_limit_in(10)
+        cases = (
+            ("an unknown reset", GitHubError(429, "Too Many Requests"), RUNNING),
+            ("a reset beyond the cap", self.rate_limit_in(90), RUNNING),
+            ("a round that is over", ended, SUCCESS),
+        )
+        for name, error, status in cases:
+            with self.subTest(name):
+                comment = self.gh.run_comments(5)[0]
+                run = {**comment["run"], "status": status}
+                self.gh.update_comment(comment["id"], with_run(comment["body"], run))
+                with mock.patch.object(self.gh, "update_comment") as update:
+                    self.run_report_failing(error, decision)
+                update.assert_not_called()
                 shutil.rmtree(self.root / "work")
 
     def test_route_replies_with_configuration_errors(self):

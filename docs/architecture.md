@@ -32,7 +32,7 @@ files in its `bin/` folder.
 | `item_state.py` | Work items' state documents, in App comments, with the cursor of what the host took |
 | `host.py`, `program.py` | The GitHub host's calls of the engine's `step` and `sweep`, and its taking of an item's events from their sources; the client that runs the engine program for them and for the agent step's `prompt` |
 | `maintain.py`, `usage.py`, `autopilot.py` | Work after other events; runs paused at a usage limit; autopilot sweeps |
-| `dispatches.py` | The one sender of every dispatch of NexKit's own workflow: its table of kinds, the record of the runs it sent, and the dispatches of other workflows left outside it |
+| `dispatches.py` | The one sender of every dispatch of NexKit's own workflow: its table of kinds, the record of the runs it sent, and the dispatches of other workflows left outside it. Its `watch` checks the sweeps, `step` runs and waiting runs that a job sent, and sends a run that GitHub never started once more. `SECOND_LOSS` says what follows a second loss |
 | `pauses.py` | The table of limit waits, keyed by a wait's `for`, and the texts that show them |
 | `config.py`, `globs.py`, `scaffold.py`, `app.py` | Config schema and path globs; `nexkit init` and `doctor`; the GitHub App |
 | `status.py`, `snapshot.py`, `pin.py`, `github.py`, `gitutil.py` | `nexkit status` and its batched reads; the pinned release; REST, GraphQL and git helpers |

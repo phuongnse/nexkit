@@ -13,7 +13,7 @@ from unittest import mock
 
 import nexkit
 import nexkit.config
-from nexkit import app, autopilot, cli, host, item_state, maintain, route, scaffold
+from nexkit import app, autopilot, cli, dispatches, host, item_state, maintain, route, scaffold
 from nexkit.github import GitHub, GitHubError
 from nexkit.globs import branch_matches
 from nexkit.runtimes import DECLARED_SECRETS, RUNTIMES, SECRET_SLOTS
@@ -2405,6 +2405,69 @@ class PipelineCommandTests(unittest.TestCase):
         self.assertEqual(kept.read_text(), "select failed ***\n")
         self.assertFalse(kept.is_relative_to(agent_repo.resolve()))
         self.assertNotIn("test-results", claude.call()["files"])
+
+
+class WatchOfSentRunsTests(unittest.TestCase):
+    """The jobs that send dispatches check what they sent, and a run lost twice fails them."""
+
+    COMMANDS = (
+        ("maintain", ["maintain"], "nexkit.maintain.maintain", []),
+        ("report", ["report", "--artifacts", "artifacts"], "nexkit.report.report", {}),
+        ("finish", ["finish"], "nexkit.autopilot.after_unreported", []),
+    )
+
+    def setUp(self):
+        self.gh = FakeGitHub()
+        env = {"NEXKIT_DEFAULT_BRANCH": "main", "NEXKIT_NEEDS": "{}", "GITHUB_RUN_ID": "9"}
+        for patcher in (
+            mock.patch.object(cli, "_gh", return_value=self.gh),
+            mock.patch.object(cli, "_decision", return_value={}),
+            mock.patch.object(cli, "_config", return_value={}),
+            mock.patch.dict(os.environ, env),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def run_command(self, argv, target, result, watch):
+        out = io.StringIO()
+        with (
+            mock.patch(target, return_value=result),
+            mock.patch("nexkit.dispatches.watch", watch),
+            contextlib.redirect_stdout(out),
+        ):
+            try:
+                code = cli.main(argv)
+            except dispatches.Lost:
+                code = "lost"
+        return out.getvalue(), code
+
+    def test_each_job_that_sends_runs_the_check_after_its_work(self):
+        for name, argv, target, result in self.COMMANDS:
+            with self.subTest(command=name):
+                watch = mock.Mock(return_value=["a run was sent once more"])
+                out, code = self.run_command(argv, target, result, watch)
+                self.assertEqual(code, 0)
+                watch.assert_called_once_with(self.gh)
+                self.assertIn("a run was sent once more", out)
+
+    def test_a_run_lost_twice_fails_the_job_and_prints_what_the_check_logged(self):
+        for name, argv, target, result in self.COMMANDS:
+            with self.subTest(command=name):
+                error = dispatches.Lost("an outage of GitHub Actions")
+                error.lines = ["a line of the check"]
+                out, code = self.run_command(argv, target, result, mock.Mock(side_effect=error))
+                self.assertEqual(code, "lost")
+                self.assertIn("a line of the check", out)
+
+    def test_the_wait_of_a_waiting_run_runs_no_check(self):
+        watch = mock.Mock(return_value=[])
+        with (
+            mock.patch("nexkit.maintain.wait_for_paused"),
+            mock.patch("nexkit.dispatches.watch", watch),
+            mock.patch.dict(os.environ, {"GITHUB_EVENT_PATH": ""}),
+        ):
+            self.assertEqual(cli.main(["maintain", "--wait"]), 0)
+        watch.assert_not_called()
 
 
 class ReportWaitCommandTests(unittest.TestCase):

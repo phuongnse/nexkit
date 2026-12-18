@@ -22,7 +22,7 @@ Its job may run for the longer of `usage_limit.wait_minutes` and the longest `re
 
 A reset further away than one run waits, such as a weekly limit, is waited for too. Each `resume` run waits until the first command comes due or until its own end. Then it sends the steps for what is due. When a paused command is still to come, it starts the next `resume` run. The chain ends when no paused command is left.
 
-Each `resume` run holds a runner the whole time, which is billed on private repositories, so a weekly limit can cost days of runner time. With `usage_limit.wait_minutes` at 0, a usage limit waits for the hourly `schedule` instead. The `schedule` also starts a `resume` run that GitHub never started. The settings are in [Usage limits](merges-and-waits.md#usage-limits).
+Each `resume` run holds a runner the whole time, which is billed on private repositories, so a weekly limit can cost days of runner time. With `usage_limit.wait_minutes` at 0, a usage limit waits for the hourly `schedule` instead. The job that sent a `resume` run sends it once more when GitHub never started it. The `schedule` starts one that GitHub never started twice. The settings are in [Usage limits](merges-and-waits.md#usage-limits).
 
 When NexKit cannot read the reset time, it tries again after `usage_limit.retry_minutes`, and says so. If that run stops at the limit again, it waits for a person. A limit that never resets cannot restart a run again and again.
 

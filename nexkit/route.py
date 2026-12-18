@@ -393,7 +393,17 @@ def config_error(problem):
     return f"NexKit configuration error: {problem or CONFIG_NOT_LOADED}"
 
 
-def route(gh, event_name, event, inputs=None, cfg=None, taken=None, again=False, problem=None):
+def route(
+    gh,
+    event_name,
+    event,
+    inputs=None,
+    cfg=None,
+    taken=None,
+    again=False,
+    problem=None,
+    stored=False,
+):
     """Decide the action. The result is a JSON-serialisable dict. `cfg` is the configuration,
     when it loaded; a person's command goes to the engine with it (`_decide`). When it did
     not load, `problem` says why, and a command, a *Request changes* review or a dispatch
@@ -402,12 +412,16 @@ def route(gh, event_name, event, inputs=None, cfg=None, taken=None, again=False,
     from its answer. When the run's own event starts nothing, the first other taken command
     that started a stage starts it here, since the run that was to start it was replaced by
     this one (docs/github-host.md#take-and-store-events-one-at-a-time). `again` marks that
-    second routing.
+    second routing. `stored` says that the run's own comment is routed again after a GitHub rate
+    limit stopped its first routing, which may have stored the command already
+    (`maintain.limited_command`): the engine's `answered` then is the command's own, so the
+    decision goes on with the action that the command asks for, and no reply says that an
+    earlier run took it.
 
     Every action needs a trusted actor: a user with write access, or a dispatch, which
     GitHub already restricts to writers and to this repository's own workflows.
     """
-    decision = _route(gh, event_name, event, inputs or {}, cfg, taken, problem)
+    decision = _route(gh, event_name, event, inputs or {}, cfg, taken, problem, stored)
     generic = decision.pop(_GENERIC, False)
     if again or not taken or decision["action"] != "none":
         return decision
@@ -507,7 +521,7 @@ def _again(gh, cfg, taken, name, taken_event):
     return None
 
 
-def _route(gh, event_name, event, inputs, cfg, taken, problem=None):
+def _route(gh, event_name, event, inputs, cfg, taken, problem=None, stored=False):
     """`route`'s decision for this event alone."""
     if event_name == "issue_comment":
         if event.get("action") == "edited":
@@ -542,6 +556,7 @@ def _route(gh, event_name, event, inputs, cfg, taken, problem=None):
                 taken=taken,
                 problem=problem,
                 asked=True,
+                stored=stored,
             )
             decision = _one_round(gh, decision)
         decision.update(actor=actor, comment_id=event["comment"]["id"])
@@ -1090,6 +1105,7 @@ def _decide(
     asked=False,
     automatic=False,
     moved=False,
+    stored=False,
 ):
     """The decision for a person's command, or NexKit's own dispatch of one. A command starts
     its stage only as the engine answers it (`host.command`), on the item's stored state alone;
@@ -1125,7 +1141,9 @@ def _decide(
     request set aside a state comment that someone else changed, or, for `go`, the state that
     stands before a plan comment that someone else changed, and store the first state again
     (`host.set_aside_state`); that `go` names no plan, and its agent reads the latest plan that no
-    one changed."""
+    one changed. `stored` says that the comment is routed again after a GitHub rate limit stopped
+    its first routing (`maintain.limited_command`), which may have stored the command in the
+    item's state already: the engine's `answered` then goes on with the command's own action."""
     from . import host
 
     carried = []
@@ -1205,6 +1223,8 @@ def _decide(
             # unread GitHub names it; other refusals there keep the issue's steps.
             named = not person or isinstance(exc, host.Unread)
             return _none(host.refused_reason(exc, number if named else None), number)
+        if answer == "answered" and stored:
+            answer = PR_COMMANDS[command]
         if answer == "answered":
             return _none(EARLIER_RUN)
         if answer == "noChange":
@@ -1338,6 +1358,8 @@ def _decide(
     except host.Refused as exc:
         _hand_over_limit(exc, asked, source_id, cfg)
         return _none(host.refused_reason(exc, other), number)
+    if answer == "answered" and stored:
+        answer = action
     if answer == "answered":
         return _none(EARLIER_RUN)
     if answer != action:

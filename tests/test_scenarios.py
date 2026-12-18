@@ -57,6 +57,7 @@ from nexkit.report import report
 from nexkit.route import (
     CALLS,
     CALLS_PATTERN,
+    EARLIER_RUN,
     auto_kinds,
     issue_from_branch,
     queue_item,
@@ -10023,6 +10024,46 @@ class LimitedRouteTest(unittest.TestCase):
         self.assertEqual(pipe.played, [("review", 9, "person_reviewed")])
         self.assert_resumed(pipe, 9, "review", kind="resumed")
         self.assertEqual(self.counts(pipe, 9), {"counted": 0, "toCount": None, "conflicts": 0})
+        pipe.check(quiet=True)
+
+    def test_a_stop_after_the_command_is_stored_starts_it_again_and_not_a_reply(self):
+        # A pull request: `route` reads the comments after the engine stored the review.
+        pipe = self.pipeline()
+        event = self.comment(pipe, 9, "/nexkit review", on_pull=True)
+        real = host.command
+
+        def stored(*args, **kwargs):
+            answer = real(*args, **kwargs)
+            pipe.gh.comments_errors[9] = self.limit()
+            return answer
+
+        with mock.patch.object(host, "command", stored), contextlib.redirect_stdout(io.StringIO()):
+            decision, _ = cli.route_event(pipe.gh, pipe.cfg, None, "issue_comment", event)
+        self.assertEqual((decision["task"], decision["command"]), ("limited", "review"))
+        lines, _ = self.maintained(pipe, decision)
+        self.assertNotIn(EARLIER_RUN, " ".join(lines))
+        self.assertEqual(pipe.played, [])
+        pipe.drain()
+        self.assertEqual(pipe.played, [("review", 9, "person_reviewed")])
+        self.assert_resumed(pipe, 9, "review", kind="resumed")
+        self.assertEqual(self.counts(pipe, 9), {"counted": 0, "toCount": None, "conflicts": 0})
+        pipe.check(quiet=True)
+
+    def test_an_issue_stop_after_the_command_is_stored_starts_it_again(self):
+        # An issue: `route` reads the default branch after the engine stored the plan.
+        pipe = self.pipeline()
+        event = self.comment(pipe, 5, "/nexkit plan")
+        refusing = Stopping(pipe.gh, at=("default_branch", 0), error=self.limit())
+        with contextlib.redirect_stdout(io.StringIO()):
+            decision, _ = cli.route_event(refusing, pipe.cfg, None, "issue_comment", event)
+        self.assertEqual((decision["task"], decision["command"]), ("limited", "plan"))
+        self.assertIn("default_branch", refusing.calls)
+        lines, _ = self.maintained(pipe, decision)
+        self.assertNotIn(EARLIER_RUN, " ".join(lines))
+        pipe.drain()
+        self.assertEqual(pipe.played, [("plan", 5, "planned")])
+        self.assert_resumed(pipe, 5, "plan")
+        self.assertEqual(self.counts(pipe, 5), {"counted": 0, "toCount": None, "conflicts": 0})
         pipe.check(quiet=True)
 
     def test_a_stop_of_every_call_writes_nothing_and_the_command_starts_after_the_reset(self):

@@ -2091,7 +2091,9 @@ def limited_command(gh, cfg, decision, workflow, ref, now=None, sleep=time.sleep
         item = route.queue_item(gh, "issue_comment", event)
         host.store_created(gh, cfg, item)
         taken = host.take(gh, cfg, item)
-        found = route.route(gh, "issue_comment", event, cfg=cfg, taken=taken)
+        # The first routing may have stored the command before the limit stopped it, so the
+        # engine's `answered` is this command's own (`stored`).
+        found = route.route(gh, "issue_comment", event, cfg=cfg, taken=taken, stored=True)
         if found["action"] == "none":
             # The engine refused the command, as it would have in `route`: the same reply.
             if found.get("reply_to"):

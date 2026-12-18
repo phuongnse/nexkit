@@ -26,15 +26,13 @@ The text of each revision comes from GitHub's edit history. A run takes only the
 
 `nexkit route`, the first job of every run in the group, takes the events before the run's own work. It fails the run when every write loses, and the event stays for the next run.
 
-A rate limit that stops a writer's command in `route` for up to 45 minutes starts it again once, from the run's `maintain` job ([Failure handling](failure-handling.md#failure-handling)).
-
 The `report` job of a pull request's round takes the writers' plain comments and edits that came while the round ran, before it sends the round's end (`host.take` with `changes_only`). It stops at the first command, review or hold-label change, which waits for its own run, and takes nothing while the state holds a round's questions. A failed take only warns.
 
-A command whose run was replaced is answered by the run that ran. `nexkit route` carries out the answer that `take` stored for the run's own command and does not send it again, since each command is stored as one revision.
+A command whose run was replaced is answered by the run that ran. `nexkit route` carries out the answer that `take` stored for the run's own command and does not send the command to the engine again, which would be a duplicate: each command is stored as one revision.
 
 - A command that an earlier run took starts nothing and gets no reply.
-- A command whose own run a newer run replaced starts its stage in the run that ran, when that run's own event starts nothing, and gets 👀 too.
-- When the run's own comment asks for the stage that the command it starts runs on the same item, the engine's refusal of it is not posted, since the round's comment answers both. Any other reply is posted.
+- A command whose own run a newer run replaced starts its stage in the run that ran, when that run's own event starts nothing, and gets 👀 as in its own run.
+- When the run's own comment asks for the same stage on the same issue or pull request as the command it starts, the engine's refusal of that comment is not posted, since the round's comment answers both. Any other reply to the own comment is still posted.
 - A run whose own event starts a stage or a `maintain` task starts nothing else, so the person posts the other command again.
 
 ### Store the first state

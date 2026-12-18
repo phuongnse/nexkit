@@ -266,6 +266,7 @@ class Pipeline:
         self.played = []  # (command, number, outcome) for each run
         # The commands that each run that waits for paused commands dispatched, in its order.
         self.waits = []
+        self.paused = []  # the ⏸️ lines that `stop_split` showed
         self.reviews = 0  # review agents that ran
         self.tmp = tempfile.TemporaryDirectory()
         test.addCleanup(self.tmp.cleanup)
@@ -684,7 +685,17 @@ class Pipeline:
             return
         if outcome.get("report_stopped"):
             self.stop_report(decision, needs, artifacts)
-        with contextlib.redirect_stdout(io.StringIO()):
+        split_error = outcome.get("split_stopped")
+        if split_error == "rate_limit":
+            self.stop_split(decision, needs, artifacts)
+            split_error = None
+        with (
+            contextlib.redirect_stdout(io.StringIO()),
+            # An error that does not end by itself is met by the one try of `report`.
+            mock.patch.object(autopilot, "split_above", side_effect=split_error)
+            if split_error
+            else contextlib.nullcontext(),
+        ):
             result = self.job(
                 lambda: report(
                     self.gh,
@@ -718,6 +729,38 @@ class Pipeline:
             )
         self.test.assertTrue(stopping.raised)
         self.sweep()
+
+    def stop_split(self, decision, needs, artifacts):
+        """The first try of a round's `report`, which GitHub's rate limit stops at the read of the
+        issues above the part, and the job's steps that follow (`cmd_report`, `report-wait`): the
+        record of the limit, the ⏸️ line, and the wait for the reset. The caller's `report` is the
+        second try."""
+        reset = datetime.now(UTC) + RATE_LIMITED_FOR
+        error = GitHubError(403, "API rate limit exceeded for installation ID 1.", reset)
+        root = Path(self.tmp.name) / f"job-split-{decision['issue']}"
+        slept = []
+        with (
+            mock.patch.object(autopilot, "split_above", side_effect=error),
+            self.test.assertRaises(GitHubError),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            report(
+                self.gh,
+                decision,
+                self.cfg,
+                needs,
+                artifacts,
+                workflow_ref=WORKFLOW,
+                default_branch="main",
+            )
+        autopilot.record_rate_limit(error, root)
+        autopilot.show_rate_limit(self.gh, decision, error)
+        # The merge that follows ends the round's comment, so what it showed is kept here.
+        opening = pauses.PAUSES["githubLimit"].opening
+        shown_on = decision.get("pr") or decision["issue"]
+        self.paused = [c["body"] for c in self.gh.comments(shown_on) if opening in c["body"]]
+        self.test.assertTrue(autopilot.wait_for_rate_limit(root, sleep=slept.append))
+        self.test.assertEqual(len(slept), 1)
 
     def unreported(self, run_id, command, number, outcome, decision, needs, artifacts):
         """The end of a run whose `report` failed, though every job up to the review succeeded,
@@ -7116,6 +7159,70 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual([pipe.gh.issues[n]["state"] for n in (7, 8)], ["open", "open"])
         self.assertFalse(pipe.gh.comments_matching(6, "@olivia"))
         pipe.check(quiet=True)
+
+    def part_whose_merge_reads_the_issues_above(self, stop):
+        """A pipeline in which autopilot split `#5` into two parts and part 6's round passes and
+        is approved, while its merge's read of the issues above meets `stop` (see
+        `Pipeline.run`). Played until it rests."""
+        parts = [
+            {"title": "First part", "body": "A.", "depends_on": []},
+            {"title": "Second part", "body": "B.", "depends_on": [1]},
+        ]
+
+        def script(pipe, inputs):
+            number = inputs["number"]
+            if inputs["command"] == "plan":
+                return plan(too_large=True, split=parts) if number == "5" else plan()
+            if inputs["command"] == "go" and number == "6":
+                return {**done(), "split_stopped": stop}
+            return done()
+
+        pipe = Pipeline(self, config(merge={"auto": True}), script)
+        pipe.issue(5)
+        pipe.play()
+        return pipe
+
+    def test_a_rate_limit_at_the_read_of_the_issues_above_waits_and_merges_after_it(self):
+        pipe = self.part_whose_merge_reads_the_issues_above("rate_limit")
+        self.assertEqual(
+            [(c, n, o) for c, n, o in pipe.played if n == 6],
+            [("plan", 6, "planned"), ("go", 6, "merged")],
+        )
+        pull = min(pipe.gh.pulls)
+        self.assertEqual([m[0] for m in pipe.gh.merged].count(pull), 1)
+        self.assertEqual(
+            (pipe.gh.issues[6]["state"], pipe.gh.issues[6]["state_reason"]), ("closed", "completed")
+        )
+        # The ⏸️ line was shown on the round's comment while the job waited.
+        self.assertEqual(len(pipe.paused), 1)
+        self.assertIn("API rate limit", pipe.paused[0])
+        # Nobody was mentioned, and no command or approval carried it on.
+        for number in (6, 7, pull):
+            self.assertFalse(pipe.gh.comments_matching(number, "@olivia"), number)
+            self.assertFalse(pipe.gh.comments_matching(number, host.UNFIT_DO), number)
+        # The only reviews are NexKit's own, one for each part's round, and none repeats it.
+        reviews = [r for r in pipe.gh.created_reviews if r["pr"] == pull]
+        self.assertEqual(len(reviews), 1)
+        self.assertTrue(reviews[0]["body"].startswith("<!-- nexkit:review-run"))
+        sent = [d["inputs"] for d in pipe.gh.dispatches if d["inputs"]["number"] == "6"]
+        commands = [inputs["command"] for inputs in sent]
+        self.assertEqual([c for c in commands if c != "step"], ["plan", "go"])
+        pipe.check(quiet=True)
+
+    def test_an_error_that_does_not_end_by_itself_at_that_read_stops_the_merge_for_a_person(self):
+        message = "Resource not accessible by integration"
+        pipe = self.part_whose_merge_reads_the_issues_above(GitHubError(403, message))
+        self.assertEqual(
+            [(c, n, o) for c, n, o in pipe.played if n == 6],
+            [("plan", 6, "planned"), ("go", 6, "merge_refused")],
+        )
+        self.assertEqual(pipe.gh.merged, [])
+        self.assertEqual(pipe.gh.issues[6]["state"], "open")
+        [pull] = pipe.gh.pulls
+        [mention] = pipe.gh.comments_matching(pull, "@olivia")
+        self.assertIn(message, mention["body"])
+        self.assertIn("/nexkit review", mention["body"])
+        self.assertFalse([c for c in pipe.gh.run_comments(pull) if c["run"].get("limited")])
 
     def test_a_merged_part_stays_merged_and_untouched_when_the_new_plan_adds_a_part(self):
         def revision(pipe):

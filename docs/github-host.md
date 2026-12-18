@@ -106,7 +106,7 @@ A change that comes after it began, and that `report` takes before the round's e
 
 Next, `report._split_guard` asks `autopilot.split_above` for the nearest issue above the part that is being planned again or revised (`split_moving`) or that a writer changed after its plan (`_writer_changed`). It walks up only while each link is a part that autopilot filed, and only with autopilot on. It stops at the first closed issue, which holds nothing. When it names one, the round ends as `split_waiting`, with that issue's number in its comment. The merge is not made and the engine is told nothing: the pending `accept` stays, and the merge answers it later.
 
-An issue above that cannot be read ends the round as `merge_refused`, with `/nexkit review` as its step. The sweep's step for a `split_waiting` round (`autopilot._split_wait_step`) waits for another issue while one above moves, and takes no place within `max_parallel`. Otherwise it gives a merge step, whatever the age of the round.
+A transient stop of that read in the round's own `report` fails the job, and `report-wait` runs it again. Any other error ends the round as `merge_refused`, with `/nexkit review` as its step. So does every error on a later try, by a sweep or an approval. The sweep's step for a `split_waiting` round (`autopilot._split_wait_step`) waits for another issue while one above moves, and takes no place within `max_parallel`. Otherwise it gives a merge step, whatever the age of the round.
 
 ### Store a round's publish, checks and review
 

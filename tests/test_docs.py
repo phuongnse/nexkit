@@ -168,11 +168,43 @@ ENGINE_MODULE = re.compile(r"`(\w+\.py|\w+/)`")
 SCRIPTS_HEADER = "| Script | Purpose |"
 RUN_JOBS_HEADER = "| Job | Runs for | Does |"
 RUN_HEADING = re.compile(r"^## One run, (\w+) jobs$", re.M)
+# The command that each action of `route` answers, so that `implement` is written `go`.
+COMMAND_OF_ACTION = {
+    action: command for command, action in {**route.ISSUE_COMMANDS, **route.PR_COMMANDS}.items()
+}
+# Each phrase of the "Runs for" cell of `maintain`, and the tasks of `maintain.TASKS` it covers.
+MAINTAIN_RUNS_FOR = {
+    "issue and milestone events": ("parents", "autopilot"),
+    "pushes to the default branch": ("conflicts",),
+    "pushes to a pull request's branch": ("pushed",),
+    "finished runs of other workflows": ("ci",),
+    "the schedule": ("schedule",),
+    "a part's end": ("part_ended",),
+    "the `resume`, `autopilot` and `step` dispatches": ("resume", "sweep", "step"),
+    "paused work that came due": ("resumed",),
+    "`/nexkit trust`": ("trust",),
+    "`/nexkit split`": ("split",),
+    "a writer's approval of a NexKit pull request and the merge after it": ("approval", "approved"),
+    "a writer's edit of the plan comment that confirms its criteria and the merge after it": (
+        "criteria",
+        "confirmed",
+    ),
+    "a writer's `/nexkit plan` or `/nexkit go` that picks the option that only closes the issue": (
+        "close_answer",
+    ),
+    "a command on a pull request whose base branch already holds its change": ("on_base",),
+    "a command NexKit started that `route` refused": ("lost",),
+    "a writer's comment command that GitHub's rate limit stopped in `route`": (route.LIMITED,),
+}
 REPORT_ARTIFACTS_HEADER = "| Command | Artifacts `report` reads |"
 # An `if:` that tests the action, as a list of actions or as one action.
 ACTION_TEST = re.compile(
     r"contains\(fromJSON\('(\[[^']*\])'\), needs\.route\.outputs\.action\)"
     r"|needs\.route\.outputs\.action == '(\w+)'"
+)
+# The values of `route`'s `action` output. A `!contains` test names the complement of its list.
+ALL_ACTIONS = (
+    set(route.ISSUE_COMMANDS.values()) | set(route.PR_COMMANDS.values()) | {"maintain", "none"}
 )
 JOB_IF = re.compile(r"^    if: (?:>-\n((?:      .*\n)+)|(.*)\n)", re.M)
 NUMBERS = (
@@ -2533,13 +2565,14 @@ def job_if(job):
 
 
 def actions_named(text):
-    """The actions that the `if:` text `text` tests as `needs.route.outputs.action`."""
+    """The actions that the `if:` text `text` tests as `needs.route.outputs.action`. A test
+    negated with `!` names the other actions of ALL_ACTIONS."""
     named = set()
     for match in ACTION_TEST.finditer(text):
-        if match.group(1):
-            named.update(json.loads(match.group(1)))
-        else:
-            named.add(match.group(2))
+        tested = set(json.loads(match.group(1))) if match.group(1) else {match.group(2)}
+        if text[: match.start()].endswith("!"):
+            tested = ALL_ACTIONS - tested
+        named |= tested
     return named
 
 
@@ -2561,7 +2594,7 @@ def job_actions(jobs, name, seen):
 def always_runs(jobs, name):
     """Whether the job `name` runs for each action it runs for: its `if:` tests nothing else."""
     rest = ACTION_TEST.sub("", job_if(jobs[name]))
-    return not re.sub(r"always\(\)|&&|\|\||[()\s]", "", rest)
+    return not re.sub(r"always\(\)|&&|\|\||[()!\s]", "", rest)
 
 
 class HowItWorksTests(unittest.TestCase):
@@ -2595,6 +2628,71 @@ class HowItWorksTests(unittest.TestCase):
             f"the heading of docs/how-it-works.md says {match.group(1)} jobs; "
             f"pipeline.yml has {len(jobs)}",
         )
+
+    def test_the_run_table_gives_the_commands_that_run_each_job(self):
+        rows = {row[0]: row for row in table(HOW_IT_WORKS_PAGE, RUN_JOBS_HEADER)}
+        jobs = jobs_of((ROOT / ".github/workflows/pipeline.yml").read_text())
+        # The row of maintain is read against maintain.TASKS by the next test.
+        self.assertEqual(job_actions(jobs, "maintain", set()), {"maintain"})
+        for name in sorted(set(jobs) - {"maintain"}):
+            with self.subTest(job=name):
+                self.assertIn(f"`{name}`", rows, f"docs/how-it-works.md has no row for {name}")
+                cell = rows[f"`{name}`"][1]
+                if not job_if(jobs[name]):
+                    self.assertEqual(cell, "every event", f"the row of {name} runs for every event")
+                    continue
+                ran = {
+                    COMMAND_OF_ACTION[action]
+                    for action in job_actions(jobs, name, set())
+                    if action in COMMAND_OF_ACTION
+                }
+                # The commands that lead the cell, before a qualifier such as "with sharded checks".
+                listed = set()
+                for item in cell.split(", "):
+                    if item not in COMMAND_OF_ACTION.values():
+                        break
+                    listed.add(item)
+                for command in sorted(ran - listed):
+                    with self.subTest(command=command):
+                        self.fail(
+                            f"the row of {name} in docs/how-it-works.md does not list {command}, "
+                            "which pipeline.yml runs the job for"
+                        )
+                for command in sorted(listed - ran):
+                    with self.subTest(command=command):
+                        self.fail(
+                            f"the row of {name} in docs/how-it-works.md lists {command}, which "
+                            "pipeline.yml does not run the job for"
+                        )
+
+    def test_the_maintain_row_lists_each_task_of_maintain_and_no_other(self):
+        rows = {row[0]: row for row in table(HOW_IT_WORKS_PAGE, RUN_JOBS_HEADER)}
+        self.assertIn("`maintain`", rows, "docs/how-it-works.md has no row for maintain")
+        cell = rows["`maintain`"][1]
+        covered = {task for tasks in MAINTAIN_RUNS_FOR.values() for task in tasks}
+        for task in sorted(set(maintain.TASKS) - covered):
+            with self.subTest(task=task):
+                self.fail(
+                    f"no phrase of the maintain row in docs/how-it-works.md covers {task}, "
+                    "which maintain.TASKS defines"
+                )
+        for task in sorted(covered - set(maintain.TASKS)):
+            with self.subTest(task=task):
+                self.fail(f"MAINTAIN_RUNS_FOR maps to {task}, which maintain.TASKS does not define")
+        for phrase in MAINTAIN_RUNS_FOR:
+            if phrase not in cell:
+                with self.subTest(phrase=phrase):
+                    self.fail(f"the maintain row in docs/how-it-works.md does not say {phrase!r}")
+        # Each phrase goes, longest first, so that a phrase inside another is taken with it.
+        rest = cell
+        for phrase in sorted(MAINTAIN_RUNS_FOR, key=len, reverse=True):
+            rest = rest.replace(phrase, "")
+        if not re.fullmatch(r"[\s,]*(?:\band\b[\s,]*)*", rest):
+            entry = " ".join(re.sub(r"\band\b|,", " ", rest).split())
+            self.fail(
+                f"the maintain row in docs/how-it-works.md lists {entry!r}, which no task "
+                "of maintain.TASKS handles"
+            )
 
     def test_the_artifact_table_lists_what_report_downloads_for_each_command(self):
         commands = {**route.ISSUE_COMMANDS, **route.PR_COMMANDS}

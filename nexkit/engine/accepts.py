@@ -510,8 +510,7 @@ class Accepts:
             )
             return
         self.took_change(result)
-        rounds = self.s["rounds"]
-        rounds["updates"] = rounds.get("updates", 0) + 1
+        self.end_round(True, update=True)
         # The observation may name a later version: take it before the checks or the fix, as for
         # a publish.
         if self.reconcile():

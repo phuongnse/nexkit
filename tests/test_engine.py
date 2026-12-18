@@ -5,6 +5,7 @@ its cases to the program twice and checks that both answers are the same."""
 
 import ast
 import io
+import itertools
 import json
 import subprocess
 import sys
@@ -17,8 +18,10 @@ from unittest import mock
 import nexkit
 from nexkit import engine, protocol
 from nexkit.engine import cli, machine
+from nexkit.engine.common import BUDGETS, ROUND
 from nexkit.protocol import size
-from tests.test_conformance import AGENT, event_of, run_program
+from tests.test_conformance import AGENT, event_of, run_program, start_of
+from tests.test_conformance import kinds as protocol_kinds
 from tests.test_serve import send, server
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -213,9 +216,9 @@ def impurities(module, source=None):
 
 def round_count_edits(source):
     """Where `source` ends `rounds.automatic`, `rounds.toCount` or `rounds.conflictRound`, or
-    changes `rounds.counted` or `rounds.conflicts`, as `(function, line, what)`: a `pop` of a
-    marker, a `del` of its key, or an assignment to "counted", or to "conflicts" of the item's
-    `rounds`, which `observed["conflicts"] = False` is not."""
+    changes a budget of `BUDGETS`, as `(function, line, what)`: a `pop` of a marker, a `del` of
+    its key, or an assignment to "counted", or to another budget ("conflicts", "updates") of the
+    item's `rounds`, which `observed["conflicts"] = False` is not."""
     found = []
     markers = ("automatic", "toCount", "conflictRound")
 
@@ -253,7 +256,7 @@ def round_count_edits(source):
             else []
         )
         for target in targets:
-            if key(target) == "counted" or (key(target) == "conflicts" and of_rounds(target)):
+            if key(target) in BUDGETS and (key(target) == "counted" or of_rounds(target)):
                 found.append((function, node.lineno, f"sets {key(target)} ({type(node).__name__})"))
         for child in ast.iter_child_nodes(node):
             visit(child, function)
@@ -299,12 +302,387 @@ class RoundCountTest(unittest.TestCase):
                 '    self.s["rounds"]["conflicts"] = 0',
                 "def k(self):",
                 '    observed["conflicts"] = False',
+                "def l(self):",
+                '    rounds["updates"] = rounds.get("updates", 0) + 1',
+                "def m(self):",
+                '    used["updates"] = 0',
             ]
         )
         self.assertEqual(
             [function for function, _, _ in round_count_edits(source)],
-            ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"],
+            ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "l"],
         )
+
+
+NO_AGENT = (
+    "An update runs no agent: it never starts again, waits to run again or ends with the "
+    "result of an agent."
+)
+NO_REQUIREMENTS = (
+    "Only a fix round that carries a change of requirements ends as `noChangeAsked`, and "
+    "that is a person's round (`carry_requirements`): it counts no automatic round or "
+    "conflict round."
+)
+NO_UPDATE = "Only the result of an update has `change: null`."
+
+
+class BudgetTest(unittest.TestCase):
+    """Every budget of `BUDGETS`, with every way that a round can end without running, counts
+    nothing (docs/engine-rounds.md). `RoundCountTest` keeps the count in `end_round`; this test
+    plays what `end_round` is called with."""
+
+    FAIL = {
+        "checks": [
+            {
+                "name": "test",
+                "passed": False,
+                "skipped": False,
+                "signature": "fail test_x",
+                "knownBaseFailure": False,
+            }
+        ]
+    }
+    RESET = "2026-11-23T16:00:00Z"
+    # The policies a round keeps, with the checks that fail leading straight to a fix round.
+    STORED = {
+        "planApproval": "person",
+        "reviewAfterFailingChecks": "onlyAfterPassing",
+        "accept": "person",
+        "fixRounds": 3,
+        "whenRoundsRunOut": "person",
+        "conflicts": "resolve",
+        "conflictRounds": 3,
+        "splits": False,
+    }
+    CONFLICT = {"kind": "changeObserved", "conflicts": True}
+    REPLACED = {
+        "kind": "actionFinished",
+        "action": "replaceChange",
+        "result": {"change": {"id": "308", "version": "v2"}, "refused": None},
+    }
+    # What each start provides: `any` work of a round that can be lost, cancelled or stopped,
+    # `agent` an agent run, `fix` a fix run and `update` a branch update.
+    STARTS = {
+        "counted": {
+            "fix round after failing checks": {
+                "example": "checking",
+                "counted": 1,
+                "policies": {},
+                "events": [
+                    {"kind": "actionFinished", "action": "runChecks", "result": FAIL},
+                ],
+                "work": "runAgent",
+                "marker": "toCount",
+                "provides": {"any", "agent", "fix"},
+            }
+        },
+        "conflicts": {
+            "conflict round under resolve": {
+                "example": "ready",
+                "policies": {"conflicts": "resolve"},
+                "events": [CONFLICT],
+                "work": "runAgent",
+                "marker": "conflictRound",
+                "provides": {"any", "agent", "fix"},
+            },
+            "implement run under redo": {
+                "example": "ready",
+                "policies": {"conflicts": "redo"},
+                "events": [CONFLICT, REPLACED],
+                "work": "runAgent",
+                "marker": "conflictRound",
+                "provides": {"any", "agent"},
+            },
+            "replace under redo": {
+                "example": "ready",
+                "policies": {"conflicts": "redo"},
+                "events": [CONFLICT],
+                "work": "replaceChange",
+                "marker": "conflictRound",
+                "provides": {"any"},
+            },
+        },
+        "updates": {
+            "update of a branch behind": {
+                "example": "accepting",
+                "policies": {"conflicts": "resolve"},
+                "events": [
+                    {"kind": "tick", "wait": "w7.1"},
+                    {
+                        "kind": "actionFinished",
+                        "action": "accept",
+                        "result": {"accepted": False, "refusal": "behind", "text": "Behind."},
+                    },
+                ],
+                "work": "updateChange",
+                "marker": None,
+                "provides": {"any", "update"},
+            }
+        },
+    }
+    LIMIT = {"message": "A limit.", "reset": RESET}
+    # Each way a round ends without running: the policies it needs, its events (`$work` is the
+    # start's work) and what the start must provide.
+    ENDINGS = {
+        "lostOutage": ("any", {"lostWaits": []}, [{"kind": "actionLost", "action": "$work"}]),
+        "lostRestart": ("agent", {"lostWaits": [0]}, [{"kind": "actionLost", "action": "$work"}]),
+        "lostLimit": (
+            "any",
+            {},
+            [{"kind": "actionLost", "action": "$work", "limit": {"reset": RESET}}],
+        ),
+        "push": ("any", {}, [{"kind": "changeObserved", "version": "v9"}]),
+        "drop": ("any", {}, [{"kind": "dropRequested"}]),
+        "stopped": ("any", {}, [{"kind": "stopped"}]),
+        "request": (
+            "fix",
+            {"retryWaits": [15]},
+            [
+                {"kind": "actionFinished", "action": "$work", "result": "@transient"},
+                {"kind": "requested", "what": "fix"},
+            ],
+        ),
+        "transient": (
+            "agent",
+            {"retryWaits": [15]},
+            [{"kind": "actionFinished", "action": "$work", "result": "@transient"}],
+        ),
+        # The last wait of `retryWaits` ends at once, so the second stop is the one after it.
+        "transientLast": (
+            "agent",
+            {"retryWaits": [0]},
+            [
+                {"kind": "actionFinished", "action": "$work", "result": "@transient"},
+                {"kind": "actionFinished", "action": "$work", "result": "@transient"},
+            ],
+        ),
+        "setup": (
+            "agent",
+            {"retryWaits": [15]},
+            [{"kind": "actionFinished", "action": "$work", "result": "@setup"}],
+        ),
+        "limitReset": (
+            "agent",
+            {},
+            [
+                {
+                    "kind": "actionFinished",
+                    "action": "$work",
+                    "result": {**AGENT, "output": None, "limit": LIMIT},
+                }
+            ],
+        ),
+        "limitNoReset": (
+            "agent",
+            {},
+            [
+                {
+                    "kind": "actionFinished",
+                    "action": "$work",
+                    "result": {
+                        **AGENT,
+                        "output": None,
+                        "limit": {"message": "A limit.", "reset": None},
+                    },
+                }
+            ],
+        ),
+        "notRun": (
+            "agent",
+            {},
+            [{"kind": "actionFinished", "action": "$work", "result": "@notrun"}],
+        ),
+        "upToDate": (
+            "fix",
+            {},
+            [{"kind": "actionFinished", "action": "$work", "result": "@uptodate"}],
+        ),
+        "noChangeAsked": (
+            "requirements",
+            {},
+            [{"kind": "actionFinished", "action": "$work", "result": "@nochange"}],
+        ),
+        "untrusted": (
+            "agent",
+            {},
+            [{"kind": "actionFinished", "action": "$work", "result": "@untrusted"}],
+        ),
+        "stoppedWhileWaiting": (
+            "agent",
+            {"retryWaits": [15]},
+            [
+                {"kind": "actionFinished", "action": "$work", "result": "@transient"},
+                {"kind": "stopped"},
+            ],
+        ),
+        "pushWhileWaiting": (
+            "agent",
+            {"retryWaits": [15]},
+            [
+                {"kind": "actionFinished", "action": "$work", "result": "@transient"},
+                {"kind": "changeObserved", "version": "v9"},
+            ],
+        ),
+        "refused": (
+            "update",
+            {},
+            [
+                {
+                    "kind": "actionFinished",
+                    "action": "$work",
+                    "result": {"change": None, "refused": "The branch was not updated."},
+                }
+            ],
+        ),
+    }
+    # A pair that no start of the budget can play, with its reason.
+    NOT_APPLICABLE = {
+        **{
+            ("updates", ending): NO_AGENT
+            for ending in (
+                "lostRestart",
+                "request",
+                "transient",
+                "transientLast",
+                "setup",
+                "limitReset",
+                "limitNoReset",
+                "notRun",
+                "upToDate",
+                "noChangeAsked",
+                "untrusted",
+                "stoppedWhileWaiting",
+                "pushWhileWaiting",
+            )
+        },
+        ("counted", "noChangeAsked"): NO_REQUIREMENTS,
+        ("conflicts", "noChangeAsked"): NO_REQUIREMENTS,
+        ("counted", "refused"): NO_UPDATE,
+        ("conflicts", "refused"): NO_UPDATE,
+    }
+    # Each flag of an agent result that stops a run without a result, with the ending that plays it.
+    UNCOUNTED_FLAGS = {
+        "limit": "limitReset",
+        "transient": "transient",
+        "untrusted": "untrusted",
+        "upToDate": "upToDate",
+        "notRun": "notRun",
+        "setup": "setup",
+        "noChangeAsked": "noChangeAsked",
+    }
+    # An agent that stopped by itself with a result: the round was judged or taken as one that ran
+    # (docs/engine-rounds.md), so it counts.
+    COUNTED_STOPS = {"error", "noResult", "timedOut"}
+    # What an agent result holds besides: no stop of its own.
+    NOT_A_STOP = {"output", "tokens", "session", "changeVersion", "seconds"}
+    # The events that end work of a round that is pending or waits to run again, with the ending
+    # that plays them.
+    ENDING_EVENTS = {
+        "actionFinished": "notRun",
+        "actionLost": "lostOutage",
+        "stopped": "stopped",
+        "changeObserved": "push",
+        "requested": "request",
+        "dropRequested": "drop",
+    }
+    # The endings after which the round waits to run again, with its marker.
+    KEEPS = {"lostRestart", "lostLimit", "transient", "setup", "limitReset"}
+    NO_ENDING = {
+        "actionStarted": "It marks a run begun and moves nothing.",
+        "tick": "It ends a wait and runs the work again: the round goes on.",
+        "held": "It sets the hold and moves nothing.",
+        "released": "It ends the hold and starts the work held back: the round goes on.",
+        "blockerClosed": "It ends a wait for a blocker and resumes, or plans an item that failed.",
+        "commented": "It records a change of requirements, which starts a round only from a state "
+        "that rests (`resting`), with no run pending.",
+        "textChanged": "It acts as a comment does.",
+        "created": "An item has one, and a second changes nothing.",
+        "planApproved": "It acts only in `awaitingApproval`, which has no round's work.",
+        "answered": "It acts only in `awaitingApproval`, which has no round's work.",
+        "changesRequested": "It acts only in `ready`, which has no round's work pending.",
+        "changeApproved": "It acts only in `ready`, which has no round's work pending.",
+        "partEnded": "It moves only an item that waits with no change, or on its parts.",
+        "reopened": "It acts only on a final item, which has no round.",
+    }
+
+    def setUp(self):
+        # Each event of a play has an id of its own, or the engine takes it for one it saw.
+        self.numbers = itertools.count(1)
+
+    def begin(self, start, policies):
+        """The state after a start's events."""
+        state = start_of({"state": {"example": start["example"]}})
+        if start["example"] == "checking":
+            state["policies"] = {**self.STORED, **start["policies"]}
+        state["rounds"]["counted"] = start.get("counted", state["rounds"]["counted"])
+        return self.send(state, policies, start["events"], start["work"])
+
+    def send(self, state, policies, events, work):
+        """The state after `events`, in which `$work` names the work of the start."""
+        for event in events:
+            event = {key: work if value == "$work" else value for key, value in event.items()}
+            request = {
+                "protocol": 1,
+                "call": "step",
+                "state": state,
+                "event": event_of(event, state, next(self.numbers)),
+                "policies": policies,
+            }
+            answer = json.loads(run_program(request))
+            self.assertNotIn("error", answer, event)
+            state = answer["state"]
+        return state
+
+    def test_no_way_to_end_a_round_without_running_it_counts_a_budget(self):
+        for budget, starts in self.STARTS.items():
+            for ending, (needs, extra, events) in self.ENDINGS.items():
+                for label, start in starts.items():
+                    if needs not in start["provides"]:
+                        continue
+                    with self.subTest(budget=budget, ending=ending, start=label):
+                        policies = {**self.STORED, **start["policies"]}
+                        state = self.begin(start, policies)
+                        before = state["rounds"].get(budget, 0)
+                        marker = start["marker"]
+                        self.assertTrue(marker is None or state["rounds"].get(marker))
+                        state = self.send(state, {**policies, **extra}, events, start["work"])
+                        self.assertEqual(state["rounds"].get(budget, 0), before)
+                        if marker and state["state"] not in ROUND:
+                            self.assertNotIn(marker, state["rounds"])
+                        elif marker and ending in self.KEEPS:
+                            self.assertIn(marker, state["rounds"])
+
+    def test_every_budget_is_a_count_of_rounds_that_the_test_starts(self):
+        rounds = protocol.load("state.schema.json")["properties"]["rounds"]["properties"]
+        counts = {name for name, node in rounds.items() if node.get("type") == "integer"}
+        self.assertEqual(set(BUDGETS), counts - {"started"})
+        self.assertEqual(set(self.STARTS), set(BUDGETS))
+
+    def test_every_pair_of_budget_and_ending_is_played_or_has_a_reason(self):
+        every = {(budget, ending) for budget in BUDGETS for ending in self.ENDINGS}
+        played = {
+            (budget, ending)
+            for budget, starts in self.STARTS.items()
+            for ending, (needs, _, _) in self.ENDINGS.items()
+            if any(needs in start["provides"] for start in starts.values())
+        }
+        self.assertEqual(set(self.NOT_APPLICABLE), every - played)
+        self.assertTrue(all(self.NOT_APPLICABLE.values()))
+
+    def test_every_flag_of_an_agent_result_is_classified(self):
+        schema = protocol.load("actions/runAgent.result.schema.json")["properties"]
+        lists = (set(self.UNCOUNTED_FLAGS), self.COUNTED_STOPS, self.NOT_A_STOP)
+        self.assertEqual(set(schema), set().union(*lists))
+        self.assertEqual(sum(len(each) for each in lists), len(set().union(*lists)))
+        self.assertLessEqual(set(self.UNCOUNTED_FLAGS.values()), set(self.ENDINGS))
+
+    def test_every_kind_of_event_is_an_ending_or_has_a_reason(self):
+        every = protocol_kinds("event.schema.json")
+        self.assertEqual(every, set(self.ENDING_EVENTS) | set(self.NO_ENDING))
+        self.assertFalse(set(self.ENDING_EVENTS) & set(self.NO_ENDING))
+        for kind, ending in self.ENDING_EVENTS.items():
+            self.assertIn(kind, {event["kind"] for event in self.ENDINGS[ending][2]})
+        self.assertTrue(all(self.NO_ENDING.values()))
 
 
 class LargeRequestTest(unittest.TestCase):

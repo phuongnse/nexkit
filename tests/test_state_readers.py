@@ -128,6 +128,27 @@ def approved(gh, cfg):
     return lambda: host.approved(gh, cfg, 5, 6, run, HEAD, "olivia")
 
 
+def stop_carried_on(gh, cfg):
+    d = decision("fix", pr=6, target=6)
+    agent = {"status": "error", "timed_out": True}
+    return lambda: host.stop_carried_on(gh, cfg, gh.issues[5], d, agent, write=True)
+
+
+def stage_limited(gh, cfg):
+    d = decision("fix", pr=6, target=6)
+    return lambda: host.stage_limited(gh, cfg, d, None, write=True)
+
+
+def stage_transient(gh, cfg):
+    d = decision("fix", pr=6, target=6)
+    return lambda: host.stage_transient(gh, cfg, d, NOW, "Overloaded", write=True)
+
+
+def setup_updated(gh, cfg):
+    d = decision("fix", pr=6, target=6)
+    return lambda: host.setup_updated(gh, cfg, d, HEAD, write=True)
+
+
 def part_ended(gh, cfg):
     gh.add_issue(1)
     gh.parents[5] = 1
@@ -217,6 +238,10 @@ READERS = {
     "host._decided": lambda gh, cfg: lambda: host._decided(gh, cfg, 5, 6, [], False),
     "host.approved": approved,
     "host.part_ended": part_ended,
+    "host.stop_carried_on": stop_carried_on,
+    "host.stage_limited": stage_limited,
+    "host.stage_transient": stage_transient,
+    "host.setup_updated": setup_updated,
     "host.stopped_counts": lambda gh, cfg: lambda: host.stopped_counts(
         gh, cfg, 5, 6, HEAD, False, write=True
     ),
@@ -229,6 +254,7 @@ READERS = {
     "report._updates_used": lambda gh, cfg: lambda: report._updates_used(gh, cfg, {"issue": 5}),
     "report._merged_again": merged_again,
     "report._requirements_guard": requirements_guard,
+    "status._issue_state": lambda gh, cfg: lambda: status._issue_state(gh.comments(5)),
     "status._stored_state": lambda gh, cfg: lambda: status._stored_state(gh, gh.pulls[6]),
 }
 

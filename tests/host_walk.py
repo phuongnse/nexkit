@@ -147,10 +147,6 @@ NOT_FILED_RATE_REPORT = (
     "not filed yet: after a run's report that GitHub's rate limit stopped, with no reset, the "
     "issue stays active with its pull request open and nothing running, and a sweep starts nothing"
 )
-NOT_FILED_RATE_PARENT = (
-    "not filed yet: after a run's report that GitHub's rate limit stopped, with no reset, a parent "
-    "issue waits for its sub-issues, and none of them waits for a person or runs"
-)
 # The walks of seed 1657 below 200 that break a rule in today's host, grouped by their cause.
 # `--walk W --seed 1657 --show` plays one of them again.
 LOST_STARTS = (4, 8, 17, 20, 22, 26, 31, 40, 43, 52, 54, 81, 95, 98, 104, 121, 126, 138, 144)
@@ -163,10 +159,9 @@ UNREPORTED_ROUNDS = (69, 94, 193)
 STARTED_RUNS = (29, 74, 108, 111, 142, 196)
 GO_PLANS = (60,)
 SWEEP_WAITS = (6, 42)
-REPLY_PLANS = (10, 16, 19, 87, 110, 177, 180)
+REPLY_PLANS = (10, 16, 19, 87, 110, 177, 180, 192)
 WAIT_PLANS = (195,)
 RATE_REPORTS = (67,)
-RATE_PARENTS = (192,)
 KNOWN = {
     **{("stuck", 1657, w): NOT_FILED_LOST_START for w in LOST_STARTS},
     **{("stuck", 1657, w): NOT_FILED_UNREPORTED_WAIT for w in UNREPORTED_WAITS},
@@ -180,7 +175,6 @@ KNOWN = {
     **{("step", 1657, w): NOT_FILED_REPLY_PLAN for w in REPLY_PLANS},
     **{("step", 1657, w): NOT_FILED_WAIT_PLAN for w in WAIT_PLANS},
     **{("stuck", 1657, w): NOT_FILED_RATE_REPORT for w in RATE_REPORTS},
-    **{("stuck", 1657, w): NOT_FILED_RATE_PARENT for w in RATE_PARENTS},
 }
 
 # The events of a walk, which the sample of the unit tests must play at least once each.

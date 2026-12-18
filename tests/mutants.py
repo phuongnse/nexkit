@@ -1151,6 +1151,26 @@ MUTANTS = {
         "old": """        revision = "drop" in action""",
         "new": """        revision = False""",
     },
+    # A refused close that comes while the `closeRefused` attention stands sends its notice
+    # again, so each retry of the close notifies people once more. The conformance suite sees it
+    # (the case of a refused close asks a person).
+    "refused-close-notifies-again-on-each-refusal": {
+        "path": AGAIN_RULES,
+        "old": """            if not stands:
+                self.need("failed", result["refused"], cause="closeRefused")""",
+        "new": """            if True:
+                self.need("failed", result["refused"], cause="closeRefused")""",
+    },
+    # A close result without `refused` never clears the `closeRefused` wait, so the item keeps
+    # asking a person after it is closed. The conformance suite sees it (the case of a close
+    # after a refused one).
+    "close-after-a-refused-one-keeps-its-wait": {
+        "path": AGAIN_RULES,
+        "old": """        elif stands:
+            self.retract_notices()""",
+        "new": """        elif False:
+            self.retract_notices()""",
+    },
 }
 
 

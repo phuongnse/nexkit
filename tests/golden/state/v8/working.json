@@ -1,0 +1,89 @@
+{
+  "schemaVersion": 8,
+  "revision": 7,
+  "item": "42",
+  "itemKind": "change",
+  "state": "working",
+  "change": null,
+  "observed": null,
+  "attention": null,
+  "hold": false,
+  "waitingChange": {
+    "since": "2026-11-23T15:00:00Z"
+  },
+  "waits": [
+    {
+      "id": "w7.1",
+      "for": "githubLimit",
+      "until": "2026-12-17T14:00:00Z",
+      "on": null
+    }
+  ],
+  "pending": [
+    {
+      "id": "a7.1",
+      "kind": "wait",
+      "next": null,
+      "wait": "w7.1",
+      "until": "2026-12-17T14:00:00Z"
+    }
+  ],
+  "actors": {
+    "plan": "engine",
+    "change": "engine",
+    "review": "engine"
+  },
+  "plan": {
+    "text": {
+      "name": "plan-1",
+      "ref": "issue-42/plan-1"
+    },
+    "questions": [],
+    "criteria": 1,
+    "tooLarge": false,
+    "parts": 0,
+    "noChange": false,
+    "protected": [],
+    "approved": true,
+    "split": []
+  },
+  "rounds": {
+    "started": 0,
+    "counted": 0,
+    "conflicts": 0,
+    "signatures": [],
+    "findings": [],
+    "criteria": [],
+    "checklist": []
+  },
+  "used": {
+    "tokens": {
+      "input": 0,
+      "cached": 0,
+      "output": 0
+    },
+    "seconds": 640,
+    "since": null
+  },
+  "asked": [],
+  "parts": [],
+  "policies": {
+    "planApproval": "person",
+    "reviewAfterFailingChecks": "always",
+    "accept": "person",
+    "fixRounds": 2,
+    "whenRoundsRunOut": "person",
+    "conflicts": "person",
+    "conflictRounds": 3,
+    "splits": false
+  },
+  "recentEvents": [
+    "d-1",
+    "d-2",
+    "d-3",
+    "d-4",
+    "d-5",
+    "d-6",
+    "d-7"
+  ]
+}

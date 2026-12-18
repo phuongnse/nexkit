@@ -4834,6 +4834,14 @@ class ReportStoppedTest(RoundCase):
     SCENARIOS = {
         "merged": (make_config(merge={"auto": True}), True),
         "fix": (make_config(), False),
+        # Issue 5 is an autopilot part of the open issue 4: the merge reads the issues above.
+        "split": (
+            make_config(
+                autopilot={"enabled": True, "answer": "recommended", "scope": None},
+                merge={"auto": True},
+            ),
+            True,
+        ),
     }
     ERRORS = {
         403: lambda: GitHubError(403, "API rate limit exceeded for installation ID 1"),
@@ -4847,12 +4855,28 @@ class ReportStoppedTest(RoundCase):
         cfg, checks_pass = self.SCENARIOS[scenario]
         self.gh = FakeGitHub()
         self.gh.add_issue(5)
+        if scenario == "split":
+            self.gh.add_issue(4, title="Split issue")
+            self.gh.issues[5].update(
+                body="<!-- nexkit:part 4 -->\nDo it.", user={"login": BOT_LOGIN}
+            )
+            self.gh.parents[5] = 4
         self.gh.add_pull(6, 5, head_sha=HEAD)
         self.candidate(checks_pass=checks_pass)
         self.store_round(cfg=cfg)
         published = {"published": True, "pr": 6, "head": HEAD}
         needs = {"publish": {"outputs": {"result": json.dumps(published)}}}
         stopping = support.Stopping(self.gh, at, error)
+        # The calls that the read of the issues above makes, as (first, end) in `stopping.calls`.
+        span = []
+        real = autopilot.split_above
+
+        def watched(gh, *args, **kwargs):
+            start = len(stopping.calls)
+            try:
+                return real(gh, *args, **kwargs)
+            finally:
+                span.append((start, len(stopping.calls)))
 
         def run(gh):
             with contextlib.redirect_stdout(io.StringIO()):
@@ -4867,7 +4891,10 @@ class ReportStoppedTest(RoundCase):
                 )
 
         outcome, stopped = None, False
-        with mock.patch.dict(os.environ, {"GITHUB_RUN_ID": "4242"}):
+        with (
+            mock.patch.dict(os.environ, {"GITHUB_RUN_ID": "4242"}),
+            mock.patch.object(autopilot, "split_above", watched),
+        ):
             try:
                 outcome = run(stopping)
             except Exception:  # The job failed: `report-wait` runs it again in the same run.
@@ -4884,6 +4911,7 @@ class ReportStoppedTest(RoundCase):
             "reviews": [r["body"] for r in self.gh.created_reviews],
             "dispatches": self.gh.dispatches,
             "calls": stopping.calls,
+            "span": span[:1],
         }
 
     def sweep(self):
@@ -4926,6 +4954,7 @@ class ReportStoppedTest(RoundCase):
     def test_each_round_does_what_its_scenario_claims(self):
         merged = self.play("merged")
         self.assertEqual(merged["outcome"]["outcome"], "merged")
+        self.assertEqual(self.play("split")["outcome"]["outcome"], "merged")
         fix = self.play("fix")
         self.assertEqual(fix["outcome"]["outcome"], "auto_fix")
         [dispatch] = fix["dispatches"]
@@ -4997,6 +5026,27 @@ class ReportStoppedTest(RoundCase):
         for code in self.ERRORS:
             for at in MERGED_AFTER_MERGE:
                 key = ("merged", code, *at)
+                with self.subTest(key=key):
+                    found = swept[key]
+                    self.assertTrue(found["stopped"])
+                    self.assertEqual(found["replay"]["outcome"]["outcome"], "merged")
+                    self.assertEqual(found["differs"], [])
+                    self.assertFalse(found["bug"])
+
+    def test_a_report_stopped_while_it_reads_the_issues_above_ends_merged(self):
+        """The calls of `autopilot.split_above`, found from the clean round, each stop `report`."""
+        clean = self.play("split")
+        [(first, end)] = clean["span"]
+        positions = [
+            (method, clean["calls"][:index].count(method))
+            for index, method in enumerate(clean["calls"])
+            if first <= index < end
+        ]
+        self.assertTrue(positions, "the read of the issues above makes no call")
+        swept = self.sweep()
+        for code in self.ERRORS:
+            for at in positions:
+                key = ("split", code, *at)
                 with self.subTest(key=key):
                     found = swept[key]
                     self.assertTrue(found["stopped"])

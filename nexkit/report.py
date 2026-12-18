@@ -2446,12 +2446,16 @@ def _split_guard(gh, cfg, target, issue, message):
     is being planned again or revised, or has a writer's change that no plan holds yet
     (`autopilot.split_above`). The round that reached the merge ran to its end; only the merge
     waits, as `split_waiting`, and autopilot's sweep tries it again once nothing above moves. The
-    engine hears nothing: its pending `accept` stays, and the merge answers it. An issue above
-    that cannot be read stops the merge as `merge_refused`, since a merge made blind could land
-    a part that the re-plan is about to change."""
+    engine hears nothing: its pending `accept` stays, and the merge answers it. The merge never
+    goes on blind, since it could land a part that the re-plan is about to change. A transient
+    stop of the round's own read fails `report`, which `cli.cmd_report` records and `report-wait`
+    runs again. Any other error, or any error on a later try (`tried_again`, set by
+    `merge_waiting`), stops the merge as `merge_refused`."""
     try:
         above = autopilot.split_above(gh, cfg, issue)
     except GitHubError as exc:
+        if exc.transient and not target.get("tried_again"):
+            raise
         number = target["issue"]
         message += f" NexKit did not merge it: it could not read the issues above #{number}: {exc}"
         found = (
@@ -3234,6 +3238,7 @@ def merge_waiting(gh, cfg, step, workflow, default_branch, now=None):
         target = {"pr": pr, "head": run["head"], "issue": step["number"], "base": step["base"]}
         target["waiting"] = waited
         target["clean"] = bool(step.get("clean"))
+        target["tried_again"] = True
         intro = step.get("intro", "")
         outcome, text = merge_pull(gh, cfg, target, run, intro, workflow, default_branch)
         if outcome == "merge_waiting" and waited:

@@ -615,10 +615,36 @@ class SplitGuardTests(ReportCase):
         self.assertEqual((outcome, len(self.gh.merged)), ("merged", 1))
 
     def test_an_unreadable_issue_above_stops_the_merge_for_a_person(self):
-        with mock.patch.object(autopilot, "split_above", side_effect=GitHubError(502, "down")):
+        error = GitHubError(403, "Resource not accessible by integration")
+        with mock.patch.object(autopilot, "split_above", side_effect=error):
             outcome, text = self.merge()
         self.assertEqual((outcome, self.gh.merged), ("merge_refused", []))
         self.assertIn("could not read the issues above #5", text)
+        self.assertIn("/nexkit review", self.target["found"]["refused"][0])
+
+    def test_a_transient_stop_of_the_read_above_fails_the_round_and_merges_nothing(self):
+        for error in (
+            GitHubError(403, "API rate limit exceeded for installation ID 1"),
+            GitHubError(502, "Bad Gateway"),
+        ):
+            with self.subTest(error=str(error)):
+                with (
+                    mock.patch.object(autopilot, "split_above", side_effect=error),
+                    self.assertRaises(GitHubError),
+                ):
+                    self.merge()
+                self.assertEqual(self.gh.merged, [])
+                kinds = [a["kind"] for a in item_state.read(self.gh, 5)[1]["pending"]]
+                self.assertEqual(kinds, ["accept"])
+
+    def test_a_transient_stop_on_a_later_merge_try_still_stops_it_for_a_person(self):
+        """A merge that a sweep or an approval tries again (`merge_waiting`) is not raised, since
+        nothing runs it again. A later change may handle it."""
+        self.target["tried_again"] = True
+        error = GitHubError(403, "API rate limit exceeded for installation ID 1")
+        with mock.patch.object(autopilot, "split_above", side_effect=error):
+            outcome, _ = self.merge()
+        self.assertEqual((outcome, self.gh.merged), ("merge_refused", []))
         self.assertIn("/nexkit review", self.target["found"]["refused"][0])
 
 

@@ -40,7 +40,7 @@ A closed issue above a part holds nothing, whatever a writer wrote on it after i
 
 The round ends as `split_waiting`, and its comment names the open issue above that is moving. Nobody is mentioned. `nexkit status` names the same issue. A sweep tries the merge again once nothing above is moving. The six hours that required checks may wait do not count here. A new commit on the branch gets `/nexkit review`, as for a merge that waits for checks.
 
-A part that the revised split did not change then merges with the checks and review it already has. A split made by hand, and a repository without autopilot, merge as before. When NexKit cannot read an issue above the part, it does not merge, and the round ends as `merge_refused`: comment `/nexkit review` on the pull request to try again.
+A part that the revised split did not change then merges with its checks and review. A split made by hand, or a repository without autopilot, merges as before. NexKit never merges before it has read what is above. If GitHub's rate limit or a server error stops that read at a round's end, `report` fails and runs again after the wait, and the merge goes on with no person. Any other error ends the round as `merge_refused`: comment `/nexkit review`. So does any error on a merge that a sweep or an approval tries again.
 
 ### Merge after a person's part
 

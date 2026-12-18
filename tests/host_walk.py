@@ -12,6 +12,10 @@ or unmarked, and an autopilot sweep. Time also moves on an hour, and the schedul
 it (`schedule`), or GitHub never runs that scheduled run (`schedule-lost`). `dispatch-lost` makes
 GitHub drop the next dispatch of a resume, a step or an autopilot sweep that the following event
 sends. The job that sent a lost dispatch checks it and sends it once more (`dispatches.watch`).
+A sweep also watches the command that each of its `step` runs started, and sends a `step` at once
+for one that GitHub never started (`maintain.watch_starts`); the walk plays that watch when a
+run that the sweep watches plays as `lost`. The start of a next round, of a resume and of a review
+after a branch update is not watched yet, and neither is one that a newer run's step started.
 Each run's agent, checks and review give a scripted result: done, blocked, an error,
 questions, failing checks or findings. A run's agent or review can also stop at the usage limit,
 with a known reset (`paused-reset`) or without one (`paused-no-reset`). A command run that the
@@ -99,11 +103,6 @@ NOT_FILED_LOST_START = (
     "started, waits for the next sweep to start it again, so the check after a sweep finds "
     "nothing running for its issue"
 )
-NOT_FILED_LONG_EVENT = (
-    "not filed yet: one event of the walk starts 43 dispatches that are no steps, three more than "
-    "`LOOP` allows, as several issues have rounds that are lost, paused and cancelled; a break "
-    "of `budget` hid it until the engine counted a fix round only when it ends"
-)
 NOT_FILED_UNREPORTED_WAIT = (
     "not filed yet: a run that ended without its report waits for the time that autopilot starts "
     "its command again, and the check after a sweep finds nothing running for its issue until "
@@ -131,27 +130,37 @@ NOT_FILED_WAIT_PLAN = (
     "not filed yet: a wait for a person names `/nexkit plan` on an issue whose pull request is "
     "open, which the engine refuses and answers with `/nexkit fix`, so the step starts nothing"
 )
+NOT_FILED_UNWATCHED_START = (
+    "not filed yet: a command that a newer run's step started again after a run that a newer run "
+    "replaced is lost, and no sweep watches that start, so its second loss waits for a person "
+    "that nobody is told of until the next sweep"
+)
+NOT_FILED_FIX_REFUSAL = (
+    "not filed yet: a refused `/nexkit go` on an issue whose pull request is open says to use "
+    "`/nexkit fix` there, and the `/nexkit fix` that the walk follows on the issue starts nothing"
+)
 # The walks of seed 1657 below 200 that break a rule in today's host, grouped by their cause.
 # `--walk W --seed 1657 --show` plays one of them again.
-LOST_STARTS = (8, 17, 20, 22, 40, 43, 52, 54, 69, 81, 95, 104, 108, 121, 126, 128, 134)
-LOST_STARTS += (138, 144, 148, 151, 172, 173, 182, 187, 188, 199)
-LOST_STARTS += (34, 50, 92, 94, 124, 125, 130, 163, 181)
+LOST_STARTS = (8, 22, 40, 81, 95, 128, 138, 144, 151, 173, 182, 187, 188, 34, 50, 92, 94)
+LOST_STARTS += (125, 130, 163, 181)
 UNREPORTED_WAITS = (9, 41, 64, 140, 180)
 UNREPORTED_PULLS = (53, 167)
-LONG_EVENTS = (58,)
-STARTED_RUNS = (70, 142, 196)
-GO_PLANS = (60, 192)
-REPLY_PLANS = (10, 16, 19, 87, 105, 158, 177, 192)
+STARTED_RUNS = (6, 70, 142, 196)
+GO_PLANS = (60, 148)
+REPLY_PLANS = (10, 16, 19, 39, 58, 87, 105, 158, 177)
 WAIT_PLANS = (195,)
+UNWATCHED_STARTS = (20, 121)
+FIX_REFUSALS = (43,)
 KNOWN = {
     **{("stuck", 1657, w): NOT_FILED_LOST_START for w in LOST_STARTS},
     **{("stuck", 1657, w): NOT_FILED_UNREPORTED_WAIT for w in UNREPORTED_WAITS},
     **{("stuck", 1657, w): NOT_FILED_UNREPORTED_PULL for w in UNREPORTED_PULLS},
-    **{("loop", 1657, w): NOT_FILED_LONG_EVENT for w in LONG_EVENTS},
     **{("step", 1657, w): NOT_FILED_STARTED_RUN for w in STARTED_RUNS},
     **{("step", 1657, w): NOT_FILED_GO_PLAN for w in GO_PLANS},
     **{("step", 1657, w): NOT_FILED_REPLY_PLAN for w in REPLY_PLANS},
     **{("step", 1657, w): NOT_FILED_WAIT_PLAN for w in WAIT_PLANS},
+    **{("not-mentioned", 1657, w): NOT_FILED_UNWATCHED_START for w in UNWATCHED_STARTS},
+    **{("step", 1657, w): NOT_FILED_FIX_REFUSAL for w in FIX_REFUSALS},
 }
 
 # The events of a walk, which the sample of the unit tests must play at least once each.
@@ -395,9 +404,10 @@ class Walk:
         if kind == "lost":
             return "lost"
         if kind == "replaced":
-            # A newer run in the item's group takes its place before it starts.
+            # A newer run in the item's group takes its place before it starts. It still lists
+            # its `item` job, as GitHub shows such a run, so no sweep takes it for dropped.
             self.newer_run(inputs)
-            return "lost"
+            return "replaced"
         if kind == "cancelled-after-start":
             self.newer_run(inputs)
             return "cancelled"

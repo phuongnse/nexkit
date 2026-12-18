@@ -134,17 +134,19 @@ ACTIVE = {RUNNING, PAUSED, CONTINUED}
 # A run that continues a paused one and has not started after this long did not start, nor
 # did the round that a round started next by itself. A command that autopilot started is
 # lost sooner: once its own run ended, or after `autopilot.lost_after_minutes` when that run
-# cannot be read.
+# cannot be read. A sweep also watches the command that each of its `step` runs started, and
+# finds it lost within minutes (`maintain.watch_starts`).
 LOST = timedelta(hours=6)
 # How many times in a row one command waits for a GitHub rate limit's record within `LOST`; the
 # next one is a lost run (`_limited_in_a_row`).
 MAX_LIMITED = 2
 # What the comment of a run that ended without a report says once a sweep finds it.
 REPORTLESS = "the run ended without a report"
-# How long after the last start autopilot starts a command again whose run GitHub never
-# started, or that ended without a report: at once, then later and later, so a few runs
-# lost to GitHub, or an outage of GitHub Actions, cost no person's time; then a person
-# decides. These tries run no agent unless the run gets that far.
+# How long after the last start autopilot starts a command again whose run GitHub ended with
+# no report, or whose run a newer run replaced: at once, then later and later, so a few runs
+# lost to GitHub cost no person's time; then a person decides. A command that `route` refused,
+# or whose run GitHub completed without listing any job (`dispatches.never_started`), starts
+# once more only (`assess`). These tries run no agent unless the run gets that far.
 AGAIN = (
     timedelta(0),
     timedelta(minutes=30),
@@ -1100,6 +1102,22 @@ def find_record(comments):
     return None, {}
 
 
+def started_run(gh, number, since=None):
+    """The id of the workflow run that autopilot's record on issue `number` names in its `url`,
+    which is the command that autopilot started last, or None when the record names none. With
+    `since`, only a record written at that time or later counts, to the second, as the record
+    keeps its time: the sweep that sent a `step` finds the command that this step started."""
+    _, record = find_record(gh.comments(number))
+    match = RUN_ID.search(record.get("url") or "")
+    if not match:
+        return None
+    if since is not None:
+        at = parse_iso(record.get("at"))
+        if at is None or at < since.replace(microsecond=0):
+            return None
+    return int(match.group(1))
+
+
 def record_marker(record):
     data = base64.b64encode(json.dumps(record, sort_keys=True).encode()).decode()
     return f"{RECORD_PREFIX}{data} -->"
@@ -1484,8 +1502,9 @@ def _step(issue, state, reason="", **fields):
 
 def _lost(gh, cfg, record, now):
     """Whether a command that autopilot started, which has posted no run comment since,
-    never ran: its workflow run, which the dispatch named, ended, as when `route` refused
-    it or a newer run in its concurrency group replaced it in the queue; or, when that run
+    never ran: its workflow run, which the dispatch named, ended, as when GitHub created no job
+    for it, `route` refused it or a newer run in its concurrency group replaced it in the queue;
+    or, when that run
     cannot be read, it started more than `autopilot.lost_after_minutes` ago. A run that is
     queued or running is on its way."""
     at = parse_iso(record.get("at"))
@@ -1496,6 +1515,18 @@ def _lost(gh, cfg, record, now):
         return True
     wait = timedelta(minutes=cfg["autopilot"]["lost_after_minutes"])
     return status is None and now - at > wait
+
+
+def _never_started(gh, record):
+    """Whether the run that `record` names is a run that GitHub completed without listing any
+    job (`dispatches.never_started`). A run that cannot be read, or no run, is not."""
+    match = RUN_ID.search(record.get("url") or "")
+    if not match:
+        return False
+    try:
+        return dispatches.never_started(gh, int(match.group(1))) is True
+    except GitHubError:
+        return False
 
 
 def _run_status(gh, url):
@@ -3295,6 +3326,10 @@ def _assess(gh, cfg, issue, open_pulls, now=None, where=None, write=False):
             # `route` refused it, which waiting does not change: it starts once more only.
             what = f"autopilot started the {command}, and `route` refused it: {record['refused']}"
             record = {**record, "once": True}
+        elif _never_started(gh, record):
+            # GitHub created no job for the run, as in an outage of GitHub Actions: it starts
+            # once more, and a second loss waits for a person who is told of the outage.
+            record = {**record, "once": True, "unstarted": True}
         return _again(gh, cfg, issue, record, now, what, fields, write=write)
     start = {"basis": current, "target": number, "note": "", "remember": {}}
     found = [(c, run) for c, run in run_comments(comments) if "command" in run]
@@ -6235,7 +6270,8 @@ def sweep(gh, cfg, workflow, ref, closed=None, busy=None, alerts=None, sent=None
     these steps itself, and still writes NexKit's own labels, CI and Dependabot bug issues and
     done notices. Each `step` run carries its step out in the issue's queue, so the parts of a split
     get their steps from the sweep that the splitting `step` run starts. A step that GitHub
-    drops leaves the issue as it was, and the next sweep sends it again. A CI failure on the
+    drops leaves the issue as it was, and the next sweep sends it again. The sweep job then
+    watches the command that each `step` run started (`maintain.watch_starts`). A CI failure on the
     default branch comes first, so its bug issue is planned first, and then each Dependabot
     advisory; `alerts` is the client that may read them (see `check_dependabot`). Returns lines
     for the job log. Adds each pull request it sent work to, or a merge, to `busy`, and the

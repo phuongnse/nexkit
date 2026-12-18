@@ -14,7 +14,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
-from nexkit import autopilot, checks, host, item_state, progress, state
+from nexkit import autopilot, checks, dispatches, host, item_state, progress, state
 from nexkit import evidence as evidence_module
 from nexkit import maintain as maintain_module
 from nexkit.github import GitHubError
@@ -1036,8 +1036,10 @@ class SweepTests(AutopilotCase):
             self.gh.runs[77] = {"status": status}
             self.assertEqual(step(300)["state"], "active", status)
         # It ended without a run comment: `route` refused it, or a newer run in its group
-        # replaced it in the queue. It is lost at once, not after `lost_after_minutes`.
+        # replaced it in the queue, which still lists its job. It is lost at once, not after
+        # `lost_after_minutes`.
         self.gh.runs[77] = {"status": "completed", "conclusion": "cancelled"}
+        self.gh.jobs[77] = [{"name": "item", "status": "completed", "conclusion": "cancelled"}]
         lost = step(1, write=True)
         self.assertEqual((lost["state"], lost["command"]), ("start", "plan"))
         self.assertIn("did not run, so autopilot starts `/nexkit plan` once more", lost["reason"])
@@ -1047,6 +1049,32 @@ class SweepTests(AutopilotCase):
         again = step(2)
         self.assertEqual((again["state"], again.get("person")), ("active", None))
         self.assertEqual(step(31)["state"], "start")
+
+    def test_a_command_whose_run_has_no_job_starts_once_more_and_then_waits_naming_the_outage(
+        self,
+    ):
+        # GitHub completed the run without creating a job for it, as in an outage of GitHub
+        # Actions: it is lost at once, starts once more, and a second loss waits for a person.
+        self.gh.dispatch_runs["nexkit.yml"] = "https://github.com/acme/app/actions/runs/77"
+        self.issue(5)
+        start = datetime.now(UTC)
+        self.sweep()
+        self.plan_started(5)
+        self.gh.runs[77] = {"status": "completed", "conclusion": "cancelled"}
+        lost = autopilot.assess(
+            self.gh, self.cfg, self.gh.issues[5], {}, now=start + timedelta(minutes=1), write=True
+        )
+        self.assertEqual((lost["state"], lost["command"]), ("start", "plan"))
+        self.assertIn("did not run, so autopilot starts `/nexkit plan` once more", lost["reason"])
+        autopilot.start(self.gh, lost, "nexkit.yml", "main", now=start + timedelta(minutes=1))
+        self.assertEqual(self.started(), [("plan", 5), ("plan", 5)])
+        again = autopilot.assess(
+            self.gh, self.cfg, self.gh.issues[5], {}, now=start + timedelta(minutes=2), write=True
+        )
+        self.assertEqual((again["state"], again["person"]), ("waits", True))
+        self.assertIn("did not run, 2 times: GitHub created no job for it", again["reason"])
+        self.assertIn("githubstatus.com", again["reason"])
+        self.assertEqual(self.started(), [("plan", 5), ("plan", 5)])
 
     def test_a_command_that_route_refused_starts_once_more_and_then_waits_with_the_refusal(self):
         refusal = "Pull request #6 is already open for this issue."
@@ -8376,6 +8404,162 @@ def unanswered_steps(source, kinds=STEPS):
             if not any(other in hosts | callers and at < place for other, at, _ in ways):
                 found.append(function.name)
     return found
+
+
+class StartedRunTests(AutopilotCase):
+    """`started_run`: the command run that autopilot's record on an issue names."""
+
+    def record(self, **fields):
+        step = {"number": 5, "basis": [0, 0]}
+        at = fields.pop("at", datetime.now(UTC))
+        autopilot._save_record(self.gh, step, fields, "NexKit autopilot started it.", at)
+
+    def test_it_is_none_without_a_record_or_a_link(self):
+        self.issue(5)
+        self.assertIsNone(autopilot.started_run(self.gh, 5))
+        self.record(command="plan", target=5)
+        self.assertIsNone(autopilot.started_run(self.gh, 5))
+
+    def test_it_is_the_run_that_the_links_names(self):
+        self.issue(5)
+        self.record(command="plan", target=5, url="https://github.com/acme/app/actions/runs/77")
+        self.assertEqual(autopilot.started_run(self.gh, 5), 77)
+
+    def test_since_takes_only_a_record_written_then_or_later_to_the_second(self):
+        self.issue(5)
+        at = datetime(2026, 12, 18, 10, 0, 0, tzinfo=UTC)
+        url = "https://github.com/acme/app/actions/runs/77"
+        self.record(command="plan", target=5, url=url, at=at)
+        self.assertEqual(autopilot.started_run(self.gh, 5, at), 77)
+        # The sweep's time has a fraction of a second, which the record's time does not keep.
+        self.assertEqual(autopilot.started_run(self.gh, 5, at + timedelta(microseconds=900)), 77)
+        self.assertIsNone(autopilot.started_run(self.gh, 5, at + timedelta(seconds=1)))
+
+
+class WatchStartsTests(AutopilotCase):
+    """The sweep's watch of the commands that its `step` runs started
+    (`maintain.watch_starts`)."""
+
+    URL = "https://github.com/acme/app/actions/runs/{}"
+
+    def setUp(self):
+        super().setUp()
+        for patched in ("nexkit.maintain.time.sleep", "nexkit.dispatches.time.sleep"):
+            patch = mock.patch(patched)
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.issue(5)
+        self.steps = []
+        self.next_run = {}  # the command run that a step starts, by step run id
+        self.step_ids = iter(range(900, 910))
+
+        def request_step(gh, workflow, ref, number, **kw):
+            run_id = next(self.step_ids)
+            self.steps.append((number, run_id))
+            return run_id
+
+        def wait_for_ends(gh, run_ids, tries=0, delay=0):
+            [step_id] = run_ids
+            if step_id in self.next_run:
+                self.record(self.next_run[step_id])
+            return "The step ended."
+
+        for target, replacement in (
+            ("nexkit.autopilot.request_step", request_step),
+            ("nexkit.maintain.wait_for_ends", wait_for_ends),
+        ):
+            patch = mock.patch(target, replacement)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def record(self, run_id):
+        step = {"number": 5, "basis": [0, 0]}
+        text = "NexKit autopilot started it."
+        autopilot._save_record(
+            self.gh, step, {"command": "plan", "url": self.URL.format(run_id)}, text, None
+        )
+
+    def lose(self, run_id):
+        self.gh.runs[run_id] = {"status": "completed", "conclusion": "cancelled"}
+
+    def start(self, run_id, jobs=True):
+        self.gh.runs[run_id] = {"status": "completed"}
+        self.gh.jobs[run_id] = [{"name": "item", "status": "completed"}] if jobs else []
+
+    def watch(self, run_id=70, **kw):
+        return maintain_module.watch_starts(
+            self.gh, "nexkit.yml", "main", {5: run_id}, tries=3, delay=0, **kw
+        )
+
+    def test_a_run_that_started_sends_no_step(self):
+        self.start(70)
+        self.assertEqual(self.watch(), [])
+        self.assertEqual(self.steps, [])
+
+    def test_a_run_that_never_started_gets_a_step_and_its_new_start_is_watched(self):
+        self.lose(70)
+        self.next_run[900] = 71
+        self.start(71)
+        lines = self.watch()
+        self.assertEqual(self.steps, [(5, 900)])
+        self.assertEqual(lines[0], "GitHub never started the command run 70 of #5: sent a step.")
+        self.assertEqual(len(lines), 2, lines)
+
+    def test_a_second_loss_sends_one_more_step_and_no_third(self):
+        self.lose(70)
+        self.lose(71)
+        self.lose(72)
+        self.next_run.update({900: 71, 901: 72})
+        lines = self.watch()
+        self.assertEqual([n for n, _ in self.steps], [5, 5])
+        self.assertIn("a later sweep handles it", lines[-1])
+
+    def test_a_step_that_starts_nothing_ends_the_watch_of_that_issue(self):
+        # The second step made the issue wait for a person: the record still names the lost run.
+        self.lose(70)
+        self.next_run[900] = 71
+        self.lose(71)
+        self.watch()
+        self.assertEqual(len(self.steps), 2)
+        self.assertEqual(autopilot.started_run(self.gh, 5), 71)
+
+    def test_a_queued_run_is_left_to_a_later_sweep(self):
+        self.gh.runs[70] = {"status": "queued"}
+        lines = self.watch()
+        self.assertEqual(self.steps, [])
+        self.assertEqual(
+            lines, ["The command run 70 of #5 has not started: a later sweep handles it."]
+        )
+
+    def test_a_github_error_on_the_step_is_a_line(self):
+        self.lose(70)
+        with mock.patch(
+            "nexkit.autopilot.request_step", side_effect=GitHubError(502, "Bad gateway")
+        ):
+            lines = self.watch()
+        self.assertTrue(lines[0].startswith("Could not send a step to #5"), lines)
+
+    def test_the_steps_the_sweep_sent_name_the_runs_to_watch(self):
+        self.record(70)
+        self.gh.dispatch_runs["nexkit.yml"] = self.URL.format(1)
+        seen = []
+
+        def recorded(gh, workflow, ref, runs, **kw):
+            seen.append(runs)
+            return []
+
+        with dispatches.scope(), mock.patch("nexkit.maintain.watch_starts", recorded):
+            inputs = {**autopilot.STEP_INPUTS, "number": "5"}
+            dispatches.send(self.gh, "nexkit.yml", "main", inputs, dispatches.STEP)
+            # A sweep sent to this issue its step, run 1, and the record it wrote is newer.
+            before = datetime.now(UTC) - timedelta(minutes=1)
+            maintain_module.watch_steps(self.gh, "nexkit.yml", "main", [1], before)
+            # A record that an earlier run wrote is not taken for the step's, and a step that
+            # this sweep did not send names no issue to watch.
+            after = datetime.now(UTC) + timedelta(minutes=1)
+            maintain_module.watch_steps(self.gh, "nexkit.yml", "main", [1], after)
+            maintain_module.watch_steps(self.gh, "nexkit.yml", "main", [2], before)
+        self.assertEqual(seen, [{5: 70}])
 
 
 class EveryStartFollowsTheEngine(unittest.TestCase):

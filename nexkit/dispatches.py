@@ -10,6 +10,10 @@ waiting run checks each of them for about 3 minutes. GitHub sometimes ends a dis
 completed run that lists no job at all. Every run that started lists the workflow's `item` job
 at once, even while it waits in a queue, so such a run never started. The job sends it once
 more with the same inputs. `SECOND_LOSS` decides what follows a second loss, kind by kind.
+
+`never_started` is that test, and it is public: the sweep also uses it for the command that each
+of its `step` runs started (`maintain.watch_starts`), and `autopilot.assess` for the command
+whose run a sweep finds ended (`_lost`), which then starts only once more.
 """
 
 from __future__ import annotations
@@ -133,7 +137,7 @@ SECOND_LOSS = {
 }
 
 
-def _lost(gh, run_id):
+def never_started(gh, run_id):
     """None while the run may still start, False when it started, True when it never did.
     The status is read before the jobs: the jobs of a completed run do not change, so a run
     that finished between the two reads cannot look lost."""
@@ -158,7 +162,7 @@ def watch(gh, tries=WATCH_TRIES, delay=WATCH_POLL, cfg=None):
         for entry, first in watching:
             kind, run_id = entry["kind"], entry["run_id"]
             try:
-                lost = _lost(gh, run_id)
+                lost = never_started(gh, run_id)
             except GitHubError as exc:
                 lines.append(f"Could not read the {kind} run {run_id}: {exc}")
                 continue

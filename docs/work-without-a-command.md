@@ -36,7 +36,11 @@ The issue's record holds the command, the issue or pull request it runs on, and 
 
 A command that posted no run comment starts again when its workflow run ended without running it. That happens when `route` refused it, a newer run in its group replaced it, or GitHub created no job for it.
 
-It starts again with the same note: at once, then 30, 60 and 120 minutes after its last start. An outage wastes nothing. When the fifth start does not run either, the issue waits for a person, with a reason that names the outage. A sweep notices a refused or replaced command at once (see [What starts a sweep](#what-starts-a-sweep)).
+It starts again with the same note. When GitHub created no job for the run, as in an outage of GitHub Actions, it starts once more, at once, and a second such loss waits for a person, with a reason that names the outage. Otherwise it starts at once, then 30, 60 and 120 minutes after its last start. When the fifth start does not run either, the issue waits for a person, with the same reason. A sweep notices a refused or replaced command at once (see [What starts a sweep](#what-starts-a-sweep)).
+
+A sweep also watches the command that each of its `step` runs started. After its `step` runs ended, it reads the autopilot record that each wrote on its issue, if it was written after the sweep began, and watches the run that the record's link names, for about 3 minutes in all, together with the wait for the steps. A run that GitHub completed without listing any job never started.
+
+For such a run the sweep sends a `step` for that issue at once. That step starts the command again through the same lost path, counting no budget and running no agent before the command routes. The sweep watches that start too. If it is lost as well, one more `step` makes the issue wait for a person, with the reason `outage`, and `notify` is mentioned once. Next rounds that `report` starts, commands that a resume starts and reviews after a branch update are left to a later sweep.
 
 A command that `route` refused starts once more. If that start is refused too, the issue waits for a person, with the refusal quoted.
 

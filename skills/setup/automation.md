@@ -117,7 +117,9 @@ on the installation. Alerts must be on ([Dependabot advisories](../../docs/depen
 A command that autopilot started and that never ran starts again as soon as its workflow run ended.
 If that run cannot be read, it starts after `"lost_after_minutes"`, 30 by default, then 30, 60 and
 120 minutes after its last start. After the fifth start, the issue waits for a person
-([Work NexKit starts by itself](../../docs/work-without-a-command.md#autopilot)).
+([Work NexKit starts by itself](../../docs/work-without-a-command.md#autopilot)). A run that GitHub
+created no job for is the exception: it starts only once more, and a second loss makes the issue
+wait for a person.
 
 ## Start the first sweep
 

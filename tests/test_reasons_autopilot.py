@@ -605,7 +605,9 @@ class WaitCases(test_autopilot.AnswerAndSplitCase):
 
     def started_once_more(self, command):
         """A pipeline in which the review of pull request 6 never runs, with autopilot's second
-        start of it lost too (`command` is "review"), after the go that opened it."""
+        start of it lost too (`command` is "review"), after the go that opened it. A newer run
+        replaces each start, so its run still lists its job: GitHub created one, which is no
+        outage, and the second start is the one more start that `once` allows."""
 
         def script(pipe, inputs):
             if inputs["command"] == "plan":
@@ -614,7 +616,7 @@ class WaitCases(test_autopilot.AnswerAndSplitCase):
                 found = test_scenarios.done()
                 del found["review"]
                 return found
-            return "lost"
+            return "replaced"
 
         settings = test_scenarios.config(retry={"wait_minutes": [0]})
         pipe = self.use(test_scenarios.Pipeline(self, settings, script))

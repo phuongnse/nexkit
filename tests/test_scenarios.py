@@ -42,6 +42,7 @@ from nexkit import (
     progress,
     state,
 )
+from nexkit import maintain as maintain_module
 from nexkit.checks import check_matrix
 from nexkit.github import GitHubError
 from nexkit.maintain import (
@@ -268,6 +269,9 @@ class Pipeline:
         self.queue_sweeps = False
         # The ids of the runs that played as sweeps, which `played` does not list.
         self.swept = []
+        # The command runs that a sweep watches, as {run id: issue number}, which it recorded
+        # when its steps ended. A watched run that plays as lost makes the sweep's watch play.
+        self.watching = {}
         # Set by a walk while NexKit has not seen a change that GitHub sends it no event for, so
         # that no mention is due until a sweep runs, which clears it in `drain_one`
         # (`tests/host_walk.py`).
@@ -298,6 +302,12 @@ class Pipeline:
         waits = mock.patch("nexkit.maintain.wait_for_ends", self.wait_for_ends)
         waits.start()
         test.addCleanup(waits.stop)
+        # The sweep job also watches the commands that its steps started: the watch is played
+        # when the drain plays a watched run as lost (`watch_lost`), so no outcome is drawn early.
+        self.real_watch = maintain_module.watch_starts
+        watch = mock.patch("nexkit.maintain.watch_starts", self.watch_recorded)
+        watch.start()
+        test.addCleanup(watch.stop)
         self.gh.add_milestone(1)
         self.dispatch = self.gh.dispatch
         self.gh.dispatch = self.dispatched
@@ -343,24 +353,24 @@ class Pipeline:
         self.gh.dispatches[-1]["run_id"] = run_id
         self.gh.runs[run_id] = {"status": "queued"}
         command = inputs.get("command")
-        if command in ("step", "autopilot", "resume"):
-            if self.lose[command] > 0:
-                # GitHub ends the run without starting it: no job is listed.
-                self.lose[command] -= 1
-                self.gh.runs[run_id] = {"status": "completed", "conclusion": "cancelled"}
-                self.lost_dispatches.append(self.gh.dispatches[-1])
-            else:
-                # A run that started lists the workflow's `item` job at once, queued or not.
-                self.gh.jobs[run_id] = [
-                    {
-                        "name": "item",
-                        "status": "completed",
-                        "conclusion": "success",
-                        "started_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                    }
-                ]
-            if command == "autopilot" and self.queue_sweeps:
-                self.replace_queued_sweeps()
+        if command in ("step", "autopilot", "resume") and self.lose[command] > 0:
+            # GitHub ends the run without starting it: no job is listed.
+            self.lose[command] -= 1
+            self.gh.runs[run_id] = {"status": "completed", "conclusion": "cancelled"}
+            self.lost_dispatches.append(self.gh.dispatches[-1])
+        else:
+            # A run that started lists the workflow's `item` job at once, queued or not. A
+            # command's run lists it too: only a run that `run` plays as lost loses it.
+            self.gh.jobs[run_id] = [
+                {
+                    "name": "item",
+                    "status": "completed",
+                    "conclusion": "success",
+                    "started_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                }
+            ]
+        if command == "autopilot" and self.queue_sweeps:
+            self.replace_queued_sweeps()
         url = f"https://github.com/acme/app/actions/runs/{run_id}"
         return {"workflow_run_id": run_id, "html_url": url} if run_details else None
 
@@ -535,13 +545,38 @@ class Pipeline:
                 self.play_step(dispatch)
         return f"The {len(run_ids)} step runs ended."
 
+    def watch_recorded(self, gh, workflow, ref, runs, **kw):
+        """The sweep's watch of the commands that its steps started (`maintain.watch_starts`),
+        which only records the runs: it plays when the drain plays one as lost."""
+        self.watching.update({run_id: number for number, run_id in runs.items()})
+        return [f"Watching the command runs {sorted(runs.values())}."]
+
+    def watch_lost(self, run_id):
+        """The sweep's watch, for a watched run that played as lost: it sends a step for the
+        issue, plays it, and reads the command that the step started, as the real watch does
+        (`maintain.watch_starts`). That new start is watched too, so a second loss plays the
+        watch again."""
+        number = self.watching.pop(run_id)
+        self.watched.extend(
+            self.job(
+                lambda: self.real_watch(
+                    self.gh, "nexkit.yml", "main", {number: run_id}, tries=1, delay=0
+                )
+            )
+        )
+        started = autopilot.started_run(self.gh, number)
+        if started and started != run_id:
+            self.watching[started] = number
+
     def sweep(self):
         """A sweep and its `step` runs, in the order the sweep job plays them."""
         sent = []
 
         def work():
+            since = datetime.now(UTC)
             lines = autopilot.sweep(self.gh, self.cfg, "nexkit.yml", "main", sent=sent)
-            return lines + [self.wait_for_ends(self.gh, sent)]
+            lines += [self.wait_for_ends(self.gh, sent)]
+            return lines + maintain_module.watch_steps(self.gh, "nexkit.yml", "main", sent, since)
 
         return self.job(work)
 
@@ -641,10 +676,16 @@ class Pipeline:
         cancelled it after its round comment), a result with `unreported`, or one that reports."""
         inputs, run_id = dispatch["inputs"], dispatch["run_id"]
         outcome = self.script(self, inputs)
-        if outcome == "lost":
-            # GitHub dropped it from the queue: its run never started, and no comment.
+        if outcome in ("lost", "replaced"):
+            # GitHub dropped it from the queue: its run never started, and no comment. A run
+            # that a newer run replaced still lists its `item` job, and one that GitHub dropped
+            # lists none, which is how a sweep's watch finds it (`maintain.watch_starts`).
             self.gh.runs[run_id] = {"status": "completed", "conclusion": "cancelled"}
+            if outcome == "lost":
+                self.gh.jobs.pop(run_id, None)
             self.played.append((inputs["command"], int(inputs["number"]), "lost"))
+            if outcome == "lost" and run_id in self.watching:
+                self.watch_lost(run_id)
             return
         os.environ["GITHUB_RUN_ID"] = str(run_id)
         self.gh.runs[run_id] = {"status": "in_progress"}
@@ -4769,43 +4810,64 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(pipe.gh.issues[5]["state"], "closed")
         pipe.check(quiet=True)
 
-    def test_a_command_that_never_runs_starts_again_later_then_waits_naming_the_outage(self):
+    def test_a_command_that_never_runs_starts_again_once_then_waits_naming_the_outage(self):
         def script(pipe, inputs):
             return "lost"
 
         pipe = Pipeline(self, config(), script)
         pipe.issue(5)
-        self.assertEqual(pipe.play(), [("plan", 5)] * 5)
+        # GitHub creates no job for either start: the sweep's watch starts it again once, and a
+        # second loss waits for a person, with no run left for a later sweep to start.
+        self.assertEqual(pipe.play(), [("plan", 5)] * 2)
         [mention] = pipe.gh.comments_matching(5, "a person is needed")
-        self.assertIn("did not run, 5 times: GitHub created no job for it", mention["body"])
+        self.assertIn("did not run, 2 times: GitHub created no job for it", mention["body"])
 
     def test_a_command_lost_in_an_outage_runs_once_github_starts_runs_again(self):
-        # GitHub creates no job for the first two runs, as on 2026-11-09; then it does.
+        # GitHub creates no job for the first plan, as on 2026-11-09; then it does. The sweep
+        # that sent the step watches the command it started and sends a step at once, with no
+        # other sweep or scheduled run between.
         lost = itertools.count()
 
         def script(pipe, inputs):
             if inputs["command"] == "plan":
-                return "lost" if next(lost) < 2 else plan()
+                return "lost" if next(lost) < 1 else plan()
             return done()
 
         pipe = Pipeline(self, config(), script)
         pipe.issue(5)
-        for _ in range(2):
-            # The first sweep starts it; the next, such as the hourly one, finds its run
-            # ended without a comment and starts it once more, at once.
-            autopilot.request(pipe.gh, "nexkit.yml", "main")
-            pipe.drain()
-        # GitHub lost that one too: the next start waits 30 minutes after it.
-        self.assertEqual(pipe.played, [("plan", 5, "lost"), ("plan", 5, "lost")])
-        for minutes in (0, 20):
-            pipe.later(timedelta(minutes=minutes))
-            autopilot.request(pipe.gh, "nexkit.yml", "main")
-            pipe.drain()
-            self.assertEqual(len(pipe.played), 2, minutes)
-        pipe.later(timedelta(minutes=11))
-        self.assertEqual(pipe.play(), [("plan", 5), ("plan", 5), ("plan", 5), ("go", 5)])
+        autopilot.request(pipe.gh, "nexkit.yml", "main")
+        pipe.drain()
+        self.assertEqual(
+            [(c, n, o) for c, n, o in pipe.played],
+            [("plan", 5, "lost"), ("plan", 5, "planned"), ("go", 5, "merged")],
+        )
+        # No sweep sat between the lost start and the one that ran: a `step` started it.
+        order = [d["inputs"]["command"] for d in pipe.gh.dispatches]
+        first, second = [i for i, command in enumerate(order) if command == "plan"]
+        self.assertEqual(order[first + 1 : second], ["step"], order)
         self.assertEqual(pipe.gh.issues[5]["state"], "closed")
         self.assertFalse(pipe.gh.comments_matching(5, "a person is needed"))
+        self.assertTrue(any("sent a step" in line for line in pipe.watched), pipe.watched)
+        pipe.check(quiet=True)
+
+    def test_a_command_lost_twice_in_a_row_in_one_sweeps_watch_waits_for_a_person(self):
+        def script(pipe, inputs):
+            return "lost"
+
+        pipe = Pipeline(self, config(), script)
+        pipe.issue(5)
+        autopilot.request(pipe.gh, "nexkit.yml", "main")
+        pipe.drain()
+        self.assertEqual(
+            [(c, n, o) for c, n, o in pipe.played], [("plan", 5, "lost"), ("plan", 5, "lost")]
+        )
+        order = [d["inputs"]["command"] for d in pipe.gh.dispatches]
+        self.assertEqual(order.count("plan"), 2, order)
+        doc = item_state.read(pipe.gh, 5)[1]
+        self.assertEqual(doc["attention"]["reason"], "outage")
+        [mention] = pipe.gh.comments_matching(5, "a person is needed")
+        self.assertIn("GitHub created no job for it", mention["body"])
+        pipe.check(quiet=True)
 
     def test_a_retry_that_never_starts_is_started_once_more_after_lost_after_minutes(self):
         # The review job leaves no result, as on 2026-11-09; the one more try it starts is
@@ -4855,9 +4917,9 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(pipe.play(), [("plan", 5), ("plan", 5), ("go", 5)])
         self.assertEqual(pipe.gh.issues[5]["state"], "closed")
 
-    def test_a_lost_command_starts_once_more_at_the_end_of_another_run(self):
-        # The plan of `#5` never runs. The sweep at the end of the next run, the plan of `#6`,
-        # sees that its run ended and starts it once more: no hourly schedule is needed.
+    def test_a_lost_command_starts_once_more_by_the_sweep_that_watches_it(self):
+        # The plan of `#5` never runs. The sweep that sent its step watches it and starts it once
+        # more at once, before the plan of `#6` ends: no hourly schedule is needed.
         lost = itertools.count()
 
         def script(pipe, inputs):
@@ -4878,8 +4940,8 @@ class ScenarioTests(unittest.TestCase):
                 ("plan", 5, "lost"),
                 ("plan", 6, "planned"),
                 ("plan", 5, "planned"),
-                ("go", 6, "merged"),
                 ("go", 5, "merged"),
+                ("go", 6, "merged"),
             ],
         )
         self.assertEqual(pipe.gh.issues[5]["state"], "closed")

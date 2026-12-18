@@ -20,6 +20,7 @@ from datetime import UTC, datetime, timedelta
 from . import autopilot, dispatches, pauses, progress, route
 from .autopilot import in_repository
 from .config import DEFAULTS, setting
+from .dispatches import WATCH_POLL, WATCH_TRIES
 from .github import GitHubError
 from .route import (
     APPROVAL,
@@ -867,6 +868,101 @@ def wait_for_ends(gh, run_ids, tries=END_TRIES, delay=END_POLL):
             time.sleep(delay)
     some = f"{len(waiting)} step runs have" if len(waiting) != 1 else "1 step run has"
     return f"{some} not ended yet; a later sweep handles them."
+
+
+def watch_starts(gh, workflow, ref, runs, tries=WATCH_TRIES, delay=WATCH_POLL):
+    """Watch the command that each `step` run of a sweep started, and have a lost one started
+    again at once. `runs` is {issue number: id of the command's run}. A run that GitHub completed
+    without listing any job never started (`dispatches.never_started`). The sweep then sends a
+    `step` for that issue, which starts the command again through the engine's lost path
+    (`autopilot._again`): the engine decides, counts no budget and runs no agent before the
+    command routes. The sweep reads the record that the step wrote and watches the new start
+    too. A command lost twice in a row makes its issue wait for a person, which that step
+    stores; a third step is never sent. All looks, the waits for the steps included, share the
+    deadline of `tries` looks `delay` seconds apart. A run still queued at the end is left to a
+    later sweep. Returns lines for the log."""
+    lines = []
+    began = time.monotonic()
+    # [number, run id, steps sent for the issue]
+    watching = [[number, run_id, 0] for number, run_id in runs.items()]
+
+    def used(look):
+        return max(look, (time.monotonic() - began) / delay) if delay else look
+
+    for look in range(tries):
+        if not watching or used(look) >= tries:
+            break
+        if look:
+            time.sleep(delay)
+        still = []
+        for item in watching:
+            number, run_id, steps = item
+            try:
+                lost = dispatches.never_started(gh, run_id)
+            except GitHubError as exc:
+                lines.append(f"Could not read the command run {run_id} of #{number}: {exc}")
+                continue
+            if lost is None:
+                still.append(item)
+            elif not lost:
+                continue
+            elif steps >= 2:
+                lines.append(
+                    f"GitHub never started the command run {run_id} of #{number} again: "
+                    "a later sweep handles it."
+                )
+            else:
+                lines += _start_again(gh, workflow, ref, item, still, tries - used(look), delay)
+        watching = still
+    for number, run_id, _ in watching:
+        lines.append(
+            f"The command run {run_id} of #{number} has not started: a later sweep handles it."
+        )
+    return lines
+
+
+def _start_again(gh, workflow, ref, item, still, left, delay):
+    """Send a `step` for the issue of `item` [number, run id, steps], whose command run GitHub
+    never started, and wait for it, for at most `left` looks. A command that the step started
+    goes into `still` as the run to watch. Returns lines for the log."""
+    number, run_id, steps = item
+    try:
+        step_id = autopilot.request_step(gh, workflow, ref, number)
+    except GitHubError as exc:
+        return [f"Could not send a step to #{number} for the command run {run_id}: {exc}"]
+    lines = [f"GitHub never started the command run {run_id} of #{number}: sent a step."]
+    if step_id is None:
+        return [*lines, "GitHub named no run for that step: a later sweep handles it."]
+    lines.append(wait_for_ends(gh, [step_id], tries=max(1, int(left)), delay=delay))
+    try:
+        started = autopilot.started_run(gh, number)
+    except GitHubError as exc:
+        return [*lines, f"Could not read the record of #{number}: {exc}"]
+    if started and started != run_id:
+        still.append([number, started, steps + 1])
+    return lines
+
+
+def watch_steps(gh, workflow, ref, sent, since):
+    """Watch the commands that the `step` runs `sent` started (`watch_starts`). Each issue's
+    record names its run when it was written at `since` or later, so a record that an earlier
+    run wrote is not taken for one of these. Returns lines for the log."""
+    numbers = []
+    for entry in dispatches.sent():
+        number = str(entry["inputs"].get("number"))
+        if entry["kind"] == dispatches.STEP and entry["run_id"] in sent and number.isdigit():
+            if int(number) not in numbers:
+                numbers.append(int(number))
+    lines, runs = [], {}
+    for number in numbers:
+        try:
+            run_id = autopilot.started_run(gh, number, since)
+        except GitHubError as exc:
+            lines.append(f"Could not read the record of #{number}: {exc}")
+            continue
+        if run_id:
+            runs[number] = run_id
+    return lines + (watch_starts(gh, workflow, ref, runs) if runs else [])
 
 
 def conflict_note(base):
@@ -1974,10 +2070,13 @@ def maintain(gh, decision, cfg, *, workflow="", ref="", alerts=None):
         if autopilot.takes(cfg):
             closed = decision.get("closed")
             sent = []
+            since = datetime.now(UTC)
             lines += autopilot.sweep(gh, cfg, workflow, ref, closed, busy, alerts=alerts, sent=sent)
             # So the next sweep sees what the steps did, and sends none twice.
             if sent:
                 lines.append(wait_for_ends(gh, sent))
+                # A command that GitHub never started is started again at once.
+                lines += watch_steps(gh, workflow, ref, sent, since)
         if cfg["conflicts"]["auto_resolve"]:
             # After the commands it started, which merge the base branch themselves.
             max_rounds = cfg["conflicts"]["max_rounds"]

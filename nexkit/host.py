@@ -193,7 +193,9 @@ starts `/nexkit review` on it instead, which `route` accepts where it refuses a 
 ids hold the stored count (`lost-<n>-<count>`, `lost-tick-<n>-<count>`), so the sweep's preview and
 the step run send the same ones and the engine counts each loss once. The host gives the waits of
 each loss (`lostWaits`): the first only for a start that may run only once more (the record's
-`once`), none for a person's command, so that both wait for a person, with no tokens made up.
+`once`: a command that `route` refused, one that was the one more start of a round, or one whose
+run GitHub completed without listing any job, `unstarted`), none for a person's command, so
+that both wait for a person, with no tokens made up.
 What counts as lost stays `autopilot`'s, as does the choice of autopilot's record.
 
 The three results of a merge (`required_failed`, `accept_answer`, `update_failed`) decide on
@@ -6519,8 +6521,10 @@ def lost_again(
     the command's start, `record` autopilot's record of its last start, or {} when none counts,
     and `extra` what the step carries besides. With `person`, the command is a person's, which
     waits for them. With `write`, which the `step` run of the item's group passes, the answer is
-    stored (`decide_all`). Raises `Refused` with no `cfg`, before it reads anything, and for an
-    item with no state to decide on.
+    stored (`decide_all`). A record that names `once` lets the start run once more only; with
+    `unstarted` too, the run that GitHub created no job for, a second loss names the outage.
+    Raises `Refused` with no `cfg`, before it reads anything, and for an item with no state to
+    decide on.
 
     It decides on the stored state alone, and counts the losses from its `again.lost`, never
     from autopilot's record. A stored state that holds the command's pending action, a `runAgent`
@@ -6798,7 +6802,7 @@ def _lost_attention(issue, actions, tries, what, shown, record, extra, person, l
             return autopilot._step(
                 issue, "waits", autopilot.person(autopilot.LOST_DO, autopilot.REPORTLESS), **extra
             )
-        if record.get("once"):
+        if record.get("once") and not record.get("unstarted"):
             why = f"{what}, after autopilot started it once more"
             return autopilot._step(
                 issue, "waits", autopilot.person(autopilot.LOST_DO, why), **extra

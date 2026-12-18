@@ -36,6 +36,8 @@ gh workflow run nexkit.yml -f command=autopilot -f number=autopilot
 
 Sweeps then run by themselves, as [What starts a sweep](work-without-a-command.md#what-starts-a-sweep) lists. They run one at a time, with no agent and no agent credential. A sweep asked for while another waits to start replaces it in the queue, so many requests lead to one more sweep. The workflow must listen to the events that start them, as `nexkit init` writes it, and to `workflow_run` ([When a finished run is noticed](#when-a-finished-run-is-noticed)). `nexkit doctor` warns when it does not. Commands that autopilot starts show as `/nexkit plan (autopilot)`, and a person can still post any command.
 
+To move one issue on by a step before the next sweep, see [Move an issue on by hand](move-an-issue-on-by-hand.md).
+
 ### What autopilot does with each issue
 
 This table gives the outcome for each state of an open issue in scope, at each sweep.
@@ -44,6 +46,7 @@ This table gives the outcome for each state of an open issue in scope, at each s
 |---|---|
 | Ready, with no plan | Starts `/nexkit plan`. |
 | Plan has no questions and is not too large | Starts `/nexkit go`. |
+| Plan names issues to close first (`prerequisites`) | Waits for them, then starts `/nexkit go` ([how](autopilot-waits.md#a-plan-waits-for-an-issue-it-names)). |
 | Plan's change needs protected paths (`protected`) | Nothing: a person makes the change by hand, and `notify` is mentioned. |
 | Plan finds that no change is needed (`no_change`) | Closes the issue as completed, with the finding and the run that passed since. |
 | Collaborators commented, or a writer edited the issue's title or text, their comment or the plan comment, after the plan | Starts `/nexkit plan` again with their changes. When only plain comments came, the plan's job first runs the [change check](change-a-plan.md#change-a-plan): a question or a thanks runs no plan agent and posts no plan, and autopilot goes on from the plan it has. An edit by someone who cannot write, by a bot, or that changes only whitespace, Markdown formatting or checkboxes starts nothing, and a plan comment with an incomplete edit history waits for a person. |
@@ -218,16 +221,6 @@ A rewritten part that is itself split is planned again and revises its own split
 A plan whose change needs a protected path puts that change in its own part when the rest can merge first. Only that part waits for a hand-made change ([the plan's change is in protected paths](needs-a-person-plans.md#the-plans-change-is-in-protected-paths)).
 
 After a time-out, the plan says why the round did not finish. For a failure whose cause was not found, the first part finds the cause before the change. With profiles, triage chooses that part's profile.
-
-### Move an issue on by hand
-
-Dispatch `step` with the issue's number to move it on by one step:
-
-```sh
-gh workflow run nexkit.yml -f command=step -f number=<issue>
-```
-
-The run does what a sweep would send the issue, after reading it again. It changes nothing when the issue is closed, is a pull request, is out of scope or has no step to take. It runs in the issue's own queue and applies no `max_parallel`. After a split, it starts a sweep. It runs only with `autopilot.enabled` (see [Step runs](work-without-a-command.md#step-runs)).
 
 ### Issues from a workflow
 

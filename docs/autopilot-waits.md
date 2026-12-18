@@ -9,7 +9,7 @@ Start with `nexkit status`. Its *Autopilot* section gives each open issue in sco
 1. Read the issue's `state` and `reason` under *Autopilot*. This page covers issues that autopilot does not start, parent issues, CI issues and runs that did not start. For any other `waits` reason, such as a changed comment of NexKit's, a question asked again or a failed plan, see [When NexKit waits for a person](needs-a-person.md#when-nexkit-waits-for-a-person). For a stop of a plan, see [When a plan needs a person](needs-a-person-plans.md#when-a-plan-waits-for-a-person).
 2. Find the entry with the same reason, and do what it says.
 
-An issue that needs a person's answer is also on [When a person is needed](needs-a-person.md). To sweep again at once, run `gh workflow run nexkit.yml -f command=autopilot -f number=autopilot`. To move an issue on by one step, dispatch `step` as [Move an issue on by hand](autopilot.md#move-an-issue-on-by-hand) says. The full table of what autopilot does with each state is [What autopilot does with each issue](autopilot.md#what-autopilot-does-with-each-issue).
+An issue that needs a person's answer is also on [When a person is needed](needs-a-person.md). To sweep again at once, run `gh workflow run nexkit.yml -f command=autopilot -f number=autopilot`. To move an issue on by one step, dispatch `step` as [Move an issue on by hand](move-an-issue-on-by-hand.md#move-an-issue-on-by-hand) says. The full table of what autopilot does with each state is [What autopilot does with each issue](autopilot.md#what-autopilot-does-with-each-issue).
 
 ## Issues autopilot does not start
 
@@ -43,6 +43,14 @@ Autopilot does not work on the blocker, so the issue waits. Bring the blocker in
 A plan may name, for a part of a split, the open issues outside the split that it needs (`prerequisites`). Autopilot marks the part *blocked by* each one that is an open issue of this repository and is not the parent, an issue above it, a pull request or a part of the split. It marks at most ten, and leaves out an issue that is itself blocked by the parent or an issue above it, since they would wait for each other. The job log has a line for each number it leaves out.
 
 The part is not planned until those issues close, and then autopilot plans it by itself. A blocker outside the scope waits for a person, as the entry above says. Only this field counts: text such as "Depends on #12" is not read. Remove a wrong mark by hand. Splits filed before this field existed have no such marks, and a revised split marks only the parts it adds.
+
+### A plan waits for an issue it names
+
+A plan that is not split may name the open issues that must close before its work starts (`prerequisites`). When the plan is posted on an issue autopilot takes, autopilot marks the issue *blocked by* each one. The same numbers count as for a part: an open issue of this repository, not the issue itself, an issue above it or a pull request, at most ten. The job log has a line for each number it leaves out.
+
+Autopilot starts no `/nexkit go` while a named issue is open. Once it closes, the next sweep starts the go by itself. A blocker outside the scope waits for a person, as the entry above says. Only this field counts: text such as "Depends on #12" is not read.
+
+A plan adds no mark when it is split, since its parts name their own prerequisites. It adds none when it finds that no change is needed, or when the issue has a pull request. If GitHub refuses a mark, the job log has a warning and the issue stays unmarked, so its go may start early. A later plan never removes a mark. Remove a wrong mark by hand, in the issue's relationships.
 
 ## Parent issues
 

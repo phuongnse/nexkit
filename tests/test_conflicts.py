@@ -553,16 +553,48 @@ class SupersededTests(unittest.TestCase):
         self.assertEqual(self.sweep(), [])
         self.assertEqual(len(rounds_started(self.gh)), 1)
 
-    def test_a_round_in_any_other_job_goes_on(self):
+    def test_only_a_round_in_its_checks_or_review_stops(self):
+        stops = {"shards", "verify", "combine", "review"}
+        stages = ("queued", "agent", "publish", "shards", "verify", "combine", "review", "report")
+        for stage in stages:
+            for move in ("behind", "conflicts"):
+                with self.subTest(stage=stage, move=move):
+                    self.setUp()
+                    if stage == "queued":
+                        self.gh.runs[50] = {"status": "queued"}
+                    else:
+                        self.in_job(50, stage)
+                    if move == "behind":
+                        self.behind()
+                    else:
+                        self.gh.pulls[6]["mergeable"] = False
+                    lines = self.sweep()
+                    if stage in stops:
+                        self.assertEqual(len(lines), 1)
+                        self.assertEqual(self.gh.cancelled, [50])
+                        self.assertEqual(self.latest()["run"]["outcome"], "superseded")
+                    else:
+                        self.assertEqual(lines, [])
+                        self.assertEqual(self.gh.cancelled, [])
+                        self.assertEqual(rounds_started(self.gh), [])
+                        self.assertEqual(self.latest()["run"]["status"], "running")
+
+    def test_a_round_in_its_review_says_it_stopped_the_round(self):
+        self.in_job(50, "review")
         self.behind()
-        self.gh.pulls[6]["mergeable"] = False
-        for stage in ("agent", "publish", "review", "report"):
-            self.in_job(50, stage)
-            self.assertEqual(self.sweep(), [], stage)
-        self.gh.runs[50] = {"status": "queued"}
-        self.assertEqual(self.sweep(), [])
-        self.assertEqual((self.gh.cancelled, rounds_started(self.gh)), ([], []))
-        self.assertEqual(self.latest()["run"]["status"], "running")
+        [line] = self.sweep()
+        self.assertIn("NexKit stopped this round: `main` moved to `eeeeeee`", line)
+        self.assertNotIn("this round's checks", line)
+        self.assertIn("so its review could not lead to a merge", line)
+        self.assertEqual(self.gh.cancelled, [50])
+        self.assertEqual(self.gh.updated, [(6, CHECKED)])
+        [review] = rounds_started(self.gh)
+        self.assertEqual(
+            (review["inputs"]["command"], review["inputs"]["auto"]), ("review", "true,carry")
+        )
+        run = self.latest()["run"]
+        self.assertEqual((run["status"], run["outcome"]), ("success", "superseded"))
+        self.assertEqual(counted(self.gh, 5), 1)
 
     def test_checks_that_can_still_lead_to_a_merge_go_on(self):
         # The head holds `main`'s tip.

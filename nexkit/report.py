@@ -63,6 +63,7 @@ from .state import (
     plan_comments,
     plan_record,
     planned_parts,
+    prerequisite_numbers,
     protected_of,
     questions,
     read_state,
@@ -3859,6 +3860,24 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
             # person. The mention and autopilot's carry-on both read that one answer.
             from . import host
 
+            # A plan that is not split and finds a change is needed may name open issues that
+            # must close first: the issue is marked *blocked by* them before the engine's stored
+            # go, which the sweep's gate then holds. A failure leaves the issue unmarked.
+            needed = prerequisite_numbers(output)
+            try:
+                if (
+                    needed
+                    and not output.get("too_large")
+                    and not filled(output.get("no_change"))
+                    and not decision.get("pr")
+                    and _taken(gh, cfg, decision["issue"])
+                ):
+                    autopilot.mark_prerequisites(gh, gh.issue(decision["issue"]), needed)
+            except GitHubError as exc:
+                print(
+                    f"::warning::Could not mark #{decision['issue']} blocked by the issues "
+                    f"its plan names, so it may start early: {autopilot.logged(exc)}"
+                )
             try:
                 actions = host.plan_finished(
                     gh, cfg, decision["issue"], output, agent_ran, write=True

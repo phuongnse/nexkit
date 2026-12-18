@@ -65,6 +65,7 @@ OPTIONAL = {
         "too_large": False,
         "split": [],
         "protected": [],
+        "prerequisites": [],
         "no_change": "",
     },
     "implement": {

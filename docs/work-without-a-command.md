@@ -69,18 +69,18 @@ When the round starts and git merges the base branch cleanly, the round ends at 
 
 When two starters look at the same moment, such as a push and a sweep, both may start one. The second waits behind the first in the item's group. If the first ended on the same base commit, `route` lets the second run nothing. It asks the engine nothing, so the item's stored state stays as the first round left it.
 
-### Stopping a round in its checks
+### Stopping a round in its checks or review
 
-Each of these checks (the `push` trigger, the check after NexKit's own merge, and a sweep) also looks at the running round of each open NexKit pull request, or at the implement round that opened it. When that round's run is in its checks, so that only `shards`, `verify` or `combine` jobs still run, and the base branch moved so that those checks cannot lead to a merge, NexKit stops the run and starts the round that can, at once:
+Each of these checks (the `push` trigger, the check after NexKit's own merge, and a sweep) also looks at the running round of each open NexKit pull request, or at the implement round that opened it. When that round's run is in its checks or review, so that only `shards`, `verify`, `combine` or `review` jobs still run, and the base branch moved so that the round cannot lead to a merge, NexKit stops the run and starts the round that can, at once:
 
 - The head under check conflicts with the base branch. NexKit starts the conflict round without waiting for the run to end.
 - The base branch's rules want pull requests up to date, and the head does not contain its tip. NexKit brings the branch up to date and starts `/nexkit review`, as for a merge refused because the branch is behind. The approval carries over when the change is the same.
 
-A round in `agent`, `publish`, `review` or `report` is never stopped: its agent time, patch and review are worth more than the checks. Nor is a run still queued, which has checked nothing yet. Neither is a run whose head still contains the base branch's tip, or whose base branch does not want pull requests up to date.
+A round in `agent`, `publish` or `report` is never stopped: its agent time and patch are worth more, and its report ends it. Nor is a run still queued. Neither is a run whose head still contains the base branch's tip, or whose base branch does not want pull requests up to date.
 
 NexKit cancels the run with the jobs that would follow a cancellation, so neither `report` nor `finish` runs. The round shows outcome `superseded`, checks and review `not run`, and a comment that says why it stopped and what started instead. Its commits show an error on `nexkit/checks` and `nexkit/review`. It is not a run a person cancelled, so it counts against neither `fix.max_auto_rounds`, which an automatic fix round gives back, nor `conflicts.max_rounds`. Nothing retries it. The round it starts counts against `conflicts.max_rounds`. When none is left, NexKit leaves the round to end by itself.
 
-When the next round cannot start, such as when GitHub refuses the update, the round ends as `stop_failed`, and a person starts the next round. Its result is not kept. Its checks could not lead to a merge, and a failure in the pull request's own code shows again on the new head.
+When the next round cannot start, such as when GitHub refuses the update, the round ends as `stop_failed`, and a person starts the next round. Its result is not kept. The round could not lead to a merge, and a failure in the pull request's own code shows again on the new head.
 
 With `parallel_checks`, NexKit also keeps which checks passed. It reads each finished check job's `nexkit-checks-<group>` artifact before it cancels the run, and the round's marker records each check that passed on the head it stopped. A job that checked another commit, or whose artifact cannot be read, adds nothing. Those checks get that commit in the next rounds' `NEXKIT_CHECK_VERIFIED_SHA`, so they can skip work their paths do not need (see [Skipping work that a change cannot affect](checks.md#skipping-work-that-a-change-cannot-affect)). They still run, and decide by themselves.
 

@@ -42,6 +42,7 @@ For people who set NexKit up on a repository and work with it there.
 | [The workflow file](workflow-file.md) | `.github/workflows/nexkit.yml`: the events that start NexKit, the first job, and upgrading its refs | You set up or upgrade the workflow file, or want to know which event starts a run |
 | [Checks](checks.md) | The checks of a repository: slow, parallel and sharded checks, result files, evidence from CI runs, skipping work | You set or change a check |
 | [Autopilot](autopilot.md) | Turning autopilot on, its scope, order, labels, trust and answers, CI on the default branch, issues from a workflow, `/nexkit trust` | You turn autopilot on or change what it takes |
+| [Move an issue on by hand](move-an-issue-on-by-hand.md) | Dispatching `step` to move one issue on by a step | You want autopilot to act on an issue before the next sweep |
 | [Dependabot advisories](dependabot-advisories.md) | Turning on the issues that autopilot opens for Dependabot alerts, what they hold, and the permission they need | You want autopilot to open issues for Dependabot alerts |
 | [Merges and waits](merges-and-waits.md) | Automatic merge, parent issues, mentions, conflicts with the base branch, usage limits and transient errors | You let NexKit merge, or change how it waits and whom it tells |
 | [Troubleshooting](troubleshooting.md) | Setup, commands and runs, agents, and pull requests and merges: what to do when they fail | A run failed or stopped, or setup or a command does not work |

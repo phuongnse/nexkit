@@ -850,12 +850,26 @@ def prerequisites(gh, issue, numbers, exclude=()):
         elif not in_repository(gh, other):
             leave(found, "it is in another repository")
         elif len(kept) >= MAX_PREREQUISITES:
-            leave(found, f"a part waits for at most {MAX_PREREQUISITES} issues")
+            leave(found, f"the work waits for at most {MAX_PREREQUISITES} issues")
         elif any(blocker["number"] in related for blocker in gh.blocked_by(found)):
             leave(found, "it waits for the issue or one above it, so they would wait in a circle")
         else:
             kept.append(found)
     return kept, left
+
+
+def mark_prerequisites(gh, issue, numbers):
+    """Mark `issue` *blocked by* each open issue among `numbers` that `prerequisites` keeps and
+    that does not block it yet, and print a line for each number left out. Returns the numbers
+    kept. Raises GitHubError."""
+    kept, left = prerequisites(gh, issue, numbers)
+    for line in left:
+        print(line)
+    marked = {blocker["number"] for blocker in gh.blocked_by(issue["number"])}
+    for number in kept:
+        if number not in marked:
+            gh.add_blocked_by(issue["number"], gh.issue(number)["id"])
+    return kept
 
 
 def depth(issue, above):
@@ -5951,8 +5965,9 @@ def _ci_step(gh, cfg, issue, pull, run, start, write=False):
 def _engine_wait(gh, cfg, number, pull, details):
     """Why the stored state of issue `number` waits for a person, in `nexkit status`'s words
     (`host.attention_words`), for a pull request whose end of a base-branch wait gave no
-    conflict: the update of its branch that GitHub refused, or whatever other attention the
-    engine stored. A state with none gets the words of an unknown reason."""
+    conflict: the update of its branch that GitHub refused, or whatever else the engine
+    asks of a person in its pending `needPerson`. A state with none gets the words of an
+    unknown reason."""
     from .host import Refused, attention_words, stored  # host imports this module
 
     try:
@@ -5960,9 +5975,7 @@ def _engine_wait(gh, cfg, number, pull, details):
     except Refused:
         doc = None
     doc = doc or {}
-    attention = doc.get("attention") or next(
-        (a for a in doc.get("pending") or [] if a.get("kind") == "needPerson"), None
-    )
+    attention = next((a for a in doc.get("pending") or [] if a.get("kind") == "needPerson"), None)
     base = (details.get("base") or {}).get("ref")
     return attention_words(attention or {"reason": "none"}, doc, pull=pull, base=base)
 

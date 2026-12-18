@@ -994,6 +994,11 @@ class Pipeline:
         self.gh.jobs[run_id] = jobs_in("review")
         if reviewing and "checks" in outcome:
             write("nexkit-checks", outcome["checks"])
+        if reviewing and outcome.get("reviewing"):
+            # What happens elsewhere while the round runs its review.
+            outcome["reviewing"](self, published.get("pr") or decision["pr"])
+            if run_id in self.gh.cancelled:
+                return needs
         if decision.get("carry_from"):
             # The review job compares the change with the approved one before any agent.
             carried = not outcome.get("changed")
@@ -5853,6 +5858,50 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(said, ["1", "2", "2"])
         self.assertEqual(counted(pipe.gh, 5), 2)
 
+    def test_a_round_in_its_review_stops_when_the_base_branch_moves_and_one_round_follows(self):
+        fixes = []
+
+        def moved(pipe, pull):
+            # Another pull request merges into `main` while the second fix round runs its review.
+            tip = "e" * 40
+            pipe.gh.branches["main"] = tip
+            head = pipe.gh.pulls[pull]["head"]["sha"]
+            pipe.gh.compares[(tip, head)] = {"behind_by": 1}
+            pipe.gh.pulls[pull]["mergeable_state"] = "behind"
+            event = {"ref": "refs/heads/main", "repository": {"default_branch": "main"}}
+            decision = route(pipe.gh, "push", event)
+            maintain(pipe.gh, decision, pipe.cfg, workflow="nexkit.yml", ref="main")
+
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                return plan()
+            if inputs["command"] == "go":
+                return done(checks=False)
+            if inputs["command"] == "review":
+                # The update's review: the approval carries over, but the checks fail.
+                return {"checks": done(checks=False)["checks"]}
+            fixes.append(inputs)
+            if len(fixes) == 1:
+                return done(checks=False)
+            return {**done(), "reviewing": moved} if len(fixes) == 2 else done()
+
+        pipe = Pipeline(self, config(fix={"max_auto_rounds": 3}), script)
+        pipe.gh.strict = True
+        pipe.issue(5)
+        pipe.play()
+        outcomes = [outcome for *_, outcome in pipe.played[1:]]
+        self.assertEqual(outcomes, ["auto_fix", "auto_fix", "superseded", "auto_fix", "merged"])
+        # The stopped round's review was never published.
+        [stopped] = [r for r in pipe.gh.run_comments(6) if r["run"].get("outcome") == "superseded"]
+        self.assertEqual(stopped["run"]["verdict"], "not run")
+        self.assertIn("NexKit stopped this round:", stopped["body"])
+        self.assertNotIn("this round's checks", stopped["body"])
+        # Its count was given back: the round after it has the second number again.
+        bodies = " ".join(c["body"] for c in pipe.gh.comments(6))
+        said = re.findall(r"Starting automatic fix round (\d+) of 3", bodies)
+        self.assertEqual(said, ["1", "2", "2"])
+        self.assertEqual(counted(pipe.gh, 5), 2)
+
     def test_checks_that_passed_in_a_stopped_round_get_their_commit_in_the_next_round(self):
         unit, e2e = "scripts/unit.sh", "scripts/e2e.sh"
 
@@ -6888,6 +6937,76 @@ class ScenarioTests(unittest.TestCase):
         self.assertIn(("plan", 7), played)
         self.assertLess(played.index(("go", 4)), played.index(("plan", 7)))
         self.assertEqual(pipe.gh.issues[7]["state"], "closed")
+
+    def test_a_plan_that_names_an_open_issue_waits_for_it_before_the_go(self):
+        # Issue 4 asks a question with no recommended option, so it waits for a person. Issue 5
+        # is planned with no questions and names issue 4 as a prerequisite: its go waits.
+        asked = [{"question": "Which port?", "options": ["80", "8080"], "recommended": 0}]
+        plans = []
+
+        def script(pipe, inputs):
+            if inputs["command"] != "plan":
+                return done()
+            number = int(inputs["number"])
+            plans.append(number)
+            if number == 5:
+                found = plan()
+                found["agent"]["output"]["prerequisites"] = [4]
+                return found
+            return plan(questions=asked) if plans.count(number) == 1 else plan()
+
+        pipe = Pipeline(self, config(), script)
+        pipe.issue(4)
+        pipe.issue(5)
+        played = pipe.play()
+        self.assertEqual(pipe.gh.blockers[5], [4])
+        self.assertIn(("plan", 5), played)
+        self.assertNotIn(("go", 5), played)
+        self.assertNotIn(("go", 4), played)
+        # The person answers issue 4, which goes on and closes. Issue 5's go then starts by itself.
+        at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        pipe.gh.human_comment(4, "Use port 8080.", at=at)
+        played = pipe.play()
+        self.assertIn(("go", 4), played)
+        self.assertIn(("go", 5), played)
+        self.assertLess(played.index(("go", 4)), played.index(("go", 5)))
+        self.assertEqual(pipe.gh.issues[5]["state"], "closed")
+
+    def test_a_split_plan_or_one_with_no_change_adds_no_mark_for_its_prerequisites(self):
+        asked = [{"question": "Which port?", "options": ["80", "8080"], "recommended": 0}]
+        parts = [
+            {"title": "First part", "body": "A.", "depends_on": []},
+            {"title": "Second part", "body": "B.", "depends_on": [1]},
+        ]
+
+        def script_of(own):
+            def script(pipe, inputs):
+                if inputs["command"] != "plan":
+                    return done()
+                if inputs["number"] != "5":
+                    return plan(questions=asked)
+                found = own()
+                found["agent"]["output"]["prerequisites"] = [4]
+                return found
+
+            return script
+
+        pipe = Pipeline(self, config(), script_of(lambda: plan(too_large=True, split=parts)))
+        pipe.issue(4)
+        pipe.issue(5)
+        played = pipe.play()
+        self.assertEqual(pipe.gh.blockers[5], [])
+        titles = [sub["title"] for sub in pipe.gh.sub_issues(5)]
+        self.assertEqual(titles, ["First part", "Second part"])
+        self.assertIn(("plan", 6), played)
+
+        finding = "The failure came from outside the repository."
+        pipe = Pipeline(self, config(), script_of(lambda: plan(no_change=finding)))
+        pipe.issue(4)
+        pipe.issue(5)
+        pipe.play()
+        self.assertEqual(pipe.gh.blockers[5], [])
+        self.assertEqual(pipe.gh.issues[5]["state"], "closed")
 
     def revised_split(self, revision, merge=True, parts=3, ask=lambda number: True, during=None):
         """A pipeline in which autopilot split `#5` into `parts` parts, whose second plan of `#5` is

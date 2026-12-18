@@ -132,20 +132,22 @@ END_TRIES = 30
 # find the commit of the base branch that brought the same change.
 OWN_COMMITS = 10
 OWN_FILES = 10
-# The jobs of a round that a move of the base branch can leave without a purpose: its
-# checks. A round in any other job goes on: its agent time, patch and review are worth more.
+# The jobs of a round's checks.
 CHECK_JOBS = {"shards", "verify", "combine"}
+# The jobs of a round that a move of the base branch can leave without a purpose: its checks and
+# its review, whose agent time goes to a head that cannot merge. A round in any other job goes
+# on: its agent time, patch and report are worth more.
+STOP_JOBS = CHECK_JOBS | {"review"}
 # How long, and how often, an update of a branch waits for GitHub to move its head.
 UPDATE_WAIT = 5
 UPDATE_TRIES = 6
-# The outcome of a round whose next round did not start after NexKit stopped its checks
+# The outcome of a round whose next round did not start after NexKit stopped its checks or review
 # (`state.SUPERSEDED` is the outcome of one that did).
 STOP_FAILED = "stop_failed"
 STOP_FAILED_REASON = autopilot.person(
     "merge the base branch into the pull request's branch yourself, resolving any conflict, "
     "then comment `/nexkit review`",
-    "NexKit stopped the round's checks after the base branch moved, but could not start the "
-    "next round",
+    "NexKit stopped the round after the base branch moved, but could not start the next round",
 )
 ON_BASE_FAILED_NEED = (
     "close the pull request and its issue yourself",
@@ -1007,9 +1009,10 @@ def _job(name):
     return re.sub(r" \(.*\)$", "", (name or "").rsplit(" / ", 1)[-1]).strip()
 
 
-def checking(gh, url):
-    """The id of the workflow run at `url` while it runs only its checks (`CHECK_JOBS`),
-    or None: in any other job, queued, ended, or unreadable."""
+def checking_or_reviewing(gh, url):
+    """(the id of the workflow run at `url`, "checks" or "review") while it runs only its
+    checks (`CHECK_JOBS`) or only its review, or None: in any other job, queued, ended, or
+    unreadable."""
     match = RUN_ID.search(url or "")
     if not match:
         return None
@@ -1022,7 +1025,9 @@ def checking(gh, url):
     except GitHubError:
         return None
     active = {_job(job.get("name")) for job in jobs if job.get("status") != "completed"}
-    return run_id if active and active <= CHECK_JOBS else None
+    if not active or not active <= STOP_JOBS:
+        return None
+    return run_id, "review" if active == {"review"} else "checks"
 
 
 def _running_round(gh, number, issue):
@@ -1100,8 +1105,8 @@ def _check_part(data):
 
 
 def stop_superseded(gh, pull, base, conflicting, strict, workflow, ref, max_rounds, cfg):
-    """Stop the round of `pull` that runs only its checks when the base branch moved under
-    it so that they cannot lead to a merge, and start the round that can, at once:
+    """Stop the round of `pull` that runs only its checks or its review when the base branch
+    moved under it so that it cannot lead to a merge, and start the round that can, at once:
 
     - its head conflicts with `base` (`conflicting`): the conflict round;
     - the rules of `base` want pull requests up to date (`strict()`), and the head lacks
@@ -1115,9 +1120,10 @@ def stop_superseded(gh, pull, base, conflicting, strict, workflow, ref, max_roun
     line, or "" when the round goes on."""
     number, head = pull["number"], pull["head"]["sha"]
     found = _running_round(gh, number, issue_from_branch(pull["head"]["ref"]))
-    run_id = found and checking(gh, found[2].get("url"))
-    if not run_id:
+    stoppable = found and checking_or_reviewing(gh, found[2].get("url"))
+    if not stoppable:
         return ""
+    run_id, stage = stoppable
     where, comment, run = found
     tip = gh.branch_sha(base)
     if conflicting:
@@ -1150,7 +1156,7 @@ def stop_superseded(gh, pull, base, conflicting, strict, workflow, ref, max_roun
     try:
         gh.cancel_run(run_id)
     except GitHubError as exc:
-        return f"Could not stop the checks of #{number}: {exc}"
+        return f"Could not stop the round of #{number}: {exc}"
     issue_run, checked = None, {head, run.get("head") or head}
     if where != number:
         # The implement round that opened the pull request: its round shows here too.
@@ -1166,10 +1172,16 @@ def stop_superseded(gh, pull, base, conflicting, strict, workflow, ref, max_roun
         }
     run.update(head=head, checks="not run", verdict="not run", tokens=None)
     run.pop("attention", None)
-    stopped = (
-        f"NexKit stopped this round's checks: `{base}` moved to `{tip[:7]}`, and {why}, so "
-        "they could not lead to a merge."
-    )
+    if stage == "review":
+        stopped = (
+            f"NexKit stopped this round: `{base}` moved to `{tip[:7]}`, and {why}, so its "
+            "review could not lead to a merge."
+        )
+    else:
+        stopped = (
+            f"NexKit stopped this round's checks: `{base}` moved to `{tip[:7]}`, and {why}, so "
+            "they could not lead to a merge."
+        )
     if passed:
         # The next rounds give each its commit in NEXKIT_CHECK_VERIFIED_SHA.
         run["passed"] = passed
@@ -1218,9 +1230,9 @@ def resolve_conflicts(
 ):
     """Start a conflict round for each open NexKit pull request into `base` that conflicts
     with it, unless a label holds its issue (see `autopilot.held`; `cfg` is the
-    configuration). A round that runs only its checks on a head that can no longer merge
-    stops first (see `stop_superseded`). With `settle`, a latest round whose run ended
-    without a report is shown as ended first and then counts as failed, so no conflict round
+    configuration). A round that runs only its checks or its review on a head that can no
+    longer merge stops first (see `stop_superseded`). With `settle`, a latest round whose run
+    ended without a report is shown as ended first and then counts as failed, so no conflict round
     follows and a person decides (see `start_conflict_round`). Returns lines for a log
     or comment."""
     lines, rules = [], []
@@ -1234,7 +1246,7 @@ def resolve_conflicts(
     }
 
     def strict():
-        # The rule of `base`, read once, and only for a round in its checks.
+        # The rule of `base`, read once, and only for a round in its checks or review.
         if not rules:
             try:
                 rules.append(gh.wants_up_to_date(base))
@@ -1270,9 +1282,9 @@ def resolve_conflicts(
 
 def moved_round(gh, cfg, pull, base, workflow, ref, max_rounds, settle):
     """The line for `pull`, which conflicts with `base` after it moved, when no round of it
-    runs only its checks: the conflict round that the engine answers (`host.base_moved`),
-    while the host's other reasons not to start one stay `start_conflict_round`'s. `cfg` is the
-    configuration for the engine's policies."""
+    runs only its checks or its review: the conflict round that the engine answers
+    (`host.base_moved`), while the host's other reasons not to start one stay
+    `start_conflict_round`'s. `cfg` is the configuration for the engine's policies."""
     from . import host
 
     number = pull["number"]

@@ -1,5 +1,78 @@
 # Changelog
 
+## 7.5.0
+
+Fixes for runs that GitHub's API rate limit, a lost dispatch or a report run again left waiting for
+a person, found while NexKit 7.4.0 ran on its own repository. Sweeps spend fewer API calls, budgets
+count only rounds that ran, and a plan can name the issues it waits for. The engine names the reason
+of each refusal and each wait for a person. The protocol is 1.10, and the state document's schema
+version is 8, which a pin moved back to an earlier release refuses. NexKit's releases now ship first
+as prereleases.
+
+- A `report` that GitHub stops at any of its calls, and that `report-wait` runs again in the same
+  run, ends as one that nothing stopped (#1686, #1726, #1687, #1725, #1688, #1731, #1722, #1741,
+  #1737, #1750). It carries out the stage stop that its first try stored, ends merged after a merge
+  that went through, posts the round's review once and starts an automatic fix round once. Before,
+  such a report could end with the step to report a NexKit issue, as after
+  `The item has no pending runAgent to answer.`, or post a review or start a round twice. A GitHub
+  error while an item's stored state is read reaches its caller instead of reading as no state
+  (#1735, #1747). See [Failure handling](docs/failure-handling.md#failure-handling).
+- A `report` that GitHub's API rate limit stops beyond its in-job wait pauses on a `githubLimit`
+  wait that the engine stores, and its round starts again after the reset (#1708, #1721, #1711,
+  #1727). Every limit wait is shown from one table, so a round resumed after the rate limit no
+  longer names the usage limit (#1709, #1724). While `report` waits in its job, the round's comment
+  shows the ⏸️ line (#1712, #1782). A report whose try after the reset fails another way is paused
+  and started again by the sweep, and a paused fix round starts again as a review of its pushed
+  commit (#1723, #1742). See [Resuming after the reset](docs/usage-limits.md#resuming-after-the-reset).
+- A rate limit, a server error or a dropped connection while NexKit reads the issues above a part
+  of a split no longer refuses the part's merge. A round's report runs again after its wait and
+  merges (#1802, #1809), and a merge that a sweep or an approval tries again waits as
+  `split_waiting` for the next sweep (#1803, #1810). See
+  [Automatic merge](docs/merges-and-waits.md#automatic-merge).
+- A sweep, `step` run or waiting run that GitHub never starts is sent once more by the job that sent
+  it, within about 3 minutes, instead of waiting for a later sweep or the hourly run (#1748,
+  #1752). A sweep or waiting run lost twice fails its job with an error that names a GitHub Actions
+  outage. Every dispatch goes through one sender (#1728, #1746). See
+  [Replaced sweeps and lost steps](docs/work-without-a-command.md#replaced-sweeps-and-lost-steps).
+- A sweep saves what it read, with each answer's ETag, as the `nexkit-sweep-reads` artifact, and
+  the next sweep loads it after a check of where it came from, so an item that did not change costs
+  no charged call (#1794, #1801, #1795, #1808, #1796, #1835). Each job's log lists its charged calls
+  by kind of request (#1792, #1799). See
+  [What a sweep reads and what it costs](docs/autopilot.md#what-a-sweep-reads-and-what-it-costs).
+- An automatic fix round counts toward `fix.max_auto_rounds` only when it ends after running, and a
+  conflict round toward `conflicts.max_rounds` only when its agent gives a result (#1745, #1790,
+  #1733, #1807). A round that GitHub never ran, that stopped on transient errors after its last
+  wait, or that stopped at a usage limit with no reset gives its count back (#1743, #1753). The
+  host keeps no count of its own, and `auto_fixes` leaves the pull request's state comment, which
+  an older comment loses without error (#1663, #1676, #1744, #1760). See
+  [Failure handling](docs/failure-handling.md#failure-handling).
+- A writer's comment or edit that arrives while a round's report runs starts the fix round that
+  carries it on, and nobody is asked to approve first (#1683, #1717). A writer's `/nexkit review`
+  after a person's push is no longer lost (#1703, #1740). A move of the base branch stops a round in
+  its review, as it stopped one in its checks, and the next round starts at once (#1813, #1820). A
+  pull request that waits for the default branch's failure is checked and reviewed again when the
+  wait ends, and counts no fix round (#1817, #1822). See
+  [When the base branch moves](docs/base-branch.md#failing-checks-the-default-branch-has).
+- A plan can name open issues that must close first. Autopilot marks the issue, or each part of a
+  split, *blocked by* them and starts nothing until they close (#1805, #1821, #1804, #1811). A
+  blocked `/nexkit go` can say which answer waits for an open issue, and that answer holds the round
+  until the issue closes (#1806, #1824). A plan that stops as blocked, on an error or at its time
+  limit leaves the issue waiting for a person, autopilot no longer plans again by itself after a
+  plan error, and a writer's second `/nexkit plan` starts at once (#1763, #1791). See
+  [Answers and splits](docs/work-without-a-command.md#answers-and-splits).
+- The engine names why it refuses a request, starts no conflict round or starts no branch update,
+  and why an item waits for a person, such as a change of requirements that no round carries or a
+  close that GitHub refused (#1671, #1714, #1695, #1715, #1696, #1830, #1832, #1836). A plan's wait
+  for a person comes from the step that stores its result (#1697, #1706). `nexkit status` lists
+  *Needs a person* from the stored state alone, worded by one table (#1698, #1710). Protocol 1.10
+  adds `reason`, `waitFor` and `updateWithheld` to the `step` answer, `cause` to `needPerson`,
+  `refused` to a close's result, `limit.for` to `actionLost`, and `prerequisites` and `waits_for`
+  to the plan and implement results. See [Local commands](docs/commands.md#local-commands).
+- Each release ships first as the prerelease `vX.Y.Z-rc.N`, which NexKit's own repository runs
+  before the release is published on the same commit (#1837, #1838). `nexkit status` and
+  `nexkit doctor` fetch a pinned prerelease as a release. See
+  [Which release a local command runs](docs/commands.md#which-release-a-local-command-runs).
+
 ## 7.4.0
 
 Fixes and one improvement for runs that stop at a usage limit, a time-out or GitHub's API rate

@@ -2171,6 +2171,11 @@ def _reportless(gh, cfg, issue, comment, run, record, start, target, now, stale=
     )
 
 
+# What a paused run comment's `limited` holds when GitHub's rate limit stopped the command in
+# `route`, before its round began (`maintain.limited_command`).
+LIMITED_IN_ROUTE = "route"
+
+
 def _handed_on(gh, issue, comment, run, start, now, cfg, what, write=False, pull=None):
     """The step for a run that handed the work on to a run it started, when that run has
     not started: a continued run, or a round that started the next one by itself. One
@@ -2186,6 +2191,19 @@ def _handed_on(gh, issue, comment, run, start, now, cfg, what, write=False, pull
     if at is None or now - at <= wait:
         return None
     do = UNSTARTED_PULL_DO.format(pull=pull) if pull else UNSTARTED_DO
+    if run.get("limited") == LIMITED_IN_ROUTE:
+        # The writer's command that a rate limit stopped in `route` starts once more, and only
+        # once (`maintain.limited_command`): when that start never ran either, the writer is told
+        # to comment it again, as the reply to a refused start says.
+        from .host import UNREAD_DO, UNREAD_PULL_DO  # host imports this module
+
+        why = (
+            f"{pauses.PAUSES['githubLimit'].name} stopped the command again after NexKit "
+            "started it once"
+        )
+        return _step(
+            issue, "waits", person(UNREAD_PULL_DO.format(pull=pull) if pull else UNREAD_DO, why)
+        )
     if not found:
         why = f"{what} did not start within six hours"
         return _step(issue, "waits", person(do, why))
@@ -2261,8 +2279,8 @@ def settle(gh, step):
             # The record of a rate limit is not a loss: the command starts again at once.
             run["limited"] = True
             line = (
-                "GitHub's API rate limit stopped this run's report, and it has reset. NexKit "
-                "starts the command again."
+                f"{pauses.PAUSES['githubLimit'].opening}, and it has reset. NexKit starts the "
+                "command again."
             )
         edit_run(gh, stale["number"], comment, run, line, comments)
         if run.get("head"):

@@ -1379,7 +1379,7 @@ class SweepTests(AutopilotCase):
         [shown] = [c for c in self.gh.run_comments(6) if c["id"] == comment["id"]]
         self.assertEqual((shown["run"]["status"], shown["run"]["limited"]), ("paused", True))
         self.assertEqual(shown["run"]["resume"]["at"], iso(reset))
-        self.assertIn("⏸️ GitHub's API rate limit stopped this run's report", shown["body"])
+        self.assertIn("⏸️ GitHub's API rate limit stopped this run", shown["body"])
         # Only the run that waits for the reset starts, and not the review itself.
         self.assertEqual([d["inputs"]["command"] for d in self.gh.dispatches], ["resume"])
         # A sweep that follows sees a run that waits, and starts nothing.
@@ -1487,6 +1487,27 @@ class SweepTests(AutopilotCase):
             (step["state"], step["command"], step["note"]), ("start", "go", "Keep it.")
         )
         self.assertIn("the run that continues it did not start", step["reason"])
+
+    def test_a_continued_run_that_a_rate_limit_stopped_in_route_never_starts_a_third_time(self):
+        self.issue(5)
+        self.planned(5)
+        nxt = {"command": "go", "number": "5", "note": "Keep it.", "auto": "resume:githubLimit"}
+        run = {"outcome": "paused", "next": nxt, "limited": autopilot.LIMITED_IN_ROUTE}
+        comment = self.run_comment(5, "go", status="continued", **run)
+        comment["updated_at"] = "2026-01-01T00:00:00Z"
+        # Within the wait, the run may still be on its way; after it, the writer is told to
+        # comment the command again, and no start follows, whatever the record says.
+        soon = datetime(2026, 1, 1, 0, 10, tzinfo=UTC)
+        self.assertEqual(
+            autopilot.assess(self.gh, self.cfg, self.gh.issues[5], {}, now=soon)["state"], "active"
+        )
+        for hours in (1, 7, 30):
+            late = datetime(2026, 1, 1, 0, 0, tzinfo=UTC) + timedelta(hours=hours)
+            step = autopilot.assess(self.gh, self.cfg, self.gh.issues[5], {}, now=late)
+            self.assertEqual((step["state"], step["person"]), ("waits", True), hours)
+            self.assertNotIn("command", step)
+            self.assertTrue(step["reason"].startswith(host.UNREAD_DO), step["reason"])
+            self.assertIn("GitHub's API rate limit stopped the command again", step["reason"])
 
     def test_a_retry_of_another_command_still_lets_a_stalled_round_start_once_more(self):
         self.issue(5)

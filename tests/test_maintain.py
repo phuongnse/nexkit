@@ -1,7 +1,12 @@
+import base64
+import io
+import json
 import unittest
+from datetime import UTC, datetime, timedelta
 from unittest import mock
 
-from nexkit import host, item_state, progress
+from nexkit import autopilot, host, item_state, progress
+from nexkit import maintain as maintain_module
 from nexkit import route as route_module
 from nexkit.github import GitHubError
 from nexkit.maintain import (
@@ -9,6 +14,7 @@ from nexkit.maintain import (
     CLOSED,
     ON_BASE_FAILED,
     STALE_BRANCHES,
+    TASKS,
     UNDECIDED,
     _rounds,
     close_on_base,
@@ -17,6 +23,7 @@ from nexkit.maintain import (
     delete_stale_branches,
     enabled,
     holding_commit,
+    limited_command,
     maintain,
     send_part_end,
 )
@@ -1047,6 +1054,151 @@ class ConfirmationTests(unittest.TestCase):
         for task in ("criteria", "confirmed"):
             self.assertTrue(enabled(task, make_config(merge={"auto": True})))
             self.assertFalse(enabled(task, make_config(merge={"auto": False})))
+
+
+class LimitedCommandTests(unittest.TestCase):
+    """A writer's command that GitHub's rate limit stopped in `route` (`limited_command`)."""
+
+    NOW = datetime(2026, 12, 18, 9, 0, tzinfo=UTC)
+
+    def setUp(self):
+        self.gh = FakeGitHub()
+        self.cfg = make_config()
+        self.gh.add_issue(7)
+        self.slept = []
+
+    def decision(self, actor="olivia", command="plan", reset_in=5, target=7, **fields):
+        reset = self.NOW + timedelta(minutes=reset_in)
+        return {
+            "action": "maintain",
+            "task": "limited",
+            "target": target,
+            "on_pull": False,
+            "command": command,
+            "note": "",
+            "comment_id": 31,
+            "actor": actor,
+            "reset": autopilot.iso(reset),
+            "at": autopilot.iso(self.NOW),
+            **fields,
+        }
+
+    def sleep(self, seconds):
+        self.slept.append(seconds)
+
+    def run_job(self, gh=None, decision=None, **kw):
+        with mock.patch("sys.stderr", io.StringIO()):
+            return limited_command(
+                gh or self.gh,
+                self.cfg,
+                decision or self.decision(),
+                "nexkit.yml",
+                "main",
+                now=lambda tz=None: self.NOW,
+                sleep=self.sleep,
+                **kw,
+            )
+
+    def test_it_sleeps_until_a_second_after_the_reset_and_calls_github_before_it_never(self):
+        refusing = support.Stopping(
+            self.gh, error=GitHubError(403, "API rate limit exceeded"), everything=True
+        )
+
+        def sleep(seconds):
+            self.slept.append((seconds, len(refusing.calls)))
+            refusing.recover()
+
+        with mock.patch("sys.stderr", io.StringIO()):
+            limited_command(
+                refusing,
+                self.cfg,
+                self.decision(),
+                "nexkit.yml",
+                "main",
+                now=lambda tz=None: self.NOW,
+                sleep=sleep,
+            )
+        self.assertEqual(self.slept, [(301.0, 0)])
+
+    def test_a_reset_that_has_passed_sleeps_no_time(self):
+        self.run_job(decision=self.decision(reset_in=-3))
+        self.assertEqual(self.slept, [0.0])
+
+    def test_a_writer_stores_the_command_and_the_engines_wait_and_a_resume_step_follows(self):
+        lines = self.run_job()
+        self.assertEqual(len(lines), 1)
+        doc = item_state.read(self.gh, 7)[1]
+        [wait] = [w for w in doc["waits"] if w["for"] == "githubLimit"]
+        self.assertEqual(wait["until"], "2026-12-18T09:05:00Z")
+        # The writer's command was stored (`comment-31`), and the wait holds it back: the engine
+        # counts no loss, and the writer's command stays theirs.
+        self.assertIn("comment-31", doc["recentEvents"])
+        self.assertEqual(doc["state"], "planning")
+        self.assertEqual(
+            [(a["kind"], a["until"]) for a in doc["pending"]], [("wait", "2026-12-18T09:05:00Z")]
+        )
+        self.assertEqual((doc["rounds"]["counted"], doc["again"].get("lost", 0)), (0, 0))
+        self.assertTrue(doc["again"]["person"])
+        [paused] = self.gh.run_comments(7)
+        self.assertEqual(paused["run"]["status"], "paused")
+        self.assertEqual(paused["run"]["limited"], "route")
+        self.assertEqual(paused["run"]["resume"]["for"], "githubLimit")
+        self.assertEqual(paused["run"]["resume"]["at"], "2026-12-18T09:05:00Z")
+        [step] = self.gh.dispatches
+        self.assertEqual(
+            step["inputs"],
+            {
+                "command": "step",
+                "number": "7",
+                "note": f"resume {paused['id']}",
+                "auto": "false",
+            },
+        )
+
+    def test_a_person_who_cannot_write_gets_the_reply_and_nothing_is_stored_or_sent(self):
+        self.run_job(decision=self.decision(actor="bob"))
+        [reply] = self.gh.comments(7)
+        self.assertEqual(reply["body"], "@bob needs write access to run NexKit commands")
+        self.assertEqual((item_state.read(self.gh, 7), self.gh.dispatches), ((None, None), []))
+
+    def test_a_command_that_the_engine_refuses_gets_the_reply_route_gives(self):
+        self.gh.close_issue(7)
+        self.run_job()
+        [reply] = self.gh.comments(7)
+        self.assertEqual(reply["body"], "The issue is closed")
+        self.assertEqual(self.gh.dispatches, [])
+
+    def test_a_state_that_the_schema_refuses_gets_the_report_a_nexkit_issue_reply(self):
+        doc = {"schemaVersion": 8, "revision": 3, "item": "7", "newField": 1}
+        data = base64.b64encode(json.dumps(doc).encode()).decode()
+        self.gh.comment(7, f"### NexKit state\n\n{item_state.PREFIX}{data} -->")
+        self.run_job()
+        [_, reply] = self.gh.comments(7)
+        self.assertTrue(reply["body"].startswith(host.UNFIT_DO), reply["body"])
+        self.assertEqual(self.gh.dispatches, [])
+
+    def test_github_that_still_refuses_after_the_wait_gets_the_reply_to_comment_again(self):
+        self.gh.comments_errors[7] = GitHubError(403, "API rate limit exceeded for installation")
+        self.run_job()
+        [reply] = self.gh.issue_comments[7]
+        self.assertTrue(reply["body"].startswith(host.UNREAD_DO), reply["body"])
+        self.assertEqual(self.gh.dispatches, [])
+        # A reply that GitHub refuses too fails the job, with the error that stopped it.
+        stopping = support.Stopping(self.gh, at=("comment", 0), error=GitHubError(502, "Bad"))
+        self.gh.issue_comments[7].clear()
+        with self.assertRaises(GitHubError) as raised:
+            self.run_job(gh=stopping)
+        self.assertEqual(raised.exception.status, 403)
+
+    def test_the_task_has_no_setting_and_the_maintain_job_runs_it(self):
+        self.assertEqual(TASKS["limited"], ())
+        self.assertTrue(enabled("limited", make_config(usage_limit={"resume": False})))
+        decision = self.decision(reset_in=-3)
+        with mock.patch.object(maintain_module, "limited_command", return_value=["ran"]) as ran:
+            self.assertEqual(
+                maintain(self.gh, decision, self.cfg, workflow="w", ref="main"), ["ran"]
+            )
+        ran.assert_called_once_with(self.gh, self.cfg, decision, "w", "main")
 
 
 if __name__ == "__main__":

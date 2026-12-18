@@ -41,7 +41,7 @@ PAUSES = {
     "githubLimit": Pause(
         "GitHub's API rate limit",
         "GitHub's API rate limit",
-        "GitHub's API rate limit stopped this run's report",
+        "GitHub's API rate limit stopped this run",
         None,
         "Paused at GitHub's API rate limit",
         "github",

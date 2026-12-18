@@ -429,12 +429,11 @@ def save_state(gh, pr, comment_id, state, read, tries=TRIES):
     return comment_id, json.loads(json.dumps(written))
 
 
-def show_command(gh, decision, status, text="", comments=None, **fields):
-    """Post or edit the comment for this run of an issue command. `fields` go into its
-    marker, such as the outcome."""
-    issue = decision["issue"]
+def command_run(comments, decision, status, **fields):
+    """(comment_id, run) of this run's comment for an issue command, from the issue's `comments`:
+    the id of the comment it already has, or None, and the run's marker with `fields`, such as
+    the outcome."""
     url = run_url()
-    comments = gh.comments(issue) if comments is None else comments
     comment_id, previous = find_run(comments, url)
     run = {"url": url, "command": COMMANDS[decision["action"]], "status": status, **fields}
     why = decision.get("started_by") or (previous or {}).get("why")
@@ -453,6 +452,15 @@ def show_command(gh, decision, status, text="", comments=None, **fields):
     if decision.get("setup"):
         # Which setup an implement round's checks ran, for a round stopped in its checks.
         run["setup"] = decision["setup"]
+    return comment_id, run
+
+
+def show_command(gh, decision, status, text="", comments=None, **fields):
+    """Post or edit the comment for this run of an issue command. `fields` go into its
+    marker, such as the outcome."""
+    issue = decision["issue"]
+    comments = gh.comments(issue) if comments is None else comments
+    comment_id, run = command_run(comments, decision, status, **fields)
     save_run(gh, issue, comment_id, render_run(run, text), comments)
 
 

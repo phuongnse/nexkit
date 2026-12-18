@@ -97,7 +97,7 @@ Each run comment's hidden marker is machine-readable. It holds the command or ro
 | `ci_wait` | What an automatic merge waits for in CI. |
 | `held_back` | What autopilot held back: a `merge`, a `fix` or `conflicts`. |
 | `next` | The inputs of the run that NexKit started or waits to start. |
-| `limited` | True when GitHub's API rate limit stopped the run's report. |
+| `limited` | True when GitHub's API rate limit stopped the run's report, and `route` when it stopped a writer's command in `route`, before its round began: a sweep then never starts that command's continued run again, and the writer is told to comment it again. |
 | `updated_branch` | True when the round updated its branch to run again. |
 | `setup_updated` | The head after that update. |
 | `setup_failure` | The signature of a failed `setup`. |

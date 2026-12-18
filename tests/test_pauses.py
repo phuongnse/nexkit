@@ -99,7 +99,7 @@ class PausesTests(unittest.TestCase):
         line = pauses.paused_line("githubLimit", "`/nexkit review` on #6", UNTIL, True)
         self.assertEqual(
             line,
-            "⏸️ GitHub's API rate limit stopped this run's report. NexKit runs `/nexkit review` "
+            "⏸️ GitHub's API rate limit stopped this run. NexKit runs `/nexkit review` "
             "on #6 again after it resets, at 17:57 UTC on 2026-12-17. "
             "A new command here replaces this.",
         )

@@ -597,7 +597,11 @@ class ApprovedMergeTests(RoundCase):
         cfg = make_config(merge={"auto": True}, autopilot={"enabled": True})
         data = collect(self.gh, cfg, workers=1)
         self.assertEqual(data["pull_requests"][0]["state"], "ready")
-        self.assertIn({"number": 6, "kind": "pull_request", "reason": reason}, data["needs_person"])
+        # Status words the pull request's stored reason, and autopilot's wait names the reopening.
+        stored = item_state.read(self.gh, 5)[1]
+        words = host.attention_words(stored["attention"], stored, pull=6, base="main")
+        self.assertIn({"number": 6, "kind": "pull_request", "reason": words}, data["needs_person"])
+        self.assertIn({"number": 5, "kind": "issue", "reason": reason}, data["needs_person"])
         [step] = [s for s in autopilot.preview(self.gh, cfg)[1] if s["number"] == 5]
         self.assertEqual((step["state"], step["reason"], step["person"]), ("waits", reason, True))
         # The item still waits for its merge, so an approval merges it.

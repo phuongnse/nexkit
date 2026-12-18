@@ -6,13 +6,13 @@ For the stops of a plan, see [When a plan needs a person](needs-a-person-plans.m
 
 ## When NexKit waits for a person
 
-NexKit mentions `notify` at most of these stops, and `nexkit status` lists each item under *Needs a person* with its reason. A few results are for a person to check, not work to do. Each entry says what the person who decides, or a session working for them, does (see [Who does what](how-it-works.md#who-does-what)).
+NexKit mentions `notify` at most of these stops, and `nexkit status` lists an item under *Needs a person* with the reason that the item's stored state names. A few results are for a person to check, not work to do. Each entry says what the person who decides, or a session working for them, does (see [Who does what](how-it-works.md#who-does-what)).
 
 Never guess a cause. A cause counts only when a run log, a trace or a result file shows it.
 
 ### What a mention says
 
-Every mention, and every reason under *Needs a person*, says what to do, why NexKit does not do it itself, and where to look. The mention for each outcome of a run, and for an engine refusal, is:
+Every mention, and every reason under *Needs a person*, says what to do, why NexKit does not do it itself, and where to look. `nexkit status` words the engine's stored reason from one table in the GitHub host, so its words may differ from the mention's. The mention for each outcome of a run, and for an engine refusal, is:
 
 | Outcome | `@owner a person is needed: …` | It also names |
 |---|---|---|
@@ -50,9 +50,11 @@ Every mention, and every reason under *Needs a person*, says what to do, why Nex
 | `paused`, not resumed | post the command again once the usage limit has reset. The agent hit its usage limit, and NexKit does not resume this run | |
 | `retry_waiting`, long past its time | post the command again, and check that NexKit's workflow has its `schedule` trigger. It was to run again after a transient error, and no run started it | the time it was to run |
 
+`nexkit status` lists none of these stops: `close_failed`, `on_base_failed`, a refused close of a pull request, and a merge that waits for required checks on an issue that autopilot does not look at. The engine stores no reason for them, since it has already decided the end or the accept, and only the mention names the step.
+
 Without autopilot, the `agent_error`, `agent_failed` and `publish_failed` rows say to delete the `### NexKit state` comment, or to push a commit to a pull request and comment `/nexkit review`.
 
-Questions, checklist items and criteria to decide or confirm are listed whole, as the comment lists them, so a person decides from the mention alone. Only a list longer than `LISTED_LIMIT` (`nexkit/report.py`) characters ends early, at the end of a word. The mention then says so and names the comment that has the list whole. `nexkit status` gives the same reason, one item to a line.
+Questions, checklist items and criteria to decide or confirm are listed whole, as the comment lists them, so a person decides from the mention alone. Only a list longer than `LISTED_LIMIT` (`nexkit/report.py`) characters ends early, at the end of a word. The mention then says so and names the comment that has the list whole. `nexkit status` lists the stored questions, one to a line, and points to the round's comment or the plan comment for checklist items and criteria.
 
 Text that an agent, GitHub or a person wrote is quoted whole, in a code span when it is one short line, else in a fenced block ([Agent output](security.md#agent-output)). A login goes in a code span, so a mention reaches only `notify`. Autopilot reasons do too: `opened by @someone, who cannot write to the repository`.
 
@@ -84,11 +86,11 @@ Check each listed criterion as [Reviewing a pull request](how-it-works.md#review
 
 The mention names the run's id, and says that its state was stored more than `autopilot.lost_after_minutes` minutes ago, that the run never started and that no run will carry it out. A sweep let the run go, and either the last review of the head did not pass or the run was a plan, implement or review run.
 
-Comment the command that the mention names, such as `/nexkit fix` on the pull request, or `/nexkit review` or `/nexkit plan` on the issue, or push a commit yourself. `nexkit status` lists this reason in place of the earlier reason of the round's comment. See [A stored agent run that never started](work-without-a-command.md#a-stored-agent-run-that-never-started).
+Comment the command that the mention names, such as `/nexkit fix` on the pull request, or `/nexkit review` or `/nexkit plan` on the issue, or push a commit yourself. `nexkit status` lists the item with the engine's reason, which says that the run never started. See [A stored agent run that never started](work-without-a-command.md#a-stored-agent-run-that-never-started).
 
 ### NexKit's engine refused to decide the next step
 
-NexKit's engine decides what an issue or pull request does next. When it refuses to decide, the mention and `nexkit status` under *Needs a person* quote its reason: "NexKit's engine refused to decide its next step: `…`". The step in front of the reason depends on the cause of the refusal, and never names a command that the same cause would refuse again. Below, `#N` stands for the number of the issue's open NexKit pull request.
+NexKit's engine decides what an issue or pull request does next. When it refuses to decide, the mention quotes its reason, and `nexkit status` under *Needs a person* quotes it only through autopilot's wait: "NexKit's engine refused to decide its next step: `…`". The step in front of the reason depends on the cause of the refusal, and never names a command that the same cause would refuse again. Below, `#N` stands for the number of the issue's open NexKit pull request.
 
 - **Someone else changed a comment of NexKit.** Without an open pull request, the step is "read the comment, then carry the issue on with `/nexkit plan` or `/nexkit go` on it, which set the comment aside, or delete the comment to hand the issue back to autopilot". With pull request #N, it is "read the comment, then delete it, since no command sets a changed comment aside while NexKit pull request #N is open". See [A comment of NexKit was changed by someone else](#a-comment-of-nexkit-was-changed-by-someone-else).
 - **GitHub or the configuration could not be read.** This includes GitHub refusing a read, such as a rate limit, while NexKit reads the item's stored state for a command. Without an open pull request, the step is "once GitHub answers again and NexKit's configuration loads, carry the issue on with `/nexkit plan` or `/nexkit go`". With pull request #N, it is "once GitHub answers again and NexKit's configuration loads, comment `/nexkit review` on pull request #N". A person's own pull request gets the pull request step too, since `/nexkit review` is the command that it takes.

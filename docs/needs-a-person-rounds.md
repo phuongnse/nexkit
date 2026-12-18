@@ -32,7 +32,7 @@ NexKit closes a pull request this way only when the base branch already holds it
 
 The pull request had `conflicts.max_rounds` automatic conflict rounds, and no more start by themselves. Read the last one. When it was blocked on a choice, answer it with `/nexkit plan <decisions>` on the issue, as `/nexkit fix` is refused then. Otherwise comment `/nexkit fix` yourself, with any rule the conflict needs, such as which side's numbering to keep. A round that ended as `conflicting` is the same case: its commit conflicted with the base branch, so its checks and review did not run.
 
-NexKit posts no reply when its own conflict round is refused for this reason. `nexkit status` gives this step. A person's own `/nexkit fix` that the engine refuses still gets a reply.
+NexKit posts no reply when its own conflict round is refused for this reason. `nexkit status` gives this step for a change that conflicts, when its stored state waits with `acceptRefused`. A person's own `/nexkit fix` that the engine refuses still gets a reply.
 
 ### A round ended as `stop_failed`
 

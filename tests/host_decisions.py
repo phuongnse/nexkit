@@ -145,9 +145,7 @@ ALLOWED = {
     "report.report": (1, REASON),
     "report.required_checks": (1, NOT_ITEM),
     "state.next_round": (1, COUNT),
-    "status.collect": (2, REASON),
-    "status.issue_item": (2, REASON),
-    "status.pull_item": (2, both(COUNT, REASON)),
+    "status.collect": (1, REASON),
 }
 
 

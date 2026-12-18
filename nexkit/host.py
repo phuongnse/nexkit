@@ -483,7 +483,18 @@ import os
 import re
 import time
 
-from . import autopilot, item_state, pauses, program, progress, protocol, textutil, usage
+from . import (
+    autopilot,
+    item_state,
+    pauses,
+    program,
+    progress,
+    protocol,
+    refusal,
+    report,
+    textutil,
+    usage,
+)
 from . import config as configuration
 from .checks import failing_signatures
 from .github import TRUSTED_ASSOCIATIONS, GitHubError
@@ -4463,6 +4474,214 @@ def _review_output(review):
         "previous_findings": [],
         "checklist": checklist,
     }
+
+
+def _stored_questions(state):
+    """The questions that the stored state waits for a person to answer: a round's, else the
+    plan's."""
+    asked = state.get("questions") or {}
+    return asked.get("items") or (state.get("plan") or {}).get("questions") or []
+
+
+def _engine_text(why, attention):
+    """`why`, then the engine's own text of the stored attention, quoted whole."""
+    found = str((attention or {}).get("text") or "").strip()
+    if not found:
+        return why
+    return textutil.followed(why, f"The engine says: {autopilot.quoted(found)}")
+
+
+def _approval_words(attention, state, pull, base):
+    plan = state.get("plan") or {}
+    if plan.get("tooLarge"):
+        return report.TOO_LARGE
+    if plan.get("noChange"):
+        return report.NO_CHANGE_PLAN
+    return (
+        "read the plan, then comment `/nexkit go` to implement it, or `/nexkit plan <changes>` "
+        "to change it",
+        "the plan waits for the approval of a person",
+    )
+
+
+def _question_words(attention, state, pull, base):
+    if pull:
+        do = (
+            f"answer the questions with `/nexkit fix <answers>` on pull request #{pull}, or "
+            "`/nexkit plan <answers>` on the issue to plan it anew"
+        )
+        why = "the agent stopped at a decision that is the owner's to make"
+    else:
+        do = "answer the plan's questions with `/nexkit plan <answers>`"
+        why = "the plan asks for decisions that are the owner's to make"
+    items = _stored_questions(state)
+    if items:
+        do = report._listed(do, report._question_lines(items), "the plan comment")
+    return do, why
+
+
+def _split_words(attention, state, pull, base):
+    reason = attention["reason"]
+    parts = (state.get("plan") or {}).get("parts")
+    if reason == "splitDepth":
+        return autopilot.DEPTH_DO, autopilot.DEPTH_REASON.format(depth=state.get("depth") or 0)
+    if reason == "tooManyParts":
+        return autopilot.SPLIT_DO, f"its plan has {parts} parts again, more than autopilot files"
+    if reason == "noParts":
+        why = "its plan is too large for one session and suggests no parts again"
+        return autopilot.SPLIT_DO, why
+    return autopilot.SPLIT_DO, "the parts of its plan are titled like the issue again"
+
+
+def _handmade_words(attention, state, pull, base):
+    return autopilot.protected_reason((state.get("plan") or {}).get("protected") or [])
+
+
+def _untrusted_words(attention, state, pull, base):
+    if pull:
+        return (
+            autopilot.TRUST_DO,
+            "someone without write access edited it after a writer vouched for it, so NexKit "
+            "does not merge its pull request",
+        )
+    return autopilot.UNTRUSTED_REASON
+
+
+def _reopened_words(attention, state, pull, base):
+    if pull:
+        return autopilot.REOPENED
+    return (
+        "comment `/nexkit plan` to plan it again",
+        "it was closed and opened again, and NexKit had decided its outcome before",
+    )
+
+
+def _split_kept_words(attention, state, pull, base):
+    part = attention.get("ref")
+    if part:
+        return autopilot.KEPT_PART_DO.format(part=part), "a revised split dropped it"
+    return autopilot.UNFILED_DO, "not every part of its split was filed"
+
+
+def _no_pull_words(attention):
+    """The words for a stop that names a pull request, when the issue has no open one."""
+    do = "read the issue's comments for why, then comment `/nexkit plan <changes>` to plan it anew"
+    why = "the engine waits for a person, and the issue has no open pull request"
+    return do, _engine_text(why, attention)
+
+
+def _accept_words(attention, state, pull, base):
+    if not pull:
+        return _no_pull_words(attention)
+    if attention.get("cause") == "requirementsUncarried":
+        return report.CARRY_DO.format(pr=pull), report.CARRY_WHY
+    return report.READY
+
+
+def _decide_words(attention, state, pull, base):
+    where = f"the round's comment on #{pull}" if pull else "the plan comment"
+    if attention["reason"] == "personChecklistItem":
+        return (
+            f"decide the checklist items in {where}: approve the pull request to accept them, "
+            "or comment `/nexkit fix <what to change>`",
+            "only a person decides them, and the review found them not met",
+        )
+    return (
+        "confirm the acceptance criteria that the review could not verify, from the diff and "
+        f"the checks, then merge the pull request; {where} lists them",
+        "the review could not verify them from the diff and the checks",
+    )
+
+
+def _refused_words(attention, state, pull, base):
+    if not pull:
+        return _no_pull_words(attention)
+    if (state.get("observed") or {}).get("conflicts"):
+        return (
+            f"comment `/nexkit fix` on pull request #{pull}, with any rule the conflict needs",
+            f"it conflicts with `{base}`, and NexKit starts no more rounds to resolve it",
+        )
+    return refusal.FALLBACK_DO, _engine_text("GitHub refused the automatic merge", attention)
+
+
+def _used_up_words(attention, state, pull, base):
+    do = (
+        "comment `/nexkit fix <instructions>` for what still fails, push a commit yourself, or "
+        "close the pull request"
+    )
+    why = "checks or review still need attention, and no automatic fix rounds remain"
+    return do, _engine_text(why, attention)
+
+
+def _blocked_words(attention, state, pull, base):
+    """A round or run that the agent stopped before it finished, as `report` words it."""
+    do, why = report.BLOCKED_NOTHING
+    if pull:
+        do = report.BLOCKED_NOTHING_PULL_DO
+    return do, _engine_text(why, attention)
+
+
+def _failed_words(attention, state, pull, base):
+    if pull:
+        do = (
+            f"read the last round's comment on #{pull} for why, then comment `/nexkit fix "
+            "<instructions>` on the pull request, or `/nexkit plan <changes>` on the issue to "
+            "plan it anew"
+        )
+        why = f"the last round of #{pull} failed"
+    else:
+        do = "read the run's comment and log for why it failed, then comment `/nexkit plan`"
+        why = "the last run failed"
+    return do, _engine_text(why, attention)
+
+
+def _outage_words(attention, state, pull, base):
+    do = autopilot.OUTAGE_DO.format(command="the dispatched run")
+    return do, _engine_text("GitHub lost the run that NexKit dispatched", attention)
+
+
+def _unknown_words(attention, state, pull, base):
+    """A reason of a newer release: the engine's text, and where to read more."""
+    do = "read the item's comments for why NexKit waits, then comment what it needs"
+    return do, _engine_text("the engine waits for a person", attention)
+
+
+# What `nexkit status` says for each reason that a stored state waits for a person, from the
+# pages on when a person is needed. A word is the whole text, or the step and its why.
+ATTENTION_WORDS = {
+    "approval": _approval_words,
+    "question": _question_words,
+    "handMadeChange": _handmade_words,
+    "unverifiableCriterion": _decide_words,
+    "personChecklistItem": _decide_words,
+    "accept": _accept_words,
+    "acceptRefused": _refused_words,
+    "roundsUsedUp": _used_up_words,
+    "splitIncomplete": _split_kept_words,
+    "blocked": _blocked_words,
+    "failed": _failed_words,
+    "roundFailed": _failed_words,
+    "untrusted": _untrusted_words,
+    "reopened": _reopened_words,
+    "outage": _outage_words,
+    "askedAgain": lambda attention, state, pull, base: autopilot.REPEATED,
+    "closeRecommended": lambda attention, state, pull, base: autopilot.CLOSE_UNFOUNDED,
+    "splitDepth": _split_words,
+    "tooManyParts": _split_words,
+    "noParts": _split_words,
+    "partTitles": _split_words,
+    "replanRecommended": lambda attention, state, pull, base: autopilot.REPLAN_IN_PULL,
+}
+
+
+def attention_words(attention, state, pull=None, base=None):
+    """What `nexkit status` says for the reason of `attention`, the stored attention or a
+    pending `needPerson` action of the work item whose state document is `state`: the step and
+    its why, from `ATTENTION_WORDS`. `pull` is the number of the item's open NexKit pull request
+    and `base` its base branch. The engine chose the reason: this words it and decides no step."""
+    words = ATTENTION_WORDS.get(attention["reason"], _unknown_words)
+    do = words(attention, state, pull, base)
+    return do if isinstance(do, str) else autopilot.person(*do)
 
 
 def _round_end(answer, recheck, merged=False):

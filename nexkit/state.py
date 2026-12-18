@@ -534,6 +534,8 @@ def plan_record(output, passed=(), comments=1):
     protected = [(p or "").strip() for p in protected_of(output)][:20]
     if protected:
         data["protected_paths"] = protected
+    if needed := prerequisite_numbers(output):
+        data["prerequisites"] = needed
     finding = filled(output.get("no_change"))
     if finding:
         lines = passed_lines(passed)
@@ -611,9 +613,9 @@ def depends_on(part, number):
 
 
 def prerequisite_numbers(item):
-    """The issue numbers that the plan's split `item` names as `prerequisites`: ints above 0 and
-    not bools, each once, in order, at most 10. The agent's numbers are only checked as numbers
-    here; `autopilot.prerequisites` checks them against GitHub."""
+    """The issue numbers that the plan, or the plan's split `item`, names as `prerequisites`: ints
+    above 0 and not bools, each once, in order, at most 10. The agent's numbers are only checked
+    as numbers here; `autopilot.prerequisites` checks them against GitHub."""
     found = item.get("prerequisites")
     if not isinstance(found, list):
         return []

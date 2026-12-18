@@ -78,7 +78,7 @@ For people, and agents, who change NexKit itself.
 | [A revised split on GitHub](github-host-splits.md) | How the GitHub host rewrites, files, closes and keeps the parts of a split that the engine revises, and tells the engine | You change how the host carries out a revised split |
 | [GitHub's runner and what it observes](github-host-runner.md) | How GitHub runs a stage's agent, and the facts that only GitHub shows the engine | You change the agent job or what the host sends from GitHub |
 | [Roadmap](roadmap.md) | NexKit's features, one milestone each, done and under way | You need a feature's milestone or the work under way |
-| [Delivery](delivery.md) | Which issue a session takes, pull requests, labels and milestones, NexKit on this repository, and releases | You take an issue, open a pull request or prepare a release |
+| [Delivery](delivery.md) | Which issue a session takes, pull requests, labels and milestones, NexKit on this repository, changing a rule, and releases | You take an issue, open a pull request, change a rule or prepare a release |
 | [Testing](testing.md) | Which check covers what, the rules for tests, exceptions to a check and the smoke test | You add a test, or change what a check covers |
 | [Decisions](decisions.md) | The choices behind NexKit's rules, each with its reasons, one file per decision, listed in the index | You change a rule, or make a choice that is costly to undo |
 | [Writing the docs](writing-docs.md) | What goes in which doc, decisions, style, structure, and how the docs stay correct | You write or change any doc |

@@ -15,7 +15,7 @@ This page is for people who use NexKit on a repository and see a round merge its
 
 This section covers a base branch that moves while an implement or fix round runs.
 
-An implement round starts its pull request at the base commit the agent started from, so the patch always applies. The pull request is then behind its base branch, which GitHub shows. `/nexkit fix` brings it up to date.
+An implement round starts its pull request at the base commit the agent started from, so the patch always applies. The pull request is then behind its base branch, which GitHub shows. It catches up only when its base branch's rules want it up to date, or when it conflicts with the base branch. An automatic fix round after failing checks also merges the base branch, as does a fix round whose `setup` fails on a head behind its base ([Failing checks](#failing-checks-the-base-branch-fixed), [Transient errors](merges-and-waits.md#transient-errors)). Otherwise it stays behind, and a person's `/nexkit fix` alone does not merge the base branch.
 
 Before it pushes an implement or fix round's commit, `publish` compares it with the base branch's tip, using git and no repository code. Branch protection can require up-to-date branches if a repository wants every round to include the latest base: `publish` then merges the base branch's tip after the round's commit when it merges cleanly. There are three outcomes:
 
@@ -47,7 +47,7 @@ GitHub's mergeability check decides that a pull request needs a merge, and git d
 
 An automatic conflict round therefore reads GitHub's flag when its context job starts. When git merges the base branch cleanly and GitHub still reports a conflict, the `agent` job runs no setup and no agent. It merges the base branch alone, and `publish` commits that merge as in step 4. The checks and the review then run on the new head. The round's comment says that git merged the base branch cleanly although GitHub reported a conflict.
 
-When GitHub reports the pull request as mergeable, or has not worked it out after the usual wait, a clean merge still ends the round as `up_to_date` with nothing pushed. The same holds when the branch already holds the base branch's tip. A person's `/nexkit fix` merges only when git finds a conflict.
+When GitHub reports the pull request as mergeable, or has not worked it out after the usual wait, a clean merge still ends the round as `up_to_date` with nothing pushed. The same holds when the branch already holds the base branch's tip. A person's `/nexkit fix` merges only when git finds a conflict, or when `setup` fails on a head behind its base.
 
 ### The agent's own merge
 
@@ -67,7 +67,7 @@ When the base branch has not moved, nothing is merged. An empty patch is then th
 
 The one exception is a cause outside the code: a package registry, a service or the network that failed while a check ran. The agent names it, with its evidence, in `cause` and sets `cause_outside`. The round then publishes nothing. Its checks and review run once more on the same commit, within the same run and automatic round. If they still fail, the round ends as `recheck_failed`, and a person decides with the agent's finding in the mention.
 
-Rounds a person starts with `/nexkit fix`, and automatic rounds that only blocking review findings started while the checks passed, merge the base branch only on a conflict. So they bring in no base changes that nobody asked for.
+Rounds a person starts with `/nexkit fix`, and automatic rounds that only blocking review findings started while the checks passed, merge the base branch only on a conflict, or when `setup` fails on a head behind its base. So, without either, they bring in no base changes that nobody asked for.
 
 ## Failing checks the default branch has
 

@@ -15,6 +15,7 @@ from .common import (
     DEFAULTS,
     FINAL,
     KEPT,
+    LIMITS,
     MARKERS,
     NOW,
     ROUND,
@@ -169,17 +170,33 @@ class Plumbing:
         )
         # The update that a conflict round's fix run waits for (`setup_update`) is its work too.
         work = work or (action["kind"] == "updateChange" and "conflictRound" in self.s["rounds"])
+        # So is a round's wait to run again, after a transient stop or at a limit: it is the run it
+        # waits for, which no longer comes. `move` cancels it before it ends the item's waits.
+        work = work or (
+            action["kind"] == "wait"
+            and self.state in ROUND
+            and any(
+                wait["id"] == action.get("wait") and wait["for"] in ("time", *LIMITS)
+                for wait in self.s["waits"]
+            )
+        )
         if work:
             self.end_round(False)
 
-    def end_round(self, ran):
+    def end_round(self, ran, update=False):
         """End the automatic fix round and the conflict round under way, if there are any. A
         round marked `toCount` holds no count yet: it counts once when it ran, and nothing when
         it did not. A round marked `automatic` holds its count already: it gives it back when it
         did not run, never below 0. A conflict round, marked `conflictRound`, holds none either:
         it adds one to `conflicts` when it ran. It is the only code that ends these markers,
-        raises `conflicts` or lowers `counted` (a test reads the source)."""
+        raises `conflicts` or lowers `counted` (a test reads the source). A branch update, with
+        `update`, ends no marker: it adds one to `updates` when it ran. It is the only code that
+        changes any budget of `BUDGETS`."""
         rounds = self.s["rounds"]
+        if update:
+            if ran:
+                rounds["updates"] = rounds.get("updates", 0) + 1
+            return
         if rounds.pop("toCount", None) and ran:
             rounds["counted"] += 1
         if rounds.pop("conflictRound", None) and ran:

@@ -187,6 +187,9 @@ MARKERS = {
     # otherwise, `failed` too.
     ("requirementsChanged",): (OPEN, None),
 }
+# Each budget in `rounds`, with the policy that limits it. Only `Step.end_round` raises one, when
+# a round ended and ran.
+BUDGETS = {"counted": "fixRounds", "conflicts": "conflictRounds", "updates": "conflictRounds"}
 # The records of `rounds` that the item keeps across states: what a version or a checks result
 # ends, or that stays for the prompts, and so that no state ends.
 RECORDS = (

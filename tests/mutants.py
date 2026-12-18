@@ -428,6 +428,17 @@ MUTANTS = {
         "new": """        rounds.pop("fixRound", None)
 """,
     },
+    # Cancelling the wait of a round that waits to run again, after a transient stop or at a
+    # limit, ends the round as one that ran. The conformance suite and the walker see it.
+    "cancelled-wait-counts-its-round": {
+        "path": PLUMBING,
+        "old": """            action["kind"] == "wait"
+            and self.state in ROUND
+""",
+        "new": """            False
+            and self.state in ROUND
+""",
+    },
     # A conflict round starts only while fewer than `conflictRounds` have run. The conformance
     # suite and the walker see it.
     "conflict-rounds-plus-one": {
@@ -450,10 +461,10 @@ MUTANTS = {
     # An update is counted apart from the conflict rounds. The conformance suite and the walker
     # see it.
     "updates-counted-as-conflict-rounds": {
-        "path": ACCEPTS,
-        "old": """        rounds["updates"] = rounds.get("updates", 0) + 1
+        "path": PLUMBING,
+        "old": """                rounds["updates"] = rounds.get("updates", 0) + 1
 """,
-        "new": """        rounds["conflicts"] += 1
+        "new": """                rounds["conflicts"] += 1
 """,
     },
     # A branch behind its base is exempt from the six hours of a merge that waits for required

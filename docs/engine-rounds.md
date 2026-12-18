@@ -31,12 +31,20 @@ This page is for people who change how a round counts, or who add a round. After
 
   A round that never ran counts nothing, and neither does one that ended without a judgment. That
   covers a round that waits to run again, such as after a lost run under a hold, when NexKit's own
-  or a person's request takes it over. It covers also a round lost until a person decides (`outage`), one stopped on transient errors after the
-  last wait, and one stopped at a usage limit with no reset. A round that GitHub never ran and
-  then ran again counts once, when the second run ends.
+  or a person's request takes it over. It covers also a round lost until a person decides
+  (`outage`), one stopped on transient errors after the last wait, and one stopped at a usage
+  limit with no reset. A round that GitHub never ran and then ran again counts once, when the
+  second run ends.
 
-  The engine ends every automatic round in one method, `end_round`, which is the only code that
-  changes `counted`. It adds one for a `toCount` round that ran, and nothing for one that did not.
+  A round that waits to run again after a transient stop, a usage limit with a reset or a lost run
+  counts nothing when the host stops the item (`stopped`), and when a person pushes before the
+  round published. Cancelling the wait ends the round as cancelling the run it waits for does.
+
+  The engine ends every round in one method, `end_round`, which is the only code that changes a
+  budget, each of which `BUDGETS` in `nexkit/engine/common.py` names: `counted`, `conflicts` and
+  `updates`. It adds one to `counted` for a `toCount` round that ran, and nothing for one that did
+  not. A branch update goes through it too: an update whose result brings a new version adds one to
+  `updates`, and an update ends no marker.
 
   A conflict round goes through the same method. The engine marks it `rounds.conflictRound`
   when it starts, under `resolve` or `redo`, and counts it in `conflicts` only when its agent

@@ -52,6 +52,9 @@ class Plumbing:
         # The code that a refusal point records for a request that starts nothing, which
         # `machine.step` answers as the reason, as docs/engine-events.md says.
         self.why = None
+        # Why a fix run's `setup` stop on a head behind its base started no update, which
+        # `machine.step` answers as `updateWithheld` (`setup_update`).
+        self.withheld = None
 
     @property
     def state(self):

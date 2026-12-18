@@ -115,6 +115,9 @@ WRITERS = ("decides", "writer")
 REQUIREMENTS = (
     "The requirements changed, and a fix round carries them onto the change before its accept."
 )
+# What `Step.setup_update` gives for a fix run's `setup` stop that is not observed behind its base:
+# no reason for the step's answer to name (`updateWithheld`), so it is never sent.
+NOT_BEHIND = "notBehind"
 # What the engine's answers to a round's questions keep in `asked`: that it answered, and that
 # its answers started a new plan, whose round they start too.
 ANSWERED = ("answers", "replan")

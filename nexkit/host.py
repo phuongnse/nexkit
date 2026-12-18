@@ -162,7 +162,9 @@ A fix round whose `setup` command stopped on a head that GitHub shows behind its
 sent with that observation, and the engine may answer an update of the branch instead of a run
 again (`stage_transient` with `behind` and `setup`): the host carries it out and sends its result
 (`setup_updated`, called by `report._setup_update`), and the engine answers the fix again on the
-new head, or the first wait of `retry.wait_minutes` when GitHub refused the update.
+new head, or the first wait of `retry.wait_minutes` when GitHub refused the update. When the
+engine starts no update, its answer says why (`updateWithheld`), which `stage_transient` hands out
+through `seen` for the round's comment: the host words the reason and checks none of it.
 
 It decides what follows an untrusted edit that stopped the implement or fix round of a `/nexkit go`
 or a fix command before its agent started (`stage_untrusted`, called by `report._untrusted_stop`):
@@ -1878,6 +1880,7 @@ def decide_all(
     until=None,
     write=False,
     with_changed=False,
+    seen=None,
 ):
     """The engine's answers to `events` sent in a row on work item `number`, as (state,
     [(event sent, actions), ...]): decided on the item's stored document, or on the created
@@ -1898,8 +1901,9 @@ def decide_all(
     The state is the one after the last event, at the revision that was read plus one when
     anything changed (`item_state.one_revision`, the rule of every answer that `item_state.apply`
     stores): the row is stored as a single write. See
-    `decide` for `write`. With `with_changed` the result is (state, answers, changed). Raises
-    `Refused`."""
+    `decide` for `write`. With `with_changed` the result is (state, answers, changed). `seen`, a
+    dict, gets the `updateWithheld` of the answer that has one, as the answer that is stored
+    gave it (it is cleared when a lost write decides again). Raises `Refused`."""
     if cfg is None:
         raise Unread(NO_CONFIG)
     found_policies = policies(cfg) if found_policies is None else found_policies
@@ -1910,6 +1914,8 @@ def decide_all(
             raise Unfit("The item has no state to decide on.")
         rows = events(state) if callable(events) else events
         read, answers, changed = state, [], False
+        if seen is not None:
+            seen.pop("updateWithheld", None)
         for index, event in enumerate(rows):
             sent = event
             names = action(rows) if callable(action) else action
@@ -1921,6 +1927,8 @@ def decide_all(
             found = step(state, sent, _split_policies(gh, number, found_policies, state, filed))
             state, changed = found["state"], changed or found.get("changed", False)
             answers.append((sent, found["actions"]))
+            if seen is not None and "updateWithheld" in found:
+                seen["updateWithheld"] = found["updateWithheld"]
             if until is not None and until(found["actions"]):
                 break
         if changed:
@@ -6054,7 +6062,7 @@ def stage_limited(gh, cfg, decision, reset, label=None, write=False):
 
 @_failing_on_github()
 def stage_transient(
-    gh, cfg, decision, now, error, label=None, write=False, behind=None, setup=False
+    gh, cfg, decision, now, error, label=None, write=False, behind=None, setup=False, seen=None
 ):
     """What follows the transient stop of the agent of `decision`, a plan, implement or fix
     stage, or of its publish, which goes as the same stop, at `now` (`report._retry`), as the
@@ -6070,7 +6078,11 @@ def stage_transient(
     is `{"conflicts": bool}` for a head that GitHub shows behind its base branch: it is sent
     first as an observation of the head, and the engine may answer an update of the branch
     instead of a run again (`setup_updated` carries it out). The answer is then `("update",)`.
-    Without `behind`, nothing is observed, which is a head that is not behind.
+    Without `behind`, nothing is observed, which is a head that is not behind. When the engine
+    starts no update, `seen`, a dict, gets its `updateWithheld`, the reason it names (`conflicts`,
+    `conflictPolicy`, `updatesUsedUp`, `hold`, `ranAgain` or `noRetry`), which the round's comment
+    words (`report._not_updated`). It stays unset when the update starts, when the head is not
+    observed behind, and on a run again in the same run, which sends nothing.
 
     A `report` that runs again in the same run, after it stored the stop (`_ran_here`), sends
     nothing and gives the answer that the stored state holds: `("update",)` while an update of the
@@ -6101,10 +6113,10 @@ def stage_transient(
     rows = [finished]
     if behind is not None:
         pr = decision["pr"]
-        seen = {"changeId": str(pr), "version": version, "conflicts": bool(behind["conflicts"])}
-        seen.update(merged=False, empty=False, behind=True)
+        observed = {"changeId": str(pr), "version": version, "conflicts": bool(behind["conflicts"])}
+        observed.update(merged=False, empty=False, behind=True)
         name = f"setup-{pr}-{version}-{_run_event_id()}"
-        rows.insert(0, _event("changeObserved", number, usage.iso(now), name, **seen))
+        rows.insert(0, _event("changeObserved", number, usage.iso(now), name, **observed))
     state, answers = decide_all(
         gh,
         cfg,
@@ -6113,6 +6125,7 @@ def stage_transient(
         pull=decision.get("pr"),
         action=("runAgent", decision["action"]),
         write=write,
+        seen=seen,
     )
     actions = [action for _, found in answers for action in found]
     if any(action["kind"] == "updateChange" for action in actions):

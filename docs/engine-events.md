@@ -70,3 +70,20 @@ When the reason is `running` or `notStarted`, the answer also carries `waitFor` 
 | `conflictRoundsUsed` | A conflict found no conflict round left. |
 | `conflictsToPerson` | The conflict policy `person` leaves the conflict to a person. |
 | `wrongState` | Any other cause, such as a state that takes no such request. |
+
+## Why the engine starts no branch update
+
+The `step` answer to the `actionFinished` of a fix run that stopped in `setup` says why it asked for no update of the branch from its base. It carries `updateWithheld` (protocol 1.10) when the version is observed `behind` its base and the answer holds no `updateChange`. The field is left out when the update starts, when the version is not observed behind, and on every other answer. A merged, empty or stale observation counts as not behind. A host that ignores it works as before.
+
+The engine gives the first reason that applies, in this order:
+
+| `updateWithheld` | The engine started no update because |
+| --- | --- |
+| `conflicts` | The observation shows a conflict with the base branch. |
+| `conflictPolicy` | The conflict policy is `person`, which is `conflicts.auto_resolve` off. |
+| `updatesUsedUp` | No update is left under `conflictRounds`. |
+| `hold` | A hold is on the item. |
+| `ranAgain` | A run again after a transient stop was already used. |
+| `noRetry` | `retryWaits` is empty. |
+
+The reason explains one answer and is not kept in the state. A host words it and checks none of it. When the stop also spent the item's budget, the answer carries no reason.

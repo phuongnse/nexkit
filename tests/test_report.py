@@ -1667,6 +1667,70 @@ class ReportTests(ReportCase):
         self.assertEqual(self.gh.updated, [])
         self.assertIn("updates are used up", self.gh.run_comments(6)[-1]["body"])
 
+    def test_a_setup_failure_on_a_held_issue_names_the_label_that_holds_it(self):
+        _, d = self.behind_setup()
+        cfg = make_config(
+            notify=["olivia"],
+            conflicts={"auto_resolve": True},
+            autopilot={"enabled": True, "scope": None, "labels": {"on-hold": {"hold": True}}},
+        )
+        self.gh.add_labels(5, ["on-hold"])
+        outcome = self.run_report(d=d, cfg=cfg, published=False, start=True)
+        self.assertEqual(outcome["outcome"], "retry_waiting")
+        self.assertEqual(self.gh.updated, [])
+        body = self.gh.run_comments(6)[-1]["body"]
+        self.assertIn("but NexKit did not update it: a label holds the issue (`on-hold`).", body)
+
+    def test_a_setup_failure_after_a_run_again_on_a_head_still_behind_is_not_updated(self):
+        cfg = make_config(notify=["olivia"], conflicts={"auto_resolve": True})
+        d = decision("fix", pr=6, target=6, head=HEAD, auto=True, note="Merge main.")
+        # The first stop finds the head not behind, so it waits and runs again.
+        self.gh.compares[(self.gh.branch_sha("main"), HEAD)] = {"behind_by": 0}
+        again = "12:01:02 restoring in 1.5s\n/home/runner/work/a/a/Other.csproj: NU1101 missing\n"
+        self.setup_run_again(cfg, d, again)
+        self.gh.compares[(self.gh.branch_sha("main"), HEAD)] = {"behind_by": 1}
+        outcome = self.run_report(d={**d, "retry": 1}, cfg=cfg, published=False, start=True)
+        self.assertEqual(outcome["outcome"], "retry_waiting")
+        self.assertEqual(self.gh.updated, [])
+        body = self.gh.run_comments(6)[-1]["body"]
+        self.assertIn(
+            "but NexKit did not update it: the command already ran again after an error.", body
+        )
+
+    def test_a_setup_failure_with_no_retry_waits_says_so(self):
+        cfg, d = self.behind_setup()
+        cfg = {**cfg, "retry": {"wait_minutes": []}}
+        outcome = self.run_report(d=d, cfg=cfg, published=False, start=True)
+        self.assertEqual(self.gh.updated, [])
+        self.assertEqual(outcome["outcome"], "retry_failed")
+        body = self.gh.run_comments(6)[-1]["body"]
+        self.assertIn(
+            "but NexKit did not update it: `retry.wait_minutes` lists no run again.", body
+        )
+
+    def test_not_updated_words_the_engine_s_reason_and_keeps_the_refusal_first(self):
+        d = {"head": HEAD, "base": "main"}
+        old = f"`{HEAD[:7]}` is behind `main`, but NexKit did not update it: "
+        for withheld, label, words in (
+            ("conflicts", None, "it conflicts with `main`."),
+            ("conflictPolicy", None, "`conflicts.auto_resolve` is off."),
+            ("updatesUsedUp", None, "its `conflicts.max_rounds` updates are used up."),
+            ("hold", "on-hold", "a label holds the issue (`on-hold`)."),
+            ("hold", None, "a label holds the issue."),
+            (
+                "hold",
+                reports.UNREAD_HOLD,
+                "it could not read whether a label holds the issue.",
+            ),
+            ("ranAgain", None, "the command already ran again after an error."),
+            ("noRetry", None, "`retry.wait_minutes` lists no run again."),
+            (None, None, "the engine asked for no update."),
+        ):
+            with self.subTest(withheld=withheld, label=label):
+                self.assertEqual(reports._not_updated(d, None, withheld, label), old + words)
+        refused = reports._not_updated(d, "merge conflict", "ranAgain", None)
+        self.assertEqual(refused, old + "GitHub refused the update: `merge conflict`.")
+
     def test_a_setup_failure_on_a_head_that_is_not_behind_names_no_update(self):
         cfg, d = self.behind_setup()
         self.gh.compares[(self.gh.branch_sha("main"), HEAD)] = {"behind_by": 0}

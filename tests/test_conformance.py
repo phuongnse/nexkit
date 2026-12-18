@@ -5,7 +5,8 @@ or an example of `nexkit/protocol/v1/examples/state/` with fields set), and even
 each with the state, the `changed` flag and the kinds of actions it must give, or the error it
 must be refused with. A step may also name fields of the state to `expect`, by dotted path, the
 fields, by dotted path, that must be `absent`, and `policies` that the host sends from that step on.
-It may name the `reason` that the answer gives and the kind of action it gives as `waitFor`.
+It may name the `reason` that the answer gives and the kind of action it gives as `waitFor`, and
+the `updateWithheld` that a fix run's `setup` stop gives (null for an answer that leaves it out).
 Events name only what a case needs; the runner fills in the rest, each with an id of its own
 unless the case gives one. A `note` is for people.
 
@@ -17,7 +18,8 @@ to be issued (`rounds.due`) only in `fixing`. A state keeps a round's questions 
 wait: in `awaitingApproval`, with attention naming them. It also checks NexKit's rule: each item
 that is not final has a work action pending, a wait, a hold or attention. An answer carries a
 `reason` only to a request, a request for changes or a conflict observation, and a `waitFor` only
-with `running` or `notStarted`, equal to one of the pending actions of its state. Across the
+with `running` or `notStarted`, equal to one of the pending actions of its state, and an
+`updateWithheld` only to an `actionFinished` that holds no `updateChange`. Across the
 cases, every transition of the page's table is played, none that the page does not name for the
 case's policies is, and a drop is played from every state that is not final.
 """
@@ -283,7 +285,9 @@ def required():
     values |= {("event", kind) for kind in kinds("event.schema.json")}
     values |= {("action", kind) for kind in kinds("action.schema.json")}
     codes = protocol.load("calls/step.answer.schema.json")["properties"]["reason"]["enum"]
-    return values | {("reason", code) for code in codes}
+    values |= {("reason", code) for code in codes}
+    withheld = protocol.load("calls/step.answer.schema.json")["properties"]["updateWithheld"]
+    return values | {("updateWithheld", value) for value in withheld["enum"]}
 
 
 def played(request, answer):
@@ -300,6 +304,8 @@ def played(request, answer):
     values |= {("action", action["kind"]) for action in answer["actions"]}
     if "reason" in answer:
         values.add(("reason", answer["reason"]))
+    if "updateWithheld" in answer:
+        values.add(("updateWithheld", answer["updateWithheld"]))
     return values
 
 
@@ -426,6 +432,12 @@ class ConformanceTest(unittest.TestCase):
             self.assertEqual(answer.get("reason"), step["reason"], where)
         if "waitFor" in step:
             self.assertEqual((answer.get("waitFor") or {}).get("kind"), step["waitFor"], where)
+        if "updateWithheld" in answer:
+            self.assertEqual(event["kind"], "actionFinished", f"{where}: updateWithheld elsewhere")
+            kinds = [action["kind"] for action in answer["actions"]]
+            self.assertNotIn("updateChange", kinds, f"{where}: updateWithheld with an update")
+        if "updateWithheld" in step:
+            self.assertEqual(answer.get("updateWithheld"), step["updateWithheld"], where)
 
     def check_outbox(self, open_, event, answer, where):
         """The pending actions after `answer`: each action it gives is pending, whole, and

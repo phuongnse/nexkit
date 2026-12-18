@@ -438,6 +438,7 @@ class FakeGitHub:
             "user": {"login": user},
             "milestone": {"number": milestone} if milestone else None,
             "labels": [{"name": label} for label in labels],
+            "id": 90000 + number,
         }
         return self.issues[number]
 

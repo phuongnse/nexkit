@@ -119,7 +119,10 @@ change.
   planned. Each part has a `title`, a `body`, and `depends_on`: the numbers (counting
   from 1) of the earlier parts that must be merged before this one can start, or an
   empty list. Name a part only when this one really needs its code; parts
-  that do not need each other run at the same time. Title each part by its own behaviour,
+  that do not need each other run at the same time. A part may also give `prerequisites`:
+  the numbers of open requests outside this split that must close before it can start.
+  Name only real prerequisites, never this request, one above it, or a part of this split.
+  Title each part by its own behaviour,
   never by this request's title. Each part is planned, reviewed and merged on its own, and
   its review checks only its acceptance criteria. So when later parts depend on a part,
   its acceptance criteria must prove end to end the behaviour they rely on, such as a

@@ -2624,6 +2624,90 @@ class SplitTests(AnswerAndSplitCase):
         self.sweep(pilot())
         self.assertEqual(self.started(), [("plan", 6)])
 
+    def test_a_part_that_names_an_open_outside_issue_is_blocked_by_it(self):
+        # Issue 8 is a part of issue 1, which is split. Issue 3 is open, and issue 6 is open
+        # but waits for issue 8.
+        for number in (1, 2, 3, 6, 7, 8):
+            self.issue(number)
+        self.gh.issues[2].update(state="closed", state_reason="completed")
+        self.gh.add_pull(4, 8)
+        self.gh.parents[8] = 1
+        self.gh.blockers[6] = [8]
+        self.gh.blockers[7] = [1]
+        step = {
+            "number": 8,
+            "basis": [0, 0],
+            "parts": [
+                {
+                    "title": "One",
+                    "body": "A.",
+                    "depends_on": [],
+                    "prerequisites": [3, 2, 4, 8, 1, 6, 7, 99, 3],
+                },
+                # 9 is the number that part 1 gets: it does not exist when the numbers are checked.
+                {"title": "Two", "body": "B.", "depends_on": [1], "prerequisites": [9]},
+            ],
+        }
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            autopilot.split(self.gh, step)
+        self.assertEqual(self.gh.blockers[9], [3])
+        self.assertEqual(self.gh.blockers[10], [9])
+        printed = out.getvalue()
+        for number, why in (
+            (2, "it is closed"),
+            (4, "it is a pull request"),
+            (8, "the issue itself or an issue above it"),
+            (1, "the issue itself or an issue above it"),
+            (6, "circle"),
+            (7, "circle"),
+            (99, "it does not exist"),
+            (9, "it does not exist"),
+        ):
+            line = next((x for x in printed.splitlines() if f"Left out #{number} as" in x), "")
+            self.assertIn("as a prerequisite of #8: ", line, number)
+            self.assertIn(why, line, number)
+        self.assertNotIn("Left out #3 ", printed)
+
+    def test_a_prerequisite_in_another_repository_or_past_ten_is_left_out(self):
+        self.issue(8)
+        for number in range(20, 33):
+            self.issue(number)
+        self.gh.issues[20]["repository_url"] = "https://api.github.com/repos/acme/other"
+        kept, left = autopilot.prerequisites(self.gh, self.gh.issues[8], list(range(20, 33)))
+        self.assertEqual(kept, list(range(21, 31)))
+        self.assertEqual(len(left), 3)
+        self.assertIn("in another repository", left[0])
+        self.assertIn("at most 10", left[1])
+
+    def test_a_github_error_that_is_no_404_fails_the_split_before_any_part_is_filed(self):
+        self.issue(8)
+        self.issue(3)
+        step = {
+            "number": 8,
+            "basis": [0, 0],
+            "parts": [
+                {"title": "One", "body": "A.", "depends_on": []},
+                {"title": "Two", "body": "B.", "depends_on": [], "prerequisites": [3]},
+            ],
+        }
+        real = self.gh.issue
+
+        def issue(number):
+            if number == 3:
+                raise GitHubError(502, "Bad gateway")
+            return real(number)
+
+        with mock.patch.object(self.gh, "issue", issue), self.assertRaises(GitHubError):
+            autopilot.split(self.gh, step)
+        self.assertEqual(sorted(self.gh.issues), [3, 8])
+
+    def test_a_split_with_no_prerequisites_reads_no_issue_to_check_them(self):
+        self.issue(8)
+        with mock.patch.object(self.gh, "parent_issue") as parent:
+            self.assertEqual(autopilot.prerequisites(self.gh, self.gh.issues[8], []), ([], []))
+        parent.assert_not_called()
+
     def test_parts_that_do_not_need_each_other_are_planned_at_once(self):
         self.issue(5)
         parts = [

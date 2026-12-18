@@ -38,6 +38,12 @@ Autopilot does not work on the blocker, so the issue waits. Bring the blocker in
 - With the `"milestone"` scope, give the blocker the scope's milestone (see [Choose the scope](autopilot.md#choose-the-scope)).
 - With `null`, only a blocker in another repository is outside the scope: finish it there.
 
+### A part waits for an outside issue it names
+
+A plan may name, for a part of a split, the open issues outside the split that it needs (`prerequisites`). Autopilot marks the part *blocked by* each one that is an open issue of this repository and is not the parent, an issue above it, a pull request or a part of the split. It marks at most ten, and leaves out an issue that is itself blocked by the parent or an issue above it, since they would wait for each other. The job log has a line for each number it leaves out.
+
+The part is not planned until those issues close, and then autopilot plans it by itself. A blocker outside the scope waits for a person, as the entry above says. Only this field counts: text such as "Depends on #12" is not read. Remove a wrong mark by hand. Splits filed before this field existed have no such marks, and a revised split marks only the parts it adds.
+
 ## Parent issues
 
 NexKit closes a parent issue only by the rules of [Parent issues](merges-and-waits.md#parent-issues). These entries cover a parent that stays open.

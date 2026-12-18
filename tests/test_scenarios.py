@@ -994,6 +994,11 @@ class Pipeline:
         self.gh.jobs[run_id] = jobs_in("review")
         if reviewing and "checks" in outcome:
             write("nexkit-checks", outcome["checks"])
+        if reviewing and outcome.get("reviewing"):
+            # What happens elsewhere while the round runs its review.
+            outcome["reviewing"](self, published.get("pr") or decision["pr"])
+            if run_id in self.gh.cancelled:
+                return needs
         if decision.get("carry_from"):
             # The review job compares the change with the approved one before any agent.
             carried = not outcome.get("changed")
@@ -5848,6 +5853,50 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(outcomes, ["auto_fix", "auto_fix", "superseded", "auto_fix", "merged"])
         # Each round's comment shows the engine's count after its answer: the stopped round gave
         # its count back, so the round after it has the second number again.
+        bodies = " ".join(c["body"] for c in pipe.gh.comments(6))
+        said = re.findall(r"Starting automatic fix round (\d+) of 3", bodies)
+        self.assertEqual(said, ["1", "2", "2"])
+        self.assertEqual(counted(pipe.gh, 5), 2)
+
+    def test_a_round_in_its_review_stops_when_the_base_branch_moves_and_one_round_follows(self):
+        fixes = []
+
+        def moved(pipe, pull):
+            # Another pull request merges into `main` while the second fix round runs its review.
+            tip = "e" * 40
+            pipe.gh.branches["main"] = tip
+            head = pipe.gh.pulls[pull]["head"]["sha"]
+            pipe.gh.compares[(tip, head)] = {"behind_by": 1}
+            pipe.gh.pulls[pull]["mergeable_state"] = "behind"
+            event = {"ref": "refs/heads/main", "repository": {"default_branch": "main"}}
+            decision = route(pipe.gh, "push", event)
+            maintain(pipe.gh, decision, pipe.cfg, workflow="nexkit.yml", ref="main")
+
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                return plan()
+            if inputs["command"] == "go":
+                return done(checks=False)
+            if inputs["command"] == "review":
+                # The update's review: the approval carries over, but the checks fail.
+                return {"checks": done(checks=False)["checks"]}
+            fixes.append(inputs)
+            if len(fixes) == 1:
+                return done(checks=False)
+            return {**done(), "reviewing": moved} if len(fixes) == 2 else done()
+
+        pipe = Pipeline(self, config(fix={"max_auto_rounds": 3}), script)
+        pipe.gh.strict = True
+        pipe.issue(5)
+        pipe.play()
+        outcomes = [outcome for *_, outcome in pipe.played[1:]]
+        self.assertEqual(outcomes, ["auto_fix", "auto_fix", "superseded", "auto_fix", "merged"])
+        # The stopped round's review was never published.
+        [stopped] = [r for r in pipe.gh.run_comments(6) if r["run"].get("outcome") == "superseded"]
+        self.assertEqual(stopped["run"]["verdict"], "not run")
+        self.assertIn("NexKit stopped this round:", stopped["body"])
+        self.assertNotIn("this round's checks", stopped["body"])
+        # Its count was given back: the round after it has the second number again.
         bodies = " ".join(c["body"] for c in pipe.gh.comments(6))
         said = re.findall(r"Starting automatic fix round (\d+) of 3", bodies)
         self.assertEqual(said, ["1", "2", "2"])

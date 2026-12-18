@@ -124,11 +124,12 @@ the merge while `conflicts.auto_resolve` is on.
 It decides what follows a move of the base branch under an open NexKit pull request (`base_moved`,
 called by `maintain.resolve_conflicts`, `maintain.stop_superseded` and `report._conflicts_after`) on
 the item's stored state alone: the host sends the conflict, and that the branch is behind its base
-when the base branch's rules want it up to date, and passes no count. Whether a round runs only its
-checks is the stored `runChecks` that the publish job stores (`publish.store_round`), the conflict
-rounds and updates used and the automatic fix rounds counted are the stored `rounds`. The engine
-starts the conflict round, updates the branch, stops the round's checks as `superseded` or waits for
-a person. A hold, the host's other reasons not to start a round and a conflict round or update that
+when the base branch's rules want it up to date, and passes no count. Whether a round runs its
+checks or its review is the stored `runChecks` that the publish job stores (`publish.store_round`),
+which the review job leaves unchanged, the conflict rounds and updates used and the automatic fix
+rounds counted are the stored `rounds`. The engine starts the conflict round, updates the branch,
+stops the round's checks or review as `superseded` or waits for a person. A hold, the host's other
+reasons not to start a round and a conflict round or update that
 fails to start after a stop (`stop_failed`) stay the host's. The push run, the schedule and another
 item's merge only preview that answer, in groups of their own. The conflict round that they dispatch
 is marked under way by its own run in the item's group (`command`): it sends the same
@@ -4954,8 +4955,9 @@ def base_moved(
     (`maintain.resolve_conflicts`, `maintain.stop_superseded`, `report._conflicts_after`):
     `conflicts` says that the head conflicts with the base branch's tip, and `behind` that it lacks
     the tip while the base branch's rules want pull requests up to date, which only the host's
-    reading of those rules says. Whether a round runs only its checks is the stored `runChecks` that
-    the publish job stores (`publish.store_round`), and the conflict rounds used, the updates of the
+    reading of those rules says. Whether a round runs its checks or its review is the stored
+    `runChecks` that the publish job stores (`publish.store_round`), which the review job leaves
+    unchanged, and the conflict rounds used, the updates of the
     branch used and the automatic fix rounds counted are the stored `rounds`, which
     `conflicts.max_rounds` limits apart from each other. Returns `round`, the round that resolves
     the conflict; `update`, an update of the branch; or `waits`, when a person decides or the checks
@@ -5618,9 +5620,9 @@ def stopped_counts(gh, cfg, issue, pr, head, by_host, write=False):
     """How many automatic fix rounds of the NexKit pull request `pr` count after its round on
     `head` stopped, as the engine decides it from the stored state alone: a round that the host
     stopped before its review ended (`by_host`), such as for an agent it may not run, a change
-    already on the base branch, or checks that the base branch's move stopped, gives its count
-    back, or never counts it, when the stored `rounds.toCount` (or a stored `rounds.automatic`)
-    marks it and the stored state still holds its pending fix run or checks
+    already on the base branch, or checks or a review that the base branch's move stopped, gives
+    its count back, or never counts it, when the stored `rounds.toCount` (or a stored
+    `rounds.automatic`) marks it and the stored state still holds its pending fix run or checks
     (`machine.give_back`), under the item's own policies; a round whose agent stopped by itself
     is counted when it ends (`report._stop_round`). The count is the stored `rounds.counted`.
     The host's own stops, and what follows them, stay the host's, so the host reports one as

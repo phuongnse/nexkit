@@ -1143,7 +1143,7 @@ def run_kinds(run):
     return {kind.strip() for kind in labels.group(1).split(",")} if labels else set()
 
 
-# The outcome of a round NexKit stopped in its checks because the base branch moved
+# The outcome of a round NexKit stopped in its checks or review because the base branch moved
 # (`maintain.stop_superseded`).
 SUPERSEDED = "superseded"
 

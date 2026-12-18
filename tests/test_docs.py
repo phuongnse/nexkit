@@ -2816,17 +2816,22 @@ def last_start():
     return ORDINALS[len(autopilot.AGAIN) + 1]
 
 
+# The artifacts kept for a shorter time than the stages' ones, each with a phrase of its own.
+SHORTER_KEPT = (autopilot.RATE_LIMIT, sweepreads.ARTIFACT)
+
+
 def artifact_days(name=None):
     """The `retention-days` of the pipeline workflows' artifacts, as the page words them: one
     value, or all of them when they differ, which no page says. With `name`, of that
     artifact's uploads only; without, of the stages' artifacts, every upload but the record
-    of a rate limit that stopped `report`, which `report` keeps for a shorter time."""
+    of a rate limit that stopped `report` and a sweep's reads, which their jobs keep for a
+    shorter time."""
     days = set()
     for path in sorted((ROOT / ".github/workflows").glob("pipeline*.yml")):
         for step in path.read_text().split("\n      - ")[1:]:
             found = re.search(r"^\s+name: (\S+)$", step, re.M)
             artifact = found and found.group(1)
-            if artifact == name if name else artifact != autopilot.RATE_LIMIT:
+            if artifact == name if name else artifact not in SHORTER_KEPT:
                 days |= set(re.findall(r"retention-days: (\d+)", step))
     return ", ".join(sorted(days))
 
@@ -2967,6 +2972,7 @@ VALUES = (
     ("logs-and-artifacts.md", f"(`▸ Tool detail`, {runlog.CALL_CHARS} characters)"),
     ("logs-and-artifacts.md", f"kept {artifact_days()} days"),
     ("logs-and-artifacts.md", f"kept {artifact_days(autopilot.RATE_LIMIT)} days"),
+    ("logs-and-artifacts.md", f"kept {artifact_days(sweepreads.ARTIFACT)} day."),
     ("logs-and-artifacts.md", f"first {textutil.FAILURE_LINES} lines before them"),
     (
         "state.md",

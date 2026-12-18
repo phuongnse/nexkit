@@ -587,6 +587,18 @@ jobs:
           NEXKIT_DECISION: ${{ needs.route.outputs.decision }}
           NEXKIT_CONFIG: ${{ needs.route.outputs.config }}
           NEXKIT_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          # Only a sweep saves its reads (nexkit/sweepreads.py), also when it fails.
+          NEXKIT_SWEEP_READS: ${{ fromJSON(needs.route.outputs.decision).task == 'sweep' && format('{0}/nexkit-sweep-reads.json', runner.temp) || '' }}
+      # The sweep's reads, for the next sweep. It holds no token, and never fails the sweep:
+      # a missing file only makes the next sweep read everything.
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always() && fromJSON(needs.route.outputs.decision).task == 'sweep'
+        continue-on-error: true
+        with:
+          name: nexkit-sweep-reads
+          path: ${{ runner.temp }}/nexkit-sweep-reads.json
+          if-no-files-found: ignore
+          retention-days: 1
 
   finish:
     needs: [route, report]

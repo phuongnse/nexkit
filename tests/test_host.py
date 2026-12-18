@@ -10552,6 +10552,48 @@ class StoredStopsTest(HostCase):
         runs = [(a["kind"], a["stage"]) for a in doc["pending"] if a["kind"] == "runAgent"]
         self.assertEqual(runs, [("runAgent", "fix")])
 
+    def test_a_setup_stop_on_a_head_behind_its_base_hands_out_why_the_engine_starts_no_update(self):
+        self.cfg["conflicts"]["auto_resolve"] = True
+        self.gh.add_pull(6, 5, head_sha=HEAD)
+        self.started(action="fix", pr=6, target=6, head=HEAD)
+        self.stored()
+        fix = {"issue": 5, "pr": 6, "action": "fix", "head": HEAD}
+        seen = {}
+        found = host.stage_transient(
+            self.gh,
+            self.cfg,
+            fix,
+            self.NOW,
+            "Setup failed",
+            write=True,
+            behind={"conflicts": True},
+            setup=True,
+            seen=seen,
+        )
+        self.assertEqual(found[0], "later")
+        self.assertEqual(seen, {"updateWithheld": "conflicts"})
+
+    def test_a_setup_stop_whose_update_starts_leaves_the_reason_unset(self):
+        self.cfg["conflicts"]["auto_resolve"] = True
+        self.gh.add_pull(6, 5, head_sha=HEAD)
+        self.started(action="fix", pr=6, target=6, head=HEAD)
+        self.stored()
+        fix = {"issue": 5, "pr": 6, "action": "fix", "head": HEAD}
+        seen = {}
+        found = host.stage_transient(
+            self.gh,
+            self.cfg,
+            fix,
+            self.NOW,
+            "Setup failed",
+            write=True,
+            behind={"conflicts": False},
+            setup=True,
+            seen=seen,
+        )
+        self.assertEqual(found, ("update",))
+        self.assertEqual(seen, {})
+
     def test_an_untrusted_stop_of_an_automatic_fix_round_gives_its_count_back(self):
         self.gh.add_pull(6, 5, head_sha=HEAD)
         self.started(action="fix", pr=6, target=6, head=HEAD)

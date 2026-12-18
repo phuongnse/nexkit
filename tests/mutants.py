@@ -999,19 +999,35 @@ MUTANTS = {
     # The conformance suite and the walker see it.
     "setup-update-under-person": {
         "path": ACCEPTS,
-        "old": """            and self.p["conflicts"] != "person"
-            and self.s.get("again", {}).get("transient", 0) == 0""",
-        "new": """            and self.s.get("again", {}).get("transient", 0) == 0""",
+        "old": """        if self.p["conflicts"] == "person":
+            return "conflictPolicy"
+""",
+        "new": "",
     },
     # A fix run's `setup` stop is answered with an update after a run again was used. The
     # conformance suite and the walker see it.
     "setup-update-after-a-run-again": {
         "path": ACCEPTS,
-        "old": """            and self.s.get("again", {}).get("transient", 0) == 0
-            and self.p["retryWaits"]
+        "old": """        if self.s.get("again", {}).get("transient", 0) > 0:
+            return "ranAgain"
 """,
-        "new": """            and self.p["retryWaits"]
+        "new": "",
+    },
+    # The step's answer to a `setup` stop leaves out why no update starts (`updateWithheld`). The
+    # conformance suite sees it.
+    "setup-update-withheld-unnamed": {
+        "path": MACHINE,
+        "old": """    if work.withheld:
 """,
+        "new": """    if False:
+""",
+    },
+    # A `setup` stop that is not observed behind names a reason too. The conformance suite sees it.
+    "setup-update-withheld-without-a-behind-observation": {
+        "path": AGAIN_RULES,
+        "old": """                if withheld != NOT_BEHIND:
+                    self.withheld = withheld""",
+        "new": """                self.withheld = withheld""",
     },
     # The fix that runs again after its update counts no run again, so a second `setup` stop
     # would be updated again. The conformance suite and the walker see it.

@@ -65,6 +65,8 @@ of the protocol it speaks (see [versions](#versions)):
 
 - **`step(state, event) -> (state, actions)`** decides what happens to one work item. When a request
   or a conflict starts nothing, the answer says [why](engine-events.md#why-the-engine-starts-nothing).
+  A fix run's `setup` stop on a head behind its base that starts no branch update also says
+  [why](engine-events.md#why-the-engine-starts-no-branch-update).
 - **`prompt(state, stage, inputs, policies, texts) -> (text, shortened, notRead, files)`** writes
   the prompt of a stage from the texts the host fetched for it, so the prompts and their rules
   stay in the engine while the host does the reading.

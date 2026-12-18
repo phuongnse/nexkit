@@ -79,6 +79,7 @@
       "actions": [
         "wait"
       ],
+      "updateWithheld": "updatesUsedUp",
       "expect": {
         "waits.0.until": "2026-11-23T15:16:11Z",
         "again.transient": 1,

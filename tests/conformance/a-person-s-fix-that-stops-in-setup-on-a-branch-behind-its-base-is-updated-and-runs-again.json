@@ -79,6 +79,7 @@
       "actions": [
         "updateChange"
       ],
+      "updateWithheld": null,
       "expect": {
         "pending.-1.kind": "updateChange",
         "pending.-1.changeVersion": "5a54e2b",

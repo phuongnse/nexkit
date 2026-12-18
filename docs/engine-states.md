@@ -94,7 +94,9 @@ The usual path runs through `new`, `planning`, `awaitingApproval`, `working`, `c
   update first. The engine answers `updateChange` when the version is observed `behind` with no
   conflict, the conflict policy is not `person`, no hold is on, an update is left, a run again is
   left (`retryWaits` is not empty) and no run again is used yet. With no run again left, the stop
-  fails the item as any transient stop does.
+  fails the item as any transient stop does. When the version is observed `behind` and no update
+  starts, the answer names the first condition that failed as
+  [`updateWithheld`](engine-events.md#why-the-engine-starts-no-branch-update) (protocol 1.10).
 
   A new version counts one update and one run again and the fix runs again, as the person's when it
   was theirs. A later version goes to `checking`. A refusal counts no update and gets the first

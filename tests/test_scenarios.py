@@ -481,7 +481,9 @@ class Pipeline:
         decision = route(self.gh, "workflow_dispatch", {}, dispatch["inputs"])
         if decision["action"] == "none":
             # As `nexkit route` ends it: a step with nothing to do, such as an approval of a
-            # commit that is no longer the head.
+            # commit that is no longer the head. It replies where the decision names a place.
+            if decision.get("reply_to"):
+                self.gh.comment(decision["reply_to"], decision["reason"])
             self.gh.runs[run_id] = {"status": "completed"}
             return
         lines = self.job(
@@ -572,6 +574,9 @@ class Pipeline:
         }
         decision = route(self.gh, "issue_comment", event, cfg=self.cfg)
         if decision["action"] != "maintain":
+            # `nexkit route` replies where the decision names a place.
+            if decision.get("reply_to"):
+                self.gh.comment(decision["reply_to"], decision["reason"])
             return [decision["reason"]]
         return self.job(
             lambda: maintain(self.gh, decision, self.cfg, workflow="nexkit.yml", ref="main")
@@ -3897,6 +3902,35 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(pipe.approve(), ["#6: sent @olivia's approval to #5's queue."])
         pipe.drain()
         self.assertEqual(pipe.gh.merged, [(6, "e" * 40, "squash")])
+
+    def test_an_approval_that_a_github_error_stops_gets_a_reply_and_the_next_approval_merges(self):
+        def script(pipe, inputs):
+            return plan() if inputs["command"] == "plan" else done()
+
+        pipe = Pipeline(self, config(), script)
+        pipe.issue(5)
+        pipe.gh.review_states[6] = {"decision": "REVIEW_REQUIRED"}
+        pipe.gh.files["CODEOWNERS"] = "* @olivia\n"
+        pipe.gh.pr_files[6] = [{"filename": "app.py", "additions": 3, "deletions": 1}]
+        pipe.gh.merge_error = GitHubError(405, "Waiting on code owner review from olivia.")
+        self.assertEqual(pipe.play(), [("plan", 5), ("go", 5)])
+        self.assertEqual(pipe.played[-1][2], "merge_refused")
+        pipe.gh.merge_error = None
+        # GitHub answers 404 when the approval's `step` run reads the review back.
+        pipe.gh.reviews_errors[6] = GitHubError(404, "Not Found")
+        before = len(pipe.gh.comments(6))
+        self.assertEqual(pipe.approve(), ["#6: sent @olivia's approval to #5's queue."])
+        pipe.drain()
+        [reply] = pipe.gh.comments(6)[before:]
+        self.assertIn("Not Found", reply["body"])
+        self.assertIn("Approve pull request #6 again", reply["body"])
+        self.assertNotIn("@olivia", reply["body"])
+        self.assertEqual(pipe.gh.merged, [])
+        # Approving again, once GitHub answers, merges the pull request.
+        del pipe.gh.reviews_errors[6]
+        self.assertEqual(pipe.approve(), ["#6: sent @olivia's approval to #5's queue."])
+        pipe.drain()
+        self.assertEqual(len(pipe.gh.merged), 1)
 
     def test_an_owner_who_approves_and_merges_at_once_gets_no_mention(self):
         def script(pipe, inputs):

@@ -27,7 +27,7 @@ from .state import (
     setup_fingerprint,
     verified_head,
 )
-from .textutil import MAX_PARTS, followed, shown
+from .textutil import MAX_PARTS, followed, inline, shown
 from .usage import iso, parse_iso
 
 BRANCH_PREFIX = "nexkit/issue-"
@@ -319,6 +319,38 @@ _GENERIC = "_generic_refusal"
 
 def _none(reason, reply_to=None):
     return {"action": "none", "reason": reason, "reply_to": reply_to}
+
+
+# What a GitHub error stops, where a person's action other than a command is read back in
+# `route`, and the step that carries the action on: `(what NexKit could not read, step)`, filled
+# from the names that `_person_stopped` gets. A login is always in a code span (`inline`).
+STOPPED = {
+    "approval": (
+        "the approval of #{pr}",
+        "Approve pull request #{pr} again once GitHub answers, and NexKit merges it.",
+    ),
+    "role": (
+        "the role of {login}, who approved #{pr}",
+        "Approve pull request #{pr} again once GitHub answers, and NexKit merges it.",
+    ),
+    "confirmation": (
+        "pull request #{pr} for a confirmation of criteria",
+        "Approve pull request #{pr} again once GitHub answers, and NexKit merges it.",
+    ),
+    "edit": (
+        "#{issue} for the edit of its plan",
+        "Approve the NexKit pull request of #{issue} once GitHub answers, and NexKit merges it.",
+    ),
+}
+
+
+def _person_stopped(kind, error, place, **names):
+    """The decision for a person's action that a GitHub error stopped in `route`: a reply at
+    `place`, where the person acted, with what NexKit could not read, GitHub's answer shown
+    inert and the step that carries the action on (`STOPPED`). It mentions nobody."""
+    what, step = STOPPED[kind]
+    reason = f"NexKit could not read {what.format(**names)}. GitHub answered: " + shown(str(error))
+    return _none(followed(reason, step.format(**names)), place)
 
 
 # The reply to a person without write access who comments a command.
@@ -823,12 +855,13 @@ def _approval_step(gh, issue, pr, review_id):
     approving review back from GitHub, and check again that a writer approved a NexKit pull
     request of this issue. The dispatch's text is two numbers; the approved commit comes from
     the review. The `maintain` job merges it (see `maintain.merge_approved`), unless the pull
-    request's head is another commit by now."""
+    request's head is another commit by now. A GitHub error that stops a read gets a reply on
+    the pull request (`STOPPED`)."""
     try:
         pull = gh.pull(pr)
         found = [r for r in gh.reviews(pr) if r.get("id") == review_id]
     except GitHubError as exc:
-        return _none(f"Could not read #{pr}'s approval: {exc}")
+        return _person_stopped("approval", exc, pr, pr=pr)
     head = pull.get("head") or {}
     if issue_from_branch(head.get("ref")) != issue or (
         (head.get("repo") or {}).get("full_name") != gh.repository
@@ -846,7 +879,7 @@ def _approval_step(gh, issue, pr, review_id):
     try:
         writes = gh.can_write(login)
     except GitHubError as exc:
-        return _none(f"Could not read the role of @{login}: {exc}")
+        return _person_stopped("role", exc, pr, pr=pr, login=inline(login))
     if not writes:
         return _none(f"Review by @{login} cannot start anything")
     commit, now = review.get("commit_id"), head.get("sha")
@@ -874,7 +907,8 @@ def _criteria_edit(gh, event):
     access, one of an older plan or of a comment that is not a plan's, and one with no open
     NexKit pull request. The event's body is outside text and is not read: who ticked what
     comes from the comment's edit history on GitHub (`maintain`). The sender and the comment's
-    id are a first filter, and the plan is read from GitHub."""
+    id are a first filter, and the plan is read from GitHub. A GitHub error that stops a read gets
+    a reply on the issue (`STOPPED`)."""
     sender = event.get("sender") or {}
     actor = sender.get("login")
     comment = event.get("comment") or {}
@@ -899,7 +933,7 @@ def _criteria_edit(gh, event):
             if ((pull.get("head") or {}).get("repo") or {}).get("full_name") == gh.repository
         ]
     except GitHubError as exc:
-        return _none(f"Could not read #{number} for the edit: {exc}")
+        return _person_stopped("edit", exc, number, issue=number)
     if not pulls:
         return _none(f"#{number} has no open NexKit pull request")
     return {
@@ -915,11 +949,12 @@ def _criteria_step(gh, issue, pr, head):
     """The `step` dispatch of a writer's confirmation of criteria, which runs in the issue's
     queue: check again that `pr` is a NexKit pull request of this issue whose head is still
     `head`. The `maintain` job checks the confirmations again and merges it (see
-    `maintain.merge_confirmed`)."""
+    `maintain.merge_confirmed`). A GitHub error that stops a read gets a reply on the pull
+    request (`STOPPED`)."""
     try:
         pull = gh.pull(pr)
     except GitHubError as exc:
-        return _none(f"Could not read #{pr}: {exc}")
+        return _person_stopped("confirmation", exc, pr, pr=pr)
     now = pull.get("head") or {}
     if issue_from_branch(now.get("ref")) != issue or (
         (now.get("repo") or {}).get("full_name") != gh.repository

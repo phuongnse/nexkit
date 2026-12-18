@@ -32,7 +32,7 @@ A part's close also sends its end to the parent's queue, where a `step` run stor
 
 A writer's approval of a NexKit pull request whose latest round ended as `merge_refused`, as `ready` for criteria the review could not verify or for checklist items a person decides, or as `pull_closed` before it was reopened while the item still waits for its merge, merges it on the head its checks and review passed, with the guards of [Merge after a person's part](merges-and-waits.md#merge-after-a-persons-part).
 
-The approval's run has its own group, `nexkit-approved-<pr>`, so it never replaces or waits behind a command. It writes only a `step` run for the pull request's issue, or one reply on it. That step joins the issue's group, `nexkit-<item>` ([One run at a time](how-it-works.md#one-run-at-a-time)), reads the approving review back and merges, behind the rounds and commands queued.
+The approval's run has its own group, `nexkit-approved-<pr>`, so it never replaces or waits behind a command. It writes only a `step` run for the pull request's issue, or one reply on it. That step joins the issue's group, `nexkit-<item>` ([One run at a time](how-it-works.md#one-run-at-a-time)), reads the approving review back and merges, behind the rounds and commands queued. When GitHub stops a read, the step replies on the pull request with the error and says to approve again.
 
 An approval also accepts the checklist items a person decides, and turns `nexkit/review` green on that head. With `merge.auto` off, the person still merges.
 
@@ -40,13 +40,15 @@ An approval of a commit that is not the head merges nothing and starts no review
 
 ### Merging after a writer's tick
 
-With `merge.auto` on, a person's edit of a plan comment of NexKit's, such as a tick of a criterion, starts a short run that writes nothing. It runs in its own group, `nexkit-criteria-<issue>`, so it never replaces or waits behind a command. It starts nothing and gets no reply when the editor has no write access, when the comment is not part of the issue's latest plan, or when the issue has no open NexKit pull request. Otherwise it reads the plan's edit history from GitHub and sends a `step` run for the issue only when all of these hold:
+With `merge.auto` on, a person's edit of a plan comment of NexKit's, such as a tick of a criterion, starts a short run that writes nothing but the reply below. It runs in its own group, `nexkit-criteria-<issue>`, so it never replaces or waits behind a command. It starts nothing and gets no reply when the editor cannot write, the comment is not part of the issue's latest plan, or the issue has no open NexKit pull request. Otherwise it reads the plan's edit history from GitHub and sends a `step` run for the issue only when all of these hold:
 
 - the latest round of the pull request is `ready` on the pull request's head, with criteria the review could not verify and no checklist item for a person to decide;
 - a writer ticked each of those criteria after that round's comment was posted, and the box and the text of each is unchanged since the tick;
 - the plan's boxes match the review's criteria by position.
 
 That step joins the issue's group, `nexkit-<item>`, checks all of this again and merges as an approval does, with the writers who confirmed named in the round's comment. A tick made while an implement round runs counts for nothing, so the writer ticks again after its review. A repository's [workflow file](workflow-file.md#workflow-file) must pass these edits through; `nexkit doctor` reports one that does not.
+
+When GitHub stops a read of that short run, it replies on the issue with the error and says to approve the pull request ([Failure handling](failure-handling.md#failure-handling)).
 
 A pull request that a person merged or closed before the step ran is left as it is, and nobody is mentioned. Its round comment stays as it was. With autopilot, each sweep also sends a `step` run that merges a `merge_refused` pull request that GitHub reports as mergeable (see [Merge after a person's part](merges-and-waits.md#merge-after-a-persons-part)).
 

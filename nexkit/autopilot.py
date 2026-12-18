@@ -5893,18 +5893,21 @@ def ci_wait(gh, cfg, decision, checks, branch):
     return None
 
 
-def ci_wait_message(wait):
-    """What the round that waits says."""
-    bug, workflow, branch = wait["bug"], wait["workflow"], wait["branch"]
+def ci_wait_message(wait, names):
+    """What the round that waits says, in one short line: the failing checks `names` fail as
+    they do on the default branch, the bug issue fixes that there, and nothing is to be done.
+    It mentions nobody: each name is in a code span."""
+    bug, branch = wait["bug"], wait["branch"]
+    shown = [textutil.inline(name) for name in dict.fromkeys(str(n) for n in names or []) if name]
+    if not shown:
+        subject, verb = "The failing checks", "fail as they do"
+    elif len(shown) == 1:
+        subject, verb = shown[0], "fails as it does"
+    else:
+        subject, verb = f"{', '.join(shown[:-1])} and {shown[-1]}", "fail as they do"
     return (
-        f"Every failing check fails as `{workflow}` does on `{branch}`, which #{bug} is "
-        "about: it runs a command that failed there and fails only tests that failed there, "
-        "or neither side names a failing test. So NexKit starts no fix round for it here. "
-        "Once "
-        f"`{workflow}` "
-        f"passes on `{branch}` again, or #{bug} is closed, NexKit autopilot checks and "
-        f"reviews the pull request again, after updating it from `{branch}` when it is "
-        "behind. Waiting uses no automatic fix round."
+        f"{subject} {verb} on `{branch}` (#{bug}): NexKit fixes it there, and reviews this pull "
+        f"request again once `{branch}` passes. Nothing to do."
     )
 
 

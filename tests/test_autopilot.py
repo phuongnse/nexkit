@@ -5542,6 +5542,27 @@ class CIWaitTests(AutopilotCase):
         body = self.gh.issues[self.bug]["body"]
         self.assertTrue(body.endswith("<!-- nexkit:ci-runs 50.1 50.2 -->"))
 
+    def test_the_wait_message_names_the_failing_checks_and_mentions_nobody(self):
+        wait = {"bug": 7, "workflow": "ci.yml", "branch": "main", "run": 1}
+        tail = " on `main` (#7): NexKit fixes it there, and reviews this pull request again "
+        tail += "once `main` passes. Nothing to do."
+        self.assertEqual(
+            autopilot.ci_wait_message(wait, ["test"]), "`test` fails as it does" + tail
+        )
+        self.assertEqual(
+            autopilot.ci_wait_message(wait, ["a", "b"]), "`a` and `b` fail as they do" + tail
+        )
+        self.assertEqual(
+            autopilot.ci_wait_message(wait, ["a", "b", "a", "", "c"]),
+            "`a`, `b` and `c` fail as they do" + tail,
+        )
+        self.assertEqual(
+            autopilot.ci_wait_message(wait, []), "The failing checks fail as they do" + tail
+        )
+        odd = autopilot.ci_wait_message(wait, ["a`b @olivia"])
+        self.assertTrue(odd.startswith("``a`b @olivia`` fails as it does"))
+        self.assertEqual(autopilot.unmentioned(odd), odd)
+
     def test_a_pull_request_failing_as_the_default_branch_waits_without_a_round(self):
         pull = self.open_pull(5, 10)
         outcome = self.report_round(5, pull)
@@ -5554,7 +5575,8 @@ class CIWaitTests(AutopilotCase):
         [shown] = [c for c in self.gh.comments(pull) if "nexkit:state" in c["body"]]
         self.assertIn(f"waits for #{self.bug}: its failing checks fail as `ci.yml`", shown["body"])
         [round_] = self.gh.run_comments(pull)
-        self.assertIn(f"which #{self.bug} is about", round_["body"])
+        self.assertIn(f"fails as it does on `main` (#{self.bug})", round_["body"])
+        self.assertIn("Nothing to do.", round_["body"])
         # `nexkit status` and the sweep say what it waits for, and no person is needed.
         from nexkit.status import collect, render
 
@@ -5968,7 +5990,7 @@ class CIWaitTests(AutopilotCase):
         self.assertEqual((counted(self.gh, 5), state["ci_wait"]["bug"]), (0, self.bug))
         [round_] = self.gh.run_comments(10)
         self.assertEqual(round_["run"]["outcome"], "ci_waiting")
-        self.assertIn(f"which #{self.bug} is about", round_["body"])
+        self.assertIn(f"fails as it does on `main` (#{self.bug})", round_["body"])
         [step] = [s for s in autopilot.preview(self.gh, self.cfg)[1] if s["number"] == 5]
         self.assertEqual((step["state"], step["person"]), ("waits", False))
         self.sweep(self.cfg)

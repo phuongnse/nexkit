@@ -8399,13 +8399,15 @@ class ScenarioTests(unittest.TestCase):
             if inputs["command"] == "plan":
                 return plan()
             # Every implement round fails in `make test`: in the test that fails on `main`,
-            # except issue 8's, which breaks a test of its own. Once `main` is fixed, the pull
-            # requests that waited for it pass on a review; issue 8's fix round passes.
+            # except issue 8's, which fails `main`'s test and one of its own. Once `main` is
+            # fixed, the pull requests that waited for it pass on a review; issue 8's fix round
+            # passes.
             found = done(checks=inputs["command"] in ("fix", "review"))
             if inputs["command"] == "go":
-                own = int(inputs["number"]) == 8
-                test = "cart.test.ts::empties the cart" if own else "orders.test.ts::adds tax"
-                found["checks"][0]["failed_tests"] = [test]
+                tests = ["orders.test.ts::adds tax"]
+                if int(inputs["number"]) == 8:
+                    tests.append("cart.test.ts::empties the cart")
+                found["checks"][0]["failed_tests"] = tests
             return found
 
         cfg = config(merge={"after_workflows": ["ci.yml"]})
@@ -8440,6 +8442,18 @@ class ScenarioTests(unittest.TestCase):
             self.assertEqual(counted(pipe.gh, number), 0)
             triggers = [run["trigger"] for _, run in run_comments(pipe.gh.comments(pulls[number]))]
             self.assertEqual(triggers, ["implement (autopilot)", "review (auto)"])
+            # The round's comment says briefly that nothing is to be done, and mentions nobody.
+            first = pipe.gh.run_comments(pulls[number])[0]["body"]
+            self.assertIn(
+                f"`test` fails as it does on `main` (#{bug}): NexKit fixes it there, and "
+                "reviews this pull request again once `main` passes. Nothing to do.",
+                first,
+            )
+            for where in (number, pulls[number]):
+                for note in pipe.gh.comments(where):
+                    # The finish of a whole run of issues may mention its owner: not a round's.
+                    if not note["body"].startswith(autopilot.DONE):
+                        self.assertIsNone(re.search(r"(^|\s)@\w", note["body"]), note["body"])
         self.assertLess(played.index(("fix", pulls[bug])), played.index(("review", pulls[5])))
         # Issue 8's failure is its own, in the same script: it gets its round at once,
         # not after the wait the others get theirs after.

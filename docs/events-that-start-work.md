@@ -32,7 +32,9 @@ A part's close also sends its end to the parent's queue, where a `step` run stor
 
 A writer's approval of a NexKit pull request whose latest round ended as `merge_refused`, as `ready` for criteria the review could not verify or for checklist items a person decides, or as `pull_closed` before it was reopened while the item still waits for its merge, merges it on the head its checks and review passed, with the guards of [Merge after a person's part](merges-and-waits.md#merge-after-a-persons-part).
 
-The approval's run has its own group, `nexkit-approved-<pr>`, so it never replaces or waits behind a command. It writes only a `step` run for the pull request's issue, or one reply on it. That step joins the issue's group, `nexkit-<item>` ([One run at a time](how-it-works.md#one-run-at-a-time)), reads the approving review back and merges, behind the rounds and commands queued. When GitHub stops a read, the step replies on the pull request with the error and says to approve again.
+The approval's run has its own group, `nexkit-approved-<pr>`, so it never replaces or waits behind a command. It writes only a `step` run for the pull request's issue, or one reply on it. That step joins the issue's group, `nexkit-<item>` ([One run at a time](how-it-works.md#one-run-at-a-time)), reads the approving review back and merges, behind the rounds and commands queued.
+
+When a rate limit, a server error or a dropped connection stops a read, the step shows a waiting line, waits and reads again once, and merges with no new approval. Any other error, or a second stop, gets a reply on the pull request with the error that says to approve again ([Failure handling](failure-handling.md#failure-handling)).
 
 An approval also accepts the checklist items a person decides, and turns `nexkit/review` green on that head. With `merge.auto` off, the person still merges.
 
@@ -48,7 +50,7 @@ With `merge.auto` on, a person's edit of a plan comment of NexKit's, such as a t
 
 That step joins the issue's group, `nexkit-<item>`, checks all of this again and merges as an approval does, with the writers who confirmed named in the round's comment. A tick made while an implement round runs counts for nothing, so the writer ticks again after its review. A repository's [workflow file](workflow-file.md#workflow-file) must pass these edits through; `nexkit doctor` reports one that does not.
 
-When GitHub stops a read of that short run, it replies on the issue with the error and says to approve the pull request ([Failure handling](failure-handling.md#failure-handling)).
+When a rate limit, a server error or a dropped connection stops a read of that short run, it shows a waiting line on the issue and runs again once. Any other error, or a second stop, gets a reply on the issue with the error that says to approve the pull request ([Failure handling](failure-handling.md#failure-handling)).
 
 A pull request that a person merged or closed before the step ran is left as it is, and nobody is mentioned. Its round comment stays as it was. With autopilot, each sweep also sends a `step` run that merges a `merge_refused` pull request that GitHub reports as mergeable (see [Merge after a person's part](merges-and-waits.md#merge-after-a-persons-part)).
 

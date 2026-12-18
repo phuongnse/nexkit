@@ -42,6 +42,10 @@ NAMED = {
     "report.after_merge": "the workflows on the base branch after a merge serve no item",
     "autopilot._check_run": "the default branch's CI reruns serve no item",
     "maintain.start_waiting": "the wait dispatch (WAIT_INPUTS) serves no item",
+    "dispatches.watch": (
+        "sends again, with the same inputs, a sweep, step or waiting run that its job sent and "
+        "GitHub never started"
+    ),
     "maintain.close_answered": "carries out route's close_answer decision, built after an answer",
     "maintain.on_base_round": "carries out route's on_base decision, built after an answer",
     "maintain.resume_paused": (

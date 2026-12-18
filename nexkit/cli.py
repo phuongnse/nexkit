@@ -948,6 +948,21 @@ def cmd_publish(args):
     return 0
 
 
+def _watch(gh):
+    """Check the sweeps, steps and waiting runs this job sent, and send a lost one once more.
+    A run lost twice that `dispatches.SECOND_LOSS` fails on fails the job."""
+    from . import dispatches
+
+    try:
+        lines = dispatches.watch(gh)
+    except dispatches.Lost as exc:
+        for line in exc.lines:
+            print(line)
+        raise
+    for line in lines:
+        print(line)
+
+
 def cmd_report(args):
     from .autopilot import record_rate_limit
     from .github import GitHubError
@@ -971,6 +986,7 @@ def cmd_report(args):
             record_rate_limit(exc)
         raise
     print(json.dumps(outcome, indent=2))
+    _watch(gh)
     return 0
 
 
@@ -1014,6 +1030,7 @@ def cmd_maintain(args):
     )
     for line in lines:
         print(line)
+    _watch(gh)
     return 0
 
 
@@ -1031,6 +1048,7 @@ def cmd_finish(args):
     )
     for line in lines:
         print(line)
+    _watch(gh)
     return 0
 
 

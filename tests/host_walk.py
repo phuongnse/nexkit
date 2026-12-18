@@ -11,7 +11,8 @@ a pull request conflict, a merge, a closed issue, a hold label added or removed,
 or unmarked, and an autopilot sweep. Time also moves on an hour, and the scheduled run plays after
 it (`schedule`), or GitHub never runs that scheduled run (`schedule-lost`). `dispatch-lost` makes
 GitHub drop the next dispatch of a resume, a step or an autopilot sweep that the following event
-queues. Each run's agent, checks and review give a scripted result: done, blocked, an error,
+sends. The job that sent a lost dispatch checks it and sends it once more (`dispatches.watch`).
+Each run's agent, checks and review give a scripted result: done, blocked, an error,
 questions, failing checks or findings. A run's agent or review can also stop at the usage limit,
 with a known reset (`paused-reset`) or without one (`paused-no-reset`). A command run that the
 pipeline dispatched may end in one of GitHub's faults: it never starts (`lost`), a newer run in the
@@ -95,8 +96,7 @@ PREFIXES = {
 NOT_FILED_LOST_START = (
     "not filed yet: a command that GitHub never ran, or that a newer run replaced before it "
     "started, waits for the next sweep to start it again, so the check after a sweep finds "
-    "nothing running for its issue. A sweep that GitHub never ran starts nothing either. The "
-    "hourly run sends one"
+    "nothing running for its issue"
 )
 NOT_FILED_LOST_ROUND = (
     "not filed yet: a fix round that GitHub never ran still counts in the engine's stored "
@@ -149,7 +149,7 @@ NOT_FILED_RATE_REPORT = (
 )
 # The walks of seed 1657 below 200 that break a rule in today's host, grouped by their cause.
 # `--walk W --seed 1657 --show` plays one of them again.
-LOST_STARTS = (4, 8, 17, 20, 22, 26, 31, 40, 43, 52, 54, 81, 95, 98, 104, 121, 126, 138, 144)
+LOST_STARTS = (8, 17, 20, 22, 26, 40, 43, 52, 54, 81, 95, 98, 104, 121, 126, 138, 144)
 LOST_STARTS += (148, 151, 163, 172, 173, 182, 187, 199)
 UNREPORTED_WAITS = (41, 64, 140, 149)
 UNREPORTED_PULLS = (53, 167)
@@ -159,7 +159,7 @@ UNREPORTED_ROUNDS = (69, 94, 193)
 STARTED_RUNS = (29, 74, 108, 111, 142, 196)
 GO_PLANS = (60,)
 SWEEP_WAITS = (6, 42)
-REPLY_PLANS = (10, 16, 19, 87, 110, 177, 180, 192)
+REPLY_PLANS = (10, 16, 19, 87, 105, 110, 177, 180, 192)
 WAIT_PLANS = (195,)
 RATE_REPORTS = (67,)
 KNOWN = {
@@ -347,8 +347,8 @@ class Walk:
         self.follows = {"waits": FOLLOW, "replies": FOLLOW}
         self.counts = collections.Counter()
         self.trail = []
-        # What `dispatch-lost` armed for the next event's drain: a dispatch's command, or None.
-        self.lose = None
+        # How many of `pipe.lost_dispatches` the walk counted and noted already.
+        self.lost_counted = 0
         # A `schedule` event that ran, which the quiet check follows.
         self.scheduled = False
         # The fixed kinds and results of a story (`play`), or None for the walk's own draws.
@@ -679,7 +679,8 @@ class Walk:
             if decision.get("reply_to"):
                 self.gh.comment(decision["reply_to"], decision["reason"])
         elif action == "maintain":
-            maintain(self.gh, decision, self.pipe.cfg, workflow="nexkit.yml", ref="main")
+            cfg, gh = self.pipe.cfg, self.gh
+            self.pipe.job(lambda: maintain(gh, decision, cfg, workflow="nexkit.yml", ref="main"))
         else:
             self.pipe.carry_out(decision)
 
@@ -696,9 +697,11 @@ class Walk:
 
     def sweep(self):
         """An autopilot sweep is requested, as a sweep of the hourly schedule or a person's request
-        does. It sees the changes that GitHub sent NexKit no event for once it runs, which
-        `Pipeline.drain_one` records. If GitHub never runs it, they stay unseen."""
-        autopilot.request(self.gh, "nexkit.yml", "main")
+        does, from a job that plays the check of what it sent (`Pipeline.job`). It sees the
+        changes that GitHub sent NexKit no event for once it runs, which `Pipeline.drain_one`
+        records. If GitHub never runs it, the job sends it again, and the changes stay unseen
+        until a sweep runs."""
+        self.pipe.job(lambda: autopilot.request(self.gh, "nexkit.yml", "main"))
 
     def event(self, kind):
         """Play one event of `kind`, and count it. `dispatch-lost` names its target after a colon,
@@ -707,8 +710,10 @@ class Walk:
         gh, rng = self.gh, self.rng
         name, _, target = kind.partition(":")
         if name == "dispatch-lost":
-            self.lose = target or rng.choice(LOSABLE)
-            self.note(f"  the next {self.lose} dispatch is lost")
+            command = target or rng.choice(LOSABLE)
+            self.pipe.lose.clear()
+            self.pipe.lose[command] = 1
+            self.note(f"  the next {command} dispatch is lost")
             self.counts[name] += 1
             return
         if name.startswith("command-"):
@@ -881,30 +886,18 @@ class Walk:
         pipe = self.pipe
         start = pipe.handled - pipe.step_dispatches
         while pipe.handled < len(self.gh.dispatches):
-            if not self.lose_next():
-                pipe.drain_one()
+            pipe.drain_one()
             if pipe.handled - pipe.step_dispatches - start > LOOP:
                 raise Loop(f"one event started more than {LOOP} dispatches")
+        self.count_lost()
 
-    def lose_next(self):
-        """Whether GitHub drops the next dispatch, as `lose` arms it: its run ends `cancelled`
-        without a comment, and nothing runs. A run that already ended, such as a step that a sweep
-        played in its wait, is never dropped."""
-        pipe = self.pipe
-        dispatch = self.gh.dispatches[pipe.handled]
-        command = dispatch["inputs"].get("command")
-        if self.lose is None or dispatch["workflow"] != "nexkit.yml" or command != self.lose:
-            return False
-        if self.gh.runs[dispatch["run_id"]].get("status") == "completed":
-            return False
-        pipe.handled += 1
-        if command == "step":
-            pipe.step_dispatches += 1
-        self.gh.runs[dispatch["run_id"]] = {"status": "completed", "conclusion": "cancelled"}
-        self.lose = None
-        self.counts["lost-dispatch"] += 1
-        self.note(f"  GitHub never runs {command}")
-        return True
+    def count_lost(self):
+        """Count and note the dispatches that GitHub dropped since the last time. `Pipeline`
+        drops the one that `lose` arms when its job sends it, and that job sends it again."""
+        for dispatch in self.pipe.lost_dispatches[self.lost_counted :]:
+            self.counts["lost-dispatch"] += 1
+            self.note(f"  GitHub never runs {dispatch['inputs']['command']}")
+        self.lost_counted = len(self.pipe.lost_dispatches)
 
     def sweeps(self, since):
         """Whether a sweep started since the dispatch `since`."""
@@ -944,8 +937,8 @@ class Walk:
                     pipe.unseen = True
                 self.drain()
                 if not kind.startswith("dispatch-lost"):
-                    # An armed loss meets the drain of the event after it, and no other.
-                    self.lose = None
+                    # An armed loss meets the event after it, and no other.
+                    pipe.lose.clear()
                 pipe.check()
                 scheduled, self.scheduled = self.scheduled, False
                 if pipe.handled == len(self.gh.dispatches):
@@ -958,7 +951,7 @@ class Walk:
                 self.follow_wait()
             step += 1
             self.note("the end: a scheduled run, then time moves on")
-            self.lose = None
+            pipe.lose.clear()
             self.scheduled_run()
             pipe.play()
         except Exception as exc:  # noqa: BLE001

@@ -100,6 +100,10 @@ def lost_again(gh, cfg):
     )
 
 
+def stage_decision():
+    return decision("fix", pr=6, target=6, head="b" * 40)
+
+
 def conflict_wait(gh, cfg):
     gh.pulls[6]["mergeable"] = False
     return lambda: autopilot._conflict_wait(gh, cfg, 5, 6)
@@ -126,27 +130,6 @@ def round_published(gh, cfg):
 def approved(gh, cfg):
     run = {"url": RUN["url"], "outcome": "success"}
     return lambda: host.approved(gh, cfg, 5, 6, run, HEAD, "olivia")
-
-
-def stop_carried_on(gh, cfg):
-    d = decision("fix", pr=6, target=6)
-    agent = {"status": "error", "timed_out": True}
-    return lambda: host.stop_carried_on(gh, cfg, gh.issues[5], d, agent, write=True)
-
-
-def stage_limited(gh, cfg):
-    d = decision("fix", pr=6, target=6)
-    return lambda: host.stage_limited(gh, cfg, d, None, write=True)
-
-
-def stage_transient(gh, cfg):
-    d = decision("fix", pr=6, target=6)
-    return lambda: host.stage_transient(gh, cfg, d, NOW, "Overloaded", write=True)
-
-
-def setup_updated(gh, cfg):
-    d = decision("fix", pr=6, target=6)
-    return lambda: host.setup_updated(gh, cfg, d, HEAD, write=True)
 
 
 def part_ended(gh, cfg):
@@ -238,14 +221,22 @@ READERS = {
     "host._decided": lambda gh, cfg: lambda: host._decided(gh, cfg, 5, 6, [], False),
     "host.approved": approved,
     "host.part_ended": part_ended,
-    "host.stop_carried_on": stop_carried_on,
-    "host.stage_limited": stage_limited,
-    "host.stage_transient": stage_transient,
-    "host.setup_updated": setup_updated,
     "host.stopped_counts": lambda gh, cfg: lambda: host.stopped_counts(
         gh, cfg, 5, 6, HEAD, False, write=True
     ),
     "host.lost_again": lost_again,
+    "host.setup_updated": lambda gh, cfg: lambda: host.setup_updated(
+        gh, cfg, stage_decision(), HEAD, write=True
+    ),
+    "host.stage_limited": lambda gh, cfg: lambda: host.stage_limited(
+        gh, cfg, stage_decision(), NOW, write=True
+    ),
+    "host.stage_transient": lambda gh, cfg: lambda: host.stage_transient(
+        gh, cfg, stage_decision(), NOW, "transient", write=True
+    ),
+    "host.stop_carried_on": lambda gh, cfg: lambda: host.stop_carried_on(
+        gh, cfg, gh.issues[5], stage_decision(), {"status": "blocked"}, write=True
+    ),
     "maintain._conflict_rounds_stored": lambda gh, cfg: lambda: maintain._conflict_rounds_stored(
         gh, 5
     ),

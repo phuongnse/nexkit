@@ -2994,7 +2994,8 @@ def _required_failed(gh, cfg, target, row, message, names, workflow, default_bra
     if ends == "ci_waiting":
         state["ci_wait"] = row["ci_wait"] = wait
         save()
-        return autopilot.CI_WAITING, f"{message}\n\n{what} {autopilot.ci_wait_message(wait)}"
+        line = autopilot.ci_wait_message(wait, [item["name"] for item in failed])
+        return autopilot.CI_WAITING, f"{message}\n\n{what} {line}"
     if reporting is None:
         inputs = {"command": "fix", "number": str(pr), "note": "", "auto": "true"}
         dispatches.send(gh, workflow, default_branch, inputs, dispatches.ROUND)
@@ -4230,7 +4231,10 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
             # and a fix round here would only fix it again, or change nothing.
             outcome = autopilot.CI_WAITING
             state["ci_wait"] = row["ci_wait"] = wait
-            message = autopilot.ci_wait_message(wait)
+            message = autopilot.ci_wait_message(
+                wait,
+                [c["name"] for c in checks or [] if isinstance(c, dict) and not c.get("passed")],
+            )
         elif ends == "held_fix":
             outcome, row["held_back"] = autopilot.HELD, "fix"
             message = _held_line(

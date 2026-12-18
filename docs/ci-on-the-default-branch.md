@@ -18,7 +18,9 @@ A report, in the issue or a comment, always fits GitHub's 65,536 characters, wit
 
 Each report holds a marker with its commit, so a commit is reported once. A newer failing commit adds a comment to the open issue. With no open issue, a failure on a commit from before the commit that closed the workflow's last issue is a comment on that closed issue, since that merge fixed it. A failure on that commit or a later one opens a new issue.
 
-When a later attempt of a reported run passes, autopilot says which attempt passed, in a comment on that issue. Each report also records the commands that failed in the run's latest failed attempt, and the tests its failed jobs' error annotations name. Pull requests that fail the same way wait on them (see [Failing checks the default branch has](base-branch.md#failing-checks-the-default-branch-has)).
+When a later attempt of a reported run passes, autopilot says which attempt passed, in a comment on that issue. Each report also records the commands that failed in the run's latest failed attempt, and the tests its failed jobs' error annotations name. Pull requests that fail the same way wait on them.
+
+A pull request whose round fails only checks that fail as the default branch does starts no fix round and counts none. It ends `ci_waiting` with a short comment that names the failing checks and this issue. Once the workflow passes again or the issue closes, a sweep reviews the pull request again (see [Failing checks the default branch has](base-branch.md#failing-checks-the-default-branch-has)).
 
 ## Flaky runs
 

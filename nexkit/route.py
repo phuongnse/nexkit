@@ -455,7 +455,7 @@ def _taken_start(gh, cfg, taken, decision, event_name, event, generic=False):
     from .host import starts
 
     own = _own_id(event_name, event)
-    for taken_event, actions in taken:
+    for taken_event, actions, _ in taken:
         name = taken_event["id"]
         closes = taken_event["kind"] == "answered" and any(a["kind"] == "close" for a in actions)
         if name == own or not (closes or taken_event["kind"] in ("requested", "changesRequested")):
@@ -1117,10 +1117,11 @@ def _decide(
     before the engine is asked, so that the item's stored state never hears a command on it.
     `cfg` is the configuration, or None when it did not load: then `problem` says why, and
     the reply is the configuration error, in place of the engine's answer, which needs the
-    configuration for its policies. `taken` is what `host.take` stored in this run: the answer
-    to the run's own command is carried out from it, and a command that an earlier run took starts
-    nothing and gets no reply. `dispatched` says that NexKit's own run sent the command (its
-    `auto` input names a kind), which carries out the action the stored state has pending.
+    configuration for its policies. `taken` is what `host.take` stored in this run,
+    [(event, actions, why)]: the answer to the run's own command is carried out from it, and a
+    command that an earlier run took starts nothing and gets no reply. `dispatched` says that
+    NexKit's own run sent the command (its `auto` input names a kind), which carries out the
+    action the stored state has pending.
     `observe_conflict` says that this is the first dispatch of a conflict round, which its own
     run counts in the item's state (`host.command`), unless the same conflict was tried
     already: then the answer is `none` before the engine is asked, and the stored state stays.
@@ -1148,6 +1149,7 @@ def _decide(
     from . import host
 
     carried = []
+    why = []
     given = {
         "cfg": cfg,
         "by": by,
@@ -1158,6 +1160,7 @@ def _decide(
         "dispatched": dispatched,
         "carried": carried,
         "automatic": automatic,
+        "why": why,
     }
     if on_pull:
         if command not in PR_COMMANDS:
@@ -1250,10 +1253,18 @@ def _decide(
             # NexKit's own first dispatch of a conflict round, which the engine refuses: no
             # person waits for a reply, and the step for used-up rounds is `nexkit status`'s and
             # the sweep's. The run ends quietly and its log says why.
-            return _none(host.conflict_refusal(gh, cfg, item, number, pull["base"]["ref"]))
+            return _none(
+                host.conflict_refusal(
+                    gh, cfg, item, number, pull["base"]["ref"], why[-1] if why else None
+                )
+            )
         if answer != PR_COMMANDS[command]:
+            reason = why[-1] if why else None
             return {
-                **_none(_refusal(host, gh, cfg, item, command, None if person else number), number),
+                **_none(
+                    _refusal(host, gh, cfg, item, command, None if person else number, reason),
+                    number,
+                ),
                 _GENERIC: True,
             }
         decision = {
@@ -1314,7 +1325,7 @@ def _decide(
         asked
         and action in ("plan", "implement")
         and not existing
-        and not any(event["id"] == name for event, _ in taken or [])
+        and not any(event["id"] == name for event, *_ in taken or [])
     ):
         # A writer's command goes on past a state that someone else changed: it is set aside
         # and the item's first state is stored again, as deleting the comment does.
@@ -1371,7 +1382,11 @@ def _decide(
                 "or close it to start over.",
                 number,
             )
-        return {**_none(_refusal(host, gh, cfg, number, command, other), number), _GENERIC: True}
+        reason = why[-1] if why else None
+        return {
+            **_none(_refusal(host, gh, cfg, number, command, other, reason), number),
+            _GENERIC: True,
+        }
     return {
         "action": action,
         "issue": number,
@@ -1400,10 +1415,12 @@ def _hand_over_limit(refused, asked, source_id, cfg):
         raise cause
 
 
-def _refusal(host, gh, cfg, item, command, pull=None):
+def _refusal(host, gh, cfg, item, command, pull=None, why=None):
     """The reply to a command the engine refuses for a reason the host's replies do not cover.
-    `pull` is the number of the item's open NexKit pull request, or None."""
-    return host.command_refusal(gh, cfg, item, command, pull)
+    `pull` is the number of the item's open NexKit pull request, or None, and `why` the engine's
+    reason for the refusal, `{reason, waitFor?}` or None, which `host.command_refusal` does not
+    read yet."""
+    return host.command_refusal(gh, cfg, item, command, pull, why)
 
 
 def with_profile(gh, decision, cfg):

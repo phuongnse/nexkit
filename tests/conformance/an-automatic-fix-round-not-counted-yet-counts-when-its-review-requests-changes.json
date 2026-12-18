@@ -1,0 +1,53 @@
+{
+  "policies": {
+    "fixRounds": 1
+  },
+  "state": {
+    "example": "reviewing",
+    "set": {
+      "rounds": {
+        "started": 1,
+        "counted": 0,
+        "conflicts": 0,
+        "signatures": [],
+        "findings": [],
+        "criteria": [],
+        "checklist": [],
+        "toCount": true
+      },
+      "policies": {
+        "planApproval": "person",
+        "reviewAfterFailingChecks": "always",
+        "accept": "person",
+        "fixRounds": 1,
+        "whenRoundsRunOut": "person",
+        "conflicts": "person",
+        "conflictRounds": 3,
+        "splits": false
+      }
+    }
+  },
+  "steps": [
+    {
+      "event": {
+        "kind": "actionFinished",
+        "action": "runAgent",
+        "result": "@agent:reviewChanges"
+      },
+      "state": "ready",
+      "changed": true,
+      "actions": [
+        "needPerson"
+      ],
+      "expect": {
+        "rounds.counted": 1,
+        "attention.reason": "roundsUsedUp"
+      },
+      "absent": [
+        "rounds.toCount",
+        "rounds.automatic"
+      ],
+      "note": "An automatic fix round that was not counted yet counts once when its review judges it, so a review that requests changes with one fix round allowed leaves the item to a person."
+    }
+  ]
+}

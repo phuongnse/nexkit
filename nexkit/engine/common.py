@@ -46,7 +46,8 @@ OPEN = (
     "failed",
     "split",
 )
-# The states of a fix round: a count it took stands only once its review ends.
+# The states of a fix round: the marker of an automatic round under way stands only until its
+# checks or review judge it.
 COUNTING = ("fixing", "checking", "reviewing")
 # How long after the first refusal for required checks that have not passed the item stops
 # trying the accept and waits for a person, since required checks that never pass in that time
@@ -142,6 +143,8 @@ MARKERS = {
     ("rounds", "due"): ((), None),
     # A fix round's count stands once its checks or review judged it (`Step.ready`).
     ("rounds", "automatic"): (COUNTING, None),
+    # The round is counted when it ends (`Step.end_round`).
+    ("rounds", "toCount"): (COUNTING, None),
     ("rounds", "fixRound"): (("fixing",), None),
     # The next checks, a base failure or checks that never ran end it (`Step.repeats`).
     ("rounds", "repeated"): (None, None),
@@ -205,7 +208,7 @@ class EngineError(ValueError):
 def blank(item):
     """The state document of a work item before its `created` event."""
     return {
-        "schemaVersion": 6,
+        "schemaVersion": 7,
         "revision": 0,
         "item": item,
         "itemKind": "change",

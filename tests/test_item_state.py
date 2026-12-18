@@ -490,7 +490,7 @@ def largest(with_history=True):
     }
     rounds = state["rounds"]
     rounds.update(started=13, counted=10, conflicts=3, baseFailure="9" * 20, recheck="f" * 40)
-    rounds.update(due=True, automatic=True)
+    rounds.update(due=True, automatic=True, toCount=True)
     rounds["signatures"] = ["sha256:" + "f" * 64] * most("rounds.signatures")
     rounds["findings"] = [
         {"severity": "blocking" if n % 2 else "suggestion", "text": worst(LONGEST["finding"])}
@@ -563,6 +563,7 @@ def decisions(state):
         state["rounds"]["recheck"],
         state["rounds"]["due"],
         state["rounds"]["automatic"],
+        state["rounds"]["toCount"],
         state["rounds"]["criteria"],
         state["rounds"]["checklist"],
         state["parts"],
@@ -1070,7 +1071,7 @@ class SizeTest(unittest.TestCase):
         with self.assertRaises(item_state.StateError):
             item_state.find([comment, newer])
 
-    def test_a_state_comment_of_version_1_is_read_as_version_6(self):
+    def test_a_state_comment_of_version_1_is_read_as_version_7(self):
         state = {**blank("42"), "revision": 3}
         old = {**state, "schemaVersion": 1}
         self.assertEqual(protocol.check(old, "state.1.json"), [])
@@ -1078,7 +1079,7 @@ class SizeTest(unittest.TestCase):
         body = f"### NexKit state\n\n{item_state.PREFIX}{data} -->"
         comment = {"id": 1, "body": body, "user": {"login": BOT_LOGIN}}
         self.assertEqual(item_state.find([comment]), (comment, state))
-        self.assertEqual(state["schemaVersion"], 6)
+        self.assertEqual(state["schemaVersion"], 7)
         # A version 1 document that holds a field of version 2 is refused.
         later = {**old, "waitingChange": {"since": "2026-11-23T15:00:00Z"}}
         data = base64.b64encode(encoded(later)).decode()

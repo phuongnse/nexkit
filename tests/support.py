@@ -728,7 +728,7 @@ class FakeGitHub:
     def list_pulls(self, state="open", limit=1000):
         return [p for p in self.pulls.values() if state == "all" or p["state"] == state]
 
-    def issue_editors(self, number):
+    def issue_editors(self, number, stamp=None):
         return self.editors.get(number, [])
 
     def dependabot_alerts(self, severities):
@@ -736,7 +736,7 @@ class FakeGitHub:
             raise self.alerts_error
         return [a for a in self.alerts if a["security_advisory"]["severity"] in severities]
 
-    def issue_edits(self, number):
+    def issue_edits(self, number, stamp=None):
         return list(self.edits.get(number, []))
 
     def issue_closer(self, number):

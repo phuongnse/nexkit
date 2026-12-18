@@ -661,7 +661,7 @@ def _edit_since(gh, issue, comment):
     """Who changed the issue since the vouch `comment` who may not, or None."""
     since = parse_iso(comment.get("created_at"))
     writer = comment["user"]["login"]
-    for login, at in gh.issue_edits(issue["number"]):
+    for login, at in gh.issue_edits(issue["number"], stamp=issue.get("updated_at")):
         edited = parse_iso(at)
         if edited is not None and since is not None and edited < since:
             continue
@@ -742,7 +742,7 @@ def _may_dispatch(gh, cfg, actor, name):
 def _edit_problem(gh, issue):
     """Who changed the issue who may not, or None. A bot is the workflow that opened it, or
     another of the repository's workflows, which nothing tells apart."""
-    for login in gh.issue_editors(issue["number"]):
+    for login in gh.issue_editors(issue["number"], stamp=issue.get("updated_at")):
         bot = is_bot(login) or login == ACTIONS_BOT
         if not bot and not (login and gh.can_write(login)):
             who = f"@{login}" if login else "someone GitHub cannot name"

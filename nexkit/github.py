@@ -5,14 +5,16 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import sys
 import threading
 import time
 from collections import deque
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
 from . import state
@@ -24,6 +26,12 @@ TRUSTED_ASSOCIATIONS = {"OWNER", "MEMBER", "COLLABORATOR"}
 # The most a download from GitHub reads, such as a job's log or an artifact's zip, unless
 # the caller gives its own limit.
 DOWNLOAD_LIMIT = 64_000_000
+# The version of the file `GitHub.save_reads` writes
+READS_VERSION = 1
+DISPATCH = re.compile(r"/actions/workflows/[^/]+/dispatches$")
+PROTECTION = re.compile(r"/branches/[^/]+/protection")
+# Path segments of reads that are never saved: they hold what people with read access may not see
+LEFT_OUT = {"collaborators", "dependabot", "rules", "installation"}
 # What starts a job's log that NexKit cut, as one longer than a download reads: only its
 # end is kept, so what failed last is never what is cut.
 LOG_CUT = b"[NexKit: the start of this log is cut; what follows is its end.]\n"
@@ -322,6 +330,48 @@ def counting():
         _counting.remove(usage)
 
 
+def _valid_comment_memo(key, entry):
+    """A comment's memo entry [updated_at, editors, revisions or None] as the client keeps it, or
+    None for a bad shape."""
+    if not isinstance(key, str) or not isinstance(entry, list) or len(entry) != 3:
+        return None
+    stamp, editors, revisions = entry
+    if not isinstance(stamp, str) or not isinstance(editors, list):
+        return None
+    if not all(isinstance(login, str) for login in editors):
+        return None
+    if revisions is not None:
+        if not isinstance(revisions, list):
+            return None
+        for item in revisions:
+            if not (
+                isinstance(item, list)
+                and len(item) == 3
+                and all(part is None or isinstance(part, str) for part in item)
+            ):
+                return None
+        revisions = [tuple(item) for item in revisions]
+    return (stamp, list(editors), revisions)
+
+
+def _valid_issue_memo(key, entry):
+    """An issue's memo entry [updated_at, [[login, time], ...]] as the client keeps it, or None."""
+    if not isinstance(key, str) or not isinstance(entry, list) or len(entry) != 2:
+        return None
+    stamp, changes = entry
+    if not isinstance(stamp, str) or not isinstance(changes, list):
+        return None
+    for item in changes:
+        if not (
+            isinstance(item, list)
+            and len(item) == 2
+            and isinstance(item[0], str)
+            and (item[1] is None or isinstance(item[1], str))
+        ):
+            return None
+    return (stamp, [tuple(item) for item in changes])
+
+
 class GitHub:
     # How long `request` waits before each further try after a transient error, in seconds.
     # The `publish` job waits longer (see `publish.WAITS`): its writes carry a whole round.
@@ -336,6 +386,12 @@ class GitHub:
         self.usage = _counting[-1] if _counting else Usage()
         # url -> (ETag, the body as GitHub sent it) of each read, for conditional reads
         self._etags = {}
+        # the urls this command read: a 200 with an ETag, or a 304 served from `_etags`
+        self._read = set()
+        # GraphQL answers about editors, by the REST `updated_at` that stamps them, for
+        # comments by node id and for issues by number; `_memo_used` holds what this command used
+        self._memo = {"comments": {}, "issues": {}}
+        self._memo_used = {"comments": set(), "issues": set()}
         self._lock = threading.Lock()
 
     # -- transport -----------------------------------------------------------------
@@ -359,10 +415,18 @@ class GitHub:
         if data is not None:
             headers["Content-Type"] = "application/json"
         # A write may change any resource GitHub links to what it wrote, so nothing read
-        # before it is asked about again. A GraphQL query is a read sent as a POST.
+        # before it is asked about again. A GraphQL query is a read sent as a POST. A workflow
+        # dispatch changes only workflow runs, so it makes the client forget only what it read
+        # under `actions/`. The GraphQL memo is stamped by `updated_at` and needs no clearing.
         with self._lock:
             if method != "GET" and url != self._graphql_url():
-                self._etags.clear()
+                if method == "POST" and DISPATCH.search(urlsplit(url).path):
+                    for key in [k for k in self._etags if "/actions/" in urlsplit(k).path]:
+                        del self._etags[key]
+                        self._read.discard(key)
+                else:
+                    self._etags.clear()
+                    self._read.clear()
         short = iter((*(self.waits if waits is None else waits), None))
         waited = False
         while True:
@@ -380,10 +444,13 @@ class GitHub:
                     if raw and stored:
                         with self._lock:
                             self._etags[url] = (etag, raw)
+                            self._read.add(url)
                     return json.loads(raw) if raw else None
             except HTTPError as exc:
                 self.usage.record(exc.headers, free=exc.code == 304 and bool(known))
                 if exc.code == 304 and known:
+                    with self._lock:
+                        self._read.add(url)
                     return json.loads(known[1])
                 error = GitHubError(
                     exc.code,
@@ -409,6 +476,106 @@ class GitHub:
             if wait is None:
                 raise error
             time.sleep(wait)
+
+    # -- reads kept from one command to the next ------------------------------------
+
+    def _kept(self, url):
+        """Whether the read of `url` may be saved and loaded: a read of this repository on this
+        API host, other than the roles of collaborators, branch protection, rulesets, Dependabot
+        alerts and the installation, which people with read access may not see. Only the path
+        counts, never the query."""
+        base, found = urlsplit(self.api_url), urlsplit(url)
+        if (found.scheme, found.netloc) != (base.scheme, base.netloc):
+            return False
+        prefix = f"{base.path.rstrip('/')}/repos/{self.repository}"
+        if found.path != prefix and not found.path.startswith(prefix + "/"):
+            return False
+        rest = found.path[len(prefix) :]
+        return not (LEFT_OUT & set(rest.split("/")) or PROTECTION.search(rest))
+
+    def save_reads(self, path):
+        """Write what this command read of this repository, with each answer's ETag, and the
+        editors answers it used, to the file `path`, for `load_reads` in a later command. It
+        keeps no read that `_kept` leaves out, and none the command did not make, so that
+        closed or vanished items drop out. Nothing is written, and False returned, when the
+        file would be longer than `DOWNLOAD_LIMIT`. An `OSError` of the write is raised."""
+        with self._lock:
+            reads = {}
+            for url in sorted(self._read):
+                if url in self._etags and self._kept(url):
+                    try:
+                        reads[url] = [self._etags[url][0], self._etags[url][1].decode()]
+                    except UnicodeDecodeError:
+                        continue
+            comments = {
+                key: [stamp, list(editors), revisions]
+                for key, (stamp, editors, revisions) in self._memo["comments"].items()
+                if key in self._memo_used["comments"]
+            }
+            issues = {
+                key: [stamp, [list(change) for change in changes]]
+                for key, (stamp, changes) in self._memo["issues"].items()
+                if key in self._memo_used["issues"]
+            }
+        text = json.dumps(
+            {
+                "version": READS_VERSION,
+                "repository": self.repository,
+                "reads": reads,
+                "memo": {"comments": comments, "issues": issues},
+            },
+            sort_keys=True,
+        )
+        if len(text) > DOWNLOAD_LIMIT:
+            return False
+        Path(path).write_text(text)
+        return True
+
+    def load_reads(self, path):
+        """Load a file `save_reads` wrote, so that a read of an unchanged resource comes back
+        as a free 304. Whether it is True: nothing of a file that is missing, broken, of
+        another version, repository or API host loads, and no error is raised. An entry that
+        `_kept` leaves out or that has a bad shape is skipped. A read this client made itself
+        is not replaced. This trusts the file: the caller checks where it came from."""
+        try:
+            found = json.loads(Path(path).read_text())
+        except (OSError, ValueError):
+            return False
+        if not isinstance(found, dict) or found.get("version") != READS_VERSION:
+            return False
+        if found.get("repository") != self.repository:
+            return False
+        reads, memo = found.get("reads"), found.get("memo")
+        if not isinstance(reads, dict) or not isinstance(memo, dict):
+            return False
+        with self._lock:
+            for url, entry in reads.items():
+                kept = self._valid_read(url, entry)
+                if kept:
+                    self._etags.setdefault(url, kept)
+            for key, entry in (memo.get("comments") or {}).items():
+                kept = _valid_comment_memo(key, entry)
+                if kept:
+                    self._memo["comments"].setdefault(key, kept)
+            for key, entry in (memo.get("issues") or {}).items():
+                kept = _valid_issue_memo(key, entry)
+                if kept:
+                    self._memo["issues"].setdefault(key, kept)
+        return True
+
+    def _valid_read(self, url, entry):
+        if not isinstance(url, str) or not self._kept(url):
+            return None
+        if not isinstance(entry, list) or len(entry) != 2:
+            return None
+        etag, body = entry
+        if not (isinstance(etag, str) and etag and isinstance(body, str) and body):
+            return None
+        try:
+            json.loads(body)
+        except ValueError:
+            return None
+        return (etag, body.encode())
 
     def download(self, path, limit=DOWNLOAD_LIMIT, end=False):
         """The bytes behind an API path that redirects to storage, such as a job's log or an
@@ -571,8 +738,23 @@ class GitHub:
             and c.get("node_id")
             and c.get("updated_at") != c.get("created_at")
         ]
-        for at in range(0, len(edited), COMMENT_BATCH):
-            part = edited[at : at + COMMENT_BATCH]
+        missed = []
+        for comment in edited:
+            stamp, key = comment.get("updated_at"), comment["node_id"]
+            with self._lock:
+                known = self._memo["comments"].get(key)
+                if isinstance(stamp, str) and known and known[0] == stamp:
+                    self._memo_used["comments"].add(key)
+                else:
+                    known = None
+            if known is None:
+                missed.append(comment)
+                continue
+            comment["editors"] = list(known[1])
+            if known[2] is not None:
+                comment["revisions"] = list(known[2])
+        for at in range(0, len(missed), COMMENT_BATCH):
+            part = missed[at : at + COMMENT_BATCH]
             found = self.graphql(COMMENT_EDITS_QUERY, {"ids": [c["node_id"] for c in part]})
             nodes = found.get("nodes") or []
             for place, comment in enumerate(part):
@@ -582,6 +764,16 @@ class GitHub:
                     revised = self._revision_editors(comment)
                     if revised is not None:
                         comment["editors"] = revised
+                stamp = comment.get("updated_at")
+                if isinstance(stamp, str):
+                    revisions = comment.get("revisions")
+                    with self._lock:
+                        self._memo["comments"][comment["node_id"]] = (
+                            stamp,
+                            list(comment["editors"]),
+                            None if revisions is None else list(revisions),
+                        )
+                        self._memo_used["comments"].add(comment["node_id"])
         return comments
 
     def _revision_editors(self, comment):
@@ -675,22 +867,38 @@ class GitHub:
         """The events of an issue or pull request (labels, renames, closes), oldest first."""
         return self.paginate(f"{self._repo}/issues/{number}/events")
 
-    def issue_edits(self, number):
+    def issue_edits(self, number, stamp=None):
         """(login, time) of each change to an issue's text or title, its author's too, as
         REST writes logins. "" stands for someone GitHub cannot name: a deleted account, or,
-        with the time None, edits beyond the most it lists."""
-        owner, name = self.repository.split("/")
-        found = self.graphql(EDITORS_QUERY, {"owner": owner, "name": name, "number": number})
-        edits = ((found.get("repository") or {}).get("issue") or {}).get("userContentEdits") or {}
-        changes = []
-        for node in edits.get("nodes") or []:
-            editor = (node or {}).get("editor") or {}
-            login = editor.get("login") or ""
-            # GraphQL names a bot without the suffix that REST gives it.
-            login = f"{login}[bot]" if editor.get("__typename") == "Bot" else login
-            changes.append((login, (node or {}).get("editedAt")))
-        if (edits.get("pageInfo") or {}).get("hasNextPage"):
-            changes.append(("", None))
+        with the time None, edits beyond the most it lists. `stamp` is the issue's `updated_at`
+        from a REST answer: while it is unchanged, the GraphQL answer is reused. The renames
+        are read each time, which costs no call while nothing changed."""
+        key = str(number)
+        changes = None
+        if isinstance(stamp, str):
+            with self._lock:
+                known = self._memo["issues"].get(key)
+                if known and known[0] == stamp:
+                    self._memo_used["issues"].add(key)
+                    changes = list(known[1])
+        if changes is None:
+            owner, name = self.repository.split("/")
+            found = self.graphql(EDITORS_QUERY, {"owner": owner, "name": name, "number": number})
+            edits = ((found.get("repository") or {}).get("issue") or {}).get("userContentEdits")
+            edits = edits or {}
+            changes = []
+            for node in edits.get("nodes") or []:
+                editor = (node or {}).get("editor") or {}
+                login = editor.get("login") or ""
+                # GraphQL names a bot without the suffix that REST gives it.
+                login = f"{login}[bot]" if editor.get("__typename") == "Bot" else login
+                changes.append((login, (node or {}).get("editedAt")))
+            if (edits.get("pageInfo") or {}).get("hasNextPage"):
+                changes.append(("", None))
+            if isinstance(stamp, str):
+                with self._lock:
+                    self._memo["issues"][key] = (stamp, list(changes))
+                    self._memo_used["issues"].add(key)
         for event in self.issue_events(number):
             if event.get("event") == "renamed":
                 login = (event.get("actor") or {}).get("login") or ""
@@ -712,9 +920,9 @@ class GitHub:
                 return (closer.get("mergeCommit") or {}).get("oid") or None
         return None
 
-    def issue_editors(self, number):
+    def issue_editors(self, number, stamp=None):
         """The logins of everyone who changed an issue's text or title (see `issue_edits`)."""
-        return sorted({login for login, _ in self.issue_edits(number)})
+        return sorted({login for login, _ in self.issue_edits(number, stamp)})
 
     def issue_revisions(self, number):
         """The edit history of an issue's text as a list of (login, text, edited_at), oldest

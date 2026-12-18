@@ -1176,7 +1176,7 @@ class VouchedIssueTests(unittest.TestCase):
         order = []
         issue, edits = self.gh.issue, self.gh.issue_edits
         self.gh.issue = lambda n: order.append("text") or issue(n)
-        self.gh.issue_edits = lambda n: order.append("edits") or edits(n)
+        self.gh.issue_edits = lambda n, **kw: order.append("edits") or edits(n, **kw)
         self.prompt_texts(autopilot=True)
         self.assertLess(order.index("text"), order.index("edits"))
 

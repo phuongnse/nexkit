@@ -576,8 +576,10 @@ class Snapshot:
     def blocking(self, number):
         return self._known_or("blocking", number, "blocking")
 
-    def issue_edits(self, number):
-        return self._known_or("edits", number, "issue_edits")
+    def issue_edits(self, number, stamp=None):
+        if self.loaded and ("edits", number) in self._known:
+            return copy.copy(self._known[("edits", number)])
+        return self._once("issue_edits", number, stamp=stamp)
 
-    def issue_editors(self, number):
-        return sorted({login for login, _ in self.issue_edits(number)})
+    def issue_editors(self, number, stamp=None):
+        return sorted({login for login, _ in self.issue_edits(number, stamp)})

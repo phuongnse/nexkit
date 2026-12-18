@@ -1,15 +1,19 @@
 import hashlib
 import io
 import json
+import tempfile
 import unittest
+from contextlib import contextmanager
 from datetime import UTC, datetime
+from pathlib import Path
 from unittest import mock
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 
 from nexkit import autopilot, state
 from nexkit.github import LOG_CUT, GitHub, GitHubError, Usage, counting
-from tests.support import make_config
+from nexkit.state import render_run
+from tests.support import BOT_LOGIN, make_config
 
 
 def editors(nodes, more=False, events=()):
@@ -79,6 +83,61 @@ class IssueEditsTests(unittest.TestCase):
 
     def test_edits_past_what_github_lists_have_no_time(self):
         self.assertEqual(self.edits([], more=True), [("", None)])
+
+
+class IssueEditsMemoTests(unittest.TestCase):
+    NODE = {"editedAt": "2026-01-02T00:00:00Z", "editor": {"__typename": "User", "login": "bob"}}
+
+    def setUp(self):
+        self.gh = GitHub(repository="acme/app", token="t")
+        self.events = []
+
+    def edits(self, stamp, nodes=None, more=False):
+        data = {
+            "repository": {
+                "issue": {
+                    "userContentEdits": {
+                        "nodes": [self.NODE] if nodes is None else nodes,
+                        "pageInfo": {"hasNextPage": more},
+                    }
+                }
+            }
+        }
+        with (
+            mock.patch.object(self.gh, "graphql", return_value=data) as query,
+            mock.patch.object(self.gh, "paginate", return_value=self.events) as events,
+        ):
+            found = self.gh.issue_edits(5, stamp=stamp)
+        return found, query.call_count, events.call_count
+
+    def test_the_query_is_skipped_while_updated_at_is_unchanged_and_sent_once_it_moves(self):
+        first = self.edits("2026-01-02T00:00:00Z")
+        self.assertEqual(first, ([("bob", "2026-01-02T00:00:00Z")], 1, 1))
+        again = self.edits("2026-01-02T00:00:00Z")
+        self.assertEqual(again, ([("bob", "2026-01-02T00:00:00Z")], 0, 1))
+        moved = self.edits("2026-01-03T00:00:00Z", nodes=[])
+        self.assertEqual(moved, ([], 1, 1))
+
+    def test_the_renames_are_read_each_time_and_not_remembered(self):
+        self.edits("s")
+        self.events.append(
+            {"event": "renamed", "actor": {"login": "eve"}, "created_at": "2026-01-04T00:00:00Z"}
+        )
+        found, queries, _ = self.edits("s")
+        self.assertEqual(queries, 0)
+        self.assertEqual(found, [("bob", "2026-01-02T00:00:00Z"), ("eve", "2026-01-04T00:00:00Z")])
+        self.events.clear()
+        self.assertEqual(self.edits("s")[0], [("bob", "2026-01-02T00:00:00Z")])
+
+    def test_edits_beyond_the_list_keep_their_marker_when_reused(self):
+        self.edits("s", more=True)
+        found, queries, _ = self.edits("s")
+        self.assertEqual((found[-1], queries), (("", None), 0))
+
+    def test_no_stamp_means_no_memo(self):
+        self.assertEqual(self.edits(None)[1], 1)
+        self.assertEqual(self.edits(None)[1], 1)
+        self.assertEqual(self.gh._memo["issues"], {})
 
 
 class IssueCloserTests(unittest.TestCase):
@@ -303,6 +362,45 @@ class CommentEditorsTests(unittest.TestCase):
         )
         self.assertEqual(found[0]["editors"], ["nexkit-acme[bot]"])
         query.assert_called_once()
+
+    def test_the_editors_are_reused_while_updated_at_is_unchanged_and_asked_again_after(self):
+        user = {"__typename": "User", "login": "mallory"}
+        answers = [
+            {"nodes": [self.edits(self.APP, user)]},
+            {"nodes": [self.edits(self.APP, user)]},
+            {"nodes": [self.edits(self.APP)]},
+        ]
+        found, query = self.read([self.comment(1, "IC_1")], answers)
+        self.assertEqual(found[0]["editors"], ["mallory", "nexkit-acme[bot]"])
+        self.assertEqual(query.call_count, 2)
+        # The same comment again: no query at all, with the editors and the revisions.
+        again, query = self.read([self.comment(1, "IC_1")], [])
+        query.assert_not_called()
+        self.assertEqual(again[0]["editors"], ["mallory", "nexkit-acme[bot]"])
+        self.assertEqual(len(again[0]["revisions"]), 2)
+        # Another comment is not answered from it.
+        other, query = self.read([self.comment(2, "IC_2")], [{"nodes": [self.edits(self.APP)]}])
+        self.assertEqual(other[0]["editors"], ["nexkit-acme[bot]"])
+        query.assert_called_once()
+        # Once updated_at moves, the answer is asked for again.
+        moved = self.comment(1, "IC_1")
+        moved["updated_at"] = "2026-01-03T00:00:00Z"
+        again, query = self.read([moved], [{"nodes": [self.edits(self.APP)]}])
+        self.assertEqual(again[0]["editors"], ["nexkit-acme[bot]"])
+        query.assert_called_once()
+
+    def test_a_comment_without_a_stamp_is_never_remembered(self):
+        comment = self.comment(1, "IC_1")
+        comment["updated_at"] = None
+        self.read([comment], [{"nodes": [self.edits(self.APP)]}])
+        self.assertEqual(self.gh._memo["comments"], {})
+
+    def test_a_reused_answer_is_a_copy(self):
+        self.read([self.comment(1, "IC_1")], [{"nodes": [self.edits(self.APP)]}])
+        first, _ = self.read([self.comment(1, "IC_1")], [])
+        first[0]["editors"].append("mallory")
+        second, _ = self.read([self.comment(1, "IC_1")], [])
+        self.assertEqual(second[0]["editors"], ["nexkit-acme[bot]"])
 
 
 class CommentRevisionsTests(unittest.TestCase):
@@ -872,6 +970,47 @@ class ConditionalTests(unittest.TestCase):
             self.gh.request("GET", "/x")
         self.assertIsNone(self.etag(self.sent[2]))
 
+    def test_a_dispatch_forgets_only_what_was_read_under_actions(self):
+        run = "/repos/acme/app/actions/runs/1"
+        issue = "/repos/acme/app/issues/1"
+        dispatch = "/repos/acme/app/actions/workflows/nexkit.yml/dispatches"
+        with self.run_with(
+            Answer({"r": 1}, {"ETag": '"r"'}),
+            Answer({"i": 1}, {"ETag": '"i"'}),
+            Answer(None),
+            not_modified(),
+            Answer({"r": 2}),
+        ):
+            self.gh.request("GET", run)
+            self.gh.request("GET", issue)
+            self.gh.request("POST", dispatch, {"ref": "main"})
+            self.assertEqual(self.gh.request("GET", issue), {"i": 1})
+            self.gh.request("GET", run)
+        self.assertEqual([self.etag(r) for r in self.sent], [None, None, None, '"i"', None])
+
+    def test_another_write_forgets_what_is_under_actions_and_what_is_not(self):
+        for write in (
+            ("PATCH", "/repos/acme/app/issues/2"),
+            ("POST", "/repos/acme/app/actions/runs/1/cancel"),
+            ("POST", "/repos/acme/app/actions/workflows/nexkit.yml/other"),
+            ("PUT", "/repos/acme/app/actions/workflows/nexkit.yml/dispatches"),
+        ):
+            self.sent.clear()
+            gh = GitHub(repository="acme/app", token="t")
+            with self.run_with(
+                Answer({"r": 1}, {"ETag": '"r"'}),
+                Answer({"i": 1}, {"ETag": '"i"'}),
+                Answer({}),
+                Answer({"r": 2}),
+                Answer({"i": 2}),
+            ):
+                gh.request("GET", "/repos/acme/app/actions/runs/1")
+                gh.request("GET", "/repos/acme/app/issues/1")
+                gh.request(write[0], write[1], {})
+                gh.request("GET", "/repos/acme/app/actions/runs/1")
+                gh.request("GET", "/repos/acme/app/issues/1")
+            self.assertEqual([self.etag(r) for r in self.sent], [None] * 5, write)
+
     def test_a_graphql_query_is_a_read_that_is_never_remembered_and_forgets_nothing(self):
         with self.run_with(
             Answer({"n": 1}, {"ETag": '"a"'}),
@@ -971,6 +1110,300 @@ class ConditionalTests(unittest.TestCase):
         self.assertIsNot(GitHub(repository="a/b").usage, usage)
 
 
+class SavedReadsTests(unittest.TestCase):
+    """`save_reads` and `load_reads` carry a command's reads to a later command."""
+
+    URLS = (
+        "/repos/acme/app/issues/1",
+        "/repos/acme/app/issues/1/comments?per_page=100&page=1",
+        "/repos/acme/app/collaborators/x/permission",
+        "/repos/acme/app/branches/main/protection/required_status_checks",
+        "/repos/acme/app/rules/branches/main",
+        "/repos/acme/app/dependabot/alerts?state=open",
+        "/repos/acme/app/installation",
+        "/repos/acme/other/issues/1",
+        "/users/x",
+        "/rate_limit",
+    )
+    KEPT = {"/repos/acme/app/issues/1", "/repos/acme/app/issues/1/comments?per_page=100&page=1"}
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.path = Path(self.dir.name) / "reads.json"
+        self.sent = []
+
+    def client(self, **kwargs):
+        return GitHub(repository="acme/app", token="t", **kwargs)
+
+    @contextmanager
+    def answering(self, *answers):
+        queue = list(answers)
+
+        def opened(req, timeout=None):
+            self.sent.append(req)
+            answer = queue.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        with mock.patch("nexkit.github.urlopen", side_effect=opened):
+            yield
+
+    def saved(self, gh=None):
+        gh = gh or self.client()
+        answers = [Answer({"n": n}, {"ETag": f'"e{n}"'}) for n in range(len(self.URLS))]
+        with self.answering(*answers):
+            for url in self.URLS:
+                gh.request("GET", url)
+        self.assertTrue(gh.save_reads(self.path))
+        self.sent.clear()
+        return json.loads(self.path.read_text())
+
+    def test_it_saves_only_the_reads_of_this_repository_that_are_not_left_out(self):
+        found = self.saved()
+        self.assertEqual(found["version"], 1)
+        self.assertEqual(found["repository"], "acme/app")
+        self.assertEqual(
+            {
+                urlsplit(u).path + ("?" + urlsplit(u).query if urlsplit(u).query else "")
+                for u in found["reads"]
+            },
+            self.KEPT,
+        )
+        for etag, body in found["reads"].values():
+            self.assertTrue(etag.startswith('"e'))
+            self.assertEqual(json.loads(body)["n"], int(etag[2:-1]))
+
+    def test_a_loaded_read_is_conditional_and_a_304_returns_its_body(self):
+        self.saved()
+        gh = self.client()
+        self.assertTrue(gh.load_reads(self.path))
+        with self.answering(not_modified()):
+            body = gh.request("GET", "/repos/acme/app/issues/1")
+        self.assertEqual(body, {"n": 0})
+        self.assertEqual(self.sent[0].get_header("If-none-match"), '"e0"')
+
+    def test_a_loaded_read_that_this_command_did_not_make_is_not_saved_again(self):
+        self.saved()
+        gh = self.client()
+        gh.load_reads(self.path)
+        with self.answering(not_modified()):
+            gh.request("GET", "/repos/acme/app/issues/1")
+        gh.save_reads(self.path)
+        self.assertEqual(
+            list(json.loads(self.path.read_text())["reads"]),
+            ["https://api.github.com/repos/acme/app/issues/1"],
+        )
+
+    def test_a_read_after_a_write_is_not_saved(self):
+        gh = self.client()
+        with self.answering(Answer({"n": 1}, {"ETag": '"a"'}), Answer({})):
+            gh.request("GET", "/repos/acme/app/issues/1")
+            gh.request("PATCH", "/repos/acme/app/issues/2", {})
+        gh.save_reads(self.path)
+        self.assertEqual(json.loads(self.path.read_text())["reads"], {})
+
+    def test_a_fresher_answer_wins_over_a_loaded_one(self):
+        self.saved()
+        gh = self.client()
+        with self.answering(Answer({"n": 9}, {"ETag": '"new"'}), not_modified()):
+            gh.request("GET", "/repos/acme/app/issues/1")
+            gh.load_reads(self.path)
+            self.assertEqual(gh.request("GET", "/repos/acme/app/issues/1"), {"n": 9})
+        self.assertEqual(self.sent[1].get_header("If-none-match"), '"new"')
+
+    def test_a_file_that_is_missing_broken_or_foreign_loads_nothing(self):
+        good = self.saved()
+        other_host = self.client(api_url="https://ghe.example/api/v3")
+        cases = {
+            "missing": None,
+            "garbage": "{not json",
+            "binary": b"\xff\xfe\x00",
+            "a list": "[]",
+            "version 2": {**good, "version": 2},
+            "no version": {k: v for k, v in good.items() if k != "version"},
+            "another repository": {**good, "repository": "acme/other"},
+            "reads not an object": {**good, "reads": []},
+            "memo not an object": {**good, "memo": []},
+        }
+        for name, content in cases.items():
+            with self.subTest(name):
+                path = Path(self.dir.name) / "case.json"
+                path.unlink(missing_ok=True)
+                if isinstance(content, dict):
+                    path.write_text(json.dumps(content))
+                elif isinstance(content, bytes):
+                    path.write_bytes(content)
+                elif content is not None:
+                    path.write_text(content)
+                gh = self.client()
+                self.assertFalse(gh.load_reads(path))
+                self.assertEqual(gh._etags, {})
+        self.assertTrue(other_host.load_reads(self.path))
+        self.assertEqual(other_host._etags, {}, "reads of another API host load nothing")
+
+    def test_a_file_loads_no_read_that_is_left_out_nor_one_with_a_bad_shape(self):
+        entry = ['"e"', '{"n": 1}']
+        reads = {f"https://api.github.com{path}": entry for path in self.URLS}
+        reads["https://evil.example/repos/acme/app/issues/1"] = entry
+        reads["https://api.github.com/repos/acme/application/issues/1"] = entry
+        reads["https://api.github.com/repos/acme/app/issues/3"] = ["", "{}"]
+        reads["https://api.github.com/repos/acme/app/issues/4"] = ['"e"', "not json"]
+        reads["https://api.github.com/repos/acme/app/issues/5"] = ['"e"', 5]
+        reads["https://api.github.com/repos/acme/app/issues/6"] = "nope"
+        text = json.dumps({"version": 1, "repository": "acme/app", "reads": reads, "memo": {}})
+        self.path.write_text(text)
+        gh = self.client()
+        self.assertTrue(gh.load_reads(self.path))
+        self.assertEqual(
+            {
+                urlsplit(u).path + ("?" + urlsplit(u).query if urlsplit(u).query else "")
+                for u in gh._etags
+            },
+            self.KEPT,
+        )
+
+    def test_nothing_is_written_when_the_file_would_be_too_large(self):
+        gh = self.client()
+        with self.answering(Answer({"n": 1}, {"ETag": '"a"'})):
+            gh.request("GET", "/repos/acme/app/issues/1")
+        with mock.patch("nexkit.github.DOWNLOAD_LIMIT", 20):
+            self.assertFalse(gh.save_reads(self.path))
+        self.assertFalse(self.path.exists())
+
+    def test_a_write_that_fails_is_raised(self):
+        gh = self.client()
+        with self.assertRaises(OSError):
+            gh.save_reads(Path(self.dir.name) / "missing" / "reads.json")
+
+
+class SavedMemoTests(unittest.TestCase):
+    """The editors answers survive a save and a load, for the entries a command used."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.path = Path(self.dir.name) / "reads.json"
+
+    def comment(self, number):
+        return {
+            "id": number,
+            "node_id": f"IC_{number}",
+            "user": {"login": "nexkit-acme[bot]", "type": "Bot"},
+            "created_at": "2026-01-01T00:00:00Z",
+            "updated_at": "2026-01-02T00:00:00Z",
+        }
+
+    APP = {"__typename": "Bot", "login": "nexkit-acme"}
+    USER = {"__typename": "User", "login": "mallory"}
+
+    def edits(self, *editors):
+        nodes = [{"editor": e} for e in editors]
+        return {"userContentEdits": {"nodes": nodes, "pageInfo": {"hasNextPage": False}}}
+
+    def test_the_comment_answers_survive_a_save_and_a_load(self):
+        gh = GitHub(repository="acme/app", token="t")
+        answers = [
+            {"nodes": [self.edits(self.APP, self.USER), self.edits(self.APP)]},
+            {"nodes": [self.edits(self.APP, self.USER)]},
+        ]
+        with (
+            mock.patch.object(gh, "paginate", return_value=[self.comment(1), self.comment(2)]),
+            mock.patch.object(gh, "graphql", side_effect=answers),
+        ):
+            before = gh.comments(5)
+        gh.save_reads(self.path)
+        later = GitHub(repository="acme/app", token="t")
+        self.assertTrue(later.load_reads(self.path))
+        with (
+            mock.patch.object(later, "paginate", return_value=[self.comment(1), self.comment(2)]),
+            mock.patch.object(later, "graphql") as query,
+        ):
+            after = later.comments(5)
+        query.assert_not_called()
+        self.assertEqual(after, before)
+        self.assertEqual(after[0]["revisions"], before[0]["revisions"])
+        self.assertIsInstance(after[0]["revisions"][0], tuple)
+
+    def test_the_file_holds_only_the_entries_this_command_used(self):
+        gh = GitHub(repository="acme/app", token="t")
+        with (
+            mock.patch.object(gh, "paginate", return_value=[self.comment(1)]),
+            mock.patch.object(gh, "graphql", return_value={"nodes": [self.edits(self.APP)]}),
+        ):
+            gh.comments(5)
+            gh.issue_edits(7, stamp="t1")
+        gh.save_reads(self.path)
+        later = GitHub(repository="acme/app", token="t")
+        later.load_reads(self.path)
+        with (
+            mock.patch.object(later, "paginate", return_value=[]),
+            mock.patch.object(later, "graphql") as query,
+        ):
+            later.comments(5)
+            later.issue_edits(7, stamp="t1")
+        query.assert_not_called()
+        # What the later command did not use is not saved again.
+        later.save_reads(self.path)
+        memo = json.loads(self.path.read_text())["memo"]
+        self.assertEqual((list(memo["comments"]), list(memo["issues"])), ([], ["7"]))
+
+    def test_an_issue_answer_survives_and_a_moved_stamp_asks_again(self):
+        gh = GitHub(repository="acme/app", token="t")
+        data = {
+            "repository": {
+                "issue": {
+                    "userContentEdits": {
+                        "nodes": [{"editedAt": "2026-01-02T00:00:00Z", "editor": self.USER}],
+                        "pageInfo": {"hasNextPage": True},
+                    }
+                }
+            }
+        }
+        with (
+            mock.patch.object(gh, "graphql", return_value=data),
+            mock.patch.object(gh, "paginate", return_value=[]),
+        ):
+            before = gh.issue_edits(7, stamp="t1")
+        gh.save_reads(self.path)
+        later = GitHub(repository="acme/app", token="t")
+        later.load_reads(self.path)
+        with (
+            mock.patch.object(later, "graphql", return_value=data) as query,
+            mock.patch.object(later, "paginate", return_value=[]),
+        ):
+            self.assertEqual(later.issue_edits(7, stamp="t1"), before)
+            query.assert_not_called()
+            later.issue_edits(7, stamp="t2")
+            query.assert_called_once()
+
+    def test_a_memo_entry_with_a_bad_shape_is_skipped(self):
+        good = {"version": 1, "repository": "acme/app", "reads": {}}
+        bad = {
+            "comments": {
+                "IC_1": ["t", ["a"], None],
+                "IC_2": ["t", "a", None],
+                "IC_3": [5, ["a"], None],
+                "IC_4": ["t", ["a"], [["x", "y"]]],
+                "IC_5": ["t", ["a"], "no"],
+                "IC_6": ["t", [1], None],
+            },
+            "issues": {
+                "1": ["t", [["a", None]]],
+                "2": ["t", [["a"]]],
+                "3": ["t", "no"],
+                "4": [None, []],
+                "5": ["t", [[1, None]]],
+            },
+        }
+        self.path.write_text(json.dumps({**good, "memo": bad}))
+        gh = GitHub(repository="acme/app", token="t")
+        self.assertTrue(gh.load_reads(self.path))
+        self.assertEqual(list(gh._memo["comments"]), ["IC_1"])
+        self.assertEqual(list(gh._memo["issues"]), ["1"])
+
+
 class FakeHTTP:
     """GitHub's HTTP answers for a sweep: JSON for the paths it is given, `[]` for another
     collection and an ETag from each body's hash. With `conditional`, a read that carries a
@@ -1023,3 +1456,209 @@ class SweepOverHTTPTests(unittest.TestCase):
         self.assertEqual(fake.reads, without.reads)
         self.assertEqual(without.full, without.reads)
         self.assertLess(fake.full, fake.reads)
+
+
+class SavedSweepFake(FakeHTTP):
+    """GitHub's HTTP answers for N open issues, each with a NexKit pull request, an edited
+    comment of the App and a running round. It logs every request as (method, path and query,
+    charged), keeps the body served for each URL and each GraphQL query's variables. A read of
+    a collection that the routes do not name is `[]`."""
+
+    def __init__(self, routes):
+        super().__init__(routes, conditional=True)
+        self.log, self.bodies, self.queries = [], {}, []
+
+    def __call__(self, req, timeout=None):
+        url = urlsplit(req.full_url)
+        where = url.path + ("?" + url.query if url.query else "")
+        method = req.get_method()
+        if url.path.endswith("/graphql"):
+            variables = json.loads(req.data)["variables"]
+            self.queries.append(variables)
+            self.log.append((method, "graphql", True))
+            app = {"editor": {"__typename": "Bot", "login": "nexkit-acme"}}
+            edits = {"userContentEdits": {"nodes": [app], "pageInfo": {"hasNextPage": False}}}
+            return Answer({"data": {"nodes": [edits for _ in variables.get("ids", [])]}})
+        if method != "GET":
+            self.log.append((method, where, True))
+            return super().__call__(req, timeout)
+        raw = json.dumps(self.body(url)).encode()
+        etag = '"' + hashlib.sha256(raw).hexdigest()[:16] + '"'
+        self.bodies[where] = raw
+        if req.get_header("If-none-match") == etag:
+            self.log.append((method, where, False))
+            raise not_modified({"ETag": etag})
+        self.log.append((method, where, True))
+        return Answer(raw, {"ETag": etag})
+
+    def body(self, url):
+        params = url.query
+        if url.path.endswith("/issues") and ("creator=" in params or "labels=" in params):
+            return []
+        return self.routes.get(url.path, [])
+
+    def charged(self):
+        return [(method, where) for method, where, charged in self.log if charged]
+
+
+class SavedReadsSweepTests(unittest.TestCase):
+    """A sweep that loads what an earlier sweep read spends no call that grows with the number
+    of issues, with the real client over HTTP answers, not a model of its memory."""
+
+    R = "/repos/acme/app"
+
+    def routes(self, count, changed=None):
+        r = self.R
+        routes = {
+            f"{r}/milestones": [
+                {"number": 1, "title": "Now", "open_issues": count, "closed_issues": 0}
+            ],
+            f"{r}": {"default_branch": "main", "full_name": "acme/app"},
+            f"{r}/collaborators/alice/permission": {"role_name": "write", "permission": "write"},
+        }
+        issues, pulls = [], []
+        created = "2026-01-01T00:00:00Z"
+        for number in range(1, count + 1):
+            issue = {
+                "number": number,
+                "title": f"Issue {number}",
+                "body": "Please add it.",
+                "state": "open",
+                "user": {"login": "alice"},
+                "milestone": {"number": 1},
+                "labels": [],
+                "created_at": created,
+                "updated_at": "2026-01-02T00:00:00Z" if number == changed else created,
+            }
+            issues.append(issue)
+            routes[f"{r}/issues/{number}"] = issue
+            pull = 100 + number
+            pulls.append(
+                {
+                    "number": pull,
+                    "state": "open",
+                    "head": {
+                        "ref": f"nexkit/issue-{number}",
+                        "sha": "a" * 40,
+                        "repo": {"full_name": "acme/app"},
+                    },
+                    "base": {"ref": "main"},
+                    "mergeable": True,
+                }
+            )
+            routes[f"{r}/pulls/{pull}"] = pulls[-1]
+            # A round of the App that is running, and an edit of the comment that says so.
+            run = f"https://github.com/acme/app/actions/runs/{number}"
+            record = {"url": run, "command": "go", "status": "running", "autopilot": True}
+            text = render_run(record, "Working.")
+            comments = [
+                {
+                    "id": number * 10,
+                    "node_id": f"IC_{number}",
+                    "body": text,
+                    "user": {"login": BOT_LOGIN, "type": "Bot"},
+                    "author_association": "NONE",
+                    "created_at": "2026-01-01T00:00:00Z",
+                    "updated_at": "2026-01-01T00:05:00Z",
+                }
+            ]
+            if number == changed:
+                comments.append(
+                    {
+                        "id": 9999,
+                        "node_id": "IC_person",
+                        "body": "Please also add a test.",
+                        "user": {"login": "alice", "type": "User"},
+                        "author_association": "COLLABORATOR",
+                        "created_at": "2026-01-02T00:00:00Z",
+                        "updated_at": "2026-01-02T00:00:00Z",
+                    }
+                )
+            routes[f"{r}/issues/{number}/comments"] = comments
+            routes[f"{r}/actions/runs/{number}"] = {
+                "id": number,
+                "status": "in_progress",
+                "head_branch": "main",
+            }
+        routes[f"{r}/issues"] = issues
+        routes[f"{r}/pulls"] = pulls
+        return routes
+
+    def sweep(self, routes, now, path=None, load=False):
+        """One sweep with a new client, at `now`: its fake, its charged calls, and with `path`
+        its saved reads written there, or with `load` loaded from there first."""
+
+        class Clock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return now
+
+        fake = SavedSweepFake(routes)
+        cfg = make_config(autopilot={"enabled": True})
+        with (
+            counting() as usage,
+            mock.patch("nexkit.github.urlopen", side_effect=fake),
+            mock.patch("nexkit.github.time.sleep"),
+            mock.patch("nexkit.autopilot.datetime", Clock),
+        ):
+            gh = GitHub("acme/app", token="t")
+            if load:
+                self.assertTrue(gh.load_reads(path))
+            lines = autopilot.sweep(gh, cfg, "nexkit.yml", "main")
+        if not load:
+            self.assertTrue(gh.save_reads(path))
+        self.assertEqual(lines, ["Autopilot: nothing to start in milestone Now."])
+        self.assertEqual(fake.writes, [])
+        return fake, usage.calls - usage.free
+
+    def two_sweeps(self, count, changed=None):
+        """The charged calls of a sweep that loads what an unchanged sweep read and saved, and
+        its fake, with `changed` of the second sweep's issues changed."""
+        first_at = datetime(2026, 1, 10, 12, 0, 0, tzinfo=UTC)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "reads.json"
+            before, spent = self.sweep(self.routes(count), first_at, path)
+            after, again = self.sweep(
+                self.routes(count, changed), first_at.replace(minute=1), path, load=True
+            )
+        return before, spent, after, again
+
+    def test_a_sweep_that_loads_the_reads_of_the_one_before_spends_the_same_for_any_number(self):
+        small = self.two_sweeps(3)
+        large = self.two_sweeps(12)
+        # Without saved reads each item costs calls, so that the test can tell.
+        self.assertGreater(large[1], small[1])
+        self.assertEqual(
+            small[3],
+            large[3],
+            f"charged for 3 issues: {small[2].charged()}\n"
+            f"charged for 12 issues: {large[2].charged()}",
+        )
+        # The editors of each comment come from the memo, not from a query.
+        self.assertEqual(small[2].queries, [])
+        self.assertTrue(small[0].queries)
+
+    def test_one_changed_issue_charges_only_what_names_it_or_what_it_changed(self):
+        count, changed = 5, 3
+        _, _, quiet, steady = self.two_sweeps(count)
+        before, _, after, spent = self.two_sweeps(count, changed)
+        named = [f"{self.R}/issues/{n}" for n in (changed, 100 + changed)]
+        named.append(f"{self.R}/pulls/{100 + changed}")
+        extra = []
+        for method, where in after.charged():
+            path = urlsplit(where).path
+            if (method, where) in quiet.charged():
+                continue
+            if any(path == one or path.startswith(one + "/") for one in named):
+                continue
+            # A collection whose answer differs from the first sweep's.
+            collection = path.endswith(("/issues", "/pulls", "/milestones"))
+            if collection and after.bodies[where] != before.bodies.get(where):
+                continue
+            if method == "POST" and path.endswith("/dispatches"):
+                continue
+            extra.append((method, where))
+        self.assertEqual(extra, [], "charged for something that names no changed item")
+        self.assertGreater(spent, steady, "the changed issue costs its own reads")
+        self.assertLess(spent, steady + 4)
+        self.assertEqual(after.queries, [])

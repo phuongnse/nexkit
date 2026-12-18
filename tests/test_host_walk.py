@@ -3,10 +3,11 @@ sees an autopilot that leaves an issue stuck. The script plays longer walks."""
 
 import functools
 import unittest
+from datetime import timedelta
 from unittest import mock
 
-from nexkit import autopilot
-from tests import host_walk
+from nexkit import autopilot, github
+from tests import host_walk, support
 
 # Walks of the fixed seed 1657, about 30 seconds in the unit tests.
 WALKS = 30
@@ -41,6 +42,12 @@ class SampleTests(unittest.TestCase):
 
     def test_the_sample_plays_every_walk_it_names(self):
         self.assertEqual(sample()["walks"], WALKS)
+
+    def test_walk_67_of_seed_1657_breaks_no_rule(self):
+        # GitHub's rate limit stopped its report with no reset. The clock moves on while the wait
+        # passes, so the next stop gets its own reset, which the engine takes.
+        rule, _, text, _, _ = host_walk.walk(67, SEED, host_walk.STEPS)
+        self.assertIsNone(rule, text)
 
     def test_a_sweep_that_skips_an_issue_with_no_plan_leaves_it_stuck(self):
         # The rule of "every issue is carried on, or waits for a person", broken in this
@@ -165,6 +172,14 @@ class RefusalStoryTests(unittest.TestCase):
 
 
 class WalkerTests(unittest.TestCase):
+    def test_a_walks_clock_starts_fixed_and_moves_on_when_later_lets_time_pass(self):
+        with support.frozen_clock(host_walk.CLOCK, host_walk.__name__):
+            one = host_walk.Walk(self, 0, SEED)
+            before = github._now()
+            self.assertEqual(before, host_walk.CLOCK)
+            one.pipe.later(timedelta(minutes=5))
+            self.assertGreater(github._now(), before)
+
     def test_a_walk_plays_the_same_events_for_the_same_seed_and_walk(self):
         first, second = host_walk.walk(3, SEED, 12), host_walk.walk(3, SEED, 12)
         self.assertEqual(first[3], second[3])

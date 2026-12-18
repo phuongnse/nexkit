@@ -37,8 +37,15 @@ from pathlib import Path
 from . import dispatches, item_state, pauses, textutil
 from .checks import same_test, test_name
 from .config import SEVERITIES, after_workflow_names, autopilot_labels, watched_workflows
-from .github import DOWNLOAD_LIMIT, LOG_CUT, TRUSTED_ASSOCIATIONS, GitHubError, alerts_off
-from .progress import STATUS_CONTEXTS, StateMoved, edit_run, save_state
+from .github import (
+    DOWNLOAD_LIMIT,
+    LOG_CUT,
+    TRUSTED_ASSOCIATIONS,
+    GitHubError,
+    alerts_off,
+    run_url,
+)
+from .progress import COMMANDS, STATUS_CONTEXTS, StateMoved, edit_run, save_state
 from .redact import Redactor
 from .route import (
     AFTER_RUN,
@@ -75,6 +82,7 @@ from .state import (
     by_bot,
     changed_by,
     ci_wait_reason,
+    find_run,
     formatting_only,
     inert_markers,
     is_bot,
@@ -88,6 +96,7 @@ from .state import (
     read_state,
     round_questions,
     run_action,
+    run_body,
     run_comments,
     run_kinds,
     unticked,
@@ -1839,6 +1848,47 @@ def record_rate_limit(error, root="."):
     (folder / RATE_LIMIT_FILE).write_text(json.dumps({"reset": reset}) + "\n")
 
 
+def waits_in_job(reset, now):
+    """Whether a job waits for a GitHub rate limit that resets at `reset` (None when GitHub gave
+    none): when it is known and at most `RATE_LIMIT_CAP` after `now`. Farther or unknown, a
+    sweep pauses the run."""
+    return reset is not None and reset - now <= RATE_LIMIT_CAP
+
+
+def show_rate_limit(gh, decision, error, now=None):
+    """Try once to show, on this run's comment, the ⏸️ line that the table of limits has for
+    GitHub's API rate limit, while the job waits for it (`wait_for_rate_limit`). Only for a
+    rate-limit `error` that the job waits for, and for a comment that still shows a running
+    round without that line. The run's status stays running, so a sweep still finds the run
+    when the wait fails. A write that GitHub refuses only prints a warning. See
+    docs/usage-limits.md#what-the-comment-shows."""
+    now = now or datetime.now(UTC)
+    if not error.rate_limited or not waits_in_job(error.reset, now):
+        return
+    number = decision.get("pr") or decision.get("issue")
+    command = COMMANDS.get(decision.get("action"))
+    if not number or not command:
+        return
+    gh.waits = ()  # one try: the job fails into its wait whatever happens
+    try:
+        comments = gh.comments(number)
+        comment_id, run = find_run(comments, run_url())
+        if not comment_id or run.get("status") != RUNNING:
+            return
+        comment = next(c for c in comments if c["id"] == comment_id)
+        if pauses.PAUSES["githubLimit"].opening in run_body(comments, comment):
+            return
+        note = " with the same note" if decision.get("note") else ""
+        shown_command = f"`/nexkit {command}`{note}"
+        line = pauses.paused_line("githubLimit", shown_command, iso(error.reset), True)
+        edit_run(gh, number, comment, run, line, comments)
+    except GitHubError as exc:
+        print(
+            f"warning: could not show GitHub's rate limit on the run's comment: {logged(str(exc))}",
+            file=sys.stderr,
+        )
+
+
 def wait_for_rate_limit(root=".", now=datetime.now, sleep=time.sleep):
     """Wait for the reset that `record_rate_limit` wrote in this job, when it is known and at
     most `RATE_LIMIT_CAP` away. True when it waited. It always leaves the record: when `report`
@@ -1858,9 +1908,10 @@ def wait_for_rate_limit(root=".", now=datetime.now, sleep=time.sleep):
     reset = parse_iso(record["reset"])
     if reset is None:
         return False
-    delay = (reset - now(UTC)).total_seconds()
-    if delay > RATE_LIMIT_CAP.total_seconds():
+    current = now(UTC)
+    if not waits_in_job(reset, current):
         return False
+    delay = (reset - current).total_seconds()
     text = (
         f"Waiting for GitHub's API rate limit to reset at {reset:%H:%M:%S} UTC, "
         "then reporting again."

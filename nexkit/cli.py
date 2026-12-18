@@ -948,15 +948,17 @@ def _watch(gh):
 
 
 def cmd_report(args):
-    from .autopilot import record_rate_limit
+    from .autopilot import record_rate_limit, show_rate_limit
     from .github import GitHubError
     from .report import report
 
+    gh = decision = None
     try:
         gh = _gh()
+        decision = _decision()
         outcome = report(
             gh,
-            _decision(),
+            decision,
             _config(),
             json.loads(os.environ.get("NEXKIT_NEEDS") or "{}"),
             args.artifacts,
@@ -968,6 +970,8 @@ def cmd_report(args):
         # the limit resets (`autopilot._rate_limit`).
         if exc.rate_limited:
             record_rate_limit(exc)
+            if gh is not None and decision is not None:
+                show_rate_limit(gh, decision, exc)
         raise
     print(json.dumps(outcome, indent=2))
     _watch(gh)

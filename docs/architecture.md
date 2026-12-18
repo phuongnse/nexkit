@@ -33,7 +33,7 @@ files in its `bin/` folder.
 | `host.py`, `program.py` | The GitHub host's calls of the engine's `step` and `sweep`, and its taking of an item's events from their sources; the client that runs the engine program for them and for the agent step's `prompt` |
 | `maintain.py`, `usage.py`, `autopilot.py` | Work after other events; runs paused at a usage limit; autopilot sweeps |
 | `sweepreads.py` | The `maintain` sweep's saved reads: it finds the newest `nexkit-sweep-reads` artifact, loads it only when its run ran no repository code, and saves the sweep's reads |
-| `dispatches.py` | The one sender of every dispatch of NexKit's own workflow: its table of kinds, the record of the runs it sent, and the dispatches of other workflows left outside it. Its `watch` checks the sweeps, `step` runs and waiting runs that a job sent, and sends a run that GitHub never started once more. `SECOND_LOSS` says what follows a second loss |
+| `dispatches.py` | The one sender of every dispatch of NexKit's own workflow: its table of kinds, the record of the runs it sent, and the dispatches of other workflows left outside it. Its `watch` checks the sweeps, `step` runs and waiting runs that a job sent, and sends a run that GitHub never started once more. `SECOND_LOSS` says what follows a second loss, and a sweep's step lost twice makes its issue wait for a person |
 | `pauses.py` | The table of limit waits, keyed by a wait's `for`, and the texts that show them |
 | `config.py`, `globs.py`, `scaffold.py`, `app.py` | Config schema and path globs; `nexkit init` and `doctor`; the GitHub App |
 | `status.py`, `snapshot.py`, `pin.py`, `github.py`, `gitutil.py` | `nexkit status` and its batched reads; the pinned release; REST, GraphQL and git helpers |

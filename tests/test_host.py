@@ -11157,6 +11157,99 @@ class NotRunTest(HostCase):
         self.assertIsNone(item_state.read(self.gh, 5)[1])
 
 
+class StepLostTest(HostCase):
+    """The answer to a `step` run that GitHub never started twice (`host.step_lost`): the stored
+    agent run that has not started is lost with no wait to start it again, so the item fails with
+    the reason `outage`. The answer is the engine's `actionLost`, stored by the sending job."""
+
+    HEAD = "c" * 40
+    NOW = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
+
+    def stored(self, run=None):
+        """Issue 5 with its plan run pending, as `run` (an unstarted plan run by default)."""
+        self.cfg = make_config()
+        self.gh.add_issue(5)
+        plan_running(self.gh, self.cfg, 5)
+        if run is not None:
+            comment, doc = item_state.read(self.gh, 5)
+            doc["pending"] = [run]
+            self.gh.update_comment(comment["id"], item_state.render(doc))
+
+    def read(self):
+        return item_state.read(self.gh, 5)[1]
+
+    def lose(self):
+        return host.step_lost(self.gh, self.cfg, 5, self.NOW)
+
+    def test_an_unstarted_run_is_lost_with_no_wait_and_the_item_waits_for_a_person(self):
+        self.stored()
+        before = self.read()
+        action, state = self.lose()
+        self.assertEqual(action["stage"], "plan")
+        self.assertEqual((state["state"], state["attention"]["reason"]), ("failed", "outage"))
+        after = self.read()
+        self.assertEqual(after, state)
+        self.assertEqual(after["revision"], before["revision"] + 1)
+        self.assertEqual([a for a in after["pending"] if a["kind"] == "runAgent"], [])
+        self.assertIn(f"step-lost-5-{action['id']}", after["recentEvents"])
+        # No wait to start the run again: a person decides.
+        self.assertNotIn("time", {w["for"] for w in after.get("waits") or []})
+
+    def test_the_engine_is_asked_with_an_actionLost_and_no_waits(self):
+        self.stored()
+        asked = []
+        real = host.step
+
+        def step(state, event, found):
+            asked.append((event, found))
+            return real(state, event, found)
+
+        with mock.patch.object(host, "step", step):
+            self.lose()
+        [(event, found)] = asked
+        self.assertEqual(event["kind"], "actionLost")
+        self.assertEqual(found["lostWaits"], [])
+        self.assertIsNone(event["tokens"])
+
+    def test_a_second_call_for_the_same_run_changes_nothing(self):
+        self.stored()
+        self.lose()
+        after = self.read()
+        self.assertIsNone(self.lose())
+        self.assertEqual(self.read(), after)
+
+    def test_a_run_that_started_is_not_lost_and_nothing_is_stored(self):
+        self.stored()
+        comment, doc = item_state.read(self.gh, 5)
+        doc["pending"] = [{**a, "started": True} for a in doc["pending"]]
+        self.gh.update_comment(comment["id"], item_state.render(doc))
+        before = self.read()
+        self.assertIsNone(self.lose())
+        self.assertEqual(self.read(), before)
+
+    def test_a_state_with_no_pending_agent_run_stores_nothing(self):
+        self.stored()
+        comment, doc = item_state.read(self.gh, 5)
+        doc["pending"] = []
+        self.gh.update_comment(comment["id"], item_state.render(doc))
+        before = self.read()
+        self.assertIsNone(self.lose())
+        self.assertEqual(self.read(), before)
+
+    def test_an_item_with_no_state_comment_stores_nothing(self):
+        self.cfg = make_config()
+        self.gh.add_issue(5)
+        self.assertIsNone(self.lose())
+        self.assertIsNone(item_state.read(self.gh, 5)[1])
+
+    def test_with_no_configuration_it_is_refused_before_it_reads_anything(self):
+        self.gh.add_issue(5)
+        self.gh.calls.clear()
+        with self.assertRaises(host.Refused):
+            host.step_lost(self.gh, None, 5, self.NOW)
+        self.assertEqual(self.gh.calls, [])
+
+
 class ProgramTransportTest(HostCase):
     """`host.step` and the sweep reach the real `nexkit-engine` program (`nexkit/program.py`),
     which the other tests stand in for in process (`tests/engine_here.py`); a program that fails

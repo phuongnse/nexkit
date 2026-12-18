@@ -1,6 +1,7 @@
 """scripts/docs_audit.py: the docs audit's pages, its reading with read-only tools, the
-issues it plans, and the skill's table of kinds, which lists each kind the code defines and no
-other, as .claude/skills/nexkit-docs-audit/SKILL.md says."""
+issues it plans, the skill's table of kinds, which lists each kind the code defines and no
+other, as .claude/skills/nexkit-docs-audit/SKILL.md says, and the issues page, which lists the
+issues the plan opens and their labels, as .claude/skills/nexkit-docs-audit/issues.md says."""
 
 import contextlib
 import importlib.util
@@ -14,7 +15,7 @@ from unittest import mock
 
 import nexkit.config
 from tests.support import FakeClaude, git
-from tests.test_docs import table
+from tests.test_docs import blocks, table
 
 ROOT = Path(__file__).resolve().parent.parent
 spec = importlib.util.spec_from_file_location("docs_audit", ROOT / "scripts" / "docs_audit.py")
@@ -25,6 +26,13 @@ REPO = "https://github.com/acme/nexkit"
 KINDS_HEADER = "| Kind | What it is |"
 DELIVERY = ROOT / "docs" / "delivery.md"
 KIND_LABELS_HEADER = "| Kind label | What it means |"
+ISSUES = ROOT / ".claude/skills/nexkit-docs-audit/issues.md"
+# A `labelled` clause of the issues page: the labels, each backticked, that its kinds get.
+LABELLED = re.compile(r"labelled ((?:`[\w-]+`(?:,? and |, )?)+)")
+BACKTICKED = re.compile(r"`([\w-]+)`")
+DOCS_PAGE = re.compile(r"docs/([a-z-]+)\.md")
+# The groups that plan opens, in its order. The four kinds of DOCS_KINDS share one group.
+GROUPS = ["milestone", "unbuilt", "untested-list", "page"]
 
 
 def finding(page="docs/a.md", kind="wrong", statement="It says X.", line=3, **extra):
@@ -37,6 +45,45 @@ def finding(page="docs/a.md", kind="wrong", statement="It says X.", line=3, **ex
         "evidence": evidence,
         **extra,
     }
+
+
+def page_issue_labels(text):
+    """The issues the issues page lists, in its order, each as (subject, labels). A subject is
+    `milestone` or a kind, and its labels are the ones its `labelled` clause gives."""
+    listed = []
+    for _, kind, item in blocks(text):
+        if kind != "item":
+            continue
+        item = " ".join(item.split())
+        start = 0
+        for match in LABELLED.finditer(item):
+            before = item[start : match.start()]
+            subjects = (["milestone"] if "milestone" in before else []) + BACKTICKED.findall(before)
+            labels = frozenset(BACKTICKED.findall(match.group(1)))
+            listed += [(subject, labels) for subject in subjects]
+            start = match.end()
+    return listed
+
+
+def planned_issue_labels():
+    """The issues plan opens for one milestone and one finding of each kind it files, each as
+    (subject, labels, issue), and the findings that the cap leaves out."""
+    milestone = {"number": 18, "title": "Foundation", "state": "closed", "row": "x"}
+    milestone.update(page="docs/roadmap.md", line=1)
+    findings = [finding(f"docs/{kind}.md", kind, f"Says {kind}.") for kind in audit.FILED_KINDS]
+    issues, left = audit.plan(findings, [], "1", REPO, milestones=[milestone])
+    opened = []
+    for issue in issues:
+        match = DOCS_PAGE.search(issue["title"])
+        subject = match.group(1) if match else "milestone"
+        opened.append((subject, frozenset(issue["labels"]) - {audit.LABEL}, issue))
+    return opened, left
+
+
+def collapsed(subjects):
+    """The groups of `subjects` in their order, each run of one group shown once."""
+    mapped = ["page" if subject in audit.DOCS_KINDS else subject for subject in subjects]
+    return [group for n, group in enumerate(mapped) if n == 0 or mapped[n - 1] != group]
 
 
 class PagesTests(unittest.TestCase):
@@ -595,6 +642,39 @@ class KindsTests(unittest.TestCase):
                 self.assertIn(
                     name, audit.KINDS, f"{audit.SKILL} lists {name}, which KINDS does not define"
                 )
+
+    def test_the_issues_page_lists_each_issue_the_plan_opens_with_its_labels(self):
+        page = ISSUES.relative_to(ROOT)
+        text = ISSUES.read_text(encoding="utf-8")
+        listed = page_issue_labels(text)
+        self.assertTrue(listed, f"{page} has no `labelled` clause that the test can read")
+        opened, left = planned_issue_labels()
+        self.assertEqual(left, [], "plan leaves findings out at the cap, so none can be listed")
+        listed_labels = dict(listed)
+        opened_labels = {subject: labels for subject, labels, _ in opened}
+        for subject in sorted(set(listed_labels) | set(opened_labels)):
+            with self.subTest(subject=subject):
+                self.assertIn(subject, listed_labels, f"{page} lists no issue for {subject}")
+                self.assertIn(
+                    subject, opened_labels, f"{page} lists {subject}, which plan does not open"
+                )
+                self.assertEqual(
+                    listed_labels[subject],
+                    opened_labels[subject],
+                    f"{page} gives {subject} other labels than plan does",
+                )
+        for _, _, issue in opened:
+            with self.subTest(issue=issue["title"]):
+                self.assertIn(audit.LABEL, issue["labels"])
+        self.assertIn(
+            f"carries `{audit.LABEL}`", text, f"{page} does not say each issue carries it"
+        )
+        self.assertEqual(
+            collapsed([subject for subject, _ in listed]),
+            GROUPS,
+            f"{page} does not list the groups in the order plan opens them",
+        )
+        self.assertEqual(collapsed([subject for subject, _, _ in opened]), GROUPS)
 
 
 if __name__ == "__main__":

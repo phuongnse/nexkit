@@ -1,0 +1,92 @@
+{
+  "policies": {
+    "fixRounds": 2,
+    "conflicts": "resolve",
+    "lostWaits": [
+      0
+    ]
+  },
+  "state": {
+    "example": "ready",
+    "set": {
+      "rounds": {
+        "started": 2,
+        "counted": 1,
+        "conflicts": 0,
+        "signatures": [
+          "FAIL A"
+        ],
+        "findings": [],
+        "criteria": [
+          "met"
+        ],
+        "checklist": [],
+        "repeated": [
+          "test"
+        ],
+        "failing": [
+          "9e6d8cb93a58"
+        ]
+      },
+      "attention": {
+        "reason": "acceptRefused",
+        "text": "GitHub refused the accept.",
+        "ref": null
+      }
+    }
+  },
+  "steps": [
+    {
+      "event": {
+        "kind": "requested",
+        "what": "fix",
+        "by": null,
+        "automatic": true
+      },
+      "state": "fixing",
+      "changed": true,
+      "actions": [
+        "runAgent"
+      ],
+      "expect": {
+        "rounds.counted": 2,
+        "rounds.automatic": true
+      }
+    },
+    {
+      "event": {
+        "kind": "actionLost",
+        "action": "runAgent"
+      },
+      "state": "fixing",
+      "changed": true,
+      "actions": [
+        "runAgent"
+      ],
+      "expect": {
+        "rounds.counted": 2,
+        "rounds.automatic": true,
+        "again.lost": 1
+      }
+    },
+    {
+      "event": {
+        "kind": "actionLost",
+        "action": "runAgent"
+      },
+      "state": "failed",
+      "changed": true,
+      "actions": [
+        "needPerson"
+      ],
+      "expect": {
+        "rounds.counted": 1,
+        "attention.reason": "outage"
+      },
+      "absent": [
+        "rounds.automatic"
+      ],
+      "note": "An automatic fix round lost until a person decides was never judged, so it gives its count back."
+    }
+  ]
+}

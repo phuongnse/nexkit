@@ -603,7 +603,7 @@ class Events:
                 return False
             # A round of its own, with the policies given now. An automatic round before it
             # was judged already, or it is a round that waits, whose count stands too.
-            self.s["rounds"].pop("automatic", None)
+            self.end_round(True)
             self.s["policies"], self.p = {}, self.given
             self.move("fixing")
             if event.get("automatic"):
@@ -617,7 +617,7 @@ class Events:
             if not change or not self.takes_request(("new", "ready", "failed")):
                 self.why = None if change else "changeMissing"
                 return False
-            self.s["rounds"].pop("automatic", None)
+            self.end_round(True)
             # Its checks, and a conflict found before them, follow the policies given now. It
             # leaves `ready` and its attention even when a hold keeps the conflict policy back.
             self.s["policies"], self.p = {}, self.given
@@ -665,7 +665,7 @@ class Events:
             if not self.s["hold"]:
                 self.issue_fix(fresh=True)
         elif self.state == "ready":
-            self.s["rounds"].pop("automatic", None)
+            self.end_round(True)
             self.s["policies"], self.p = {}, self.given
             self.move("checking")
             self.check()

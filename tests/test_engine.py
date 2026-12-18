@@ -211,6 +211,79 @@ def impurities(module, source=None):
     return found
 
 
+def round_count_edits(source):
+    """Where `source` ends `rounds.automatic` or changes `rounds.counted`, as `(function, line,
+    what)`: a `pop` of "automatic", a `del` of its key, or an assignment to "counted"."""
+    found = []
+
+    def key(node):
+        return isinstance(node, ast.Subscript) and getattr(node.slice, "value", None)
+
+    def visit(node, function):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            function = node.name
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "pop"
+            and node.args
+            and isinstance(node.args[0], ast.Constant)
+            and node.args[0].value == "automatic"
+        ):
+            found.append((function, node.lineno, "pops automatic"))
+        if isinstance(node, ast.Delete):
+            for target in node.targets:
+                if key(target) == "automatic":
+                    found.append((function, node.lineno, "deletes automatic"))
+        targets = (
+            node.targets
+            if isinstance(node, ast.Assign)
+            else [node.target]
+            if isinstance(node, (ast.AugAssign, ast.AnnAssign))
+            else []
+        )
+        for target in targets:
+            if key(target) == "counted":
+                found.append((function, node.lineno, f"sets counted ({type(node).__name__})"))
+        for child in ast.iter_child_nodes(node):
+            visit(child, function)
+
+    visit(ast.parse(source), None)
+    return found
+
+
+class RoundCountTest(unittest.TestCase):
+    def test_only_end_round_ends_a_round_or_lowers_its_count(self):
+        # An automatic fix round ends, and gives its count back or keeps it, in `end_round`
+        # alone (docs/engine-rounds.md). `issue_fix` is the one place that raises the count.
+        found = []
+        for path in sorted((ROOT / "nexkit" / "engine").glob("*.py")):
+            for function, line, what in round_count_edits(path.read_text()):
+                allowed = function == "end_round" or (
+                    function == "issue_fix" and what == "sets counted (AugAssign)"
+                )
+                if not allowed:
+                    found.append(f"{path.name}:{line} {function} {what}")
+        self.assertEqual(found, [])
+
+    def test_the_check_finds_each_way_to_end_a_round(self):
+        source = "\n".join(
+            [
+                "def a(self):",
+                '    self.s["rounds"].pop("automatic", None)',
+                "def b(self):",
+                '    del rounds["automatic"]',
+                "def c(self):",
+                '    rounds["counted"] -= 1',
+                "def d(self):",
+                '    rounds["counted"] = 0',
+            ]
+        )
+        self.assertEqual(
+            [function for function, _, _ in round_count_edits(source)], ["a", "b", "c", "d"]
+        )
+
+
 class LargeRequestTest(unittest.TestCase):
     def test_a_large_request_that_breaks_the_protocol_is_refused_fast_and_briefly(self):
         # About 1 MiB, the most serve reads: a crowded outbox, and a long array of wrong items.

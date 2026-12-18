@@ -100,6 +100,10 @@ def lost_again(gh, cfg):
     )
 
 
+def stage_decision():
+    return decision("fix", pr=6, target=6, head="b" * 40)
+
+
 def conflict_wait(gh, cfg):
     gh.pulls[6]["mergeable"] = False
     return lambda: autopilot._conflict_wait(gh, cfg, 5, 6)
@@ -221,6 +225,18 @@ READERS = {
         gh, cfg, 5, 6, HEAD, False, write=True
     ),
     "host.lost_again": lost_again,
+    "host.setup_updated": lambda gh, cfg: lambda: host.setup_updated(
+        gh, cfg, stage_decision(), HEAD, write=True
+    ),
+    "host.stage_limited": lambda gh, cfg: lambda: host.stage_limited(
+        gh, cfg, stage_decision(), NOW, write=True
+    ),
+    "host.stage_transient": lambda gh, cfg: lambda: host.stage_transient(
+        gh, cfg, stage_decision(), NOW, "transient", write=True
+    ),
+    "host.stop_carried_on": lambda gh, cfg: lambda: host.stop_carried_on(
+        gh, cfg, gh.issues[5], stage_decision(), {"status": "blocked"}, write=True
+    ),
     "maintain._conflict_rounds_stored": lambda gh, cfg: lambda: maintain._conflict_rounds_stored(
         gh, 5
     ),

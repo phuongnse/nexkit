@@ -102,7 +102,7 @@ The protocol is built for delivery at least once, in any order a host's queues g
   a wait of 0 in the same step, another at its tick.
 
   After the last wait the item goes to `failed` for a person (`outage`), and its text says how often
-  the work was lost. A lost run whose event reports tokens spent had its agent run, so it starts
+  the work was lost. An automatic fix round gives its count back then, since nothing judged it. A lost run whose event reports tokens spent had its agent run, so it starts
   only once more. The count goes in `again` and starts afresh when a request is taken or work other
   than a `wait` finishes.
 

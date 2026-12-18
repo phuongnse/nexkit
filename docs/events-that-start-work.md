@@ -1,6 +1,6 @@
 # Events that start work
 
-This page is for a person running NexKit on a repository who wants to know which event started a run without a `/nexkit` command and what that run does. After reading it, you can tell why NexKit closed a parent, merged after an approval, started a conflict round or stopped a round. [How it works](how-it-works.md) holds the jobs of a run and what you see during one, and [Work NexKit starts by itself](work-without-a-command.md) holds autopilot.
+This page is for a person who wants to know which event started a run without a `/nexkit` command. After reading it, you can tell why NexKit closed a parent, merged after an approval, started a conflict round or stopped a round. [How it works](how-it-works.md) holds the jobs of a run. [Work NexKit starts by itself](work-without-a-command.md) holds autopilot.
 
 ## Work without a command
 
@@ -79,9 +79,15 @@ Each of these checks (the `push` trigger, the check after NexKit's own merge, an
 
 A round in `agent`, `publish` or `report` is never stopped: its agent time and patch are worth more, and its report ends it. Nor is a run still queued. Neither is a run whose head still contains the base branch's tip, or whose base branch does not want pull requests up to date.
 
-A push to the branch of an open pull request of this repository stops a round the same way, whether the pull request is NexKit's or a person's own. `route` takes it from a `pull_request_target` event of the action `synchronize`. A fork, a closed pull request and any other action start nothing, and the run's log says why. The workflow that `nexkit init` installs sends no such event, so a push starts nothing there. When the round runs only its checks or its review, NexKit asks the engine what the new head leaves, and stops the run only when the engine cancels the work on the old version. A fix round whose own push made the head is no such case, since the engine holds that head already, so its checks go on.
+A push to the branch of an open pull request of this repository stops a round the same way, whether the pull request is NexKit's or a person's own. `route` takes it from a `pull_request_target` event of the action `synchronize`.
 
-What follows the stop depends on the writer. When a writer's `/nexkit` comment on the pull request, or on the issue of a NexKit pull request, was posted after the round started and no run has taken it yet, that command carries on and NexKit sends nothing, because a run of NexKit's own would replace the run that waits for it. The stopped round's comment then names that command, unless it is `/nexkit review`, which reviews the new head. With no such comment, NexKit starts `/nexkit review` as an automatic round, and its run stores the new head before it checks it. The comment says which round reviews the new head and mentions nobody. When the review cannot start, such as when GitHub refuses the dispatch, the round ends as `stop_failed` and a person comments `/nexkit review` on the pull request. An automatic fix round that a person's push stops keeps its count against `fix.max_auto_rounds`.
+A fork, a closed pull request and any other action start nothing, and the run's log says why. The workflow that `nexkit init` installs sends no such event, so a push starts nothing there.
+
+When the round runs only its checks or its review, NexKit asks the engine what the new head leaves, and stops the run only when the engine cancels the work on the old version. A fix round whose own push made the head is no such case, since the engine holds that head already, so its checks go on.
+
+What follows the stop depends on the writer. When a writer's `/nexkit` comment on the pull request, or on the issue of a NexKit pull request, was posted after the round started and no run has taken it yet, that command carries on and NexKit sends nothing, because a run of NexKit's own would replace the run that waits for it. The stopped round's comment then names that command, unless it is `/nexkit review`, which reviews the new head.
+
+With no such comment, NexKit starts `/nexkit review` as an automatic round, and its run stores the new head before it checks it. The comment says which round reviews the new head and mentions nobody. When the review cannot start, such as when GitHub refuses the dispatch, the round ends as `stop_failed` and a person comments `/nexkit review` on the pull request. An automatic fix round that a person's push stops keeps its count against `fix.max_auto_rounds`.
 
 NexKit cancels the run with the jobs that would follow a cancellation, so neither `report` nor `finish` runs. The round shows outcome `superseded`, checks and review `not run`, and a comment that says why it stopped and what started instead. Its commits show an error on `nexkit/checks` and `nexkit/review`. It is not a run a person cancelled, so it counts against neither `fix.max_auto_rounds`, which an automatic fix round gives back, nor `conflicts.max_rounds`. Nothing retries it. The round it starts counts against `conflicts.max_rounds`. When none is left, NexKit leaves the round to end by itself.
 

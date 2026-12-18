@@ -1,6 +1,6 @@
 # Work NexKit starts by itself
 
-This page is for a person running NexKit on a repository who wants to know what autopilot does next. After reading it, you can tell which sweep started a run and what that run does. [Events that start work](events-that-start-work.md) holds the other events that start a run.
+This page is for anyone who runs NexKit and wants to know what autopilot does next. After reading it, you can tell which sweep started a run and what that run does. [Events that start work](events-that-start-work.md) holds the other events that start a run.
 
 ## Autopilot
 

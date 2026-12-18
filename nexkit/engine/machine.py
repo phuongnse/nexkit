@@ -113,7 +113,9 @@ AFTER_END = ("reopened", "actionFinished", "actionLost")
 
 def step(state, event, policies, check):
     """The new state and actions after `event`, whether anything changed, and why a request or
-    a conflict observation started nothing: None, or `{reason, waitFor?}` (`_why`). `check(value,
+    a conflict observation started nothing: None, or `{reason, waitFor?}` (`_why`), or
+    `{updateWithheld}` when a fix run's `setup` stop on a head behind its base started no update
+    (`Step.setup_update`). `check(value,
     name, where)` tells how `value` breaks the protocol's schema `name`."""
     # The time is read once, before any rule runs: a time in another form is refused the same
     # way in every state.
@@ -159,7 +161,10 @@ def step(state, event, policies, check):
     found = check(work.s, "state.schema.json", "state")
     if found:
         raise EngineError(f"The answer would break the state's schema: {'; '.join(found[:3])}")
-    return work.s, work.actions, True, _why(work, before, event, work.actions)
+    why = _why(work, before, event, work.actions)
+    if work.withheld:
+        why = {**(why or {}), "updateWithheld": work.withheld}
+    return work.s, work.actions, True, why
 
 
 def _why(work, before, event, actions):

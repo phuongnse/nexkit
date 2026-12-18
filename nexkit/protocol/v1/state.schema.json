@@ -5,7 +5,7 @@
   "type": "object",
   "properties": {
     "schemaVersion": {
-      "const": 7
+      "const": 8
     },
     "revision": {
       "type": "integer"
@@ -103,10 +103,11 @@
               ]
             },
             "cause": {
-              "$comment": "Why a person decides, beside the reason: `requirementsUncarried` with reason `accept`, a change of requirements that no fix round carries, which only a person's fix request or a review that requests changes carries on. Left out otherwise.",
+              "$comment": "Why a person decides, beside the reason: `requirementsUncarried` with reason `accept`, a change of requirements that no fix round carries, which only a person's fix request or a review that requests changes carries on; `closeRefused` with reason `failed`, a close of an ended item that the host reports refused, which a person closes. Left out otherwise.",
               "x-since": "1.10",
               "enum": [
-                "requirementsUncarried"
+                "requirementsUncarried",
+                "closeRefused"
               ]
             }
           },

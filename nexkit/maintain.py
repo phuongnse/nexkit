@@ -17,7 +17,7 @@ import time
 import zipfile
 from datetime import UTC, datetime, timedelta
 
-from . import autopilot, dispatches, pauses, progress
+from . import autopilot, dispatches, pauses, progress, route
 from .autopilot import in_repository
 from .config import DEFAULTS, setting
 from .github import GitHubError
@@ -28,6 +28,8 @@ from .route import (
     CALLS_PATTERN,
     CRITERIA,
     ISSUE_COMMANDS,
+    LIMITED,
+    NEEDS_WRITE,
     PART_ENDED,
     PR_COMMANDS,
     RESUMED,
@@ -118,6 +120,11 @@ TASKS = {
     "criteria": ("merge.auto",),
     # The merge of those confirmations, in the item's queue: the `step` that carries its note.
     "confirmed": ("merge.auto",),
+    # A writer's command that GitHub's rate limit stopped in `route`: the job of the same run
+    # that pauses it until the reset and starts it again (`limited_command`). The setting
+    # that gates it, `usage_limit.resume`, is read in `route.limited_stop`, so the task never
+    # comes up with the setting off.
+    LIMITED: (),
 }
 UNDECIDED = "<!-- nexkit:parent-undecided -->"
 UNFILED = "<!-- nexkit:parent-unfiled -->"
@@ -1921,6 +1928,8 @@ def maintain(gh, decision, cfg, *, workflow="", ref="", alerts=None):
     task = decision["task"]
     if task == "pushed":
         return pushed(gh, cfg, decision["pr"], workflow, ref)
+    if task == LIMITED:
+        return limited_command(gh, cfg, decision, workflow, ref)
     if task == "trust":
         return answer_trust(gh, cfg, decision, workflow, ref)
     if task == "split":
@@ -2027,3 +2036,162 @@ def maintain(gh, decision, cfg, *, workflow="", ref="", alerts=None):
         # Also catches events that started no run, or a run that was lost.
         return lines + autopilot.request_safely(gh, cfg, workflow, ref)
     raise ValueError(f"Unknown maintenance task: {task}")
+
+
+# The `issue_comment` event of the writer's command, as `limited_command` builds it from the
+# hand-over, which holds the event's own command, note, target, comment id and author.
+LIMITED_COMMENT = "/nexkit {command}"
+
+
+def limited_event(decision):
+    """The `issue_comment` event of the writer's command that `decision`, the hand-over of
+    `route.limited_handover`, holds, for `route.route` to decide again."""
+    body = LIMITED_COMMENT.format(command=decision["command"])
+    body += f" {decision['note']}" if decision["note"] else ""
+    issue = {"number": int(decision["target"])}
+    if decision.get("on_pull"):
+        issue["pull_request"] = {}
+    user = {"login": decision["actor"], "type": "User"}
+    return {
+        "action": "created",
+        "issue": issue,
+        "comment": {"id": int(decision["comment_id"]), "body": body, "user": user},
+    }
+
+
+def limited_command(gh, cfg, decision, workflow, ref, now=None, sleep=time.sleep):
+    """Pause the writer's command that a GitHub rate limit stopped in `route` (`decision`,
+    `route.limited_handover`) until the limit resets, then start it again once, as the writer's
+    command: the command is routed again as the writer's comment (`route.route`), which stores it
+    in the item's state as it does for any command; the engine then stores a `githubLimit` wait
+    that ends at the reset, which counts no budget (`host.lost_again`); and a paused run comment
+    shows the table's ⏸️ line with its resume record.
+
+    A reset at most `route.LIMITED_WAIT` away is slept for first, with no GitHub call, since
+    GitHub refuses them; then a `step` into the item's queue resumes the command at once
+    (`resume_one`), which says "Resumed ..." and starts the round as `(resumed)`. A reset farther
+    away is not slept for, and a reset that GitHub gave none ends `usage_limit.retry_minutes`
+    after the stop (`pauses.unknown_reset`), with the line that says NexKit could not read it:
+    the run that waits for paused commands, or the hourly schedule, starts the command then
+    (`autopilot.wait_for_resume`). The author must be able to write
+    before anything is stored or sent: `route` could not check it. Nothing runs here but the
+    host's own code: no agent, no repository code. Returns lines for the job log. `now` gives the
+    clock (`datetime.now` when None) and `sleep` waits, for the tests."""
+    from . import host, item_state
+
+    reset, stopped = parse_iso(decision["reset"]), parse_iso(decision["at"])
+    target, command, actor = int(decision["target"]), decision["command"], decision["actor"]
+    if command not in (*ISSUE_COMMANDS, *PR_COMMANDS) or stopped is None:
+        return [f"Nothing to start: the hand-over of #{target} is not a command."]
+    clock = now or datetime.now
+    slept = reset is not None and reset - stopped <= route.LIMITED_WAIT
+    if slept:
+        sleep(max(0.0, (reset + timedelta(seconds=1) - clock(UTC)).total_seconds()))
+    # The end of the wait that the engine stores: the reset, or `retry_minutes` after the stop.
+    until = reset if reset is not None else pauses.unknown_reset(cfg, stopped)
+    # The number that a reply names: a person's pull request is named only where its own
+    # command, `/nexkit review`, is the step (`route._decide`).
+    named = target if decision.get("on_pull") else None
+    person = False
+    try:
+        if not gh.can_write(actor):
+            gh.comment(target, NEEDS_WRITE.format(actor=actor))
+            return [f"@{actor} cannot write, so /nexkit {command} on #{target} starts nothing."]
+        event = limited_event(decision)
+        item = route.queue_item(gh, "issue_comment", event)
+        host.store_created(gh, cfg, item)
+        taken = host.take(gh, cfg, item)
+        # The first routing may have stored the command before the limit stopped it, so the
+        # engine's `answered` is this command's own (`stored`).
+        found = route.route(gh, "issue_comment", event, cfg=cfg, taken=taken, stored=True)
+        if found["action"] == "none":
+            # The engine refused the command, as it would have in `route`: the same reply.
+            if found.get("reply_to"):
+                gh.comment(found["reply_to"], found["reason"])
+            return [f"Did not start /nexkit {command} on #{target} again: {found['reason']}"]
+        if found["action"] == "maintain":
+            return maintain(gh, found, cfg, workflow=workflow, ref=ref)
+        person = bool(found.get("person"))
+        step = host.lost_again(
+            gh,
+            cfg,
+            gh.issue(found["issue"]),
+            {},
+            now=stopped,
+            what=f"GitHub's API rate limit stopped /nexkit {command} in route",
+            fields={"command": command, "target": found["target"], "note": decision["note"]},
+            person=True,
+            limit=until,
+            write=True,
+        )
+        if not step or not step.get("pause"):
+            return _unstored(gh, target, step, command, None if person else named)
+        return _pause_and_resume(
+            gh, found, step, workflow, ref, cfg, reset is not None, slept, clock(UTC)
+        )
+    except (host.Refused, item_state.StateError) as exc:
+        refused = exc if isinstance(exc, host.Refused) else host.Unfit(str(exc))
+        pull = named if isinstance(refused, host.Unread) or not person else None
+        return _limited_reply(gh, target, host.refused_reason(refused, pull), exc)
+    except GitHubError as exc:
+        unread = host.Unread(f"GitHub could not be read for #{target}: {exc}")
+        return _limited_reply(gh, target, host.refused_reason(unread, named), exc, raises=exc)
+
+
+def _limited_reply(gh, target, reason, error, raises=None):
+    """Post `reason` on `target` as the reply to a command that could not start again, and say so
+    in the log. When GitHub refuses the reply and `raises` is given, that error fails the job."""
+    try:
+        gh.comment(target, reason)
+    except GitHubError as exc:
+        print(f"Could not reply: {exc}", file=sys.stderr)
+        if raises is not None:
+            raise raises from None
+    return [f"Did not start the command on #{target} again: {error}"]
+
+
+def _unstored(gh, target, step, command, pull):
+    """The log lines, and a reply, for a command whose stored state holds no run that the rate
+    limit stopped, so the engine stored no wait: the reply is what the step waits for, or the
+    report-a-bug step of a state that holds no run of the command."""
+    from . import host
+
+    reason = step.get("reason") if step and step.get("state") == "waits" else None
+    if not reason:
+        unfit = host.Unfit(f"The item's stored state holds no run of /nexkit {command}.")
+        reason = host.refused_reason(unfit, pull)
+    return _limited_reply(gh, target, reason, "the engine stored no wait")
+
+
+def _pause_and_resume(gh, found, step, workflow, ref, cfg, known, slept, now):
+    """Show the command that `route` decided (`found`) as paused until the reset, with the resume
+    record `step` holds, and have it resume: when the wait has ended, because the job slept for
+    it (`slept`) or it ended by `now`, send the `step` that resumes it into the item's queue; else
+    start the run that waits for paused commands (`autopilot.wait_for_resume`), which may be the
+    hourly schedule alone. `known` is whether GitHub gave the reset. Returns lines for the log."""
+    target, pause = found["target"], step["pause"]
+    command = pause["command"]
+    key = pauses.known(pause.get("for")) or "githubLimit"
+    shown = f"`/nexkit {command}`" + (" with the same note" if pause["note"] else "")
+    line = pauses.paused_line(key, shown, pause["at"], known)
+    stop = {
+        "status": PAUSED,
+        "outcome": "paused",
+        "limited": autopilot.LIMITED_IN_ROUTE,
+        "resume": pause,
+    }
+    found = {**found, "started_by": progress.started_by(gh, found)}
+    comments = gh.comments(target)
+    if found.get("pr"):
+        comment_id, row = progress.find_round(comments, found)
+        row.update(stop, head=found["head"], checks=None, verdict=None, tokens=None)
+    else:
+        comment_id, row = progress.command_run(comments, found, **stop)
+    posted = progress.save_run(gh, target, comment_id, render_run(row, line), comments)
+    log = f"Paused /nexkit {command} on #{target} until {pause['at']}"
+    at = parse_iso(pause["at"])
+    if slept or (at is not None and at <= now):
+        autopilot.request_step(gh, workflow, ref, target, note=RESUMED.format(posted), auto="false")
+        return [f"{log}, and sent its resume."]
+    failed = autopilot.wait_for_resume(gh, cfg, at, now, workflow, ref)
+    return [f"{log}.", *([failed] if failed else [])]

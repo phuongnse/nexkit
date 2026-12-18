@@ -12,7 +12,9 @@ reply again, a merge passes when the pull request merges, and the wait for a swe
 passes when the sweep carries the item on. The run that is running ends as its report ends it,
 before the command is posted again. An engine refusal is injected by making `host.command` refuse,
 so a case shows the step only for the cause that it injects. A GitHub that cannot be read is
-injected on the fake GitHub (`comments_errors`), and the person waits for it to answer again.
+injected on the fake GitHub (`comments_errors`), and the person waits for it to answer again. A rate
+limit that stops a writer's comment is not one: the run waits for it (`route.limited_handover`),
+so only a server error, and a resumed command that the limit stops again, get the reply.
 
 `SITES` maps each `person(` call of `command_refusal` and `refused_reason`, as `reasons.keyed`
 keys it, to the cases that reach it. The test fails when such a call has no case, and when a site
@@ -24,7 +26,7 @@ import unittest
 from datetime import UTC, datetime, timedelta
 from unittest import mock
 
-from nexkit import autopilot, host, item_state
+from nexkit import autopilot, host, item_state, route
 from nexkit.github import GitHubError
 from nexkit.state import PLAN_MARKER
 from tests import reasons
@@ -179,12 +181,31 @@ class CommandCase(OutcomeCase):
         return self.asked(cfg, "plan")
 
     def unread(self):
-        """GitHub refuses to read the item's comments, as it does for a rate limit, until the
-        person has waited for it to answer again."""
+        """GitHub refuses to read the item's comments with a server error, until the person has
+        waited for it to answer again. A rate limit never gets this reply for a person's comment
+        while `usage_limit.resume` is on: the run hands the command over, pauses it and starts it
+        again after the reset (`route.limited_handover`)."""
         cfg = config()
         self.stored(cfg)
-        self.gh.comments_errors[5] = GitHubError(403, "API rate limit exceeded for installation")
+        self.gh.comments_errors[5] = GitHubError(502, "Bad Gateway")
         return self.asked(cfg, "plan", clear=lambda: self.gh.comments_errors.pop(5, None))
+
+    def unread_resumed(self):
+        """NexKit started the writer's command again after GitHub's rate limit stopped it, and the
+        limit stops that start too: a dispatch is never handed over again, so the person gets the
+        reply with the step to comment the command again once GitHub answers."""
+        cfg = config()
+        self.stored(cfg)
+        reset = datetime.now(UTC) + timedelta(minutes=5)
+        self.gh.comments_errors[5] = GitHubError(403, "API rate limit exceeded", reset)
+        inputs = {"command": "plan", "number": "5", "note": "", "auto": "resume:githubLimit"}
+        found = route.route(
+            self.gh, "workflow_dispatch", {"sender": {"login": "bot"}}, inputs, cfg=cfg
+        )
+        self.assertEqual(found["action"], "none", found)
+        return Reply(
+            cfg, found["reason"], "plan", clear=lambda: self.gh.comments_errors.pop(5, None)
+        )
 
 
 # The cases, by name: the method that sets each up, and the groups of steps that a person takes
@@ -207,6 +228,7 @@ CASES = {
     "the engine refuses, pull request": ("declined_pull", [["fix"], ["review"]]),
     "the engine refuses an unfit state": ("unfit", []),
     "GitHub cannot be read, no pull request": ("unread", [["plan"], ["go"]]),
+    "GitHub's rate limit stops a resumed command again": ("unread_resumed", [["plan"], ["go"]]),
 }
 # Each `person(` call of `command_refusal` and `refused_reason`, as `reasons.keyed` keys it, with
 # the cases that reach it.
@@ -232,6 +254,7 @@ SITES = {
         "the engine refuses, pull request",
         "the engine refuses an unfit state",
         "GitHub cannot be read, no pull request",
+        "GitHub's rate limit stops a resumed command again",
     ],
 }
 

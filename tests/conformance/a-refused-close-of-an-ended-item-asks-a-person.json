@@ -1,0 +1,60 @@
+{
+  "policies": {
+    "planApproval": "autoWhenClean"
+  },
+  "steps": [
+    {
+      "event": {
+        "kind": "created"
+      },
+      "state": "new",
+      "changed": true
+    },
+    {
+      "event": {
+        "kind": "requested",
+        "what": "plan"
+      },
+      "state": "planning",
+      "changed": true
+    },
+    {
+      "event": {
+        "kind": "actionFinished",
+        "action": "runAgent",
+        "result": "@agent:planNoChange"
+      },
+      "state": "noChange",
+      "changed": true,
+      "actions": [
+        "show",
+        "close"
+      ]
+    },
+    {
+      "event": {
+        "kind": "actionFinished",
+        "action": "close",
+        "result": {
+          "refused": "GitHub refused the close."
+        }
+      },
+      "state": "noChange",
+      "changed": true,
+      "actions": [
+        "close",
+        "needPerson"
+      ],
+      "expect": {
+        "attention.reason": "failed",
+        "attention.cause": "closeRefused",
+        "attention.text": "GitHub refused the close.",
+        "pending.1.kind": "close",
+        "pending.2.kind": "needPerson",
+        "pending.2.reason": "failed",
+        "pending.2.cause": "closeRefused",
+        "pending.2.text": "GitHub refused the close."
+      }
+    }
+  ]
+}

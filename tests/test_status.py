@@ -330,6 +330,49 @@ class StatusTests(unittest.TestCase):
                 self.assertTrue(need["reason"].strip())
                 self.assertNotIn("@", need["reason"])
 
+    def test_every_cause_of_the_engine_has_words_of_its_own(self):
+        enum = protocol.load("state.schema.json")["properties"]["attention"]["anyOf"][0]
+        causes = enum["properties"]["cause"]["enum"]
+        # The reason that each cause comes with.
+        reasons = {"requirementsUncarried": "accept", "closeRefused": "failed"}
+        self.assertEqual(set(reasons), set(causes))
+        doc = host.created_state(self.gh, make_config(), 5)
+        for pull in (None, 8):
+            words = {}
+            for cause, reason in reasons.items():
+                attention = {"reason": reason, "text": "The engine's text.", "ref": None}
+                plain = host.attention_words(attention, doc, pull, "main")
+                caused = {**attention, "cause": cause}
+                words[cause] = host.attention_words(caused, doc, pull, "main")
+                with self.subTest(cause=cause, pull=pull):
+                    self.assertTrue(words[cause].strip())
+                    if pull:
+                        self.assertNotEqual(words[cause], plain)
+            with self.subTest(pull=pull):
+                self.assertEqual(len(set(words.values())), len(words))
+
+    def test_a_refused_close_is_listed_with_the_close_step(self):
+        refused = {
+            "reason": "failed",
+            "text": "GitHub refused the close.",
+            "ref": None,
+            "cause": "closeRefused",
+        }
+        self.stored(5, refused, state="noChange")
+        [need] = collect(self.gh, make_config(), workers=1)["needs_person"]
+        self.assertEqual((need["number"], need["kind"]), (5, "issue"))
+        self.assertTrue(need["reason"].startswith("close the issue yourself."), need["reason"])
+        self.assertIn("GitHub refused NexKit's close", need["reason"])
+        self.assertIn("`GitHub refused the close.`", need["reason"])
+        self.gh.add_pull(6, 5)
+        [need] = collect(self.gh, make_config(), workers=1)["needs_person"]
+        self.assertEqual((need["number"], need["kind"]), (6, "pull_request"))
+        self.assertTrue(
+            need["reason"].startswith("close the pull request and its issue yourself."),
+            need["reason"],
+        )
+        self.assertIn("`GitHub refused the close.`", need["reason"])
+
     def test_a_pending_action_for_a_person_is_listed_with_its_reasons_words(self):
         self.command(3, "plan", "success", outcome="planned")
         asked = {"id": "a1", "next": None, "kind": "needPerson", "reason": "askedAgain"}

@@ -45,6 +45,7 @@ from nexkit import (
 from nexkit.checks import check_matrix
 from nexkit.github import GitHubError
 from nexkit.maintain import (
+    limited_command,
     longest_reach,
     maintain,
     paused_runs,
@@ -56,6 +57,7 @@ from nexkit.report import report
 from nexkit.route import (
     CALLS,
     CALLS_PATTERN,
+    EARLIER_RUN,
     auto_kinds,
     issue_from_branch,
     queue_item,
@@ -4842,7 +4844,7 @@ class ScenarioTests(unittest.TestCase):
             [("plan", 5, "planned"), ("go", 5, "unreported"), ("review", 6, "merged")],
         )
         self.assertEqual(pipe.gh.issues[5]["state"], "closed")
-        [paused] = pipe.gh.comments_matching(5, "GitHub's API rate limit stopped this run's report")
+        [paused] = pipe.gh.comments_matching(5, "GitHub's API rate limit stopped this run")
         self.assertIn("⏸️", paused["body"])
         self.assertIn("`/nexkit review` on #6", paused["body"])
         [go] = [c for c in pipe.gh.run_comments(5) if c["run"].get("command") == "go"]
@@ -8401,13 +8403,15 @@ class ScenarioTests(unittest.TestCase):
             if inputs["command"] == "plan":
                 return plan()
             # Every implement round fails in `make test`: in the test that fails on `main`,
-            # except issue 8's, which breaks a test of its own. Once `main` is fixed, the pull
-            # requests that waited for it pass on a review; issue 8's fix round passes.
+            # except issue 8's, which fails `main`'s test and one of its own. Once `main` is
+            # fixed, the pull requests that waited for it pass on a review; issue 8's fix round
+            # passes.
             found = done(checks=inputs["command"] in ("fix", "review"))
             if inputs["command"] == "go":
-                own = int(inputs["number"]) == 8
-                test = "cart.test.ts::empties the cart" if own else "orders.test.ts::adds tax"
-                found["checks"][0]["failed_tests"] = [test]
+                tests = ["orders.test.ts::adds tax"]
+                if int(inputs["number"]) == 8:
+                    tests.append("cart.test.ts::empties the cart")
+                found["checks"][0]["failed_tests"] = tests
             return found
 
         cfg = config(merge={"after_workflows": ["ci.yml"]})
@@ -8442,6 +8446,18 @@ class ScenarioTests(unittest.TestCase):
             self.assertEqual(counted(pipe.gh, number), 0)
             triggers = [run["trigger"] for _, run in run_comments(pipe.gh.comments(pulls[number]))]
             self.assertEqual(triggers, ["implement (autopilot)", "review (auto)"])
+            # The round's comment says briefly that nothing is to be done, and mentions nobody.
+            first = pipe.gh.run_comments(pulls[number])[0]["body"]
+            self.assertIn(
+                f"`test` fails as it does on `main` (#{bug}): NexKit fixes it there, and "
+                "reviews this pull request again once `main` passes. Nothing to do.",
+                first,
+            )
+            for where in (number, pulls[number]):
+                for note in pipe.gh.comments(where):
+                    # The finish of a whole run of issues may mention its owner: not a round's.
+                    if not note["body"].startswith(autopilot.DONE):
+                        self.assertIsNone(re.search(r"(^|\s)@\w", note["body"]), note["body"])
         self.assertLess(played.index(("fix", pulls[bug])), played.index(("review", pulls[5])))
         # Issue 8's failure is its own, in the same script: it gets its round at once,
         # not after the wait the others get theirs after.
@@ -9847,6 +9863,362 @@ class LostAgentRunTest(unittest.TestCase):
             if f"`{action['id']}`" in c["body"]
         ]
         self.assertEqual(len(again), 1)
+        pipe.check(quiet=True)
+
+
+class LimitedRouteTest(unittest.TestCase):
+    """A writer's command that GitHub's rate limit stops in `route` (docs/failure-handling.md): the
+    `route` job writes nothing and hands it to the `maintain` job of its run, which sleeps until
+    a near reset, has the engine store the `githubLimit` wait and shows the paused run. It sends
+    the `step` that resumes it at once after a sleep. A far or unknown reset (after
+    `usage_limit.retry_minutes`) is not slept for: the waiting run starts the command once the wait
+    ends, and with `usage_limit.resume` off the writer gets the reply to comment again. The
+    command then runs once more, as the writer's `(resumed)` command,
+    counting no budget and mentioning no one. If the limit stops that run too, the writer gets the
+    reply with the step to comment again, and nothing starts it a third time."""
+
+    RESET = timedelta(minutes=5)
+
+    def setUp(self):
+        env = mock.patch.dict(os.environ, {"GITHUB_RUN_ID": "50", "GITHUB_EVENT_NAME": ""})
+        env.start()
+        self.addCleanup(env.stop)
+        # The harness routes a run without `cli`, which sets the Why of a resumed round.
+        real = route
+
+        def routed(gh, *args, **kwargs):
+            decision = real(gh, *args, **kwargs)
+            if decision.get("resumed"):
+                decision["started_by"] = progress.started_by(gh, decision)
+            return decision
+
+        patched = mock.patch("tests.test_scenarios.route", routed)
+        patched.start()
+        self.addCleanup(patched.stop)
+        self.error = None
+
+    def pipeline(self, **kw):
+        def script(pipe, inputs):
+            return plan() if inputs["command"] == "plan" else done()
+
+        kw.setdefault("autopilot", {"enabled": False})
+        pipe = Pipeline(self, config(**kw), script)
+        pipe.gh.add_issue(5, title="Issue 5")
+        pipe.gh.add_pull(9, 0, branch="upgrade/nexkit")
+        pipe.head(9)
+        return pipe
+
+    def limit(self, after=RESET):
+        """GitHub's rate limit, which resets `after` from now (never, for None)."""
+        reset = None if after is None else datetime.now(UTC) + after
+        self.error = GitHubError(403, "API rate limit exceeded for installation", reset)
+        return self.error
+
+    @staticmethod
+    def comment(pipe, number, text, on_pull=False):
+        asked = pipe.gh.human_comment(
+            number, text, login="olivia", at=autopilot.iso(datetime.now(UTC))
+        )
+        issue = {"number": number, **({"pull_request": {}} if on_pull else {})}
+        return {"action": "created", "issue": issue, "comment": asked}
+
+    def routed(self, gh, pipe, event, fault=None, after=RESET):
+        """The run of the writer's comment as `nexkit route` makes it (`cli.route_event`). With
+        `fault`, the number of the item whose comments GitHub refuses to read, from the moment its
+        events were taken, or None to leave the rate limit to the caller. Returns the decision."""
+        real, out = cli._take, io.StringIO()
+
+        def take(gh_, cfg, name, found):
+            taken = real(gh_, cfg, name, found)
+            if fault is not None:
+                pipe.gh.comments_errors[fault] = self.limit(after)
+            return taken
+
+        with mock.patch.object(cli, "_take", take), contextlib.redirect_stdout(out):
+            decision, cfg = cli.route_event(gh, pipe.cfg, None, "issue_comment", event)
+        return decision
+
+    def maintained(self, pipe, decision, gh=None, recover=None):
+        """The `maintain` job of the hand-over: its sleep clears the fault, and the clock moves
+        past the reset. Returns the lines of the job and how long it slept."""
+        slept = []
+
+        def sleep(seconds):
+            slept.append(seconds)
+            pipe.gh.comments_errors.clear()
+            if recover:
+                recover()
+            pipe.clock.move(timedelta(seconds=seconds))
+
+        with contextlib.redirect_stdout(io.StringIO()):
+            lines = pipe.job(
+                lambda: limited_command(
+                    gh or pipe.gh, pipe.cfg, decision, "nexkit.yml", "main", sleep=sleep
+                )
+            )
+        return lines, slept
+
+    def assert_resumed(self, pipe, number, command, kind=None, known=True):
+        """The paused run and the resumed round of the command on `number`: the table's lines,
+        and no one mentioned. Without `known`, GitHub gave no reset, and the line says so."""
+        [paused] = [c for c in pipe.gh.run_comments(number) if c["run"].get("limited") == "route"]
+        opening = pauses.PAUSES["githubLimit"].opening
+        runs = "runs" if known else "could not read when it resets, so it runs"
+        self.assertIn(f"⏸️ {opening}. NexKit {runs}", paused["body"])
+        self.assertIn(f"`/nexkit {command}` again", paused["body"])
+        self.assertIn("A new command here replaces this.", paused["body"])
+        self.assertEqual(paused["run"]["status"], "continued")
+        self.assertIn("after GitHub's API rate limit", paused["body"])
+        self.assertIn("Resumed", paused["body"])
+        why = "**Why:** NexKit started it again after GitHub's API rate limit reset"
+        [again] = [c for c in pipe.gh.run_comments(number) if why in c["body"]]
+        if kind:
+            self.assertIn(kind, again["run"]["trigger"])
+        for comment in pipe.gh.comments(number):
+            # A name in a code span notifies no one: the run comment's Why names the writer so.
+            self.assertIsNone(re.search(r"(?<!`)@olivia", comment["body"]), comment["body"])
+            self.assertNotIn("a person is needed", comment["body"])
+            self.assertNotIn(host.UNFIT_DO, comment["body"])
+            self.assertNotIn("comment the command again", comment["body"])
+        return again
+
+    def counts(self, pipe, number):
+        rounds = (item_state.read(pipe.gh, number)[1] or {}).get("rounds") or {}
+        return {key: rounds.get(key) for key in ("counted", "toCount", "conflicts")}
+
+    def test_a_review_of_a_persons_pull_request_that_the_limit_stops_at_the_state_runs_again(self):
+        pipe = self.pipeline()
+        event = self.comment(pipe, 9, "/nexkit review", on_pull=True)
+        before = list(pipe.gh.reactions)
+        decision = self.routed(pipe.gh, pipe, event, fault=9)
+        # The stop wrote nothing: not a reply, not a reaction.
+        self.assertEqual(
+            (decision["action"], decision["task"], decision["command"], decision["target"]),
+            ("maintain", "limited", "review", 9),
+        )
+        self.assertEqual(decision["actor"], "olivia")
+        # The stop wrote nothing: no reply and no reaction.
+        self.assertEqual(pipe.gh.reactions, before)
+        pipe.gh.comments_errors.clear()
+        written = [c for c in pipe.gh.comments(9) if c["user"]["login"] == BOT_LOGIN]
+        self.assertEqual(len(written), len(pipe.state_comments(9)))
+        pipe.gh.comments_errors[9] = self.error
+        lines, slept = self.maintained(pipe, decision)
+        self.assertGreater(slept[0], 4 * 60)
+        self.assertEqual(pipe.played, [])
+        pipe.drain()
+        self.assertEqual(pipe.played, [("review", 9, "person_reviewed")])
+        self.assertEqual(pipe.reviews, 1)
+        self.assert_resumed(pipe, 9, "review", kind="resumed")
+        self.assertEqual(self.counts(pipe, 9), {"counted": 0, "toCount": None, "conflicts": 0})
+        pipe.check(quiet=True)
+
+    def test_a_plan_on_an_issue_that_the_limit_stops_at_the_state_runs_again(self):
+        pipe = self.pipeline()
+        event = self.comment(pipe, 5, "/nexkit plan")
+        decision = self.routed(pipe.gh, pipe, event, fault=5)
+        self.assertEqual(
+            (decision["task"], decision["command"], decision["on_pull"]), ("limited", "plan", False)
+        )
+        self.maintained(pipe, decision)
+        self.assertEqual(self.counts(pipe, 5), {"counted": 0, "toCount": None, "conflicts": 0})
+        self.assertEqual(pipe.played, [])
+        pipe.drain()
+        self.assertEqual(pipe.played, [("plan", 5, "planned")])
+        self.assert_resumed(pipe, 5, "plan")
+        self.assertEqual(self.counts(pipe, 5), {"counted": 0, "toCount": None, "conflicts": 0})
+        pipe.check(quiet=True)
+
+    def test_a_stop_while_the_events_of_a_persons_pull_request_are_taken_ends_the_same_way(self):
+        pipe = self.pipeline()
+        event = self.comment(pipe, 9, "/nexkit review", on_pull=True)
+        # The pull request has no state comment: `route` reads the comments to store the first.
+        pipe.gh.comments_errors[9] = self.limit()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            decision, cfg = cli.route_event(pipe.gh, pipe.cfg, None, "issue_comment", event)
+        self.assertEqual((decision["task"], decision["command"]), ("limited", "review"))
+        self.assertIs(cfg, pipe.cfg)
+        pipe.gh.comments_errors.clear()
+        self.assertEqual(pipe.state_comments(9), [])
+        pipe.gh.comments_errors[9] = self.error
+        self.maintained(pipe, decision)
+        pipe.drain()
+        self.assertEqual(pipe.played, [("review", 9, "person_reviewed")])
+        self.assert_resumed(pipe, 9, "review", kind="resumed")
+        self.assertEqual(self.counts(pipe, 9), {"counted": 0, "toCount": None, "conflicts": 0})
+        pipe.check(quiet=True)
+
+    def test_a_stop_after_the_command_is_stored_starts_it_again_and_not_a_reply(self):
+        # A pull request: `route` reads the comments after the engine stored the review.
+        pipe = self.pipeline()
+        event = self.comment(pipe, 9, "/nexkit review", on_pull=True)
+        real = host.command
+
+        def stored(*args, **kwargs):
+            answer = real(*args, **kwargs)
+            pipe.gh.comments_errors[9] = self.limit()
+            return answer
+
+        with mock.patch.object(host, "command", stored), contextlib.redirect_stdout(io.StringIO()):
+            decision, _ = cli.route_event(pipe.gh, pipe.cfg, None, "issue_comment", event)
+        self.assertEqual((decision["task"], decision["command"]), ("limited", "review"))
+        lines, _ = self.maintained(pipe, decision)
+        self.assertNotIn(EARLIER_RUN, " ".join(lines))
+        self.assertEqual(pipe.played, [])
+        pipe.drain()
+        self.assertEqual(pipe.played, [("review", 9, "person_reviewed")])
+        self.assert_resumed(pipe, 9, "review", kind="resumed")
+        self.assertEqual(self.counts(pipe, 9), {"counted": 0, "toCount": None, "conflicts": 0})
+        pipe.check(quiet=True)
+
+    def test_an_issue_stop_after_the_command_is_stored_starts_it_again(self):
+        # An issue: `route` reads the default branch after the engine stored the plan.
+        pipe = self.pipeline()
+        event = self.comment(pipe, 5, "/nexkit plan")
+        refusing = Stopping(pipe.gh, at=("default_branch", 0), error=self.limit())
+        with contextlib.redirect_stdout(io.StringIO()):
+            decision, _ = cli.route_event(refusing, pipe.cfg, None, "issue_comment", event)
+        self.assertEqual((decision["task"], decision["command"]), ("limited", "plan"))
+        self.assertIn("default_branch", refusing.calls)
+        lines, _ = self.maintained(pipe, decision)
+        self.assertNotIn(EARLIER_RUN, " ".join(lines))
+        pipe.drain()
+        self.assertEqual(pipe.played, [("plan", 5, "planned")])
+        self.assert_resumed(pipe, 5, "plan")
+        self.assertEqual(self.counts(pipe, 5), {"counted": 0, "toCount": None, "conflicts": 0})
+        pipe.check(quiet=True)
+
+    def test_a_stop_of_every_call_writes_nothing_and_the_command_starts_after_the_reset(self):
+        pipe = self.pipeline()
+        event = self.comment(pipe, 5, "/nexkit plan")
+        before = {n: list(c) for n, c in pipe.gh.issue_comments.items()}
+        refusing = Stopping(pipe.gh, error=self.limit(), everything=True)
+        with contextlib.redirect_stdout(io.StringIO()):
+            decision, _ = cli.route_event(refusing, pipe.cfg, None, "issue_comment", event)
+        self.assertEqual(decision["task"], "limited")
+        self.assertEqual(pipe.gh.issue_comments, before)
+        self.assertEqual((pipe.gh.reactions, pipe.gh.dispatches), ([], []))
+        # The job holds no GitHub call before its sleep: every one refuses until it clears.
+        calls, asleep = len(refusing.calls), []
+
+        def recover():
+            asleep.append(len(refusing.calls))
+            refusing.recover()
+
+        lines, slept = self.maintained(pipe, decision, gh=refusing, recover=recover)
+        self.assertEqual(asleep, [calls])
+        self.assertEqual(pipe.played, [])
+        pipe.drain()
+        self.assertEqual(pipe.played, [("plan", 5, "planned")])
+        self.assert_resumed(pipe, 5, "plan")
+
+    def test_a_far_reset_pauses_the_review_with_no_sleep_and_runs_it_after_the_reset(self):
+        pipe = self.pipeline()
+        event = self.comment(pipe, 9, "/nexkit review", on_pull=True)
+        far = timedelta(minutes=90)
+        decision = self.routed(pipe.gh, pipe, event, fault=9, after=far)
+        self.assertEqual((decision["task"], decision["command"]), ("limited", "review"))
+        # No sleep clears the fault here: GitHub answers again by itself.
+        pipe.gh.comments_errors.clear()
+        lines, slept = self.maintained(pipe, decision)
+        self.assertEqual(slept, [])
+        doc = item_state.read(pipe.gh, 9)[1]
+        [wait] = [w for w in doc["waits"] if w["for"] == "githubLimit"]
+        self.assertEqual(wait["until"], decision["reset"])
+        [paused] = [c for c in pipe.gh.run_comments(9) if c["run"].get("limited") == "route"]
+        self.assertEqual(paused["run"]["status"], "paused")
+        self.assertIn("⏸️ GitHub's API rate limit", paused["body"])
+        self.assertIn("A new command here replaces this.", paused["body"])
+        self.assertEqual(pipe.played, [])
+        self.assertEqual(self.counts(pipe, 9), {"counted": 0, "toCount": None, "conflicts": 0})
+        # The waiting run, not a `step`, is what the job sent.
+        self.assertEqual([d["inputs"]["command"] for d in pipe.gh.dispatches], ["resume"])
+        pipe.drain()
+        self.assertGreaterEqual(pipe.elapsed, timedelta(minutes=89))
+        self.assertEqual(pipe.played, [("review", 9, "person_reviewed")])
+        self.assert_resumed(pipe, 9, "review", kind="resumed")
+        self.assertEqual(self.counts(pipe, 9), {"counted": 0, "toCount": None, "conflicts": 0})
+        pipe.check(quiet=True)
+
+    def test_an_unknown_reset_pauses_the_plan_for_the_retry_minutes_and_runs_it_after_them(self):
+        pipe = self.pipeline()
+        event = self.comment(pipe, 5, "/nexkit plan")
+        decision = self.routed(pipe.gh, pipe, event, fault=5, after=None)
+        self.assertEqual((decision["task"], decision["reset"]), ("limited", None))
+        pipe.gh.comments_errors.clear()
+        lines, slept = self.maintained(pipe, decision)
+        self.assertEqual(slept, [])
+        retry = timedelta(minutes=pipe.cfg["usage_limit"]["retry_minutes"])
+        doc = item_state.read(pipe.gh, 5)[1]
+        [wait] = [w for w in doc["waits"] if w["for"] == "githubLimit"]
+        self.assertEqual(
+            autopilot.parse_iso(wait["until"]), autopilot.parse_iso(decision["at"]) + retry
+        )
+        self.assertEqual(pipe.played, [])
+        self.assertEqual(self.counts(pipe, 5), {"counted": 0, "toCount": None, "conflicts": 0})
+        pipe.drain()
+        self.assertGreaterEqual(pipe.elapsed, retry - timedelta(minutes=1))
+        self.assertEqual(pipe.played, [("plan", 5, "planned")])
+        self.assert_resumed(pipe, 5, "plan", known=False)
+        self.assertEqual(self.counts(pipe, 5), {"counted": 0, "toCount": None, "conflicts": 0})
+        pipe.check(quiet=True)
+
+    def test_a_far_reset_with_resume_off_gets_the_reply_to_comment_again_and_stores_no_wait(self):
+        pipe = self.pipeline(usage_limit={"resume": False})
+        event = self.comment(pipe, 9, "/nexkit review", on_pull=True)
+        far = timedelta(minutes=90)
+        real, out = cli._take, io.StringIO()
+
+        def take(gh_, cfg, name, found):
+            taken = real(gh_, cfg, name, found)
+            pipe.gh.comments_errors[9] = self.limit(far)
+            return taken
+
+        with mock.patch.object(cli, "_take", take), contextlib.redirect_stdout(out):
+            decision, _ = cli.route_event(pipe.gh, pipe.cfg, None, "issue_comment", event)
+        self.assertEqual(decision["action"], "none")
+        self.assertTrue(decision["reason"].startswith(host.UNREAD_PULL_DO.format(pull=9)))
+        pipe.gh.comments_errors.clear()
+        doc = item_state.read(pipe.gh, 9)[1]
+        self.assertEqual([w for w in (doc or {}).get("waits", []) if w["for"] == "githubLimit"], [])
+        self.assertEqual(
+            [c for c in pipe.gh.run_comments(9) if c["run"].get("limited") == "route"], []
+        )
+        self.assertEqual(pipe.gh.dispatches, [])
+
+    def test_a_restart_that_the_limit_stops_again_gets_the_reply_and_starts_no_third_time(self):
+        pipe = self.pipeline(autopilot={"enabled": True})
+        pipe.gh.add_issue(7, title="Issue 7")
+        event = self.comment(pipe, 7, "/nexkit plan")
+        decision = self.routed(pipe.gh, pipe, event, fault=7)
+        self.maintained(pipe, decision)
+        # The `step` runs and sends the resumed command, which the limit stops again.
+        pipe.drain_one()
+        self.assertEqual(pipe.gh.dispatches[-1]["inputs"]["auto"], "resume:githubLimit")
+        pipe.gh.comments_errors[7] = self.limit()
+        post = pipe.gh.comment
+
+        def reply(number, body):
+            # GitHub answers again by the time the writer is told.
+            pipe.gh.comments_errors.clear()
+            return post(number, body)
+
+        pipe.gh.comment = reply
+        pipe.drain()
+        [(command, number, outcome)] = pipe.played
+        self.assertEqual((command, number), ("plan", 7))
+        self.assertIn(host.UNREAD_DO.split(",")[0], outcome)
+        replies = pipe.gh.comments_matching(7, host.UNREAD_DO.split(",")[0])
+        self.assertEqual(len(replies), 1)
+        # Later sweeps, with GitHub answering again, start nothing: the command ran no agent.
+        for _ in range(3):
+            pipe.later(timedelta(hours=7))
+            autopilot.request(pipe.gh, "nexkit.yml", "main")
+            pipe.drain()
+        self.assertEqual(len(pipe.played), 1)
+        self.assertEqual(pipe.reviews, 0)
+        self.assertEqual(len(pipe.gh.comments_matching(7, host.UNREAD_DO.split(",")[0])), 1)
         pipe.check(quiet=True)
 
 

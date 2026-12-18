@@ -49,6 +49,14 @@
       "properties": {
         "reset": {
           "$ref": "../common.schema.json#/$defs/time"
+        },
+        "for": {
+          "$comment": "Which limit stopped it; without it, usageLimit.",
+          "x-since": "1.10",
+          "enum": [
+            "usageLimit",
+            "githubLimit"
+          ]
         }
       },
       "required": [

@@ -2171,6 +2171,11 @@ def _reportless(gh, cfg, issue, comment, run, record, start, target, now, stale=
     )
 
 
+# What a paused run comment's `limited` holds when GitHub's rate limit stopped the command in
+# `route`, before its round began (`maintain.limited_command`).
+LIMITED_IN_ROUTE = "route"
+
+
 def _handed_on(gh, issue, comment, run, start, now, cfg, what, write=False, pull=None):
     """The step for a run that handed the work on to a run it started, when that run has
     not started: a continued run, or a round that started the next one by itself. One
@@ -2186,6 +2191,19 @@ def _handed_on(gh, issue, comment, run, start, now, cfg, what, write=False, pull
     if at is None or now - at <= wait:
         return None
     do = UNSTARTED_PULL_DO.format(pull=pull) if pull else UNSTARTED_DO
+    if run.get("limited") == LIMITED_IN_ROUTE:
+        # The writer's command that a rate limit stopped in `route` starts once more, and only
+        # once (`maintain.limited_command`): when that start never ran either, the writer is told
+        # to comment it again, as the reply to a refused start says.
+        from .host import UNREAD_DO, UNREAD_PULL_DO  # host imports this module
+
+        why = (
+            f"{pauses.PAUSES['githubLimit'].name} stopped the command again after NexKit "
+            "started it once"
+        )
+        return _step(
+            issue, "waits", person(UNREAD_PULL_DO.format(pull=pull) if pull else UNREAD_DO, why)
+        )
     if not found:
         why = f"{what} did not start within six hours"
         return _step(issue, "waits", person(do, why))
@@ -2261,8 +2279,8 @@ def settle(gh, step):
             # The record of a rate limit is not a loss: the command starts again at once.
             run["limited"] = True
             line = (
-                "GitHub's API rate limit stopped this run's report, and it has reset. NexKit "
-                "starts the command again."
+                f"{pauses.PAUSES['githubLimit'].opening}, and it has reset. NexKit starts the "
+                "command again."
             )
         edit_run(gh, stale["number"], comment, run, line, comments)
         if run.get("head"):
@@ -2278,9 +2296,6 @@ def pause_limited(gh, cfg, step, workflow, ref, now=None):
     one, starts the command then, as for any limit wait (`maintain.resume_one`). Its statuses
     stay pending. It counts as no lost run, and mentions no one. Starts the run that waits for
     the reset, however far away it is, unless `usage_limit.wait_minutes` is 0."""
-    # `maintain` imports this module.
-    from .maintain import reach, start_waiting
-
     now = now or datetime.now(UTC)
     stale, pause = step["stale"], step["pause"]
     comments = gh.comments(stale["number"])
@@ -2308,9 +2323,19 @@ def pause_limited(gh, cfg, step, workflow, ref, now=None):
                     run.get("url"),
                 )
         break
-    at = parse_iso(pause["at"])
-    minutes = reach(cfg)
-    if at and minutes and at <= now + PAUSE_WINDOW:
+    return wait_for_resume(gh, cfg, parse_iso(pause["at"]), now, workflow, ref)
+
+
+def wait_for_resume(gh, cfg, at, now, workflow, ref):
+    """Start the run that waits for paused commands when the resume at `at` falls within
+    `PAUSE_WINDOW` of `now` and `usage_limit.wait_minutes` is not 0: the one rule of every pause
+    that a GitHub rate limit causes (`pause_limited`, `maintain.limited_command`), so that the
+    hourly schedule carries what it does not start. Returns a line for the log when GitHub
+    refuses the dispatch, else None."""
+    # `maintain` imports this module.
+    from .maintain import reach, start_waiting
+
+    if at and reach(cfg) and at <= now + PAUSE_WINDOW:
         try:
             start_waiting(gh, workflow, ref)
         except GitHubError as exc:
@@ -5868,18 +5893,21 @@ def ci_wait(gh, cfg, decision, checks, branch):
     return None
 
 
-def ci_wait_message(wait):
-    """What the round that waits says."""
-    bug, workflow, branch = wait["bug"], wait["workflow"], wait["branch"]
+def ci_wait_message(wait, names):
+    """What the round that waits says, in one short line: the failing checks `names` fail as
+    they do on the default branch, the bug issue fixes that there, and nothing is to be done.
+    It mentions nobody: each name is in a code span."""
+    bug, branch = wait["bug"], wait["branch"]
+    shown = [textutil.inline(name) for name in dict.fromkeys(str(n) for n in names or []) if name]
+    if not shown:
+        subject, verb = "The failing checks", "fail as they do"
+    elif len(shown) == 1:
+        subject, verb = shown[0], "fails as it does"
+    else:
+        subject, verb = f"{', '.join(shown[:-1])} and {shown[-1]}", "fail as they do"
     return (
-        f"Every failing check fails as `{workflow}` does on `{branch}`, which #{bug} is "
-        "about: it runs a command that failed there and fails only tests that failed there, "
-        "or neither side names a failing test. So NexKit starts no fix round for it here. "
-        "Once "
-        f"`{workflow}` "
-        f"passes on `{branch}` again, or #{bug} is closed, NexKit autopilot checks and "
-        f"reviews the pull request again, after updating it from `{branch}` when it is "
-        "behind. Waiting uses no automatic fix round."
+        f"{subject} {verb} on `{branch}` (#{bug}): NexKit fixes it there, and reviews this pull "
+        f"request again once `{branch}` passes. Nothing to do."
     )
 
 

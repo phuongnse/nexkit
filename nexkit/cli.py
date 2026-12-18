@@ -312,7 +312,7 @@ def _take(gh, cfg, event_name, event):
     for `route` to carry out the run's own command from, or None when nothing was taken."""
     from . import host, item_state
     from .github import GitHubError
-    from .route import queue_item
+    from .route import limited_handover, queue_item
 
     number = queue_item(gh, event_name, event)
     if number is None:
@@ -322,10 +322,72 @@ def _take(gh, cfg, event_name, event):
             print(f"Stored the first state of #{number} as a new work item.")
         taken = host.take(gh, cfg, number)
     except (host.Refused, item_state.StateError, GitHubError) as exc:
+        if isinstance(exc, GitHubError) and limited_handover(
+            event_name, event, exc, cfg, datetime.now(UTC)
+        ):
+            # A writer's command that GitHub's rate limit stopped: the run waits for the reset
+            # in its `maintain` job (`route_event`), and goes on with no state of the item here.
+            raise
         print(f"::warning::Could not take the events of #{number} from their sources: {exc}")
         return None
     print(f"Took {len(taken)} event(s) of #{number} from their sources.")
     return taken
+
+
+def limited_minutes(decision):
+    """The whole minutes from the time `route` saw GitHub's rate limit to its reset, for the
+    `maintain` job that sleeps for it: none for a reset that had passed, that is unknown or that
+    is farther than `route.LIMITED_WAIT`, which the job does not sleep for."""
+    from .route import LIMITED_WAIT
+    from .usage import parse_iso
+
+    reset, at = parse_iso(decision["reset"]), parse_iso(decision["at"])
+    if not reset or not at or reset - at > LIMITED_WAIT:
+        return 0
+    return max(0, int((reset - at).total_seconds() // 60))
+
+
+def route_event(gh, loaded, problem, event_name, event):
+    """(decision, configuration) for the run's own event: it takes the item's events
+    (`_take`), routes the event and applies the profile and the skipped checks, which
+    `cmd_route` then carries out. The configuration is None for a decision that starts nothing.
+    A writer's comment command that GitHub's rate limit stops anywhere in it, with a reset that
+    the run waits for (`route.limited_stop`), gives the decision that hands it to the `maintain`
+    job of this run (`route.limited_handover`), with the loaded configuration, and writes
+    nothing: GitHub refuses calls until the reset. Any other error is raised, as before. Raises
+    `item_state.Moved` when every write of the item's state lost."""
+    from .github import GitHubError
+    from .route import config_error, limited_handover, route, skip_unaffected, with_profile
+
+    cfg = None
+    try:
+        taken = _take(gh, loaded, event_name, event) if loaded else None
+        decision = route(
+            gh,
+            event_name,
+            event,
+            event.get("inputs") or {},
+            cfg=loaded,
+            taken=taken,
+            problem=problem,
+        )
+        if decision["action"] != "none":
+            if problem:
+                decision = {
+                    "action": "none",
+                    "reason": config_error(problem),
+                    "reply_to": decision.get("target"),
+                }
+            else:
+                decision, cfg = with_profile(gh, decision, loaded)
+                decision = skip_unaffected(gh, decision, cfg)
+    except GitHubError as exc:
+        handed = limited_handover(event_name, event, exc, loaded, datetime.now(UTC))
+        if handed is None:
+            raise
+        print(f"::warning::GitHub's rate limit stopped this command, which waits for it: {exc}")
+        return handed, loaded
+    return decision, cfg
 
 
 def cmd_route(args):
@@ -333,7 +395,7 @@ def cmd_route(args):
     from .checks import all_skipped, check_jobs, check_matrix, sharded
     from .github import GitHubError
     from .maintain import TASKS, enabled, longest_reach
-    from .route import config_error, parse_command, route, skip_unaffected, with_profile
+    from .route import LIMITED, parse_command
 
     gh = _gh()
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
@@ -351,36 +413,14 @@ def cmd_route(args):
             f"belongs to {minted}; correct {configuration.CONFIG_PATH}"
         )
         return 1
-    taken = None
-    if loaded:
-        try:
-            taken = _take(gh, loaded, os.environ["GITHUB_EVENT_NAME"], event)
-        except item_state.Moved:
-            print(
-                "::error::Every write of the item's state lost to another; its events stay at "
-                "their source for the next run."
-            )
-            return 1
-    decision = route(
-        gh,
-        os.environ["GITHUB_EVENT_NAME"],
-        event,
-        event.get("inputs") or {},
-        cfg=loaded,
-        taken=taken,
-        problem=problem,
-    )
-    cfg = None
-    if decision["action"] != "none":
-        if problem:
-            decision = {
-                "action": "none",
-                "reason": config_error(problem),
-                "reply_to": decision.get("target"),
-            }
-        else:
-            decision, cfg = with_profile(gh, decision, loaded)
-            decision = skip_unaffected(gh, decision, cfg)
+    try:
+        decision, cfg = route_event(gh, loaded, problem, os.environ["GITHUB_EVENT_NAME"], event)
+    except item_state.Moved:
+        print(
+            "::error::Every write of the item's state lost to another; its events stay at "
+            "their source for the next run."
+        )
+        return 1
     if decision["action"] == "maintain" and not enabled(decision["task"], cfg):
         keys = " and ".join(TASKS[decision["task"]])
         reply = decision.get("reply_to")
@@ -419,6 +459,9 @@ def cmd_route(args):
         # A run that waits for paused commands needs the wait and time to start them.
         waits = decision["task"] == "resume"
         minutes = longest_reach(cfg) + MAINTAIN_MINUTES if waits else MAINTAIN_MINUTES
+        if decision["task"] == LIMITED:
+            # The job sleeps until a near reset (`maintain.limited_command`), and a minute more.
+            minutes = MAINTAIN_MINUTES + limited_minutes(decision) + 1
         _output(action="maintain", decision=decision, config=cfg, maintain_timeout=str(minutes))
         return 0
     if decision["action"] == "none":

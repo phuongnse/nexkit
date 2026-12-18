@@ -1694,39 +1694,33 @@ def _setup_line(decision, new):
     )
 
 
-def _not_updated(gh, cfg, decision, behind, why, label):
+def _not_updated(decision, why, withheld, label):
     """Why NexKit did not update a head behind its base after a `setup` failure, for the round's
-    comment: in the order of what stops it."""
+    comment. The engine says why it started no update (`withheld`, its `updateWithheld`, from
+    `host.stage_transient`), and the comment only words it. GitHub's refusal of an update that
+    started (`why`), the host's own result, comes first. `label` is only read for the words of a
+    hold. With no reason, because the engine refused, or this is a run again that stored the stop
+    before, the comment says the engine asked for no update."""
     old, base = decision["head"][:7], decision["base"]
-    conflicts = cfg["conflicts"]
-    if behind["conflicts"]:
-        reason = f"it conflicts with `{base}`"
-    elif why:
+    if why:
         reason = f"GitHub refused the update: {autopilot.quoted(why)}"
-    elif not conflicts["auto_resolve"]:
+    elif withheld == "conflicts":
+        reason = f"it conflicts with `{base}`"
+    elif withheld == "conflictPolicy":
         reason = "`conflicts.auto_resolve` is off"
-    elif _updates_used(gh, cfg, decision) >= conflicts["max_rounds"]:
-        reason = f"its `conflicts.max_rounds` ({conflicts['max_rounds']}) updates are used up"
-    elif label == UNREAD_HOLD:
+    elif withheld == "updatesUsedUp":
+        reason = "its `conflicts.max_rounds` updates are used up"
+    elif withheld == "hold" and label == UNREAD_HOLD:
         reason = "it could not read whether a label holds the issue"
-    elif label:
-        reason = f"a label holds the issue (`{label}`)"
-    elif int(decision.get("retry") or 0) > 0:
+    elif withheld == "hold":
+        reason = f"a label holds the issue (`{label}`)" if label else "a label holds the issue"
+    elif withheld == "ranAgain":
         reason = "the command already ran again after an error"
+    elif withheld == "noRetry":
+        reason = "`retry.wait_minutes` lists no run again"
     else:
         reason = "the engine asked for no update"
     return textutil.ended(f"`{old}` is behind `{base}`, but NexKit did not update it: {reason}")
-
-
-def _updates_used(gh, cfg, decision):
-    """How many updates of the branch from its base the item's stored state counts."""
-    from .host import Refused, stored
-
-    try:
-        _, doc = stored(gh, cfg, decision["issue"])
-    except Refused:
-        return 0
-    return int(((doc or {}).get("rounds") or {}).get("updates") or 0)
 
 
 def _untrusted_stop(gh, cfg, decision, reason):
@@ -3000,7 +2994,8 @@ def _required_failed(gh, cfg, target, row, message, names, workflow, default_bra
     if ends == "ci_waiting":
         state["ci_wait"] = row["ci_wait"] = wait
         save()
-        return autopilot.CI_WAITING, f"{message}\n\n{what} {autopilot.ci_wait_message(wait)}"
+        line = autopilot.ci_wait_message(wait, [item["name"] for item in failed])
+        return autopilot.CI_WAITING, f"{message}\n\n{what} {line}"
     if reporting is None:
         inputs = {"command": "fix", "number": str(pr), "note": "", "auto": "true"}
         dispatches.send(gh, workflow, default_branch, inputs, dispatches.ROUND)
@@ -3742,6 +3737,7 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
             command = progress.COMMANDS[action]
             now, refused, failed, again = datetime.now(UTC), None, False, None
             behind, label, updated, why, moved = None, None, None, None, False
+            seen = {}
             replayed = False
             if error and action == "fix" and decision.get("pr") and signature and not repeated:
                 # A `setup` failure on a head behind its base: the engine hears it and may ask
@@ -3764,6 +3760,7 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
                         write=True,
                         behind=behind,
                         setup=behind is not None,
+                        seen=seen,
                     )
                     if answer in (("update",), host.UPDATED):
                         if answer == host.UPDATED:
@@ -3792,7 +3789,7 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
                         )
             before = None
             if behind is not None and not moved and not (again and updated):
-                before = _not_updated(gh, cfg, decision, behind, why, label)
+                before = _not_updated(decision, why, seen.get("updateWithheld"), label)
             if again:
                 line = _setup_line(decision, updated) if updated else None
                 outcome, message, fields = _retrying(
@@ -4234,7 +4231,10 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
             # and a fix round here would only fix it again, or change nothing.
             outcome = autopilot.CI_WAITING
             state["ci_wait"] = row["ci_wait"] = wait
-            message = autopilot.ci_wait_message(wait)
+            message = autopilot.ci_wait_message(
+                wait,
+                [c["name"] for c in checks or [] if isinstance(c, dict) and not c.get("passed")],
+            )
         elif ends == "held_fix":
             outcome, row["held_back"] = autopilot.HELD, "fix"
             message = _held_line(

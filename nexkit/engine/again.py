@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from ..protocol.stages import RUNS
-from .common import AGAIN, LIMITS, UNTRUSTED, WORK, EngineError
+from .common import AGAIN, LIMITS, NOT_BEHIND, UNTRUSTED, WORK, EngineError
 
 
 class Again:
@@ -249,12 +249,16 @@ class Again:
             self.limited(result["limit"], stage)
             return
         if result["transient"]:
-            if stage == "fix" and result.get("setup") and self.setup_update():
-                # A fix run that stopped in `setup` on a branch behind its base gets the update
-                # before its run again, whose count is the first of `retryWaits`.
-                self.keep_person()
-                self.do("updateChange", changeVersion=self.version)
-                return
+            if stage == "fix" and result.get("setup"):
+                withheld = self.setup_update()
+                if withheld is None:
+                    # A fix run that stopped in `setup` on a branch behind its base gets the
+                    # update before its run again, whose count is the first of `retryWaits`.
+                    self.keep_person()
+                    self.do("updateChange", changeVersion=self.version)
+                    return
+                if withheld != NOT_BEHIND:
+                    self.withheld = withheld
             self.transient(stage)
             return
         if self.s["rounds"].get("conflictRound"):
@@ -310,7 +314,8 @@ class Again:
         same stage runs again, counting nothing again, and after the last a person decides. An
         automatic fix round's fix or review ends uncounted first: nothing judged it.
         A wait of 0 runs it again at once. A fix run's `setup` stop on a branch behind its base
-        is the exception (`setup_update`)."""
+        is the exception (`setup_update`): it is answered with an update when none of the reasons
+        applies, and otherwise the step's answer names the first as `updateWithheld`."""
         waits = self.p["retryWaits"]
         count = self.s.get("again", {}).get("transient", 0)
         if count >= len(waits):
@@ -330,6 +335,21 @@ class Again:
         wait = self.wait("time", until=until)
         self.keep_person()
         self.do("wait", wait=wait["id"], until=until)
+
+    def finished_close(self, result, action):
+        """A close the host reports refused (`refused`, protocol 1.10) leaves the item final. The
+        engine asks for the same close again and stores attention `failed` with cause
+        `closeRefused`, with one notice: a refusal that comes while that attention stands asks
+        for the close again and sends no second one. A close result without `refused` clears that
+        attention and its notice. The item never leaves its final state (no `move`)."""
+        stands = (self.s["attention"] or {}).get("cause") == "closeRefused"
+        if result.get("refused"):
+            self.do("close", outcome=action["outcome"], finding=action["finding"])
+            if not stands:
+                self.need("failed", result["refused"], cause="closeRefused")
+        elif stands:
+            self.retract_notices()
+            self.s["attention"] = None
 
     def finished_cancel(self, result, action):
         # The cancelled action's late result changes nothing, so its spending comes here.

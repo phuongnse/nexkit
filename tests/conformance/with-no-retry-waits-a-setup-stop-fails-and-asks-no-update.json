@@ -80,6 +80,7 @@
       "actions": [
         "needPerson"
       ],
+      "updateWithheld": "noRetry",
       "expect": {
         "attention.reason": "failed"
       }

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/phuongnse/nexkit/protocol/v1/results/implement.schema.json",
-  "$comment": "The implement stage's result. `no_change` is the finding only when no file changed because no change is needed.",
+  "$comment": "The implement stage's result. `no_change` is the finding only when no file changed because no change is needed. `questions[].waits_for` names, for an option that waits for other work, the number of the open work item that holds it.",
   "type": "object",
   "properties": {
     "status": {
@@ -41,6 +41,25 @@
             "items": {
               "type": "integer"
             }
+          },
+          "waits_for": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "option": {
+                  "type": "integer"
+                },
+                "issue": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "option",
+                "issue"
+              ]
+            },
+            "x-since": "1.10"
           }
         },
         "required": [

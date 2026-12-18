@@ -1379,7 +1379,7 @@ class SweepTests(AutopilotCase):
         [shown] = [c for c in self.gh.run_comments(6) if c["id"] == comment["id"]]
         self.assertEqual((shown["run"]["status"], shown["run"]["limited"]), ("paused", True))
         self.assertEqual(shown["run"]["resume"]["at"], iso(reset))
-        self.assertIn("⏸️ GitHub's API rate limit stopped this run's report", shown["body"])
+        self.assertIn("⏸️ GitHub's API rate limit stopped this run", shown["body"])
         # Only the run that waits for the reset starts, and not the review itself.
         self.assertEqual([d["inputs"]["command"] for d in self.gh.dispatches], ["resume"])
         # A sweep that follows sees a run that waits, and starts nothing.
@@ -1487,6 +1487,27 @@ class SweepTests(AutopilotCase):
             (step["state"], step["command"], step["note"]), ("start", "go", "Keep it.")
         )
         self.assertIn("the run that continues it did not start", step["reason"])
+
+    def test_a_continued_run_that_a_rate_limit_stopped_in_route_never_starts_a_third_time(self):
+        self.issue(5)
+        self.planned(5)
+        nxt = {"command": "go", "number": "5", "note": "Keep it.", "auto": "resume:githubLimit"}
+        run = {"outcome": "paused", "next": nxt, "limited": autopilot.LIMITED_IN_ROUTE}
+        comment = self.run_comment(5, "go", status="continued", **run)
+        comment["updated_at"] = "2026-01-01T00:00:00Z"
+        # Within the wait, the run may still be on its way; after it, the writer is told to
+        # comment the command again, and no start follows, whatever the record says.
+        soon = datetime(2026, 1, 1, 0, 10, tzinfo=UTC)
+        self.assertEqual(
+            autopilot.assess(self.gh, self.cfg, self.gh.issues[5], {}, now=soon)["state"], "active"
+        )
+        for hours in (1, 7, 30):
+            late = datetime(2026, 1, 1, 0, 0, tzinfo=UTC) + timedelta(hours=hours)
+            step = autopilot.assess(self.gh, self.cfg, self.gh.issues[5], {}, now=late)
+            self.assertEqual((step["state"], step["person"]), ("waits", True), hours)
+            self.assertNotIn("command", step)
+            self.assertTrue(step["reason"].startswith(host.UNREAD_DO), step["reason"])
+            self.assertIn("GitHub's API rate limit stopped the command again", step["reason"])
 
     def test_a_retry_of_another_command_still_lets_a_stalled_round_start_once_more(self):
         self.issue(5)
@@ -5521,6 +5542,27 @@ class CIWaitTests(AutopilotCase):
         body = self.gh.issues[self.bug]["body"]
         self.assertTrue(body.endswith("<!-- nexkit:ci-runs 50.1 50.2 -->"))
 
+    def test_the_wait_message_names_the_failing_checks_and_mentions_nobody(self):
+        wait = {"bug": 7, "workflow": "ci.yml", "branch": "main", "run": 1}
+        tail = " on `main` (#7): NexKit fixes it there, and reviews this pull request again "
+        tail += "once `main` passes. Nothing to do."
+        self.assertEqual(
+            autopilot.ci_wait_message(wait, ["test"]), "`test` fails as it does" + tail
+        )
+        self.assertEqual(
+            autopilot.ci_wait_message(wait, ["a", "b"]), "`a` and `b` fail as they do" + tail
+        )
+        self.assertEqual(
+            autopilot.ci_wait_message(wait, ["a", "b", "a", "", "c"]),
+            "`a`, `b` and `c` fail as they do" + tail,
+        )
+        self.assertEqual(
+            autopilot.ci_wait_message(wait, []), "The failing checks fail as they do" + tail
+        )
+        odd = autopilot.ci_wait_message(wait, ["a`b @olivia"])
+        self.assertTrue(odd.startswith("``a`b @olivia`` fails as it does"))
+        self.assertEqual(autopilot.unmentioned(odd), odd)
+
     def test_a_pull_request_failing_as_the_default_branch_waits_without_a_round(self):
         pull = self.open_pull(5, 10)
         outcome = self.report_round(5, pull)
@@ -5533,7 +5575,8 @@ class CIWaitTests(AutopilotCase):
         [shown] = [c for c in self.gh.comments(pull) if "nexkit:state" in c["body"]]
         self.assertIn(f"waits for #{self.bug}: its failing checks fail as `ci.yml`", shown["body"])
         [round_] = self.gh.run_comments(pull)
-        self.assertIn(f"which #{self.bug} is about", round_["body"])
+        self.assertIn(f"fails as it does on `main` (#{self.bug})", round_["body"])
+        self.assertIn("Nothing to do.", round_["body"])
         # `nexkit status` and the sweep say what it waits for, and no person is needed.
         from nexkit.status import collect, render
 
@@ -5949,7 +5992,7 @@ class CIWaitTests(AutopilotCase):
         self.assertEqual((counted(self.gh, 5), state["ci_wait"]["bug"]), (0, self.bug))
         [round_] = self.gh.run_comments(10)
         self.assertEqual(round_["run"]["outcome"], "ci_waiting")
-        self.assertIn(f"which #{self.bug} is about", round_["body"])
+        self.assertIn(f"fails as it does on `main` (#{self.bug})", round_["body"])
         [step] = [s for s in autopilot.preview(self.gh, self.cfg)[1] if s["number"] == 5]
         self.assertEqual((step["state"], step["person"]), ("waits", False))
         self.sweep(self.cfg)

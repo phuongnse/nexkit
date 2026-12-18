@@ -40,9 +40,10 @@ STEPS = {
     4: "state.4.json",
     5: "state.5.json",
     6: "state.6.json",
+    7: "state.7.json",
 }
 # The state document's current schema version (`state.schema.json`).
-STATE_VERSION = 7
+STATE_VERSION = 8
 # The keys that describe a file rather than a value, which `load` leaves out.
 ANNOTATIONS = ("$comment", "$schema", "$id", "x-since")
 
@@ -122,8 +123,9 @@ def current_state(state, where="state"):
     """(state stepped to the current schema version, problems). A stored document of an earlier
     version is checked against its own schema (`STEPS`) and, when it fits, goes up one version
     and is checked against that version's schema in turn, until it is current: versions 2, 3, 4
-    and 5 each add only an optional field, version 6 a value of `waits[].for` and version 7 the
-    optional `rounds.toCount` and `rounds.conflictRound`, so the rest of an earlier document is
+    and 5 each add only an optional field, version 6 a value of `waits[].for`, version 7 the
+    optional `rounds.toCount` and `rounds.conflictRound` and version 8 the value `closeRefused` of
+    `attention.cause`, so the rest of an earlier document is
     already a later one. A broken one is returned as it was, with its problems. A document of
     any other version, including a `schemaVersion` that is no integer (`True` is not a 1), passes
     through unchanged, for the current schema to check."""

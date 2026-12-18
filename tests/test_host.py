@@ -2275,7 +2275,7 @@ class RefusedTest(HostCase):
     def test_an_unreadable_state_comment_leaves_its_item_to_a_person_and_holds_up_no_other(self):
         # A state document of a later schema, as an engine rolled back would find: it replaces
         # the stored one, and no second state comment is posted.
-        doc = {"schemaVersion": 8, "revision": 3, "item": "5", "newField": 1}
+        doc = {"schemaVersion": 9, "revision": 3, "item": "5", "newField": 1}
         data = base64.b64encode(json.dumps(doc).encode()).decode()
         stored, _ = item_state.read(self.gh, 5)
         self.gh.update_comment(stored["id"], f"### NexKit state\n\n{item_state.PREFIX}{data} -->")
@@ -7507,7 +7507,7 @@ class RoundStoredStateTest(RoundCase):
                 self.assertEqual(self.read()["revision"], before)
 
     def test_a_state_comment_the_schema_refuses_still_ends_the_report_for_a_person(self):
-        doc = {"schemaVersion": 8, "revision": 3, "item": "5", "newField": 1}
+        doc = {"schemaVersion": 9, "revision": 3, "item": "5", "newField": 1}
         data = base64.b64encode(json.dumps(doc).encode()).decode()
         [comment] = [c for c in self.gh.issue_comments[5] if item_state.PREFIX in c["body"]]
         comment["body"] = f"### NexKit state\n\n{item_state.PREFIX}{data} -->"
@@ -10551,6 +10551,48 @@ class StoredStopsTest(HostCase):
         self.assertEqual(doc["waits"], [])
         runs = [(a["kind"], a["stage"]) for a in doc["pending"] if a["kind"] == "runAgent"]
         self.assertEqual(runs, [("runAgent", "fix")])
+
+    def test_a_setup_stop_on_a_head_behind_its_base_hands_out_why_the_engine_starts_no_update(self):
+        self.cfg["conflicts"]["auto_resolve"] = True
+        self.gh.add_pull(6, 5, head_sha=HEAD)
+        self.started(action="fix", pr=6, target=6, head=HEAD)
+        self.stored()
+        fix = {"issue": 5, "pr": 6, "action": "fix", "head": HEAD}
+        seen = {}
+        found = host.stage_transient(
+            self.gh,
+            self.cfg,
+            fix,
+            self.NOW,
+            "Setup failed",
+            write=True,
+            behind={"conflicts": True},
+            setup=True,
+            seen=seen,
+        )
+        self.assertEqual(found[0], "later")
+        self.assertEqual(seen, {"updateWithheld": "conflicts"})
+
+    def test_a_setup_stop_whose_update_starts_leaves_the_reason_unset(self):
+        self.cfg["conflicts"]["auto_resolve"] = True
+        self.gh.add_pull(6, 5, head_sha=HEAD)
+        self.started(action="fix", pr=6, target=6, head=HEAD)
+        self.stored()
+        fix = {"issue": 5, "pr": 6, "action": "fix", "head": HEAD}
+        seen = {}
+        found = host.stage_transient(
+            self.gh,
+            self.cfg,
+            fix,
+            self.NOW,
+            "Setup failed",
+            write=True,
+            behind={"conflicts": False},
+            setup=True,
+            seen=seen,
+        )
+        self.assertEqual(found, ("update",))
+        self.assertEqual(seen, {})
 
     def test_an_untrusted_stop_of_an_automatic_fix_round_gives_its_count_back(self):
         self.gh.add_pull(6, 5, head_sha=HEAD)

@@ -5,6 +5,7 @@ from __future__ import annotations
 from .common import (
     CHECKS_RETRY,
     CONFLICT_AT_ONCE,
+    NOT_BEHIND,
     REQUIREMENTS,
     UNTRUSTED,
     WORK,
@@ -212,24 +213,36 @@ class Accepts:
         )
 
     def setup_update(self):
-        """Whether a fix run's `setup` stop is answered with an update of the branch from its
-        base (docs/engine-states.md#states): this version is observed behind its base with no
-        conflict, under any conflict policy but `person`, with no hold, while an update is left
-        and no run again after a transient stop was used yet while one is left."""
+        """Why a fix run's `setup` stop is not answered with an update of the branch from its base
+        (docs/engine-states.md#states), or None when it is. The update starts when this version
+        is observed behind its base with no conflict, under any conflict policy but `person`, with
+        no hold, while an update is left and no run again after a transient stop was used yet
+        while one is left. `NOT_BEHIND` (never sent) is the answer when the version is not
+        observed behind, or the observation is a merged, empty or stale one. Otherwise the first
+        that applies of `conflicts`, `conflictPolicy`, `updatesUsedUp`, `hold`, `ranAgain` and
+        `noRetry`, which the step's answer names as `updateWithheld`."""
         observed = self.s["observed"]
-        return bool(
-            observed
-            and observed.get("behind")
-            and not observed["conflicts"]
-            and not observed["merged"]
-            and not observed["empty"]
-            and observed["version"] == self.version
-            and not self.s["hold"]
-            and self.update_left()
-            and self.p["conflicts"] != "person"
-            and self.s.get("again", {}).get("transient", 0) == 0
-            and self.p["retryWaits"]
-        )
+        if (
+            not observed
+            or not observed.get("behind")
+            or observed["merged"]
+            or observed["empty"]
+            or observed["version"] != self.version
+        ):
+            return NOT_BEHIND
+        if observed["conflicts"]:
+            return "conflicts"
+        if self.p["conflicts"] == "person":
+            return "conflictPolicy"
+        if not self.update_left():
+            return "updatesUsedUp"
+        if self.s["hold"]:
+            return "hold"
+        if self.s.get("again", {}).get("transient", 0) > 0:
+            return "ranAgain"
+        if not self.p["retryWaits"]:
+            return "noRetry"
+        return None
 
     def update_left(self):
         """Whether `conflictRounds` allows another update of the branch from its base, which

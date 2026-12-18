@@ -41,7 +41,7 @@ This section lists the actions the engine asks a host to carry out, and what eac
 | `accept` | Accepts the change: a merge, or an accept of a draft | `accepted`, or refused with a kind: `transient`, `waitingForChecks`, `checkFailed`, `behind`, `headMoved`, `conflict`, `notAccepted`, `needsPerson` or `untrusted`; for `checkFailed`, the item about a base failure, as `runChecks` gives it |
 | `createParts` | Makes the parts of a split, each blocked by the earlier parts it needs. A revision of a split (protocol 1.6) also names existing parts that a new part needs (`needsItems`), parts to rewrite (`change`) and open parts to close (`drop`). The engine sends a revision when `reviseSplits` is on: it always carries `change` and `drop`, even when both are empty, and a first split carries neither | The parts' ids, and for a revision the dropped parts that the host left open because they have an open change (`kept`) |
 | `withdrawChange` | Withdraws the change that a split replaces, such as closing it as superseded | Done |
-| `close` | Ends the work item with its outcome | Done |
+| `close` | Ends the work item with its outcome | Done, or the refusal the host met (`refused`, protocol 1.10) |
 | `cancel` | Stops an action that runs | Done |
 | `needPerson` | Tells the people who decide, once, with the reason and what they decide on (`ref`) | Done |
 | `show` | Shows, where people read the work, a plan (`plan`), a review (`review`) or the answers the engine gave to a plan's or a round's questions (`answers`). The protocol also allows `round`, `stop` and `notice`, which the engine never asks for | Done |
@@ -70,3 +70,20 @@ When the reason is `running` or `notStarted`, the answer also carries `waitFor` 
 | `conflictRoundsUsed` | A conflict found no conflict round left. |
 | `conflictsToPerson` | The conflict policy `person` leaves the conflict to a person. |
 | `wrongState` | Any other cause, such as a state that takes no such request. |
+
+## Why the engine starts no branch update
+
+The `step` answer to the `actionFinished` of a fix run that stopped in `setup` says why it asked for no update of the branch from its base. It carries `updateWithheld` (protocol 1.10) when the version is observed `behind` its base and the answer holds no `updateChange`. The field is left out when the update starts, when the version is not observed behind, and on every other answer. A merged, empty or stale observation counts as not behind. A host that ignores it works as before.
+
+The engine gives the first reason that applies, in this order:
+
+| `updateWithheld` | The engine started no update because |
+| --- | --- |
+| `conflicts` | The observation shows a conflict with the base branch. |
+| `conflictPolicy` | The conflict policy is `person`, which is `conflicts.auto_resolve` off. |
+| `updatesUsedUp` | No update is left under `conflictRounds`. |
+| `hold` | A hold is on the item. |
+| `ranAgain` | A run again after a transient stop was already used. |
+| `noRetry` | `retryWaits` is empty. |
+
+The reason explains one answer and is not kept in the state. A host words it and checks none of it. When the stop also spent the item's budget, the answer carries no reason.

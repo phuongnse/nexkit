@@ -63,10 +63,13 @@ made, so closed items drop out.
 The file leaves out collaborator roles, branch protection, rulesets, Dependabot alerts and the
 installation, and `load_reads` drops them from a file too. A file that is missing, broken, of
 another version, repository or API host loads nothing. Loading trusts the file: the caller checks
-where it came from. In the `maintain` job, a sweep loads the file that the previous sweep saved,
-when that sweep's run passes the check in [Repository code and
-CI](security.md#repository-code-and-ci), and saves its own to the path in `NEXKIT_SWEEP_READS`,
-also when it fails. No other job does either, and the alerts client never saves.
+where it came from.
+
+In the `maintain` job, a sweep loads the file that the previous sweep saved, when that sweep's run
+passes the check in [Repository code and CI](security.md#repository-code-and-ci), and saves its own
+to the path in `NEXKIT_SWEEP_READS`, also when it fails. The job's last step uploads that file as
+the `nexkit-sweep-reads` artifact, with no token, and a failed upload never fails the sweep. No
+other job loads, saves or uploads the reads, and the alerts client never saves.
 
 A second line lists the calls that GitHub charged by kind of request, and leaves out the `304`
 answers. A kind is the method and the path, with numbers, shas, refs, the workflow file, file
@@ -177,6 +180,7 @@ commit. The facts that only this page holds:
 - `maintain` waits for paused commands with its read-only token and mints the App's token after the
   wait, so the token lasts for the work. It mints a second token, with `vulnerability-alerts: read`
   to read Dependabot alerts, only with `autopilot.dependabot` and only for an autopilot sweep.
+- `maintain` also waits, for at most 45 minutes, for the reset of a rate limit that stopped a writer's comment command in `route`. It has minted its App token before it sleeps, which lasts an hour, so a longer wait would need a change to the workflow. The sleep makes no GitHub call. A farther or unknown reset is not waited for in the job: it has the engine store the wait and leaves the resume to the run that waits for paused commands or the hourly schedule.
 - `report` waits for GitHub's rate limit with no token and then mints a second App token with the same
   permissions, so the token lasts for the rest of the round.
 - Jobs that run the agent's code restore caches but never save one, so nothing they produce

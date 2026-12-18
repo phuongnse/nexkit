@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import posixpath
 import re
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from . import config as configuration
 from . import pauses
@@ -28,7 +28,7 @@ from .state import (
     verified_head,
 )
 from .textutil import MAX_PARTS, followed, shown
-from .usage import parse_iso
+from .usage import iso, parse_iso
 
 BRANCH_PREFIX = "nexkit/issue-"
 COMMAND = re.compile(r"^\s*/nexkit\s+([a-z]+)\b[ \t]*(.*)$", re.DOTALL)
@@ -321,6 +321,70 @@ def _none(reason, reply_to=None):
     return {"action": "none", "reason": reason, "reply_to": reply_to}
 
 
+# The reply to a person without write access who comments a command.
+NEEDS_WRITE = "@{actor} needs write access to run NexKit commands"
+# The `task` of the decision that hands a writer's command to the `maintain` job of the same
+# run, when GitHub's rate limit stopped `route`: the job stores the engine's wait and pauses the
+# command, which `route` cannot do, since GitHub refuses its calls (`limited_handover`).
+LIMITED = "limited"
+# How long that job sleeps for a reset at most: its App token lasts an hour from before the wait.
+# A reset farther away, or unknown, is not slept for: the engine's wait carries it.
+LIMITED_WAIT = timedelta(minutes=45)
+
+
+def limited_stop(error, cfg, now):
+    """Whether `error` is a GitHub rate limit, whatever its reset (near, far or unknown), with
+    `usage_limit.resume` on in `cfg`: a stop that the run hands to its `maintain` job, which
+    sleeps for a reset at most `LIMITED_WAIT` away and pauses the command through the engine's
+    wait for any other. `now` is the time of the stop. It reads the failed call's own status,
+    message and headers (`GitHubError.rate_limited`), never the core count. With the setting off,
+    no paused run resumes (`maintain.resume_one`), so a hand-over would lose the command."""
+    return (
+        isinstance(error, GitHubError)
+        and error.rate_limited
+        and bool(cfg)
+        and cfg["usage_limit"]["resume"]
+    )
+
+
+def limited_handover(event_name, event, error, cfg, now):
+    """The decision that hands a writer's comment command to the `maintain` job of this run,
+    when GitHub's rate limit `error` stopped `route` (`limited_stop`), or None. Its `reset` is
+    None when GitHub gave none. It reads the
+    event alone and makes no GitHub call, since GitHub refuses them. Only a new comment whose
+    first line is `/nexkit review`, `plan`, `go` or `fix` counts: a *Request changes* review and
+    NexKit's own dispatches keep their handling, and the restart is itself a dispatch, so it is
+    handed over once. The job checks that the author can write before it stores anything."""
+    if event_name != "issue_comment" or event.get("action") != "created":
+        return None
+    comment = event.get("comment") or {}
+    if by_bot(comment) or (comment.get("user") or {}).get("type") == "Bot":
+        return None
+    command, note = parse_command(comment.get("body"))
+    login = (comment.get("user") or {}).get("login")
+    issue = event.get("issue") or {}
+    on_pull = "pull_request" in issue
+    # A command that the item's kind refuses gets the reply that says so, not a restart.
+    if command not in (PR_COMMANDS if on_pull else ISSUE_COMMANDS) or not login:
+        return None
+    if not limited_stop(error, cfg, now):
+        return None
+    if not isinstance(comment.get("id"), int) or not isinstance(issue.get("number"), int):
+        return None
+    return {
+        "action": "maintain",
+        "task": LIMITED,
+        "target": issue["number"],
+        "on_pull": on_pull,
+        "command": command,
+        "note": note,
+        "comment_id": comment["id"],
+        "actor": login,
+        "reset": iso(error.reset) if error.reset is not None else None,
+        "at": iso(now),
+    }
+
+
 # What the reply says when the configuration did not load and no message is at hand.
 CONFIG_NOT_LOADED = ".nexkit/config.json did not load"
 
@@ -330,7 +394,17 @@ def config_error(problem):
     return f"NexKit configuration error: {problem or CONFIG_NOT_LOADED}"
 
 
-def route(gh, event_name, event, inputs=None, cfg=None, taken=None, again=False, problem=None):
+def route(
+    gh,
+    event_name,
+    event,
+    inputs=None,
+    cfg=None,
+    taken=None,
+    again=False,
+    problem=None,
+    stored=False,
+):
     """Decide the action. The result is a JSON-serialisable dict. `cfg` is the configuration,
     when it loaded; a person's command goes to the engine with it (`_decide`). When it did
     not load, `problem` says why, and a command, a *Request changes* review or a dispatch
@@ -339,12 +413,16 @@ def route(gh, event_name, event, inputs=None, cfg=None, taken=None, again=False,
     from its answer. When the run's own event starts nothing, the first other taken command
     that started a stage starts it here, since the run that was to start it was replaced by
     this one (docs/github-host.md#take-and-store-events-one-at-a-time). `again` marks that
-    second routing.
+    second routing. `stored` says that the run's own comment is routed again after a GitHub rate
+    limit stopped its first routing, which may have stored the command already
+    (`maintain.limited_command`): the engine's `answered` then is the command's own, so the
+    decision goes on with the action that the command asks for, and no reply says that an
+    earlier run took it.
 
     Every action needs a trusted actor: a user with write access, or a dispatch, which
     GitHub already restricts to writers and to this repository's own workflows.
     """
-    decision = _route(gh, event_name, event, inputs or {}, cfg, taken, problem)
+    decision = _route(gh, event_name, event, inputs or {}, cfg, taken, problem, stored)
     generic = decision.pop(_GENERIC, False)
     if again or not taken or decision["action"] != "none":
         return decision
@@ -444,7 +522,7 @@ def _again(gh, cfg, taken, name, taken_event):
     return None
 
 
-def _route(gh, event_name, event, inputs, cfg, taken, problem=None):
+def _route(gh, event_name, event, inputs, cfg, taken, problem=None, stored=False):
     """`route`'s decision for this event alone."""
     if event_name == "issue_comment":
         if event.get("action") == "edited":
@@ -459,7 +537,7 @@ def _route(gh, event_name, event, inputs, cfg, taken, problem=None):
         number = event["issue"]["number"]
         actor = event["comment"]["user"]["login"]
         if not gh.can_write(actor):
-            return _none(f"@{actor} needs write access to run NexKit commands", number)
+            return _none(NEEDS_WRITE.format(actor=actor), number)
         on_pull = "pull_request" in event["issue"]
         if command == TRUST and not on_pull:
             decision = _trust(event["issue"], note)
@@ -479,6 +557,7 @@ def _route(gh, event_name, event, inputs, cfg, taken, problem=None):
                 taken=taken,
                 problem=problem,
                 asked=True,
+                stored=stored,
             )
             decision = _one_round(gh, decision)
         decision.update(actor=actor, comment_id=event["comment"]["id"])
@@ -1027,6 +1106,7 @@ def _decide(
     asked=False,
     automatic=False,
     moved=False,
+    stored=False,
 ):
     """The decision for a person's command, or NexKit's own dispatch of one. A command starts
     its stage only as the engine answers it (`host.command`), on the item's stored state alone;
@@ -1062,7 +1142,9 @@ def _decide(
     request set aside a state comment that someone else changed, or, for `go`, the state that
     stands before a plan comment that someone else changed, and store the first state again
     (`host.set_aside_state`); that `go` names no plan, and its agent reads the latest plan that no
-    one changed."""
+    one changed. `stored` says that the comment is routed again after a GitHub rate limit stopped
+    its first routing (`maintain.limited_command`), which may have stored the command in the
+    item's state already: the engine's `answered` then goes on with the command's own action."""
     from . import host
 
     carried = []
@@ -1137,10 +1219,13 @@ def _decide(
                 **given,
             )
         except host.Refused as exc:
+            _hand_over_limit(exc, asked, source_id, cfg)
             # `/nexkit review` is the command that a person's pull request takes, so an
             # unread GitHub names it; other refusals there keep the issue's steps.
             named = not person or isinstance(exc, host.Unread)
             return _none(host.refused_reason(exc, number if named else None), number)
+        if answer == "answered" and stored:
+            answer = PR_COMMANDS[command]
         if answer == "answered":
             return _none(EARLIER_RUN)
         if answer == "noChange":
@@ -1236,6 +1321,7 @@ def _decide(
         try:
             fresh = host.set_aside_state(gh, cfg, number, by, command)
         except host.Refused as exc:
+            _hand_over_limit(exc, asked, source_id, cfg)
             return _none(host.refused_reason(exc, other), number)
     if source_id is not None and action in ("plan", "implement") and note:
         # A writer's note that picks the option that only closes the issue, among the questions
@@ -1253,6 +1339,7 @@ def _decide(
                 taken=taken,
             )
         except host.Refused as exc:
+            _hand_over_limit(exc, asked, source_id, cfg)
             return _none(host.refused_reason(exc, other), number)
         if closing is not None:
             return {"action": "maintain", "task": "close_answer", "issue": number, **closing}
@@ -1264,11 +1351,16 @@ def _decide(
             plan = None if fresh else latest_plan(gh.comments(number))
         except GitHubError as error:
             unread = host.Unread(f"GitHub could not be read for #{number}: {error}")
+            unread.__cause__ = error
+            _hand_over_limit(unread, asked, source_id, cfg)
             return _none(host.refused_reason(unread, other), number)
     try:
         answer = host.command(item=number, what=command, change=change, plan=plan, **given)
     except host.Refused as exc:
+        _hand_over_limit(exc, asked, source_id, cfg)
         return _none(host.refused_reason(exc, other), number)
+    if answer == "answered" and stored:
+        answer = action
     if answer == "answered":
         return _none(EARLIER_RUN)
     if answer != action:
@@ -1291,6 +1383,21 @@ def _decide(
         "note": note,
         "auto": False,
     }
+
+
+def _hand_over_limit(refused, asked, source_id, cfg):
+    """Re-raise the GitHub rate limit that made `refused` an `Unread`, for a person's comment
+    (`asked`, with its `source_id`), when the run hands it over (`limited_stop`): `cmd_route`
+    hands the command to the `maintain` job. Nothing else is raised, and a dispatch never is, so
+    the restart that the limit stops again gets the reply with the step to comment again."""
+    cause = refused.__cause__
+    if (
+        asked
+        and source_id is not None
+        and isinstance(cause, GitHubError)
+        and limited_stop(cause, cfg, datetime.now(UTC))
+    ):
+        raise cause
 
 
 def _refusal(host, gh, cfg, item, command, pull=None):

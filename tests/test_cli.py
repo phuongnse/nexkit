@@ -6,6 +6,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import textwrap
 import unittest
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -26,6 +27,7 @@ from nexkit import (
     progress,
     route,
     scaffold,
+    sweepreads,
 )
 from nexkit.github import GitHub, GitHubError
 from nexkit.globs import branch_matches
@@ -43,6 +45,7 @@ from nexkit.state import (
     setup_fingerprint,
     with_run,
 )
+from tests import support
 from tests.support import (
     APP,
     BOT_LOGIN,
@@ -1436,6 +1439,127 @@ class PipelineCommandTests(unittest.TestCase):
         """A plan of issue 5, and a writer's edit of the issue after it."""
         self.planned()
         self.gh.edit_issue(5, "Please add it, with a cache.", at="2099-01-01T00:00:00Z")
+
+    def limit(self, minutes=5):
+        """GitHub's rate limit, which resets `minutes` from now (never, for None)."""
+        reset = None if minutes is None else datetime.now(UTC) + timedelta(minutes=minutes)
+        return GitHubError(403, "API rate limit exceeded for installation", reset)
+
+    def writer_comment(self, body="/nexkit plan", number=5):
+        return {
+            "action": "created",
+            "issue": {"number": number},
+            "comment": {"id": 3, "body": body, "user": {"login": "alice", "type": "User"}},
+        }
+
+    def test_a_writers_command_that_the_rate_limit_stops_goes_to_the_maintain_job(self):
+        self.gh.comments_errors[5] = self.limit(5)
+        out = self.run_route("issue_comment", self.writer_comment())
+        decision = json.loads(out["decision"])
+        self.assertEqual(out["action"], "maintain")
+        self.assertEqual(
+            (decision["task"], decision["command"], decision["target"], decision["actor"]),
+            ("limited", "plan", 5, "alice"),
+        )
+        # The job sleeps until the reset, which is up to five minutes away, and a minute more.
+        wait = cli.limited_minutes(decision)
+        self.assertIn(wait, (4, 5))
+        self.assertEqual(out["maintain_timeout"], str(cli.MAINTAIN_MINUTES + wait + 1))
+        self.assertEqual(json.loads(out["config"])["checks"][0]["name"], "test")
+        # `route` wrote nothing: no reply, no reaction, no run comment, no state.
+        self.assertEqual((self.gh.reactions, self.gh.issue_comments[5]), ([], []))
+        self.assertEqual(self.gh.dispatches, [])
+
+    def test_a_stop_of_every_call_ends_the_route_job_without_an_error_and_writes_nothing(self):
+        refusing = support.Stopping(self.gh, error=self.limit(5), everything=True)
+        before = {number: list(found) for number, found in self.gh.issue_comments.items()}
+        with mock.patch.object(cli, "_gh", return_value=refusing):
+            out = self.run_route("issue_comment", self.writer_comment("/nexkit go with port 80"))
+        decision = json.loads(out["decision"])
+        self.assertEqual(
+            (out["action"], decision["task"], decision["note"]),
+            ("maintain", "limited", "with port 80"),
+        )
+        self.assertEqual(self.gh.issue_comments, before)
+        self.assertEqual((self.gh.reactions, self.gh.dispatches), ([], []))
+
+    def test_a_rate_limit_with_a_far_or_unknown_reset_goes_to_the_maintain_job_with_no_wait(self):
+        for name, error in (("far", self.limit(120)), ("unknown", self.limit(None))):
+            with self.subTest(name):
+                self.gh.issue_comments[5] = []
+                self.gh.comments_errors[5] = error
+                out = self.run_route("issue_comment", self.writer_comment())
+                decision = json.loads(out["decision"])
+                self.assertEqual((out["action"], decision["task"]), ("maintain", "limited"))
+                self.assertEqual(decision["reset"] is None, name == "unknown")
+                # The job does not sleep, so its timeout holds no wait minutes.
+                self.assertEqual(cli.limited_minutes(decision), 0)
+                self.assertEqual(out["maintain_timeout"], str(cli.MAINTAIN_MINUTES + 1))
+                self.assertEqual(self.gh.issue_comments[5], [])
+
+    def test_limited_minutes_counts_only_the_reset_that_the_job_sleeps_for(self):
+        at = datetime(2026, 12, 18, 9, 0, tzinfo=UTC)
+
+        def minutes(reset_in):
+            reset = None if reset_in is None else at + timedelta(minutes=reset_in)
+            decision = {"reset": reset and reset.strftime("%Y-%m-%dT%H:%M:%SZ")}
+            return cli.limited_minutes({**decision, "at": "2026-12-18T09:00:00Z"})
+
+        self.assertEqual([minutes(5), minutes(45), minutes(-3)], [5, 45, 0])
+        self.assertEqual([minutes(46), minutes(120), minutes(None)], [0, 0, 0])
+
+    def test_a_rate_limit_with_resume_off_keeps_the_reply_to_comment_again(self):
+        path = self.root / "repo/.nexkit/config.json"
+        raw = json.loads(path.read_text())
+        raw.update(usage_limit={"resume": False})
+        path.write_text(json.dumps(raw))
+        for name, error in (("near", 5), ("far", 120), ("unknown", None)):
+            with self.subTest(name):
+                self.gh.issue_comments[5] = []
+                self.gh.comments_errors[5] = self.limit(error)
+                out = self.run_route("issue_comment", self.writer_comment())
+                self.assertEqual(out["action"], "none")
+                [reply] = [c for c in self.gh.issue_comments[5] if c["user"]["login"] == BOT_LOGIN]
+                self.assertTrue(reply["body"].startswith(host.UNREAD_DO), reply["body"])
+
+    def test_a_rate_limit_stops_a_command_that_is_not_a_comment_as_it_did_before(self):
+        self.gh.comments_errors[5] = self.limit(5)
+        inputs = {"command": "plan", "number": "5", "note": "", "auto": "resume:githubLimit"}
+        out = self.run_route("workflow_dispatch", {"inputs": inputs})
+        self.assertEqual(out["action"], "none")
+        self.assertTrue(self.gh.issue_comments[5][-1]["body"].startswith(host.UNREAD_DO))
+
+    def test_take_raises_only_the_rate_limit_that_the_run_hands_over(self):
+        cfg = self.config()
+        comment = self.writer_comment()
+        for name, error, event_name, event, raises in (
+            ("near", self.limit(5), "issue_comment", comment, True),
+            ("far", self.limit(120), "issue_comment", comment, True),
+            ("unknown", self.limit(None), "issue_comment", comment, True),
+            ("a server error", GitHubError(502, "Bad Gateway"), "issue_comment", comment, False),
+            ("not a command", self.limit(5), "issue_comment", self.writer_comment("Thanks"), False),
+            (
+                "a dispatch",
+                self.limit(5),
+                "workflow_dispatch",
+                {"inputs": {"command": "plan", "number": "5"}},
+                False,
+            ),
+        ):
+            for place in ("store_created", "take"):
+                with (
+                    self.subTest(name, place=place),
+                    mock.patch.object(host, "store_created", return_value=False),
+                    mock.patch.object(host, "take", return_value=[]),
+                    mock.patch.object(host, place, side_effect=error),
+                    contextlib.redirect_stdout(io.StringIO()) as printed,
+                ):
+                    if raises:
+                        with self.assertRaises(GitHubError):
+                            cli._take(self.gh, cfg, event_name, event)
+                    else:
+                        self.assertIsNone(cli._take(self.gh, cfg, event_name, event))
+                        self.assertIn("::warning::Could not take the events", printed.getvalue())
 
     def test_a_go_after_an_edit_says_in_its_run_comment_that_the_issue_changed_since_its_plan(self):
         self.plan_then_edit()
@@ -3449,6 +3573,53 @@ class WorkflowSafetyTests(unittest.TestCase):
         self.assertNotIn("secrets.", maintain)
         self.assertIn('["none","maintain"]', self.jobs["report"])
 
+    SWEEP = "fromJSON(needs.route.outputs.decision).task == 'sweep'"
+    SWEEP_READS = f"${{{{ runner.temp }}}}/{sweepreads.FILE}"
+
+    def test_only_a_sweep_saves_its_reads_to_a_file_of_the_runner(self):
+        [step] = [s for s in self.jobs["maintain"].split("\n      - ") if "name: Maintain\n" in s]
+        path = f"format('{{0}}/{sweepreads.FILE}', runner.temp)"
+        self.assertIn(f"NEXKIT_SWEEP_READS: ${{{{ {self.SWEEP} && {path} || '' }}}}\n", step + "\n")
+        self.assertEqual(self.jobs["maintain"].count("NEXKIT_SWEEP_READS"), 1)
+
+    def test_a_sweep_uploads_its_reads_last_with_no_token_and_never_fails_on_it(self):
+        steps = self.jobs["maintain"].split("\n      - ")
+        uploads = [i for i, step in enumerate(steps) if "actions/upload-artifact@" in step]
+        # After `Maintain`, which saves the file also when the sweep fails.
+        self.assertEqual(uploads, [len(steps) - 1])
+        self.assertIn("name: Maintain\n", steps[-2])
+        upload = steps[-1]
+        # The one pin of the action in the pipeline.
+        pins = set(re.findall(r"actions/upload-artifact@\S+ # \S+", self.text))
+        self.assertEqual(len(pins), 1)
+        self.assertIn(next(iter(pins)), upload)
+        self.assertIn(f"\n        if: always() && {self.SWEEP}\n", upload)
+        self.assertIn("\n        continue-on-error: true\n", upload)
+        self.assertIn(f"name: {sweepreads.ARTIFACT}\n", upload)
+        self.assertIn(f"path: {self.SWEEP_READS}\n", upload)
+        self.assertIn("if-no-files-found: ignore", upload)
+        self.assertIn("retention-days: 1", upload)
+        for text in ("token", "secrets", "env:"):
+            self.assertNotIn(text, upload)
+
+    def test_maintain_holds_only_its_permissions_tokens_and_secrets(self):
+        maintain = self.jobs["maintain"]
+        self.assertEqual(
+            self.permissions("maintain"),
+            {"contents": "read", "issues": "read", "pull-requests": "read"},
+        )
+        writes = ("actions", "contents", "issues", "pull-requests", "statuses", "workflows")
+        self.assertEqual(
+            self.minted("maintain"), {"checks": "read", **dict.fromkeys(writes, "write")}
+        )
+        self.assertEqual(maintain.count("app-token@"), 2)
+        found = set(re.findall(r"secrets\[[^\]]+\]", maintain))
+        config = "fromJSON(needs.route.outputs.config).github_app"
+        self.assertEqual(
+            found,
+            {f"secrets[{config}.app_id_secret]", f"secrets[{config}.private_key_secret]"},
+        )
+
     def test_finish_starts_a_sweep_only_after_a_command_whose_report_did_not_finish(self):
         finish = self.jobs["finish"]
         self.assertIn("needs: [route, report]", finish)
@@ -4530,7 +4701,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
 
     def test_a_release_is_the_package_version_on_main(self):
         build = self.jobs["build"]
-        self.assertIn('if [ "$TAG" != "v$version" ]; then', build)
+        self.assertIn("PRERELEASE: ${{ github.event.release.prerelease }}", build)
         self.assertIn('git merge-base --is-ancestor "$GITHUB_SHA" origin/main', build)
         # Quoted: the number 0 is falsy, so `&& 0 || 1` gives a shallow checkout for a
         # release, without origin/main, and every release fails (v6.13.0).
@@ -4539,6 +4710,66 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertIn("print(nexkit.PYTHON_IMAGE)", build)
         self.assertIn('--build-arg PYTHON_IMAGE="$base"', build)
         self.assertIn('--tag "$IMAGE:$VERSION" .', build)
+
+    def run_version_step(self, tag, prerelease, event="release", version="7.5.0"):
+        """(exit code, the step's outputs, its error line) of the `version` step of `build`,
+        run by bash with a `python` that gives `version` and a `git` that finds every commit on
+        main, for a release of `tag`."""
+        step = next(
+            s for s in self.jobs["build"].split("\n      - ") if s.startswith("id: version")
+        )
+        script = textwrap.dedent(step.split("        run: |\n", 1)[1])
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            for name, body in (("python", f"echo {version}"), ("git", "exit 0")):
+                (folder / name).write_text(f"#!/bin/sh\n{body}\n")
+                (folder / name).chmod(0o755)
+            output = folder / "output"
+            output.write_text("")
+            env = {
+                "PATH": f"{folder}:{os.environ['PATH']}",
+                "EVENT": event,
+                "TAG": tag,
+                "PRERELEASE": prerelease,
+                "GITHUB_OUTPUT": str(output),
+                "GITHUB_SHA": "0" * 40,
+            }
+            proc = subprocess.run(
+                ["bash", "-e", "-c", script], env=env, capture_output=True, text=True
+            )
+            return proc.returncode, output.read_text(), proc.stdout.strip()
+
+    def test_a_release_is_the_version_and_a_prerelease_of_it_is_marked_one(self):
+        """A release's tag is `v<version>` and a prerelease's `v<version>-rc.<N>`, and GitHub
+        marks exactly the prerelease as one. The image takes the tag's version."""
+        for tag, prerelease, version in (
+            ("v7.5.0", "false", "7.5.0"),
+            ("v7.5.0-rc.1", "true", "7.5.0-rc.1"),
+            ("v7.5.0-rc.12", "true", "7.5.0-rc.12"),
+        ):
+            with self.subTest(tag=tag):
+                self.assertEqual(
+                    self.run_version_step(tag, prerelease), (0, f"version={version}\n", "")
+                )
+        for tag, prerelease in (
+            ("v7.5.0", "true"),
+            ("v7.5.0-rc.1", "false"),
+            ("v7.5.1", "false"),
+            ("v7.5.1-rc.1", "true"),
+            ("v7.5.0-rc.0", "true"),
+            ("v7.5.0-rc.01", "true"),
+            ("v7.5.0-beta.1", "true"),
+            ("v7.5.0rc1", "true"),
+            ("v7x5x0", "false"),
+            ("7.5.0", "false"),
+            ("v7.5.0-rc.1 ", "true"),
+        ):
+            with self.subTest(tag=tag, prerelease=prerelease):
+                code, output, error = self.run_version_step(tag, prerelease)
+                self.assertEqual((code, output), (1, ""))
+                self.assertTrue(error.startswith(f"::error::The release {tag} "), error)
+        # Any other event builds the version in the code.
+        self.assertEqual(self.run_version_step("", "", event="push"), (0, "version=7.5.0\n", ""))
 
     def test_the_image_passes_the_whole_conformance_suite_over_http(self):
         """Every build plays each request of the suite against the running image, and a

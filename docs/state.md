@@ -33,7 +33,7 @@ All state is on GitHub: in the comments and issue texts below, in the commit sta
 
 Four Actions artifacts hold more state, and each can expire: the `nexkit-sweep-reads` artifact of a sweep, the `nexkit-rate-limit` artifact of a run whose `report` a GitHub rate limit stopped and that did not wait for the reset, which a sweep reads, the `nexkit-checks` artifact of the run that the pull request's state comment names, which a fix round reads for its result files, and, with `parallel_checks`, the `nexkit-checks-<group>` artifacts of a stopped round. A run that finds one expired leaves that detail out and carries on. Run comments only show runs.
 
-The `nexkit-sweep-reads` artifact holds the reads of a sweep, when a job uploads one. The next sweep loads it only after [its provenance check](security.md#repository-code-and-ci). A missing, expired or refused one makes that sweep read everything.
+The `nexkit-sweep-reads` artifact holds the reads of a sweep, which the `maintain` job uploads after each sweep ([how long it is kept](logs-and-artifacts.md#download-an-artifact)). The next sweep loads it only after [its provenance check](security.md#repository-code-and-ci). A missing, expired or refused one makes that sweep read everything.
 
 The pull request's state comment, edited in place, holds a hidden JSON record of the latest feedback: the run that holds its checks' result files, and the checks that failed the same way before and after the last fix round. It holds no count of automatic fix rounds: they are the item state's `rounds.counted`, which counts each automatic round when it ends.
 
@@ -97,7 +97,7 @@ Each run comment's hidden marker is machine-readable. It holds the command or ro
 | `ci_wait` | What an automatic merge waits for in CI. |
 | `held_back` | What autopilot held back: a `merge`, a `fix` or `conflicts`. |
 | `next` | The inputs of the run that NexKit started or waits to start. |
-| `limited` | True when GitHub's API rate limit stopped the run's report. |
+| `limited` | True when GitHub's API rate limit stopped the run's report, and `route` when it stopped a writer's command in `route`, before its round began: a sweep then never starts that command's continued run again, and the writer is told to comment it again. |
 | `updated_branch` | True when the round updated its branch to run again. |
 | `setup_updated` | The head after that update. |
 | `setup_failure` | The signature of a failed `setup`. |

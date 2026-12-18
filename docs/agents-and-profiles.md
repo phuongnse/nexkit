@@ -23,7 +23,7 @@ The levels define what an agent can affect, not a set of tools. A runtime added 
 | Input | What the agent gets |
 |---|---|
 | Issue body | The whole body, up to the 65,536 characters GitHub keeps in a body or a comment. |
-| Collaborators' comments | Each comment whole: in the discussion, the notes on `/nexkit` commands and, in a fix round, the review comments on the current commit. The latest 30 comments of each discussion, latest first, each block at most 80,000 characters. |
+| Collaborators' comments | Each comment whole: in the discussion, the notes on `/nexkit` commands and, in a fix round, the review comments on the current commit. The latest 30 comments of each discussion, shown oldest first. Each block holds at most 80,000 characters, which the latest comments fill first. |
 | Older comments | Past the 80,000 characters, the first 1,000 characters of a comment, with a note of how many it has and where the rest is. Comments older than the latest 30 are left out, with a note of how many and where. |
 | Linked texts | See [Texts an issue links to](#texts-an-issue-links-to). |
 | Check output | See [Output of a failing check](#output-of-a-failing-check). |
@@ -44,7 +44,7 @@ The agent holds no GitHub token, so it cannot open a link. NexKit reads the link
 
 Links count outside code only, as GitHub links them, on the server the workflow runs on. NexKit tries at most 20 linked comments and 10 linked issues or pull requests, in the order they were linked, each once. Only texts of collaborators count, and so do NexKit's own plans and issues, which the agents read without NexKit's markers and the records for people.
 
-Every link NexKit did not read is listed under *Links NexKit did not read*, with why, up to 30 of them and then how many more. The reasons are another repository, a review comment or a discussion, which NexKit does not read, a text a person outside the collaborators wrote, a link past the limits, or a text that could not be read.
+Every link NexKit did not read is listed under *Links NexKit did not read*, with why, up to 30 of them and then how many more. The reasons are another repository, a review comment or a discussion, which NexKit does not read, a text a person outside the collaborators wrote, a NexKit plan whose continuation is missing or was changed, a link past the limits, or a text that could not be read. A plan split over several comments is read whole or not at all, because a part alone would give the agent an incomplete plan.
 
 When the work depends on one of them and nothing the agent has settles it, the plan asks a question with no recommended option. An implement or fix round stops blocked with one, so a person answers and autopilot does not.
 

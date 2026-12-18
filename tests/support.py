@@ -331,12 +331,19 @@ API = frozenset(n for n, v in vars(GitHub).items() if callable(v) and not n.star
 class Stopping:
     """A `FakeGitHub` that fails one call of NexKit's code. `at` is `(method, n)`: the n-th call
     (from 0) of that `GitHub` method that a module of `nexkit` makes raises `error`, before it has
-    any effect on the fake. `calls` lists the names of those calls in order. A test's own reads
-    never count or fail, and any other attribute, set or read, goes to the fake."""
+    any effect on the fake. With `everything`, every call of a module of `nexkit` raises `error`,
+    until `recover` is called, as GitHub refuses every call while its rate limit holds. `calls`
+    lists the names of those calls in order. A test's own reads never count or fail, and any
+    other attribute, set or read, goes to the fake."""
 
-    def __init__(self, fake, at=None, error=None):
-        for name, value in (("fake", fake), ("at", at), ("error", error), ("calls", [])):
+    def __init__(self, fake, at=None, error=None, everything=False):
+        values = (("fake", fake), ("at", at), ("error", error), ("calls", []))
+        for name, value in (*values, ("everything", everything)):
             object.__setattr__(self, name, value)
+
+    def recover(self):
+        """GitHub answers again: no call fails any more."""
+        object.__setattr__(self, "everything", False)
 
     def __getattr__(self, name):
         target = getattr(self.fake, name)
@@ -347,7 +354,7 @@ class Stopping:
             caller = sys._getframe(1).f_globals.get("__name__", "")
             if caller.startswith("nexkit."):
                 self.calls.append(name)
-                if (name, self.calls.count(name) - 1) == self.at:
+                if self.everything or (name, self.calls.count(name) - 1) == self.at:
                     raise self.error
             return target(*args, **kwargs)
 

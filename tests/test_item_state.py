@@ -490,7 +490,7 @@ def largest(with_history=True):
     }
     rounds = state["rounds"]
     rounds.update(started=13, counted=10, conflicts=3, baseFailure="9" * 20, recheck="f" * 40)
-    rounds.update(due=True, automatic=True, toCount=True)
+    rounds.update(due=True, automatic=True, toCount=True, conflictRound=True)
     rounds["signatures"] = ["sha256:" + "f" * 64] * most("rounds.signatures")
     rounds["findings"] = [
         {"severity": "blocking" if n % 2 else "suggestion", "text": worst(LONGEST["finding"])}
@@ -564,6 +564,7 @@ def decisions(state):
         state["rounds"]["due"],
         state["rounds"]["automatic"],
         state["rounds"]["toCount"],
+        state["rounds"]["conflictRound"],
         state["rounds"]["criteria"],
         state["rounds"]["checklist"],
         state["parts"],

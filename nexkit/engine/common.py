@@ -146,6 +146,9 @@ MARKERS = {
     ("rounds", "automatic"): (COUNTING, None),
     # The round is counted when it ends (`Step.end_round`).
     ("rounds", "toCount"): (COUNTING, None),
+    # A conflict round is under way that `conflicts` does not hold yet. Every move ends it, and
+    # `Step.end_round` counts it when its agent gave a result (`Step.finished_runAgent`).
+    ("rounds", "conflictRound"): ((), None),
     ("rounds", "fixRound"): (("fixing",), None),
     # The next checks, a base failure or checks that never ran end it (`Step.repeats`).
     ("rounds", "repeated"): (None, None),

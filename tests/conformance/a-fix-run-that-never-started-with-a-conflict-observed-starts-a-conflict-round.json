@@ -69,9 +69,10 @@
         "runAgent"
       ],
       "expect": {
-        "rounds.conflicts": 1,
+        "rounds.conflicts": 0,
         "pending.-1.stage": "fix",
-        "rounds.started": 2
+        "rounds.started": 2,
+        "rounds.conflictRound": true
       },
       "note": "The item goes back to ready, where the conflict observed on this version starts a conflict round."
     }

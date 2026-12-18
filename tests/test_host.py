@@ -5849,7 +5849,9 @@ class MergeDecideTest(RoundCase):
         stored = self.read()
         self.assertEqual(stored, state)
         self.assertEqual(stored["revision"], base + 1)
-        self.assertEqual(stored["rounds"]["conflicts"], 2)
+        # The round under way counts when its agent gives a result, so the count is as it was.
+        self.assertEqual(stored["rounds"]["conflicts"], 1)
+        self.assertIs(stored["rounds"]["conflictRound"], True)
         self.assertEqual([action["stage"] for action in stored["pending"]], ["fix"])
 
     def test_a_conflict_with_no_round_left_stores_the_wait_for_a_person(self):
@@ -6762,7 +6764,9 @@ class ConflictingStoredTest(HostCase):
         self.assertTrue(event["id"].startswith(f"publish-6-{HEAD}-"))
         doc = self.read()[1]
         found = (doc["state"], runs_of(doc), doc["rounds"]["conflicts"])
-        self.assertEqual(found, ("fixing", ["fix"], 2))
+        # The round under way counts when its agent gives a result.
+        self.assertEqual(found, ("fixing", ["fix"], 1))
+        self.assertIs(doc["rounds"]["conflictRound"], True)
 
     def test_a_state_in_its_checks_gets_the_conflict_as_an_observation_and_starts_the_round(self):
         round_stored(self.gh, self.cfg, 5)
@@ -6779,7 +6783,8 @@ class ConflictingStoredTest(HostCase):
         self.assertEqual([event["kind"] for event in seen], ["changeObserved"])
         self.assertTrue(seen[0]["id"].startswith(f"conflict-6-{HEAD}-"))
         doc = self.read()[1]
-        self.assertEqual((runs_of(doc), doc["rounds"]["conflicts"]), (["fix"], 1))
+        self.assertEqual((runs_of(doc), doc["rounds"]["conflicts"]), (["fix"], 0))
+        self.assertIs(doc["rounds"]["conflictRound"], True)
 
     def test_a_conflict_on_a_state_in_its_checks_with_no_round_left_is_refused(self):
         round_stored(self.gh, self.cfg, 5)
@@ -6991,7 +6996,9 @@ class DispatchedTest(HostCase):
                 self.assertEqual(rounds["fixes"], stored["fixes"])
                 self.assertEqual(rounds["lastReview"], stored["lastReview"])
                 if auto == "conflicts":
-                    self.assertEqual(rounds["conflicts"], stored["conflicts"] + 1)
+                    # The round under way counts when its agent gives a result.
+                    self.assertEqual(rounds["conflicts"], stored["conflicts"])
+                    self.assertIs(rounds["conflictRound"], True)
 
     def test_an_automatic_dispatch_is_marked_to_count_and_counted_when_it_ends(self):
         stored = item_state.read(self.gh, 5)[1]
@@ -7618,8 +7625,9 @@ class RoundDecideTest(RoundCase):
         _, doc = self.read()
         self.assertGreater(doc["revision"], 2)
         self.assertEqual(doc["recentEvents"][-1], f"released-6-{HEAD}")
-        # The round that started counts: the stored conflicts are at the limit now.
-        self.assertEqual(doc["rounds"]["conflicts"], 2)
+        # The round that started counts when its agent gives a result: it is marked under way.
+        self.assertEqual(doc["rounds"]["conflicts"], 1)
+        self.assertIs(doc["rounds"]["conflictRound"], True)
         # The release is stored: the round that it started is the one that is carried out.
         before = copy.deepcopy(self.gh.comments(5))
         self.assertEqual(host.conflicts_released(*args), "round")
@@ -7743,7 +7751,9 @@ class BaseMovedStoredTest(RoundCase):
         self.assertEqual(answer, "round")
         doc = self.read()
         self.assertEqual(doc["revision"], before["revision"] + 1)
-        self.assertEqual((doc["rounds"]["counted"], doc["rounds"]["conflicts"]), (1, 1))
+        # The conflict round under way counts when its agent gives a result.
+        self.assertEqual((doc["rounds"]["counted"], doc["rounds"]["conflicts"]), (1, 0))
+        self.assertIs(doc["rounds"]["conflictRound"], True)
 
     def test_a_round_that_does_not_count_keeps_its_count(self):
         self.checking(automatic=False)
@@ -7814,7 +7824,7 @@ class NoConflictRoundAfterAFailedRoundTest(RoundCase):
 
     def test_a_round_that_ended_ready_still_gets_its_conflict_round(self):
         accept = {"reason": "accept", "text": "The change is ready.", "ref": None}
-        self.assertEqual(self.moved(state="ready", pending=[], attention=accept), ("round", 1))
+        self.assertEqual(self.moved(state="ready", pending=[], attention=accept), ("round", 0))
 
 
 class HeldConflictReleasedTest(HostCase):

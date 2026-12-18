@@ -58,8 +58,10 @@ INVARIANTS = {
     "counts": "a fix round is marked `toCount` when its run is issued, and counted when it ends, "
     "one at a time, within `fixRounds`: `counted` rises by one only when a `toCount` round ends "
     "that ran, never when a round is issued; "
-    "a conflict round that ends `upToDate` gives its conflict round back, and the conflict "
-    "count falls in no other way",
+    "a conflict round is marked `conflictRound` when it starts, and counted when its agent gives "
+    "a result: `conflicts` rises by one only where the marker ends, never in the step that sets "
+    "it, never for a round lost until `outage`, stopped on transient errors after the last wait "
+    "or at a limit with no reset, never run, `upToDate` or untrusted, and never falls",
     "budget": "each agent run's budget is its stage's, and an implement, fix or review run's is "
     "capped by what the item has left; none of those starts on a spent item budget, and an item "
     "fails for its budget only when it has none left",
@@ -205,6 +207,12 @@ def automatic(rounds):
     `automatic`, as a state stored before version 7 marks one that was counted when it started.
     The engine only sets `toCount`."""
     return bool(rounds.get("toCount") or rounds.get("automatic"))
+
+
+def conflict_began(old, rounds):
+    """Whether a conflict round began in this step: its marker `conflictRound` is set and was not
+    before. It is counted when it ends (`Step.end_round`), so `conflicts` does not show it."""
+    return bool(rounds.get("conflictRound")) and not old.get("conflictRound")
 
 
 def counting(rounds):
@@ -1516,7 +1524,7 @@ class Walker:
             # A round that waited is issued only while `fixRounds` given now has one left.
             if old.get("due") and rounds["counted"] >= given["fixRounds"] and waited:
                 flag("counts", "a round that waited was issued past the fixRounds given now", info)
-        if dispatched and fixes and rounds["conflicts"] == old["conflicts"]:
+        if dispatched and fixes and not conflict_began(old, rounds):
             # NexKit's own automatic fix round: marked like a due one, and not counted yet.
             if not rounds.get("toCount") or rounds["counted"] != old["counted"]:
                 flag("automatic", "an automatic request's fix round not marked toCount", info)
@@ -1524,10 +1532,16 @@ class Walker:
             if short.get("what") in ("fix", "review") and answer["changed"] and not dispatched:
                 if rounds["counted"] != old["counted"]:
                     flag("counts", "a person's request during a wait counted", info)
+        # A conflict round counts as one round of the fix rounds does: `conflicts` rises by one,
+        # where its marker `conflictRound` ends, never in the step that sets it.
         if rounds["conflicts"] > old["conflicts"]:
             mine = {**self.defaults, **(state["policies"] or {})}["conflictRounds"]
             if rounds["conflicts"] > max({**self.defaults, **pol}["conflictRounds"], mine):
                 flag("counts", "conflict rounds past conflictRounds", info)
+            if rounds["conflicts"] != old["conflicts"] + 1:
+                flag("counts", "conflict rounds counted more than one at once", info)
+            if not old.get("conflictRound") or conflict_began(old, rounds):
+                flag("counts", "a conflict round counted without its marker ending", info)
         if rounds.get("updates", 0) > old.get("updates", 0):
             mine = {**self.defaults, **(state["policies"] or {})}["conflictRounds"]
             if rounds["updates"] > max({**self.defaults, **pol}["conflictRounds"], mine):
@@ -1584,7 +1598,7 @@ class Walker:
                     flag("diagnosis", "a round that is not automatic diagnoses", info)
                 if action["diagnose"] != (rounds.get("repeated") or [])[:10]:
                     flag("diagnosis", "diagnose is not the repeated failures", info)
-                if rounds["conflicts"] > old["conflicts"]:
+                if conflict_began(old, rounds):
                     flag("diagnosis", "a conflict round diagnoses", info)
                 if event["kind"] in PERSONS:
                     if not event.get("automatic"):
@@ -1642,25 +1656,26 @@ class Walker:
                 flag("diagnosis", "repeated names a check that does not fail", info)
         # retry
         result = (event["result"] or {}) if finished else {}
-        # A conflict round (its record: the engine started it, no diagnosis, no automatic fix
-        # round, under `resolve`) that ends as `upToDate` gives its conflict round back, and
-        # nothing else lowers the count, except a reopened item, which resets all rounds.
-        record = old.get("fixRound") or {}
-        gave_back = bool(
-            done
-            and done["kind"] == "runAgent"
-            and done["stage"] == "fix"
-            and result.get("upToDate")
-            and record.get("auto")
-            and not record.get("diagnosis")
-            and not automatic(old)
-            and {**self.defaults, **eff}["conflicts"] == "resolve"
-        )
-        if gave_back:
-            if rounds["conflicts"] != max(old["conflicts"] - 1, 0):
-                flag("counts", "an upToDate conflict round did not give its round back", info)
-        elif rounds["conflicts"] < old["conflicts"] and event["kind"] != "reopened":
-            flag("counts", "the conflict count went down without an upToDate conflict round", info)
+        # Nothing lowers the conflict count, except a reopened item, which resets all rounds.
+        if rounds["conflicts"] < old["conflicts"] and event["kind"] != "reopened":
+            flag("counts", "the conflict count went down", info)
+        # A conflict round that never ran its agent to a result counts nothing: one lost until
+        # `outage`, stopped on transient errors after the last wait or at a limit with no
+        # reset, never run (`notRun`), found up to date or stopped as untrusted.
+        if old.get("conflictRound") and rounds["conflicts"] > old["conflicts"]:
+            why = None
+            if lost and (new["attention"] or {}).get("reason") == "outage":
+                why = "lost until outage"
+            elif done and done["kind"] == "runAgent":
+                limit = result.get("limit")
+                if result.get("notRun") or result.get("upToDate") or result.get("untrusted"):
+                    why = "that the host found never ran or ended without its agent"
+                elif new["state"] == "failed" and not budget_stop:
+                    no_reset = bool(limit) and limit["reset"] is None
+                    if no_reset or (result.get("transient") and not limit):
+                        why = "stopped at a limit or on transient errors"
+            if why:
+                flag("counts", f"a conflict round {why} counted", info)
         # An automatic fix round that ends as `upToDate` never ran its agent: it gives its
         # fix-round count back, as one that never started does.
         if (
@@ -1751,7 +1766,7 @@ class Walker:
         if event["kind"] == "requested" and answer["changed"]:
             marked = [a for a in actions if a["kind"] in ("runAgent", "runChecks", "publish")]
             # A conflict round that the request leads to is the engine's own.
-            own = rounds["conflicts"] > old["conflicts"]
+            own = conflict_began(old, rounds)
             # So is the automatic fix round that a writer's vouch starts (`trust`).
             own = own or (event["what"] == "trust" and automatic(rounds))
             own = own or bool(event.get("automatic"))
@@ -1835,7 +1850,7 @@ class Walker:
             memory.pop("lostLimit")
         if event["kind"] == "tick" and answer["changed"] and rounds["started"] != old["started"]:
             # The reconcile after any event may start a conflict round.
-            if not old.get("due") and rounds["conflicts"] == old["conflicts"]:
+            if not old.get("due") and not conflict_began(old, rounds):
                 flag("usage-limit", "a run again after a tick counted as started", info)
         self.required_checks(state, event, answer, done, given, flag, info)
         self.refusals(state, event, answer, done, flag, info)
@@ -1868,7 +1883,7 @@ class Walker:
                 if automatic(old):
                     memory["floor"] = counting(rounds)
         # hold
-        if new["hold"] and rounds["conflicts"] > old["conflicts"]:
+        if new["hold"] and conflict_began(old, rounds):
             flag("hold", "a conflict round started under a hold", info)
         if state["hold"] and new["hold"] and any(a["kind"] == "replaceChange" for a in actions):
             flag("hold", "a change made again under a hold", info)
@@ -1903,7 +1918,7 @@ class Walker:
             # A conflict round that the request leads to is the reconcile's, as for `lost`: it
             # counts only if an event that asks nothing leads to the same work and state.
             same = False
-            if new["rounds"]["conflicts"] > state["rounds"]["conflicts"]:
+            if conflict_began(state["rounds"], new["rounds"]):
                 other = self.reconciled(state, pol, event)
                 if "state" in other:
                     work = lambda found: sorted(  # noqa: E731
@@ -2010,7 +2025,7 @@ class Walker:
         attention = new["attention"] or {}
         left = state["rounds"]["conflicts"] < most
         want = ({"resolve": "fixing", "redo": "working"}.get(policy) if left else None) or "ready"
-        grew = new["rounds"]["conflicts"] - state["rounds"]["conflicts"]
+        grew = conflict_began(state["rounds"], new["rounds"])
         if new["state"] != want or grew != (want != "ready"):
             flag("accept-conflict", f"{what} under {policy} went to {new['state']}", info)
         elif want == "ready" and attention.get("reason") != "acceptRefused":

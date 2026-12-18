@@ -38,6 +38,15 @@ This page is for people who change how a round counts, or who add a round. After
   The engine ends every automatic round in one method, `end_round`, which is the only code that
   changes `counted`. It adds one for a `toCount` round that ran, and nothing for one that did not.
 
+  A conflict round goes through the same method. The engine marks it `rounds.conflictRound`
+  when it starts, under `resolve` or `redo`, and counts it in `conflicts` only when its agent
+  gives a result, whether a fix, an error, a time-out, no result, output that does not fit or
+  blocked.
+
+  A conflict round that ends without a run counts nothing, by the same endings as an automatic
+  fix round. So does one that the engine or a person takes over before its agent gives a result.
+  `conflicts < conflictRounds` still decides whether a new round starts.
+
   A state stored before version 7 may hold `rounds.automatic` instead: its round was counted when
   it started. `end_round` keeps that count when the round ran and takes it back when it did not.
   The engine no longer sets `automatic`.

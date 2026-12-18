@@ -142,7 +142,10 @@
       "changed": true,
       "actions": [
         "needPerson"
-      ]
+      ],
+      "expect": {
+        "rounds.conflicts": 1
+      }
     },
     {
       "event": {

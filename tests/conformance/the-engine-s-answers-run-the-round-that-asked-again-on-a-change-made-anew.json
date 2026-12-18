@@ -113,7 +113,8 @@
           "answers"
         ],
         "pending.-1.stage": "implement",
-        "pending.-1.changeVersion": "w1"
+        "pending.-1.changeVersion": "w1",
+        "rounds.conflicts": 1
       }
     }
   ]

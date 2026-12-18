@@ -253,6 +253,9 @@ class Again:
                 return
             self.transient(stage)
             return
+        if self.s["rounds"].get("conflictRound"):
+            # The conflict round's agent gave its own result: it counts now.
+            self.end_round(True)
         if result["timedOut"] and stage in ("implement", "fix"):
             self.timed_out()
             return
@@ -289,7 +292,7 @@ class Again:
         for a person, and an automatic fix round's fix or review ends uncounted first: nothing
         judged it."""
         if limit["reset"] is None:
-            if stage in ("fix", "review"):
+            if stage in ("implement", "fix", "review"):
                 self.end_round(False)
             self.move("failed")
             self.need("failed", limit["message"] or "The agent stopped at its usage limit.")
@@ -308,7 +311,7 @@ class Again:
         count = self.s.get("again", {}).get("transient", 0)
         if count >= len(waits):
             reason = self.failure_reason()
-            if stage in ("fix", "review"):
+            if stage in ("implement", "fix", "review"):
                 self.end_round(False)
             self.move("failed")
             self.need(

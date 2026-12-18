@@ -126,7 +126,8 @@
         "runAgent"
       ],
       "expect": {
-        "rounds.conflicts": 1
+        "rounds.conflicts": 0,
+        "rounds.conflictRound": true
       }
     }
   ]

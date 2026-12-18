@@ -8519,8 +8519,13 @@ class ConflictRoundsStoredTest(unittest.TestCase):
             [dispatched], _ = self.push(sha)
             self.assertEqual(self.read()["rounds"]["conflicts"], number - 1)
             self.assertEqual(self.run_round(dispatched, 2000 + number)["action"], "fix")
-            self.assertEqual(self.read()["rounds"]["conflicts"], number)
+            # The round under way counts when its agent's result is stored.
+            rounds = self.read()["rounds"]
+            self.assertEqual((rounds["conflicts"], rounds["conflictRound"]), (number - 1, True))
             self.end_round(number, sha)
+            rounds = self.read()["rounds"]
+            self.assertEqual(rounds["conflicts"], number)
+            self.assertNotIn("conflictRound", rounds)
         dispatched, lines = self.push("3" * 40)
         self.assertEqual(dispatched, [])
         self.assertTrue(any("automatic conflict rounds are used up" in line for line in lines))
@@ -8654,7 +8659,8 @@ class UpdatesStoredTest(unittest.TestCase):
         self.assertEqual(self.read()[1]["rounds"]["counted"], 0)
         self.assertEqual(self.dispatch(inputs)["action"], "fix")
         rounds = self.read()[1]["rounds"]
-        self.assertEqual((rounds["conflicts"], rounds["counted"]), (1, 0))
+        self.assertEqual((rounds["conflicts"], rounds["counted"]), (0, 0))
+        self.assertIs(rounds["conflictRound"], True)
         self.assertNotIn("toCount", rounds)
 
     def test_a_resumed_review_after_an_update_is_not_counted(self):

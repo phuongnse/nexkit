@@ -581,6 +581,8 @@ class Events:
             ):
                 self.why = "openChange" if change and not self.review_only else None
                 return False
+            # A conflict round that waits to run again never ran its agent to a result.
+            self.end_round(not self.waits_to_run_again())
             self.start_plan()
         elif what == "go":
             plan = (self.s["plan"] or {}).get("text", {}).get("ref")
@@ -596,6 +598,7 @@ class Events:
                 return False
             if self.s["plan"]:
                 self.s["plan"]["approved"] = True
+            self.end_round(not again)
             self.start_change()
         elif what == "fix":
             if self.review_only or not change or not self.takes_request(("new", "ready", "failed")):
@@ -687,10 +690,11 @@ class Events:
 
     def end_taken_round(self):
         """End the automatic round that a person's or NexKit's own request takes over. One
-        that waits in `fixing` to run, marked `toCount`, never ran to its end and counts
-        nothing. Any other counts, as it was judged or published."""
-        waits = self.state == "fixing" and bool(self.s["rounds"].get("toCount"))
-        self.end_round(not waits)
+        that waits in `fixing` to run, marked `toCount` or `conflictRound`, never ran to its
+        end and counts nothing. Any other counts, as it was judged or published."""
+        rounds = self.s["rounds"]
+        waits = rounds.get("toCount") or rounds.get("conflictRound")
+        self.end_round(not (self.state == "fixing" and waits))
 
     def failure_reason(self):
         """`roundFailed` for an implement round on an item with no change, else `failed`. Call

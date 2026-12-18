@@ -561,6 +561,11 @@
           "x-since": "1.10",
           "const": true
         },
+        "conflictRound": {
+          "$comment": "A conflict round is under way that `conflicts` does not hold yet: `end_round` counts it once its agent gives a result, and counts nothing for one that never ran.",
+          "x-since": "1.10",
+          "const": true
+        },
         "failing": {
           "$comment": "The checks that failed in the latest checks, each as a short digest of its name and failure signature (`protocol.size.failure_key`): the checks after a fix round compare with them. Left out when none failed.",
           "type": "array",

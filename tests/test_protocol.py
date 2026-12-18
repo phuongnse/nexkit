@@ -271,6 +271,14 @@ class ProtocolTest(unittest.TestCase):
         self.assertEqual(stepped["schemaVersion"], 6)
         self.assertIn("request.state.rounds.toCount", " ".join(problems))
 
+    def test_the_step_refuses_a_version_6_document_with_a_conflict_round(self):
+        old = json.loads((HERE / "golden" / "state" / "v6" / "fixing.json").read_text())
+        old["rounds"]["conflictRound"] = True
+        stepped, problems = protocol.current_state(old, "request.state")
+        self.assertIs(stepped, old)
+        self.assertEqual(stepped["schemaVersion"], 6)
+        self.assertIn("request.state.rounds.conflictRound", " ".join(problems))
+
     def test_the_step_refuses_a_version_5_document_with_a_github_limit_wait(self):
         old = json.loads((HERE / "golden" / "state" / "v5" / "working.json").read_text())
         old["waits"] = [

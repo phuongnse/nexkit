@@ -136,8 +136,9 @@
       ],
       "expect": {
         "rounds.counted": 1,
-        "rounds.conflicts": 1,
-        "pending.-1.stage": "fix"
+        "rounds.conflicts": 0,
+        "pending.-1.stage": "fix",
+        "rounds.conflictRound": true
       }
     },
     {
@@ -152,9 +153,13 @@
         "runChecks"
       ],
       "expect": {
-        "rounds.counted": 1
+        "rounds.counted": 1,
+        "rounds.conflicts": 0
       },
-      "note": "A person's push stops the conflict round, which held no count to give back."
+      "absent": [
+        "rounds.conflictRound"
+      ],
+      "note": "A person's push stops the conflict round, which never ran its agent to a result and counts nothing."
     },
     {
       "event": {

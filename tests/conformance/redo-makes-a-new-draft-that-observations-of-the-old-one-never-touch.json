@@ -43,7 +43,14 @@
             "id": "d1",
             "version": "1"
           },
-          "refused": null
+          "refused": null,
+          "observed": {
+            "changeId": "d1",
+            "version": "1",
+            "conflicts": false,
+            "merged": false,
+            "empty": false
+          }
         }
       },
       "state": "checking",
@@ -106,6 +113,13 @@
           "change": {
             "id": "d2",
             "version": "1"
+          },
+          "observed": {
+            "changeId": "d2",
+            "version": "1",
+            "conflicts": false,
+            "merged": false,
+            "empty": false
           }
         }
       },
@@ -152,7 +166,10 @@
       "changed": true,
       "actions": [
         "publish"
-      ]
+      ],
+      "expect": {
+        "rounds.conflicts": 1
+      }
     },
     {
       "event": {
@@ -163,7 +180,14 @@
             "id": "d2",
             "version": "2"
           },
-          "refused": null
+          "refused": null,
+          "observed": {
+            "changeId": "d2",
+            "version": "2",
+            "conflicts": false,
+            "merged": false,
+            "empty": false
+          }
         }
       },
       "state": "checking",

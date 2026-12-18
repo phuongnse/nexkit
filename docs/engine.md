@@ -268,7 +268,7 @@ adapter's tests and the answers as what its adapter carries out.
   version 3 adds the optional `requirementsChanged`, version 4 adds the optional `reviseSplits`
   under `policies`, version 5 (protocol 1.10) adds the optional `cause` under `attention`,
   version 6 (protocol 1.10) adds `githubLimit` to `waits[].for` and version 7 (protocol 1.10)
-  adds the optional `toCount` under `rounds`, so a valid version 1 to 6 document is a version 7
+  adds the optional `toCount` and `conflictRound` under `rounds`, so a valid version 1 to 6 document is a version 7
   one apart from its version.
 
   The earlier schemas are kept as
@@ -280,7 +280,7 @@ adapter's tests and the answers as what its adapter carries out.
   reads a stored state comment. A document that breaks its own schema, such as a version 1 one that
   holds `waitingChange`, a version 2 one that holds `requirementsChanged`, a version 3 one whose
   policies hold `reviseSplits`, a version 4 one whose attention holds `cause`, a version 5 one
-  that holds a `githubLimit` wait or a version 6 one whose rounds hold `toCount`, is refused.
+  that holds a `githubLimit` wait or a version 6 one whose rounds hold `toCount` or `conflictRound`, is refused.
 
   The engine and a host check any other document against the current schema, so a document of a
   version that no step leads from, a later one included, is refused and an engine rolled back never

@@ -116,6 +116,10 @@ class Plumbing:
                 continue
             if key in (("rounds", "automatic"), ("rounds", "toCount")):
                 self.end_round(True)
+            elif key == ("rounds", "conflictRound"):
+                # Only when it is set: `end_round` ends the markers of both kinds of round.
+                if "conflictRound" in self.s["rounds"]:
+                    self.end_round(True)
             elif key[0] == "rounds":
                 self.s["rounds"].pop(key[1], None)
             elif key[0] == "asked":
@@ -155,23 +159,29 @@ class Plumbing:
         self.give_back(action)
 
     def give_back(self, action):
-        """An automatic fix round that the engine stops before its review ends gives its count
-        back: it can no longer lead to an accept, and its work was not judged."""
-        work = action["kind"] in ("runChecks", "publish") or (
-            action["kind"] == "runAgent" and action["stage"] in ("fix", "review")
+        """An automatic fix round or a conflict round that the engine stops before its agent
+        gave a result gives its count back, or never takes it: it can no longer lead to an
+        accept, and its work was not judged."""
+        work = action["kind"] in ("runChecks", "publish", "replaceChange") or (
+            action["kind"] == "runAgent" and action["stage"] in ("implement", "fix", "review")
         )
+        # The update that a conflict round's fix run waits for (`setup_update`) is its work too.
+        work = work or (action["kind"] == "updateChange" and "conflictRound" in self.s["rounds"])
         if work:
             self.end_round(False)
 
     def end_round(self, ran):
-        """End the automatic fix round under way, if there is one. A round marked `toCount`
-        holds no count yet: it counts once when it ran, and nothing when it did not. A round
-        marked `automatic` holds its count already: it gives it back when it did not run, never
-        below 0. It is the only code that ends either marker or lowers `counted` (a test reads
-        the source)."""
+        """End the automatic fix round and the conflict round under way, if there are any. A
+        round marked `toCount` holds no count yet: it counts once when it ran, and nothing when
+        it did not. A round marked `automatic` holds its count already: it gives it back when it
+        did not run, never below 0. A conflict round, marked `conflictRound`, holds none either:
+        it adds one to `conflicts` when it ran. It is the only code that ends these markers,
+        raises `conflicts` or lowers `counted` (a test reads the source)."""
         rounds = self.s["rounds"]
         if rounds.pop("toCount", None) and ran:
             rounds["counted"] += 1
+        if rounds.pop("conflictRound", None) and ran:
+            rounds["conflicts"] += 1
         if rounds.pop("automatic", None) and not ran:
             rounds["counted"] = max(rounds["counted"] - 1, 0)
 

@@ -212,13 +212,22 @@ def impurities(module, source=None):
 
 
 def round_count_edits(source):
-    """Where `source` ends `rounds.automatic` or `rounds.toCount` or changes `rounds.counted`, as
-    `(function, line, what)`: a `pop` of either marker, a `del` of its key, or an assignment to
-    "counted"."""
+    """Where `source` ends `rounds.automatic`, `rounds.toCount` or `rounds.conflictRound`, or
+    changes `rounds.counted` or `rounds.conflicts`, as `(function, line, what)`: a `pop` of a
+    marker, a `del` of its key, or an assignment to "counted", or to "conflicts" of the item's
+    `rounds`, which `observed["conflicts"] = False` is not."""
     found = []
+    markers = ("automatic", "toCount", "conflictRound")
 
     def key(node):
         return isinstance(node, ast.Subscript) and getattr(node.slice, "value", None)
+
+    def of_rounds(node):
+        """Whether the subscript `node` is of `rounds` or of `self.s["rounds"]`."""
+        value = node.value
+        return (isinstance(value, ast.Name) and value.id == "rounds") or (
+            isinstance(value, ast.Subscript) and key(value) == "rounds"
+        )
 
     def visit(node, function):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -229,12 +238,12 @@ def round_count_edits(source):
             and node.func.attr == "pop"
             and node.args
             and isinstance(node.args[0], ast.Constant)
-            and node.args[0].value in ("automatic", "toCount")
+            and node.args[0].value in markers
         ):
             found.append((function, node.lineno, f"pops {node.args[0].value}"))
         if isinstance(node, ast.Delete):
             for target in node.targets:
-                if key(target) in ("automatic", "toCount"):
+                if key(target) in markers:
                     found.append((function, node.lineno, f"deletes {key(target)}"))
         targets = (
             node.targets
@@ -244,8 +253,8 @@ def round_count_edits(source):
             else []
         )
         for target in targets:
-            if key(target) == "counted":
-                found.append((function, node.lineno, f"sets counted ({type(node).__name__})"))
+            if key(target) == "counted" or (key(target) == "conflicts" and of_rounds(target)):
+                found.append((function, node.lineno, f"sets {key(target)} ({type(node).__name__})"))
         for child in ast.iter_child_nodes(node):
             visit(child, function)
 
@@ -255,8 +264,9 @@ def round_count_edits(source):
 
 class RoundCountTest(unittest.TestCase):
     def test_only_end_round_ends_a_round_or_changes_its_count(self):
-        # An automatic fix round ends, and is counted or not, in `end_round` alone
-        # (docs/engine-rounds.md). `issue_fix` only marks the round `toCount`.
+        # An automatic fix round or a conflict round ends, and is counted or not, in
+        # `end_round` alone (docs/engine-rounds.md). `issue_fix` only marks the round
+        # `toCount`, and a conflict round is marked `conflictRound`.
         found = []
         for path in sorted((ROOT / "nexkit" / "engine").glob("*.py")):
             for function, line, what in round_count_edits(path.read_text()):
@@ -279,11 +289,21 @@ class RoundCountTest(unittest.TestCase):
                 '    self.s["rounds"].pop("toCount", None)',
                 "def f(self):",
                 '    del rounds["toCount"]',
+                "def g(self):",
+                '    self.s["rounds"].pop("conflictRound", None)',
+                "def h(self):",
+                '    del rounds["conflictRound"]',
+                "def i(self):",
+                '    rounds["conflicts"] += 1',
+                "def j(self):",
+                '    self.s["rounds"]["conflicts"] = 0',
+                "def k(self):",
+                '    observed["conflicts"] = False',
             ]
         )
         self.assertEqual(
             [function for function, _, _ in round_count_edits(source)],
-            ["a", "b", "c", "d", "e", "f"],
+            ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"],
         )
 
 

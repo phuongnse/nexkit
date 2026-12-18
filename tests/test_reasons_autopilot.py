@@ -55,9 +55,6 @@ CASES = {
     ("autopilot", "_released", "do", 1): [
         ("released_used_up", ("fix",)),
     ],
-    ("autopilot", "_ci_step", "do", 1): [
-        ("base_wait_used_up", ("fix",)),
-    ],
     ("autopilot", "_merge_step", "do", 1): [
         ("checks_stuck", ("review",)),
     ],
@@ -1110,21 +1107,6 @@ class WaitCases(test_autopilot.AnswerAndSplitCase):
         do = "comment `/nexkit fix` on pull request #6 for what still fails"
         self.assertEqual(step["state"], "waits", step)
         return step["reason"], do, self.follow(step["reason"], only="fix", pull=6)
-
-    def base_wait_used_up(self, option):
-        """A round that waited for a bug issue about the base branch, which closed, with no
-        automatic fix round left."""
-        self.fresh()
-        self.stores_steps = False
-        wait = {"bug": 77, "workflow": "ci.yml", "branch": "main", "run": 50}
-        self.waiting(0, outcome="ci_waiting", ci_wait=wait)
-        self.cfg = test_host.pilot_with(fix={"max_auto_rounds": 0})
-        with mock.patch.object(autopilot, "ci_wait_over", return_value="#77 is closed"):
-            step = self.step(5)
-            do = "comment `/nexkit fix` on pull request #6 for its failing checks"
-            self.assertEqual(step["state"], "waits", step)
-            followed = self.follow(step["reason"], only="fix", pull=6)
-        return step["reason"], do, followed
 
     def checks_stuck(self, option):
         """An approved round whose merge waits for a required check that neither passes nor

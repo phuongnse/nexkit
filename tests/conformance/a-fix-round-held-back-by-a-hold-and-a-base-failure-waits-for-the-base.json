@@ -131,15 +131,15 @@
         "blocker": "9",
         "completed": true
       },
-      "state": "fixing",
+      "state": "checking",
       "changed": true,
       "actions": [
-        "runAgent"
+        "runChecks"
       ],
       "expect": {
-        "pending.-1.stage": "fix",
         "rounds.counted": 0,
-        "rounds.started": 2
+        "rounds.started": 1,
+        "waits": []
       }
     }
   ]

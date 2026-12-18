@@ -13,10 +13,12 @@ class Rounds:
     def next_fix(self):
         """The checks or the review fail: an automatic fix round while one is left.
         A fix round that changed nothing is not run again, since another could only change
-        nothing too, unless it carried a change of requirements. The round waits while the base
-        branch has the same failure, for the item about it to close or the base to pass again,
-        since a fix here would only fix that again; and while a hold is on, as nothing new
-        starts by itself (`due`). It is counted when it ends (`end_round`)."""
+        nothing too, unless it carried a change of requirements. The item waits while the base
+        branch has the same failure, whether or not a fix round is left, for the item about it
+        to close or the base to pass again, since a fix here would only fix that again; its end
+        checks the item again and starts no fix round (`on_blockerClosed`). A fix round also
+        waits while a hold is on, as nothing new starts by itself (`due`). It is counted when
+        it ends (`end_round`)."""
         rounds = self.s["rounds"]
         # The round's checks or review judged it, so its count stands.
         self.end_round(True)
@@ -31,19 +33,39 @@ class Rounds:
             text = "The fix round changed nothing, and the checks or the review still fail."
             self.need("roundsUsedUp", text)
             return
-        if rounds["counted"] < self.p["fixRounds"]:
-            base = rounds.get("baseFailure")
+        base = rounds.get("baseFailure")
+        if base:
+            # The failure is the base branch's, which its own item fixes: the round waits for
+            # that, whatever the count, and the wait's end checks the item again instead
+            # (`on_blockerClosed`). The checks then look into nothing that repeated.
             self.move("fixing")
             rounds["due"] = True
-            if base:
-                # The failure is the base branch's, which its own item fixes: the round after
-                # the wait looks into nothing that repeated.
-                rounds.pop("repeated", None)
-                self.wait("baseFailure", base)
-            elif not self.s["hold"]:
+            rounds.pop("repeated", None)
+            self.wait("baseFailure", base)
+            return
+        if rounds["counted"] < self.p["fixRounds"]:
+            self.move("fixing")
+            rounds["due"] = True
+            if not self.s["hold"]:
                 self.issue_fix()
             return
         self.used_up()
+
+    def base_ended(self, ended):
+        """The waits `ended` ended. The end of one for the base branch's failure, which its own
+        item fixed, does not issue or count the fix round that is due (`on_blockerClosed`): the
+        item's checks and review run again on its head instead, after the update that a head
+        observed behind its base gets first (`reconcile`). The round was kept back, so it starts
+        with the policies the host gives now, as `issue_fix` does. A hold keeps the checks back
+        until it is released."""
+        if (
+            any(wait["for"] == "baseFailure" for wait in ended)
+            and self.state == "fixing"
+            and self.s["rounds"].get("due")
+        ):
+            self.s["policies"] = self.kept()
+            self.p = self.given
+            self.move("checking")
 
     def issue_fix(self, fresh=False):
         """Issue the automatic fix round that is due, marked `toCount` and counted when it

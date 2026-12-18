@@ -168,7 +168,10 @@
       "expect": {
         "rounds.due": true,
         "waits.0.for": "baseFailure"
-      }
+      },
+      "absent": [
+        "rounds.repeated"
+      ]
     },
     {
       "event": {
@@ -176,16 +179,18 @@
         "blocker": "9",
         "completed": true
       },
-      "state": "fixing",
+      "state": "checking",
       "changed": true,
       "actions": [
-        "runAgent"
+        "runChecks"
       ],
       "expect": {
         "rounds.counted": 1,
-        "pending.-1.stage": "fix",
-        "pending.-1.diagnose": []
-      }
+        "rounds.started": 2
+      },
+      "absent": [
+        "rounds.repeated"
+      ]
     }
   ]
 }

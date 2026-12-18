@@ -231,7 +231,7 @@ A check runs in full in implement and fix rounds. It also runs in full in a `/ne
 
 Its checks fail only in commands, and tests, that also fail on the default branch. The commands run in a workflow of `merge.after_workflows` or `autopilot.watch_workflows` whose `bug` issue autopilot opened. The outcome is `ci_waiting`, and `nexkit status` shows the state `waiting`.
 
-NexKit waits instead of fixing the same failure in every pull request. The wait ends once the workflow passes on the default branch again, or the `bug` issue is closed. Then the next sweep starts one automatic fix round that merges the default branch. If the failure is the pull request's own after all, comment `/nexkit fix <instructions>` on it.
+NexKit waits instead of fixing the same failure in every pull request. The wait ends once the workflow passes on the default branch again, or the `bug` issue is closed. Then the next sweep checks and reviews the pull request again, with no fix round counted, after it updates a head that is behind from the default branch. If the failure is the pull request's own after all, comment `/nexkit fix <instructions>` on it.
 
 A check names its failing tests when its `results` hold JUnit XML. The default branch does when its failed jobs have error annotations that name tests. When only one side names tests, the usual round runs. When neither does, the command alone decides, so a pull request that breaks another test in the same script also waits. To tell them apart, name the check's JUnit output in its `results` and let your CI's test reporter annotate failures. Pull requests whose checks are not compared this way get the usual fix rounds (see [failing checks the default branch has](base-branch.md#failing-checks-the-default-branch-has)).
 

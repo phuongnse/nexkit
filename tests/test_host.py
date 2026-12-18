@@ -5239,8 +5239,9 @@ class StoppedTest(HostCase):
 
 class WaitEndTest(HostCase):
     """The end of a round's wait for a hold label or for the base branch's failure is the
-    engine's answer, which the sweep carries out in the GitHub host's words: the fix round that
-    waited is counted only when it starts."""
+    engine's answer, which the sweep carries out in the GitHub host's words: a fix round that
+    a hold held back is counted only when it ends, and the end of a base failure's wait starts
+    none."""
 
     def waiting(self, used, cfg=None, store=True, labels=(), **fields):
         """Issue 5's pull request 6, its automatic fix rounds `used`, and a round that waits. With
@@ -5328,50 +5329,38 @@ class WaitEndTest(HostCase):
         wait = {"bug": 77, "workflow": "ci.yml", "branch": "main", "run": 50}
         self.waiting(0, outcome="ci_waiting", ci_wait=wait)
         with mock.patch.object(autopilot, "ci_wait_over", return_value="#77 is closed"):
-            [request] = self.requests(5)
+            # The head is observed first, then the end of the wait.
+            observed, ended = self.requests(5)
+            self.assertEqual(observed["event"]["kind"], "changeObserved")
             self.assertEqual(
-                (request["event"]["kind"], request["event"]["blocker"]),
-                (
-                    "blockerClosed",
-                    "77",
-                ),
+                (ended["event"]["kind"], ended["event"]["blocker"]), ("blockerClosed", "77")
             )
-            step = self.step(5)
-            self.assertEqual((step["state"], step["command"]), ("start", "fix"))
-            step = self.step(5, pilot_with(fix={"max_auto_rounds": 0}))
-            self.assertEqual(step["state"], "waits")
-            self.assertIn("#77 is closed, but it has no automatic fix rounds left", step["reason"])
+            # The wait ends in a review of the head, counted as no round, whatever the limit.
+            for cfg in (None, pilot_with(fix={"max_auto_rounds": 0})):
+                step = self.step(5, cfg)
+                self.assertEqual((step["state"], step["command"]), ("start", "review"))
+                self.assertEqual((step["auto"], step["end_wait"]), ("true", True))
+                self.assertNotIn("count", step)
         # While the wait lasts, nothing ends, and the engine hears nothing.
         with mock.patch.object(autopilot, "ci_wait_over", return_value=None):
             self.assertEqual(self.requests(5), [])
 
-    def test_the_end_of_each_wait_reads_fix_max_auto_rounds_as_it_is_then(self):
-        wait = {"bug": 77, "workflow": "ci.yml", "branch": "main", "run": 50}
-        waits = {
-            "a hold": {"outcome": "held", "held_back": "fix"},
-            "a base failure": {"outcome": "ci_waiting", "ci_wait": wait},
-        }
-        for name, fields in waits.items():
-            with (
-                self.subTest(wait=name),
-                mock.patch.object(autopilot, "ci_wait_over", return_value="#77 is closed"),
-            ):
-                self.setUp()
-                self.waiting(2, **fields)
-                # Two rounds are counted, and the limit is two: a person decides.
-                step = self.step(5)
-                self.assertEqual(step["state"], "waits")
-                self.assertIn("no automatic fix rounds left", step["reason"])
-                # Raised while it waited: the round starts, counted, with the limit read now.
-                raised = pilot_with(fix={"max_auto_rounds": 3})
-                step = self.step(5, raised)
-                started = (step["state"], step["command"], step["count"])
-                self.assertEqual(started, ("start", "fix", True))
-                self.assertEqual(self.requests(5, raised)[-1]["policies"]["fixRounds"], 3)
-                # Lowered again: the round waits for a person once more.
-                step = self.step(5, pilot_with(fix={"max_auto_rounds": 1}))
-                self.assertEqual(step["state"], "waits")
-                self.assertIn("no automatic fix rounds left", step["reason"])
+    def test_the_end_of_a_hold_reads_fix_max_auto_rounds_as_it_is_then(self):
+        self.waiting(2, outcome="held", held_back="fix")
+        # Two rounds are counted, and the limit is two: a person decides.
+        step = self.step(5)
+        self.assertEqual(step["state"], "waits")
+        self.assertIn("no automatic fix rounds left", step["reason"])
+        # Raised while it waited: the round starts, counted, with the limit read now.
+        raised = pilot_with(fix={"max_auto_rounds": 3})
+        step = self.step(5, raised)
+        started = (step["state"], step["command"], step["count"])
+        self.assertEqual(started, ("start", "fix", True))
+        self.assertEqual(self.requests(5, raised)[-1]["policies"]["fixRounds"], 3)
+        # Lowered again: the round waits for a person once more.
+        step = self.step(5, pilot_with(fix={"max_auto_rounds": 1}))
+        self.assertEqual(step["state"], "waits")
+        self.assertIn("no automatic fix rounds left", step["reason"])
 
     def test_a_wait_whose_end_the_engine_refuses_waits_for_a_person(self):
         self.waiting(0, outcome="held", held_back="fix")
@@ -5398,16 +5387,19 @@ class CountTest(RoundCase):
         self.assertEqual(host.required_failed(self.gh, cfg, 5, 6, None), "auto_fix")
         self.assertEqual(host.required_failed(self.gh, cfg, 5, 6, wait), "ci_waiting")
         store_fields(self.gh, 5, rounds={"counted": 2})
-        self.assertEqual(host.required_failed(self.gh, cfg, 5, 6, wait), "needs_human")
+        # The base branch's failure waits even when no round is left, and a failure that is not
+        # the base branch's asks a person.
+        self.assertEqual(host.required_failed(self.gh, cfg, 5, 6, wait), "ci_waiting")
+        self.assertEqual(host.required_failed(self.gh, cfg, 5, 6, None), "needs_human")
 
     def test_required_checks_read_the_base_failure_whatever_the_count(self):
         head = "c" * 40
         cfg = make_config(merge={"auto": True}, fix={"max_auto_rounds": 2})
         wait = {"bug": 77, "workflow": "ci.yml", "branch": "main", "run": 50}
         # Pull request 6 has used both automatic fix rounds, pull request 7 only one. The base
-        # branch's failure is looked up for both, and the engine ignores it when none is left.
+        # branch's failure is looked up for both, and the engine waits for it whatever the count.
         self.gh.add_pull(7, 5, head_sha=head)
-        for pull, used, expected in ((6, 2, "needs_human"), (7, 1, "ci_waiting")):
+        for pull, used, expected in ((6, 2, "ci_waiting"), (7, 1, "ci_waiting")):
             with self.subTest(used=used):
                 self.gh.comment(pull, render_state({"version": 2, "issue": 5, "feedback": None}))
                 store_pending(self.gh, cfg, 5, pull, head, rounds={"counted": used})
@@ -7667,19 +7659,74 @@ class RoundDecideTest(RoundCase):
         self.store(counted=3)
         self.assertEqual(host.released(self.gh, self.cfg, 5, 6, run, HEAD), "used_up")
 
-    def test_the_end_of_a_wait_for_the_base_branch_stores_the_answer(self):
-        wait = {"bug": 77, "workflow": "ci.yml", "branch": "main"}
-        run = {"head": HEAD, "ci_wait": wait}
-        args = (self.gh, self.cfg, 5, 6, run)
-        self.waiting(outcome="ci_waiting", ci_wait=wait)
+    WAIT = {"bug": 77, "workflow": "ci.yml", "branch": "main"}
+
+    def base_ended(self, mergeable=True, behind=False, **options):
+        """What follows the end of item 5's pull request 6's wait for the base branch, read as
+        `autopilot._ci_step` reads the pull request: its head, base and whether it conflicts."""
+        details = {"head": {"sha": HEAD}, "base": {"ref": "main"}, "mergeable": mergeable}
+        if behind:
+            self.gh.compares[(self.gh.branch_sha("main"), HEAD)] = {"behind_by": 1}
+        run = {"head": HEAD, "ci_wait": self.WAIT}
+        return host.base_passes(self.gh, self.cfg, 5, 6, run, details, **options)
+
+    def test_the_end_of_a_wait_for_the_base_branch_stores_a_review_and_counts_no_round(self):
+        self.waiting(outcome="ci_waiting", ci_wait=self.WAIT)
         self.store(counted=1)
-        self.assertEqual(host.base_passes(*args, write=True), "fix")
+        self.assertEqual(self.base_ended(write=True), "review")
         _, doc = self.read()
+        # The observation of the head and the end of the wait are one stored revision.
         self.assertEqual((doc["revision"], doc["rounds"]["counted"]), (3, 1))
-        self.assertTrue(doc["rounds"]["toCount"])
-        self.waiting(outcome="ci_waiting", ci_wait=wait)
+        self.assertNotIn("toCount", doc["rounds"])
+        self.assertEqual((doc["state"], doc["waits"]), ("checking", []))
+        self.assertEqual(runs_of(doc), [])
+        self.assertEqual([a["kind"] for a in doc["pending"]], ["runChecks"])
+
+    def test_the_end_of_a_wait_for_the_base_branch_waits_for_no_fix_round_to_be_left(self):
+        self.waiting(outcome="ci_waiting", ci_wait=self.WAIT)
         self.store(counted=3)
-        self.assertEqual(host.base_passes(*args), "used_up")
+        self.assertEqual(self.base_ended(), "review")
+        self.assertEqual(self.read()[1]["rounds"]["counted"], 3)
+
+    def test_the_end_of_a_wait_for_the_base_branch_updates_a_head_behind_it(self):
+        self.waiting(outcome="ci_waiting", ci_wait=self.WAIT)
+        self.assertEqual(self.base_ended(behind=True, write=True), "update")
+        _, doc = self.read()
+        self.assertEqual([a["kind"] for a in doc["pending"]], ["updateChange"])
+        self.assertEqual(doc["rounds"]["counted"], 0)
+        # With no update left, or with `conflicts.auto_resolve` off, the head is checked as it is.
+        self.cfg["conflicts"]["auto_resolve"] = False
+        self.waiting(outcome="ci_waiting", ci_wait=self.WAIT)
+        self.assertEqual(self.base_ended(behind=True), "review")
+
+    def test_a_head_that_conflicts_at_the_end_of_the_wait_follows_the_conflict_policy(self):
+        self.waiting(outcome="ci_waiting", ci_wait=self.WAIT)
+        self.assertEqual(self.base_ended(mergeable=False, behind=True, write=True), "round")
+        _, doc = self.read()
+        self.assertEqual(runs_of(doc), ["fix"])
+        self.assertTrue(doc["rounds"]["conflictRound"])
+        self.assertEqual(doc["rounds"]["counted"], 0)
+        self.cfg["conflicts"]["auto_resolve"] = False
+        self.waiting(outcome="ci_waiting", ci_wait=self.WAIT)
+        self.assertEqual(self.base_ended(mergeable=False), "waits")
+
+    def test_the_end_of_a_wait_under_a_hold_is_held_until_its_release(self):
+        self.waiting(outcome="ci_waiting", ci_wait=self.WAIT)
+        comment, doc = self.read()
+        held = {**doc, "revision": doc["revision"] + 1, "hold": True}
+        self.assertTrue(item_state.write(self.gh, 5, held, (comment, doc)))
+        self.assertEqual(self.base_ended(write=True), "held")
+        _, doc = self.read()
+        self.assertEqual((doc["state"], doc["pending"], doc["waits"]), ("checking", [], []))
+        self.assertEqual(doc["rounds"]["counted"], 0)
+
+    def test_the_end_of_a_wait_that_is_stored_already_is_carried_out_from_the_state(self):
+        self.waiting(outcome="ci_waiting", ci_wait=self.WAIT)
+        self.assertEqual(self.base_ended(behind=True, write=True), "update")
+        before = copy.deepcopy(self.gh.comments(5))
+        # The engine gets the end of the same wait a second time: it holds the answer already.
+        self.assertEqual(self.base_ended(behind=True, write=True), "update")
+        self.assertEqual(self.gh.comments(5), before)
 
     def test_a_held_conflict_round_released_stores_both_events(self):
         run = {"head": HEAD, "held_back": "conflicts"}
@@ -7712,17 +7759,6 @@ class RoundDecideTest(RoundCase):
         self.assertEqual(host.released(self.gh, self.cfg, 5, 6, run, HEAD, write=True), "fix")
         self.assertEqual(self.gh.comments(5), before)
         self.assertEqual(self.read()[1]["revision"], revision)
-
-    def test_the_end_of_a_wait_that_is_stored_already_is_carried_out_from_the_state(self):
-        wait = {"bug": 77, "workflow": "ci.yml", "branch": "main"}
-        self.waiting(outcome="ci_waiting", ci_wait=wait)
-        run = {"head": HEAD, "ci_wait": wait}
-        args = (self.gh, self.cfg, 5, 6, run)
-        self.assertEqual(host.base_passes(*args, write=True), "fix")
-        before = copy.deepcopy(self.gh.comments(5))
-        # The engine gets the end of the same wait a second time: it holds the answer already.
-        self.assertEqual(host.base_passes(*args, write=True), "fix")
-        self.assertEqual(self.gh.comments(5), before)
 
     def test_a_stopped_round_stores_its_count_given_back(self):
         counts = host.stopped_counts

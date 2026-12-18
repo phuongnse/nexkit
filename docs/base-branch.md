@@ -75,9 +75,9 @@ This section covers a pull request whose failing checks are the default branch's
 
 While autopilot's `bug` issue for a workflow of `merge.after_workflows` or `autopilot.watch_workflows` is open, every pull request branched from the default branch holds that failure. A fix round on each would fix it again in its own way, or change nothing. So a pull request into the default branch whose issue is in autopilot's scope gets no automatic fix round for that failure. It waits instead. [CI on the default branch](ci-on-the-default-branch.md) says what the `bug` issue holds.
 
-- The round ends as `ci_waiting`, uses none of `fix.max_auto_rounds`, and mentions nobody. Its comment, the state comment, `nexkit status` (state `waiting`) and the autopilot sweep name the `bug` issue.
+- The round ends as `ci_waiting`, uses none of `fix.max_auto_rounds`, waits even when none is left, and mentions nobody. Its comment, the state comment, `nexkit status` (state `waiting`) and the autopilot sweep name the `bug` issue.
 - The issue keeps its place within `autopilot.max_parallel`. The `bug` issue it waits for, and its parts, never wait for a place: they start even when the waiting issues fill the limit. Once started, the `bug` issue counts toward the limit, so nothing else starts beyond it.
-- The wait ends when the workflow passes on the default branch again, in its newest run that passed or failed, which must be the reported run or a newer one, or when the `bug` issue is closed. The next sweep then starts the automatic fix round, `fix (auto)`, which counts toward `fix.max_auto_rounds` like any other and merges the default branch first. When no automatic round is left, a person decides. [Autopilot](autopilot.md#autopilot) describes the sweep's side.
+- The wait ends when the workflow passes on the default branch again, in its newest run that passed or failed, which must be the reported run or a newer one, or when the `bug` issue is closed. The next sweep then starts `review (auto)`, which counts no fix round, after it updates a head that lacks the default branch's latest commit under `conflicts.auto_resolve`. A conflict follows the conflict policy. A review that still fails gets the usual fix round. [Autopilot](autopilot.md#autopilot) describes the sweep's side.
 
 ### When a failure is the same
 

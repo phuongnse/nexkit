@@ -147,6 +147,10 @@ INVARIANTS = {
     "no hold, stop and the branch is updated when the conflict policy is not `person` and "
     "`conflictRounds` has an update left: one `updateChange`, the item staying in `checking`; "
     "otherwise a step in `checking` asks for no update",
+    "base-end": "the end of a wait for the base branch's failure on a due fix round checks the "
+    "item again, or follows the conflict policy: it issues no fix round, counts none and marks "
+    "none `toCount`, and the checks, or the update of a head observed behind, wait for a hold's "
+    "end",
     "accept-again": "an accept refused for a reason that waits for a person is asked for again "
     "only when the latest observation says the current version is acceptable, with no conflict, "
     "no hold and no review-only item, and the version was not refused while acceptable",
@@ -225,7 +229,8 @@ def counting(rounds):
 ROLES = ["decides", "writer", "reader", "outside"]
 # The waits that pause a run for a time or a limit's reset, which its tick ends.
 TIMED_LIMITS = ("time", "usageLimit", "githubLimit")
-# The waits whose end starts a due or carried fix round.
+# The waits whose end carries a due or carried fix round on: the end of `baseFailure` runs the
+# round's checks again instead of issuing the fix round (`base-end`).
 ENDS = {"baseFailure", "start", *TIMED_LIMITS}
 # How long after the first refusal for required checks a walk's tick comes: around the six
 # hours that end the wait.
@@ -1860,6 +1865,7 @@ class Walker:
         self.accept_conflict(state, event, answer, done, given, flag, info)
         self.accept_behind(state, event, answer, done, given, flag, info)
         self.accept_again(state, event, answer, flag, info)
+        self.base_end(state, event, answer, {**self.defaults, **eff}, flag, info)
         self.behind_checks(state, event, answer, {**self.defaults, **eff}, flag, info)
         # automatic: a round that its checks or its review judged is counted, so only a fix
         # round issued in the same step is automatic after it.
@@ -2106,6 +2112,31 @@ class Walker:
             flag("accept-again", "an accept is asked for again under a hold or a review", info)
         elif state.get("refusedAcceptable") == version:
             flag("accept-again", "an accept is asked for again for a version refused as such", info)
+
+    def base_end(self, state, event, answer, eff, flag, info):
+        """The invariants of the end of a wait for the base branch's failure on a due fix round:
+        the item is checked again, or the conflict policy acts, and no fix round is issued."""
+        if state is None or event["kind"] != "blockerClosed" or not answer["changed"]:
+            return
+        waited = any(
+            w["for"] == "baseFailure" and w["on"] == event["blocker"] for w in state["waits"]
+        )
+        if not (waited and state["state"] == "fixing" and state["rounds"].get("due")):
+            return
+        new, old, rounds = answer["state"], state["rounds"], answer["state"]["rounds"]
+        if any(w["for"] == "baseFailure" and w["on"] == event["blocker"] for w in new["waits"]):
+            flag("base-end", "the end of the wait left the wait", info)
+        issued = [a for a in answer["actions"] if a["kind"] == "runAgent" and a["stage"] == "fix"]
+        if issued and not conflict_began(old, rounds):
+            flag("base-end", "the end of a base failure's wait issued a fix round", info)
+        if rounds["counted"] != old["counted"] or rounds.get("toCount"):
+            flag("base-end", "the end of a base failure's wait counted a fix round", info)
+        if new["state"] not in ("checking", *self.tc.CONFLICTS[eff["conflicts"]]):
+            flag("base-end", f"the end of a base failure's wait went to {new['state']}", info)
+        elif new["state"] == "checking" and not (new["hold"] or new["attention"]):
+            pending = [a["kind"] for a in new["pending"]]
+            if "runChecks" not in pending and "updateChange" not in pending:
+                flag("base-end", "the end of a base failure's wait left the checks unstarted", info)
 
     def behind_checks(self, state, event, answer, eff, flag, info):
         """The invariants of checks that run on a version observed behind its base: they stop and

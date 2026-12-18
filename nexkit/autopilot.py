@@ -3634,9 +3634,11 @@ def _cause(gh, step):
     return f"{issue}#issuecomment-{latest}" if latest else issue
 
 
-def start(gh, step, workflow, ref, now=None):
+def start(gh, step, workflow, ref, now=None, cfg=None):
     """Start a step's command, after posting its answers, and record it on the issue.
-    Returns a line for the log."""
+    Returns a line for the log. A step of an `update` brings the pull request's branch up to
+    date with its base on GitHub first, which starts the review (`_update_then_review`); `cfg`
+    is the configuration for the engine, which it asks only then."""
     command, target = step["command"], step["target"]
     if step.get("answers"):
         post_answers(gh, target, step["answers"], step.get("replan", False))
@@ -3645,10 +3647,16 @@ def start(gh, step, workflow, ref, now=None):
     inputs = {"command": command, "number": str(target), "note": step["note"], "auto": auto}
     # The wait ends before the dispatch, so a failure between the two never starts a round that
     # the next sweep starts again; a dispatch that fails takes the end back. The engine counts
-    # the round when it starts.
-    undo = _end_wait(gh, target) if step.get("count") else None
+    # a round when it ends, so nothing is counted here.
+    undo = _end_wait(gh, target) if step.get("count") or step.get("end_wait") else None
     try:
-        started = dispatches.send(gh, workflow, ref, inputs, dispatches.START)
+        if step.get("update"):
+            failed = _update_then_review(gh, cfg, step, workflow, ref, undo)
+            if failed:
+                return failed
+            started = {}
+        else:
+            started = dispatches.send(gh, workflow, ref, inputs, dispatches.START)
     except GitHubError:
         if undo:
             undo()
@@ -3680,6 +3688,36 @@ def start(gh, step, workflow, ref, now=None):
     )
     _save_record(gh, step, record, text, now)
     return f"Started /nexkit {command} on #{target}: {logged(step['reason'])}."
+
+
+def _update_then_review(gh, cfg, step, workflow, ref, undo):
+    """Bring the branch of the pull request that `step` targets up to date with its base on
+    GitHub and start `/nexkit review` on the new commit, as the engine asked (`updateChange`),
+    which `maintain.update_branch` carries out; the latest round's run records it. An update
+    that GitHub refuses takes the end of the wait back and goes to the engine, which hands the
+    pull request to a person (`host.update_failed`). Returns None, or a line for the log
+    saying why nothing started."""
+    # `maintain` and `host` import this module.
+    from .host import Refused, update_failed
+    from .maintain import update_branch
+
+    pull = step["target"]
+    comments = gh.comments(pull)
+    rounds = [(comment, run) for comment, run in run_comments(comments) if "round" in run]
+    comment, row = rounds[-1] if rounds else (None, {})
+    target = {"pr": pull, "head": step["head"], "base": step["base"]}
+    why = update_branch(gh, target, row, cfg["conflicts"]["max_rounds"], workflow, ref, left=True)
+    if why:
+        if undo:
+            undo()
+        try:
+            update_failed(gh, cfg, step["number"], pull, why, write=True)
+        except Refused as error:
+            why = f"{why} {error}"
+        return f"Could not update pull request #{pull} from `{step['base']}`: {logged(why)}"
+    if comment is not None:
+        edit_run(gh, pull, comment, row, comments=comments)
+    return None
 
 
 def close_pull(gh, pull, text):
@@ -5803,9 +5841,9 @@ def ci_wait_message(wait):
         "or neither side names a failing test. So NexKit starts no fix round for it here. "
         "Once "
         f"`{workflow}` "
-        f"passes on `{branch}` again, or #{bug} is closed, NexKit autopilot starts the "
-        f"automatic fix round, which merges `{branch}` first. Waiting uses no automatic fix "
-        "round."
+        f"passes on `{branch}` again, or #{bug} is closed, NexKit autopilot checks and "
+        f"reviews the pull request again, after updating it from `{branch}` when it is "
+        "behind. Waiting uses no automatic fix round."
     )
 
 
@@ -5866,36 +5904,53 @@ def ci_wait_over(gh, wait):
 
 def _ci_step(gh, cfg, issue, pull, run, start, write=False):
     """The step for a pull request whose round waits for a bug issue about the default
-    branch: it waits while the wait lasts, then gets the automatic fix round it waited
-    for, which merges the base branch and counts toward `fix.max_auto_rounds`, as the
-    engine decides once the wait ends (`host.base_passes`). An issue whose next step the
-    engine refuses to decide waits for a person, alone. With `write`, the engine's answer is
-    stored."""
+    branch: it waits while the wait lasts, then its checks and review run again on its head,
+    counting no fix round, as the engine decides once the wait ends (`host.base_passes`):
+    `/nexkit review`, or the update of a head that lacks the base branch's tip, which starts
+    that review; or, for a head that conflicts with its base, what the conflict policy says,
+    a conflict round or a wait for a person. An issue whose next step the engine refuses to
+    decide waits for a person, alone. With `write`, the engine's answer is stored."""
+    # `maintain` imports this module.
     from .host import Refused, base_passes, refused_reason
+    from .maintain import conflict_note
 
     wait = run.get("ci_wait") or {}
     over = ci_wait_over(gh, wait)
     if over is None:
         reason = f"pull request #{pull} {ci_wait_reason(wait)}"
         return _step(issue, "waits", reason, person=False, ci_bug=wait["bug"])
+    details = gh.pull(pull)
     try:
-        ends = base_passes(gh, cfg, issue["number"], pull, run, write=write)
+        ends = base_passes(gh, cfg, issue["number"], pull, run, details, write=write)
     except Refused as error:
         return _step(issue, "waits", refused_reason(error))
-    if ends == "used_up":
-        do = f"comment `/nexkit fix` on pull request #{pull} for its failing checks"
-        reason = person(do, f"{over}, but it has no automatic fix rounds left")
-        return _step(issue, "waits", reason)
-    reason = f"{over}, so pull request #{pull} gets the automatic fix round it waited for"
-    fields = {**start, "target": pull, "auto": "true", "count": True}
-    return _step(issue, "start", reason, command="fix", **fields)
+    fields = {**start, "target": pull, "auto": "true", "end_wait": True}
+    if ends == "review":
+        reason = f"{over}, so pull request #{pull} is checked and reviewed again"
+        return _step(issue, "start", reason, command="review", **fields)
+    if ends == "update":
+        head = (details.get("head") or {}).get("sha")
+        base = (details.get("base") or {}).get("ref") or ""
+        reason = f"{over}, so pull request #{pull} is updated from `{base}` and then reviewed"
+        fields.update(update=True, head=head, base=base)
+        return _step(issue, "start", reason, command="review", **fields)
+    if ends == "round":
+        base = (details.get("base") or {}).get("ref") or ""
+        fields.update(auto="conflicts", note=conflict_note(base))
+        reason = f"{over}, so pull request #{pull} gets the round that resolves its conflicts"
+        return _step(issue, "start", reason, command="fix", **fields)
+    if ends == "held":
+        reason = f"{over}, and its checks start once the label that holds this issue is gone"
+        return _step(issue, "waits", reason, person=False)
+    # Why, from the same read of the pull request that the engine decided on.
+    return _step(issue, "waits", _conflict_wait(gh, cfg, issue["number"], pull, details))
 
 
 def _end_wait(gh, pull):
-    """End the base-branch wait of a pull request in its state comment before the automatic fix
-    round it waited for starts. The engine counts that round when it starts it
-    (`host.released`, `host.base_passes`), so nothing is counted here. Returns what takes the end
-    back, or None when there is no state comment or no wait."""
+    """End the base-branch wait of a pull request in its state comment before the round that
+    follows it starts: the review of its head, or the conflict round. The engine counts a
+    conflict round when it ends (`host.base_passes`), so nothing is counted here. Returns what
+    takes the end back, or None when there is no state comment or no wait."""
     comment_id, state = read_state(gh.comments(pull))
     if not state or "ci_wait" not in state:
         return None
@@ -5937,7 +5992,7 @@ def carry_out(gh, cfg, step, workflow, ref):
             if state == "close":
                 return close(gh, cfg, step, workflow, ref)
             if state == "start":
-                return [start(gh, step, workflow, ref)]
+                return [start(gh, step, workflow, ref, cfg=cfg)]
             # `report` holds what a merge leads to; it imports this module.
             from .report import merge_waiting
 

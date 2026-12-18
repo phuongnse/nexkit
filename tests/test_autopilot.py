@@ -5471,6 +5471,9 @@ class CIWaitTests(AutopilotCase):
     def fixes(self):
         return [d["inputs"] for d in self.gh.dispatches if d["inputs"]["command"] == "fix"]
 
+    def reviews(self):
+        return [d["inputs"] for d in self.gh.dispatches if d["inputs"]["command"] == "review"]
+
     def test_the_bug_issue_records_the_failed_commands_of_the_latest_failed_attempt(self):
         self.assertEqual(autopilot.failed_commands(self.LOG), ["make test"])
         timed_out = (
@@ -5568,59 +5571,115 @@ class CIWaitTests(AutopilotCase):
         self.assertEqual(steps[self.bug]["state"], "waits")
         self.assertIn("issues are in progress (max_parallel)", steps[self.bug]["reason"])
 
-    def test_each_waiting_pull_request_gets_one_round_that_merges_main_once_it_passes(self):
-        from nexkit.context import _after_failed_checks
-
+    def test_each_waiting_pull_request_is_checked_and_reviewed_once_main_passes(self):
         pulls = {5: self.open_pull(5, 10), 7: self.open_pull(7, 11)}
         for issue, pull in pulls.items():
             self.assertEqual(self.report_round(issue, pull)["outcome"], "ci_waiting")
         self.ci_run("success", 52)
         self.sweep(self.cfg)
+        # No fix round starts or counts: each pull request is checked and reviewed again.
+        self.assertEqual(self.fixes(), [])
         self.assertEqual(
-            self.fixes(),
-            [{"command": "fix", "number": str(p), "note": "", "auto": "true"} for p in (10, 11)],
+            self.reviews(),
+            [{"command": "review", "number": str(p), "note": "", "auto": "true"} for p in (10, 11)],
         )
         for issue, pull in pulls.items():
-            state = self.state(pull)
-            self.assertEqual((counted(self.gh, issue), under_way(self.gh, issue)), (0, True))
-            self.assertNotIn("ci_wait", state)
-            # The round is an automatic round after failing checks, so it merges `main`.
-            inputs = {"command": "fix", "number": str(pull), "note": "", "auto": "true"}
+            self.assertEqual((counted(self.gh, issue), under_way(self.gh, issue)), (0, False))
+            self.assertNotIn("ci_wait", self.state(pull))
+            inputs = {"command": "review", "number": str(pull), "note": "", "auto": "true"}
             decision = route(
                 self.gh, "workflow_dispatch", {"sender": {"login": BOT_LOGIN}}, inputs, cfg=self.cfg
             )
-            self.assertEqual((decision["action"], decision["auto"]), ("fix", True))
-            self.assertTrue(_after_failed_checks(decision, self.gh.comments(pull)))
-        [record] = self.gh.comments_matching(5, "NexKit autopilot started `/nexkit fix` on #10")
+            self.assertEqual((decision["action"], decision["auto"]), ("review", True))
+        [record] = self.gh.comments_matching(5, "NexKit autopilot started `/nexkit review` on #10")
         self.assertIn("`ci.yml` passes on `main` again", record["body"])
         # The next sweep does not start it again before it runs.
         self.sweep(self.cfg)
-        self.assertEqual(len(self.fixes()), 2)
+        self.assertEqual(len(self.reviews()), 2)
 
-    def test_a_failed_dispatch_of_the_round_waited_for_takes_the_end_of_the_wait_back(self):
+    def resolving(self):
+        """The configuration with `conflicts.auto_resolve` on, which updates a head behind."""
+        return {**self.cfg, "conflicts": {"auto_resolve": True, "max_rounds": 2}}
+
+    def test_a_head_behind_main_is_updated_at_the_end_of_the_wait_and_the_update_starts_a_review(
+        self,
+    ):
         pull = self.open_pull(5, 10)
         self.assertEqual(self.report_round(5, pull)["outcome"], "ci_waiting")
         self.ci_run("success", 52)
-        # GitHub refuses the round, not the `step` run that starts it.
+        # GitHub's comparison says the head lacks the tip of `main`.
+        self.gh.compares[(self.gh.branch_sha("main"), self.HEAD)] = {"behind_by": 1}
+        self.sweep(self.resolving())
+        self.assertEqual(self.gh.updated, [(pull, self.HEAD)])
+        # The update starts the review, which carries an earlier approval over; no fix round.
+        [review] = self.reviews()
+        self.assertEqual((review["number"], review["auto"]), (str(pull), "true,carry"))
+        self.assertEqual(self.fixes(), [])
+        self.assertEqual((counted(self.gh, 5), under_way(self.gh, 5)), (0, False))
+        self.assertNotIn("ci_wait", self.state(pull))
+        # The round that waited records the update and the review it started.
+        [round_] = self.gh.run_comments(pull)
+        self.assertEqual(round_["run"]["outcome"], "ci_waiting")
+        self.assertTrue(round_["run"]["updated_branch"])
+        self.assertEqual(round_["run"]["next"]["command"], "review")
+        # The engine holds the update as pending until the review's run reports its result.
+        doc = item_state.read(self.gh, 5)[1]
+        self.assertIn("updateChange", [a["kind"] for a in doc["pending"]])
+
+    def test_a_head_that_conflicts_when_the_wait_ends_follows_the_conflict_policy(self):
+        pull = self.open_pull(5, 10)
+        self.assertEqual(self.report_round(5, pull)["outcome"], "ci_waiting")
+        self.ci_run("success", 52)
+        self.gh.pulls[pull]["mergeable"] = False
+        # With `conflicts.auto_resolve` off, a person decides, and nothing starts.
+        [step] = [s for s in autopilot.preview(self.gh, self.cfg)[1] if s["number"] == 5]
+        self.assertEqual(step["state"], "waits")
+        off = "It conflicts with `main`, and with `conflicts.auto_resolve` off"
+        self.assertIn(off, step["reason"])
+        # With it on, the conflict round starts, counted when it ends, and the wait is over.
+        self.sweep(self.resolving())
+        [fix] = self.fixes()
+        self.assertEqual((fix["number"], fix["auto"]), (str(pull), "conflicts"))
+        self.assertEqual(self.reviews(), [])
+        self.assertEqual(counted(self.gh, 5), 0)
+        self.assertNotIn("ci_wait", self.state(pull))
+
+    def test_an_update_that_github_refuses_at_the_end_of_the_wait_goes_to_the_engine(self):
+        pull = self.open_pull(5, 10)
+        self.assertEqual(self.report_round(5, pull)["outcome"], "ci_waiting")
+        self.ci_run("success", 52)
+        self.gh.compares[(self.gh.branch_sha("main"), self.HEAD)] = {"behind_by": 1}
+        with mock.patch.object(self.gh, "update_branch", side_effect=GitHubError(422, "Nope")):
+            lines = self.sweep(self.resolving())
+        self.assertTrue(any(f"Could not update pull request #{pull}" in line for line in lines))
+        self.assertEqual((self.fixes(), self.reviews()), ([], []))
+        # The engine hands the item to a person, and the wait that ended is back.
+        self.assertEqual(item_state.read(self.gh, 5)[1]["state"], "ready")
+        self.assertEqual(self.state(pull)["ci_wait"]["bug"], self.bug)
+
+    def test_a_failed_dispatch_of_the_review_takes_the_end_of_the_wait_back(self):
+        pull = self.open_pull(5, 10)
+        self.assertEqual(self.report_round(5, pull)["outcome"], "ci_waiting")
+        self.ci_run("success", 52)
+        # GitHub refuses the review, not the `step` run that starts it.
         dispatch = self.gh.dispatch
 
         def refusing(workflow, ref, inputs, run_details=False):
-            if inputs["command"] == "fix":
+            if inputs["command"] == "review":
                 raise GitHubError(502, "Bad gateway")
             return dispatch(workflow, ref, inputs, run_details)
 
         self.gh.dispatch = refusing
         lines = self.sweep(self.cfg)
-        self.assertTrue(any("Could not start /nexkit fix on #10" in line for line in lines))
+        self.assertTrue(any("Could not start /nexkit review on #10" in line for line in lines))
         state = self.state(pull)
-        # The engine issued the round and counts it when it ends, and the pull request's wait
-        # stands until the round starts.
+        # The engine counts nothing, and the pull request's wait stands until the review starts.
         self.assertEqual((counted(self.gh, 5), state["ci_wait"]["bug"]), (0, self.bug))
-        # The next sweep starts it, and the round is not counted before it ends.
+        # The next sweep starts it.
         self.gh.dispatch = dispatch
         self.sweep(self.cfg)
-        self.assertEqual([f["number"] for f in self.fixes()], ["10"])
-        self.assertEqual((counted(self.gh, 5), under_way(self.gh, 5)), (0, True))
+        self.assertEqual([f["number"] for f in self.reviews()], ["10"])
+        self.assertEqual((counted(self.gh, 5), under_way(self.gh, 5)), (0, False))
         # An end of the wait that fails starts nothing, so the next sweep cannot start it twice.
         self.gh.dispatches.clear()
         other = self.open_pull(7, 11)
@@ -5629,7 +5688,7 @@ class CIWaitTests(AutopilotCase):
         self.ci_run("success", 54)
         with mock.patch.object(autopilot, "save_state", side_effect=GitHubError(502, "Bad")):
             self.sweep(self.cfg)
-        self.assertEqual(self.fixes(), [])
+        self.assertEqual(self.reviews(), [])
 
     def test_a_report_that_changes_the_state_while_a_sweep_ends_the_wait_keeps_both(self):
         pull = self.open_pull(5, 10)
@@ -5696,33 +5755,27 @@ class CIWaitTests(AutopilotCase):
         self.assertEqual(len(counter), item_state.TRIES)
         self.assertEqual(autopilot.find_record(self.gh.comments(5))[1], {"basis": len(counter)})
 
-    def test_a_round_waited_for_that_ends_without_a_report_starts_as_the_same_kind(self):
-        from nexkit.context import _after_failed_checks
-
+    def test_a_review_started_at_the_end_of_the_wait_that_never_runs_starts_as_the_same_kind(self):
         pull = self.open_pull(5, 10)
         self.report_round(5, pull)
         self.ci_run("success", 52)
         self.sweep(self.cfg)
-        [fix] = self.fixes()
-        # The round runs, and its runner is lost before it reports.
+        [review] = self.reviews()
+        # The review runs, and its runner is lost before it reports.
         url = "https://github.com/acme/app/actions/runs/90"
         self.gh.runs[90] = {"status": "completed", "conclusion": "failure"}
-        row = {"round": 2, "url": url, "trigger": "fix (auto)", "status": "running"}
+        row = {"round": 2, "url": url, "trigger": "review (auto)", "status": "running"}
         self.gh.comment(pull, render_run(row))
         self.sweep(self.cfg)
-        again = self.fixes()[1]
-        self.assertEqual(again["auto"], fix["auto"])
-        decision = route(
-            self.gh, "workflow_dispatch", {"sender": {"login": BOT_LOGIN}}, again, cfg=self.cfg
-        )
-        self.assertTrue(_after_failed_checks(decision, self.gh.comments(pull)))
+        self.assertEqual(self.reviews()[1]["auto"], review["auto"])
+        self.assertEqual(self.fixes(), [])
 
     def test_closing_the_bug_issue_ends_the_wait(self):
         pull = self.open_pull(5, 10)
         self.report_round(5, pull)
         self.gh.close_issue(self.bug, "not_planned")
         self.sweep(self.cfg)
-        self.assertEqual([f["number"] for f in self.fixes()], [str(pull)])
+        self.assertEqual([f["number"] for f in self.reviews()], [str(pull)])
 
     def test_a_run_of_main_still_running_again_does_not_end_the_wait(self):
         pull = self.open_pull(5, 10)
@@ -5733,11 +5786,11 @@ class CIWaitTests(AutopilotCase):
         history.insert(0, history.pop())
         history[1]["status"] = "in_progress"
         self.sweep(self.cfg)
-        self.assertEqual(self.fixes(), [])
+        self.assertEqual(self.reviews(), [])
         # It passes this time.
         history[1].update(status="completed", conclusion="success", run_attempt=3)
         self.sweep(self.cfg)
-        self.assertEqual([f["number"] for f in self.fixes()], [str(pull)])
+        self.assertEqual([f["number"] for f in self.reviews()], [str(pull)])
 
     def test_other_failures_get_the_usual_fix_round_while_the_bug_issue_is_open(self):
         # One check fails that `main` passes.
@@ -5791,8 +5844,6 @@ class CIWaitTests(AutopilotCase):
         self.assertNotIn("ci_wait", self.state(pull))
 
     def test_a_required_check_failing_as_main_does_while_a_merge_waits_waits_too(self):
-        from nexkit.context import _after_failed_checks
-
         # Issue 5's and issue 7's approved pull requests wait for the required check
         # `Unit tests`, a job of `ci.yml`, which then fails in `make test`: for `#10` in the
         # test that fails on `main`, for `#11` in a test of its own.
@@ -5849,18 +5900,14 @@ class CIWaitTests(AutopilotCase):
         self.assertEqual((step["state"], step["person"]), ("waits", False))
         self.sweep(self.cfg)
         self.assertEqual(len(self.fixes()), 1)
-        # `ci.yml` passes on `main` again: `#10` gets the counted round, which merges `main`.
+        # `ci.yml` passes on `main` again: `#10` is checked and reviewed again, with no fix round.
         self.ci_run("success", 52)
         self.sweep(self.cfg)
+        self.assertEqual(len(self.fixes()), 1)
         self.assertEqual(
-            self.fixes()[1:], [{"command": "fix", "number": "10", "note": "", "auto": "true"}]
+            self.reviews(), [{"command": "review", "number": "10", "note": "", "auto": "true"}]
         )
-        self.assertEqual((counted(self.gh, 5), under_way(self.gh, 5)), (0, True))
-        inputs = self.fixes()[1]
-        decision = route(
-            self.gh, "workflow_dispatch", {"sender": {"login": BOT_LOGIN}}, inputs, cfg=self.cfg
-        )
-        self.assertTrue(_after_failed_checks(decision, self.gh.comments(10)))
+        self.assertEqual((counted(self.gh, 5), under_way(self.gh, 5)), (0, False))
         self.assertFalse(self.gh.comments_matching(5, "@olivia"))
         self.assertFalse(self.gh.comments_matching(10, "@olivia"))
 

@@ -512,6 +512,7 @@ class Events:
         if not waits:
             return False
         self.s["waits"] = [wait for wait in self.s["waits"] if wait not in waits]
+        self.base_ended(waits)
         self.resume()
         return True
 

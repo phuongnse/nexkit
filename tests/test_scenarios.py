@@ -8012,9 +8012,10 @@ class ScenarioTests(unittest.TestCase):
             if inputs["command"] == "plan":
                 return plan()
             # Every implement round fails in `make test`: in the test that fails on `main`,
-            # except issue 8's, which breaks a test of its own. The fix rounds pass.
-            found = done(checks=inputs["command"] == "fix")
-            if inputs["command"] != "fix":
+            # except issue 8's, which breaks a test of its own. Once `main` is fixed, the pull
+            # requests that waited for it pass on a review; issue 8's fix round passes.
+            found = done(checks=inputs["command"] in ("fix", "review"))
+            if inputs["command"] == "go":
                 own = int(inputs["number"]) == 8
                 test = "cart.test.ts::empties the cart" if own else "orders.test.ts::adds tax"
                 found["checks"][0]["failed_tests"] = [test]
@@ -8044,18 +8045,20 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(played[0], ("plan", bug))
         self.assertEqual(outcomes[("go", bug)], "auto_fix")
         for number in (5, 6, 7):
-            # Each waited, used no round while it did, then got one round that merged.
+            # Each waited, used no round while it did, then was checked and reviewed again,
+            # with no fix round, and merged.
             self.assertEqual(outcomes[("go", number)], "ci_waiting")
-            self.assertEqual(outcomes[("fix", pulls[number])], "merged")
-            self.assertEqual(counted(pipe.gh, number), 1)
+            self.assertEqual(outcomes[("review", pulls[number])], "merged")
+            self.assertNotIn(("fix", pulls[number]), outcomes)
+            self.assertEqual(counted(pipe.gh, number), 0)
             triggers = [run["trigger"] for _, run in run_comments(pipe.gh.comments(pulls[number]))]
-            self.assertEqual(triggers, ["implement (autopilot)", "fix (auto)"])
-        self.assertLess(played.index(("fix", pulls[bug])), played.index(("fix", pulls[5])))
+            self.assertEqual(triggers, ["implement (autopilot)", "review (auto)"])
+        self.assertLess(played.index(("fix", pulls[bug])), played.index(("review", pulls[5])))
         # Issue 8's failure is its own, in the same script: it gets its round at once,
         # not after the wait the others get theirs after.
         self.assertEqual(outcomes[("go", 8)], "auto_fix")
         self.assertEqual(outcomes[("fix", pulls[8])], "merged")
-        self.assertLess(played.index(("fix", pulls[8])), played.index(("fix", pulls[5])))
+        self.assertLess(played.index(("fix", pulls[8])), played.index(("review", pulls[5])))
         self.assertTrue(all(pipe.gh.issues[n]["state"] == "closed" for n in (5, 6, 7, 8, bug)))
         for number in (5, 6, 7, 8, bug, *pulls.values()):
             self.assertFalse(pipe.gh.comments_matching(number, "a person is needed"))
@@ -8101,9 +8104,9 @@ class ScenarioTests(unittest.TestCase):
                 bug = autopilot.ci_workflow(pipe.gh.issues[int(inputs["number"])])
                 return plan(too_large=True, split=parts) if split and bug else plan()
             # Every implement round fails in the test that fails on `main`; the fix rounds
-            # pass.
-            found = done(checks=inputs["command"] == "fix")
-            if inputs["command"] != "fix":
+            # and the reviews after the wait pass.
+            found = done(checks=inputs["command"] in ("fix", "review"))
+            if inputs["command"] == "go":
                 found["checks"][0]["failed_tests"] = ["orders.test.ts::adds tax"]
                 found["working"] = turn_main_red
             return found
@@ -8124,15 +8127,19 @@ class ScenarioTests(unittest.TestCase):
             self.assertEqual(outcomes[("go", number)], "ci_waiting")
         # The pull requests waiting for it hold every place, and the bug issue starts all
         # the same; once it is merged, they get their round.
-        self.assertLess(played.index(("plan", bug)), played.index(("fix", pulls[5])))
+        self.assertLess(played.index(("plan", bug)), played.index(("review", pulls[5])))
         fixing = [n for n in pipe.gh.issues if pipe.gh.parent_issue(n)] if split else [bug]
         self.assertEqual(len(fixing), 2 if split else 1)
         # The first part, or the bug issue itself, fixes `main`, and that ends the wait.
-        self.assertLess(played.index(("go", min(fixing))), played.index(("fix", pulls[5])))
+        self.assertLess(played.index(("go", min(fixing))), played.index(("review", pulls[5])))
         for number in fixing:
             self.assertEqual(outcomes[("fix", pulls[number])], "merged")
         for number in (5, 6, 7):
-            self.assertEqual(outcomes[("fix", pulls[number])], "merged")
+            # Checked and reviewed again, with no automatic fix round counted.
+            self.assertEqual(outcomes[("review", pulls[number])], "merged")
+            self.assertEqual(counted(pipe.gh, number), 0)
+            triggers = [run["trigger"] for _, run in run_comments(pipe.gh.comments(pulls[number]))]
+            self.assertEqual(triggers, ["implement (autopilot)", "review (auto)"])
         done_ = (5, 6, 7, bug, *fixing)
         self.assertTrue(all(pipe.gh.issues[n]["state"] == "closed" for n in done_), played)
         for number in (*done_, *pulls.values()):
@@ -8201,9 +8208,9 @@ class ScenarioTests(unittest.TestCase):
         def script(pipe, inputs):
             if inputs["command"] == "plan":
                 return plan()
-            # Issue 5's implement round fails in the test that fails on `main`; the fix
-            # rounds pass.
-            found = done(checks=inputs["command"] == "fix" or int(inputs["number"]) != 5)
+            # Issue 5's implement round fails in the test that fails on `main`; the review
+            # after the wait passes.
+            found = done(checks=inputs["command"] != "go" or int(inputs["number"]) != 5)
             if not found["checks"][0]["passed"]:
                 found["checks"][0]["failed_tests"] = ["orders.test.ts::adds tax"]
             return found
@@ -8255,10 +8262,11 @@ class ScenarioTests(unittest.TestCase):
         self.assertLess(played.index(("plan", bug)), played.index(("go", 5)))
         pulls = {issue_from_branch(p["head"]["ref"]): n for n, p in pipe.gh.pulls.items()}
         outcomes = {(c, n): o for c, n, o in pipe.played if c != "plan"}
-        # Issue 5's pull request waited for the bug issue, then got its round after it.
+        # Issue 5's pull request waited for the bug issue, then was reviewed again after it.
         self.assertEqual(outcomes[("go", 5)], "ci_waiting")
-        self.assertEqual(outcomes[("fix", pulls[5])], "merged")
-        self.assertLess(played.index(("go", bug)), played.index(("fix", pulls[5])))
+        self.assertEqual(outcomes[("review", pulls[5])], "merged")
+        self.assertEqual(counted(pipe.gh, 5), 0)
+        self.assertLess(played.index(("go", bug)), played.index(("review", pulls[5])))
         self.assertTrue(all(pipe.gh.issues[n]["state"] == "closed" for n in (5, bug)))
         # Two merges, and NexKit started no workflow after either.
         self.assertEqual(len(pipe.gh.merged), 2)

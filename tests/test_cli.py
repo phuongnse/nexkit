@@ -2026,7 +2026,8 @@ class PipelineCommandTests(unittest.TestCase):
         # `route` refuses a `/nexkit go` that autopilot started: the issue's pull request
         # is open. A sweep that waits for this run to end finds the command lost.
         self.gh.add_pull(6, 5)
-        round_stored(self.gh, self.config(), 5, 6)
+        # `ready` holds no run, so the engine refuses the go for the open change.
+        round_stored(self.gh, self.config(), 5, 6, state="ready")
         inputs = {"command": "go", "number": "5", "note": "", "auto": "autopilot"}
         event = {"inputs": inputs, "sender": {"login": "nexkit-acme[bot]"}}
         with mock.patch.dict(os.environ, {"GITHUB_RUN_ID": "81"}):

@@ -31,10 +31,12 @@ from nexkit import (
     maintain,
     program,
     progress,
+    protocol,
     status,
 )
 from nexkit import config as configuration
 from nexkit import report as reports
+from nexkit import route as routes
 from nexkit.github import GitHubError
 from nexkit.protocol.size import LONGEST, MOST
 from nexkit.report import NO_CHANGE_PLAN, TOO_LARGE, report
@@ -477,6 +479,15 @@ def round_requests(answer):
     while requests and requests[0].get("event", {}).get("kind") == "created":
         requests.pop(0)
     return requests
+
+
+# The reason codes of the engine's step answer, from the protocol's schema.
+REASON_CODES = protocol.load("calls/step.answer.schema.json")["properties"]["reason"]["enum"]
+
+
+def missing(table, codes):
+    """The codes of `codes` that the wording `table` has no entry for."""
+    return [code for code in codes if code not in table]
 
 
 def asked_step(answer):
@@ -2252,19 +2263,65 @@ class StoredReadTest(TestCase):
         self.gh.comment(42, f"### NexKit state\n\n{item_state.PREFIX}{data} -->")
         self.assertEqual(host.stored(self.gh, self.CFG, 42), (None, None))
 
-    def test_a_conflict_log_line_and_a_refusal_reply_name_github_not_a_bug(self):
-        error = self.ERRORS[0]
-        stopping = support.Stopping(self.gh, ("comments", 0), error)
-        line = host.conflict_refusal(stopping, self.CFG, 42, 43, "main")
-        self.assertIn("could not read its stored state", line)
-        self.assertNotIn("used up", line)
-        for pull in (None, 43):
-            with self.subTest(pull=pull):
-                stopping = support.Stopping(self.gh, ("comments", 0), error)
-                reply = host.command_refusal(stopping, self.CFG, 42, "plan", pull)
-                self.assertIn("GitHub could not be read for #42", reply)
-                self.assertIn("rate limit", reply)
-                self.assertNotIn(host.UNFIT_DO, reply)
+    def test_a_refusal_reply_and_a_conflict_log_line_read_no_stored_state(self):
+        """They are worded from the engine's reason alone: no read of the state comment is made,
+        for any code of the schema or none, with and without a pull request."""
+        agent_run = {"id": "a1.1", "kind": "runAgent", "stage": "fix", "changeVersion": "c" * 40}
+        checks = {"id": "a2.1", "kind": "runChecks", "changeVersion": "c" * 40}
+        refusing = AssertionError("the state was read")
+        with (
+            mock.patch.object(host, "stored", side_effect=refusing),
+            mock.patch.object(host, "stored_or_unread", side_effect=refusing),
+            mock.patch.object(item_state, "read", side_effect=refusing),
+            mock.patch.object(item_state, "find", side_effect=refusing),
+        ):
+            for code in (*REASON_CODES, None):
+                runs = (agent_run, checks) if code in ("running", "notStarted") else (None,)
+                for run in runs:
+                    why = None if code is None else {"reason": code}
+                    if run:
+                        why["waitFor"] = run
+                    for pull in (None, 43):
+                        for command in ("plan", "go", "fix"):
+                            with self.subTest(code=code, run=run, pull=pull, command=command):
+                                reply = host.command_refusal(
+                                    self.gh, self.CFG, 42, command, pull, why
+                                )
+                                self.assertTrue(reply)
+                                self.assertEqual(
+                                    reply,
+                                    routes._refusal(
+                                        host, self.gh, self.CFG, 42, command, pull, why
+                                    ),
+                                )
+                                if run:
+                                    self.assertIn(run["id"], reply)
+                        with self.subTest(code=code, run=run, pull=pull, log=True):
+                            self.assertTrue(
+                                host.conflict_refusal(self.gh, self.CFG, 42, 43, "main", why)
+                            )
+
+    def test_a_conflict_log_line_says_used_up_only_for_the_engines_reason(self):
+        rounds = self.CFG["conflicts"]["max_rounds"]
+        used = host.conflict_refusal(
+            self.gh, self.CFG, 42, 43, "main", {"reason": "conflictRoundsUsed"}
+        )
+        self.assertIn("used up", used)
+        self.assertIn(f"{rounds} automatic conflict rounds", used)
+        for why in ({"reason": "held"}, {"reason": "conflictsToPerson"}, None):
+            with self.subTest(why=why):
+                line = host.conflict_refusal(self.gh, self.CFG, 42, 43, "main", why)
+                self.assertNotIn("used up", line)
+                self.assertIn("a person decides", line)
+                self.assertNotIn("could not read", line)
+
+    def test_every_reason_code_of_the_schema_has_words(self):
+        self.assertEqual(missing(host.REFUSAL_WORDS, REASON_CODES), [])
+        self.assertIn(None, host.REFUSAL_WORDS)
+
+    def test_the_check_of_the_wording_table_fails_on_a_code_it_lacks(self):
+        self.assertEqual(missing({"a": "x"}, ["a", "b"]), ["b"])
+        self.assertEqual(missing(host.REFUSAL_WORDS, [*REASON_CODES, "brandNew"]), ["brandNew"])
 
 
 class RefusedTest(HostCase):
@@ -4617,7 +4674,11 @@ class RoundClosingCommandTest(HostCase):
         opened(self.gh, 6)
         decision = self.decide("/nexkit plan Close the issue")
         self.assertEqual(decision["action"], "none")
-        self.assertIn("Pull request #6 is already open for this issue", decision["reason"])
+        # The item still holds the implement run that no job started, which the engine names
+        # before the open change: the reply names that run, and the pull request's own step.
+        self.assertNotIn("already open", decision["reason"])
+        self.assertIn("the implement run `a3.2`", decision["reason"])
+        self.assertIn("push a commit to pull request #6's branch", decision["reason"])
 
 
 class PlanMentionTest(HostCase):

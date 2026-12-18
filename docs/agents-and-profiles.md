@@ -118,7 +118,7 @@ When the plan names a profile that is no longer in the configuration, the round 
 
 ### Planning again while a pull request is open
 
-A re-plan of an issue whose pull request is open is refused while that pull request is ready, or while a round runs on it. NexKit writes the reply, not the engine. The reply names the pull request and says to use `/nexkit fix` there, or to close the pull request to start over.
+A re-plan of an issue whose pull request is open is refused while that pull request is ready, or while a round runs on it. NexKit writes the reply, not the engine. When the engine says that the issue has a change, the reply names the pull request and says to use `/nexkit fix` there, or to close the pull request to start over. While a round runs or has not started, the reply names that run instead.
 
 While the issue waits to start or for plan approval, after a round failed, or while a plan or implement round waits to run again after a stop or a usage limit, `/nexkit plan` plans again with the pull request open. The round that follows the new plan fixes that pull request. It does not open another.
 

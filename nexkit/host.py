@@ -361,8 +361,9 @@ holds the facts that `route` once read: whether the issue or pull request is ope
 plan, an open pull request and the round that opened it, and the base branch that already holds
 the change, which `command` sends as an observation. The host starts only the stage that the
 engine answers; a change that the engine ends as `noChange` goes to the `on_base` task. An open
-pull request for `/nexkit plan` or `/nexkit go` is the engine's to refuse, and the host says it in
-the GitHub host's own words ("Pull request #N is already open"); so is a command on an item
+pull request for `/nexkit plan` or `/nexkit go` is the engine's to refuse (reason `openChange`),
+and `route` says it in the GitHub host's own words ("Pull request #N is already open"); so is a
+command on an item
 whose state does
 not take it, such as `/nexkit fix` on an item with no change, which `route` refuses with the
 engine's reply. An engine that refuses, or answers another stage, starts nothing, and the
@@ -639,6 +640,26 @@ STEPS = {
     Unfit: (UNFIT_DO, UNFIT_DO),
     Declined: (DECLINED_DO, DECLINED_PULL_DO),
 }
+# The cause of each reason code of the engine's step answer (`protocol/v1/calls/step.answer`),
+# in words for a reply, as docs/engine-events.md#why-the-engine-starts-nothing gives it. `None`
+# stands for an answer with no reason, such as a refusal that the host makes after a branch
+# update; a code that is not listed is taken as `wrongState`.
+REFUSAL_WORDS = {
+    "duplicate": "the engine already took this request",
+    "ended": "the item has ended",
+    "reviewOnly": "the item is review-only and takes no such request",
+    "running": "an agent run or checks of the item are running",
+    "notStarted": "an agent run or checks of the item have not started",
+    "openChange": "the item already has a change",
+    "changeMissing": "the item has no change to fix or review",
+    "otherPlan": "the go names a plan other than the one that waits",
+    "held": "a hold keeps the work back",
+    "blocked": "a blocker keeps the item from starting",
+    "conflictRoundsUsed": "no conflict round is left",
+    "conflictsToPerson": "the conflict policy leaves a conflict to a person",
+    "wrongState": "the item's state takes no such request",
+    None: "the item's state takes no such request",
+}
 # Where a refusal happened, when its step differs from its cause's (`refused_parts`): at the merge
 # of an open NexKit pull request, or at the update of its branch that the engine asked for.
 AT_MERGE, AT_UPDATE = "merge", "update"
@@ -792,99 +813,92 @@ def _reason(answer):
 
 def conflict_refusal(gh, cfg, item, pull, base, why=None):
     """Why the engine started no round for NexKit's own first dispatch of a conflict round on
-    pull request `pull`, for the log of the run that ends quietly (`route._decide`). It says the
-    automatic conflict rounds are used up when the stored `rounds.conflicts` reached
-    `conflicts.max_rounds`, and otherwise that a person decides. It reads the stored state and
-    changes nothing. When GitHub cannot be read, the line says so and names no used-up rounds.
-    `why` is the engine's reason for the refusal, `{reason, waitFor?}` or None (`command`); it is
-    passed on and not read yet."""
-    try:
-        doc = stored(gh, cfg, item)[1]
-    except Refused:
-        doc = None
-    except GitHubError as error:
-        return (
-            f"#{pull} conflicts with `{base}`, but NexKit could not read its stored state, "
-            f"so it started no round: {error}"
-        )
-    used = int(((doc or {}).get("rounds") or {}).get("conflicts") or 0)
-    limit = cfg["conflicts"]["max_rounds"]
-    if used >= limit:
+    pull request `pull`, for the log of the run that ends quietly (`route._decide`). It is worded
+    only from `why`, the engine's reason for the refusal, `{reason, waitFor?}` or None
+    (`command`), and reads nothing. It says the automatic conflict rounds are used up only when
+    the engine's reason is `conflictRoundsUsed`, with `conflicts.max_rounds`, and otherwise that a
+    person decides, with the cause in words (`REFUSAL_WORDS`)."""
+    code = (why or {}).get("reason")
+    if code == "conflictRoundsUsed":
+        limit = cfg["conflicts"]["max_rounds"]
         return (
             f"#{pull} conflicts with `{base}`, but its {limit} automatic conflict rounds are "
             "used up, so NexKit started no round and a person decides."
         )
     return (
-        f"#{pull} conflicts with `{base}`. NexKit's engine started no conflict round for it, "
-        "so a person decides."
+        f"#{pull} conflicts with `{base}`. NexKit's engine started no conflict round for it "
+        f"({REFUSAL_WORDS.get(code, REFUSAL_WORDS[None])}), so a person decides."
     )
+
+
+def _named_run(run):
+    """The run that the engine's `waitFor` names, as the reply words it: an agent run by its
+    stage, id and commit, and checks by their id and commit."""
+    version = textutil.inline(str(run.get("changeVersion") or "")[:7])
+    if run["kind"] == "runChecks":
+        return f"the checks {textutil.inline(run['id'])} of {version}"
+    return f"the {run.get('stage')} run {textutil.inline(run['id'])} for {version}"
 
 
 def command_refusal(gh, cfg, item, command, pull=None, why=None):
     """The reply to a writer's `/nexkit {command}` on work item `item` for which the engine
-    started nothing. It reads the stored state, which it changes in nothing, and names what the
-    item holds: the agent run that is pending, with what carries it on, or else the state. A step
-    never names the command that it replies to, since that command started nothing.
+    started nothing. It is worded only from `why`, the engine's reason for the refusal,
+    `{reason, waitFor?}` or None (`command`), and reads no stored state. A step never names the
+    command that it replies to, since that command started nothing.
 
-    With `pull`, the number of the item's open NexKit pull request, it points to the pull
-    request's own steps, never to `/nexkit plan` or `/nexkit go`. With no run pending there, the
-    item is `accepting` or `checking`, where `/nexkit fix` and `/nexkit review` start nothing
-    again, so the reply names merging the pull request, or a push followed by `/nexkit review`
-    (`DECLINED_MERGE_DO`). Without a pull request, a started run is waited for, and an autopilot
-    sweep lets a run that has not started go. For a `go` with no run pending, `/nexkit plan` plans
-    the issue again. Otherwise the reply says to report a NexKit issue (`Unfit`). When GitHub
-    cannot be read, it says to comment the command again once GitHub answers (`Unread`), never
-    to report a NexKit issue. `why` is the engine's reason for the refusal, `{reason, waitFor?}`
-    or None (`command`); it is passed on and not read yet."""
+    When the reason is `running` or `notStarted` and `waitFor` names the run, the reply names it
+    (`_named_run`): a started run is waited for, and an autopilot sweep lets an agent run that has
+    not started go. With `pull`, the number of the item's open NexKit pull request, a run that has
+    not started is carried on by a push followed by `/nexkit review`, and the reply points to the
+    pull request's own steps, never to `/nexkit plan` or `/nexkit go`. For any other reason, or
+    none, a pull request gets merging it, or a push followed by `/nexkit review`
+    (`DECLINED_MERGE_DO`). Without a pull request, a `go` gets `/nexkit plan`, which plans the
+    issue again, and anything else says to report a NexKit issue (`Unfit`). The cause is in words,
+    from `REFUSAL_WORDS`, and never a stored state's name."""
+    code = (why or {}).get("reason")
+    run = (why or {}).get("waitFor") if code in ("running", "notStarted") else None
     nothing = f"it starts nothing for `/nexkit {command}`"
+    found = f"{nothing}: {REFUSAL_WORDS.get(code, REFUSAL_WORDS[None])}"
     # Without a pull request, the reply names no `/nexkit` command that it did not choose.
     asked = f"`/nexkit {command}`" if pull else "this command"
-    try:
-        doc = stored(gh, cfg, item)[1]
-    except Refused:
-        doc = None
-    except GitHubError as error:
-        return refused_reason(Unread(f"GitHub could not be read for #{item}: {error}"), pull)
-    doc = doc or {}
-    run = next((a for a in doc.get("pending") or [] if a["kind"] == "runAgent"), None)
-    state = doc.get("state")
     if run is None:
-        found = f"{nothing} while the item is `{state}`" if state else nothing
         if pull:
             return refused_reason(found, pull, at=AT_MERGE)
         if command == "go":
             do = "comment `/nexkit plan` on the issue, which plans it again"
             return autopilot.person(do, refused_parts(found)[1])
         return refused_reason(Unfit(found))
-    named = (
-        f"the {run.get('stage')} run {textutil.inline(run['id'])} for "
-        f"{textutil.inline(str(run.get('changeVersion') or '')[:7])}"
-    )
-    if run.get("started"):
-        return autopilot.person(
-            f"wait for {named} to end, then comment the command again",
-            f"NexKit starts nothing for {asked}: {named} is running",
-        )
+    named = _named_run(run)
+    if code == "running":
+        if pull and command in ("plan", "go"):
+            # Once the run ends, the same command is refused for the open pull request.
+            do = (
+                f"wait for {named} to end, then use `/nexkit fix` on pull request #{pull}, or "
+                "close it to start over"
+            )
+        else:
+            do = f"wait for {named} to end, then comment the command again"
+        return autopilot.person(do, f"NexKit starts nothing for {asked}: {named} is running")
     wait = ""
-    if item_taken(gh, cfg, item):
+    if run["kind"] == "runAgent" and item_taken(gh, cfg, item):
         minutes = cfg["autopilot"]["lost_after_minutes"]
         wait = (
             "wait, as an autopilot sweep lets the run go once the item's state has not "
             f"changed for {minutes} minutes (`autopilot.lost_after_minutes`), then comment the "
             "command again"
         )
-    why = (
-        f"NexKit starts nothing for {asked}: the item already holds {named}, which has not started"
-    )
+    held = f"the item already holds {named}, which has not started"
     if not pull:
         if wait:
-            return autopilot.person(wait, why)
-        return refused_reason(Unfit(f"the item already holds {named}, which has not started"))
+            return autopilot.person(wait, f"NexKit starts nothing for {asked}: {held}")
+        return refused_reason(Unfit(held))
     push = (
         f"push a commit to pull request #{pull}'s branch, then comment `/nexkit review`, which "
         "stops that run and checks the new head"
     )
-    return autopilot.person(f"{wait}, or {push}" if wait else push, why)
+    return autopilot.person(
+        f"{wait}, or {push}" if wait else push, f"NexKit starts nothing for {asked}: {held}"
+    )
 
 
 # -- the document and the events -------------------------------------------------------

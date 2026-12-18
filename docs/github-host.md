@@ -192,7 +192,7 @@ run carries out the stored `close`.
 
 A command that the engine does not take on the stored state, such as `/nexkit plan` while a NexKit
 pull request is ready or a round runs on it, or `/nexkit fix` on an item with no change, gets the
-reply that `route` writes.
+reply that `route` words from the engine's reason.
 
 A `/nexkit review` on a pull request whose head is not the version of the stored change is sent after an observation of that head, and both are stored as one revision, the one read plus one. The engine checks a new version as soon as it observes one, so the checks that it starts are on the head that the run checks, and the run's result is for the version that the stored action names. A `/nexkit fix` and a *Request changes* review are sent without one, because their results follow the head that the round publishes.
 

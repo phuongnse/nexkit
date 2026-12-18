@@ -105,11 +105,13 @@ At a merge, the other causes keep their steps above. After a person merged the p
 
 The reply to a writer's command that starts nothing never names that command as a step while its cause holds. It says to comment the command again only once the cause ends: the item's agent run has ended, or an autopilot sweep has let a run go that never started. A push alone starts no run: comment `/nexkit review` after it.
 
-With an open NexKit pull request, the reply never points to `/nexkit plan` or `/nexkit go`. For an agent run that is running it says to wait. For one that has not started it says to push a commit to the pull request's branch and comment `/nexkit review`, and for autopilot's issues it adds the sweep of [A stored agent run that never started](work-without-a-command.md#a-stored-agent-run-that-never-started).
+The reply follows the engine's reason for starting nothing ([Why the engine starts nothing](engine-events.md#why-the-engine-starts-nothing)), and reads no stored state. It says the cause in words, such as "the item has no change to fix or review", and never names a stored state such as `checking`.
 
-With no run pending, an open pull request is `accepting` or `checking`, where `/nexkit fix` and `/nexkit review` start nothing, so the reply names the state and gives the step of an engine refusal at a merge above: merge the pull request yourself, or push a commit and comment `/nexkit review`.
+With an open NexKit pull request, the reply never points to `/nexkit plan` or `/nexkit go`. For an agent run or checks that are running it says to wait. For one that has not started it says to push a commit to the pull request's branch and comment `/nexkit review`, and for an agent run of autopilot's issues it adds the sweep of [A stored agent run that never started](work-without-a-command.md#a-stored-agent-run-that-never-started). A refused `/nexkit plan` or `/nexkit go` on the issue names a running run, then `/nexkit fix` on the pull request.
 
-With no pull request, the reply names the run to wait for. After a refused `/nexkit go` with no run pending, it names `/nexkit plan`. In any other case, it says to report a NexKit issue with the refusal.
+When the engine names no run, an open pull request gets the step of an engine refusal at a merge above: merge the pull request yourself, or push a commit and comment `/nexkit review`.
+
+With no pull request, the reply names the run to wait for. After a refused `/nexkit go` with no run named, it names `/nexkit plan`. In any other case, it says to report a NexKit issue with the refusal.
 
 ### Evidence from a CI run is missing
 

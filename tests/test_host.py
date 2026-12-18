@@ -8279,6 +8279,64 @@ class StageStopStoppedTest(RoundCase):
 
     report_in_run = StageStopTest.report_in_run
 
+    def test_a_stop_at_the_state_read_after_the_update_of_a_branch_fails_the_report_and_runs_again(
+        self,
+    ):
+        self.gh = FakeGitHub()
+        self.gh.add_issue(5)
+        self.gh.add_pull(6, 5, head_sha=HEAD)
+        self.gh.compares[(self.gh.branch_sha("main"), HEAD)] = {"behind_by": 1}
+        error = GitHubError(403, "API rate limit exceeded for installation ID 1")
+        output = "09:00:00 restoring in 3s\n"
+        self.write(
+            "nexkit-agent",
+            "result.json",
+            {
+                "stage": "implement",
+                "status": "error",
+                "error": f"Setup command `dotnet restore` failed with exit code 1:\n{output}",
+                "transient": True,
+                "setup": {"run": "dotnet restore", "exit_code": 1, "output": output},
+            },
+        )
+        cfg = make_config(notify=["olivia"], conflicts={"auto_resolve": True})
+        d = decision("fix", pr=6, target=6, head=HEAD, auto=True, note="Merge main.")
+        progress.start(self.gh, d)
+        self.fresh(d, cfg)
+        stage_transient, read = host.stage_transient, host.stored_or_unread
+        state = {"updating": False}
+
+        def answering(*args, **kwargs):
+            answer = stage_transient(*args, **kwargs)
+            state["updating"] = answer == ("update",)
+            return answer
+
+        def failing(*args, **kwargs):
+            # The first read after the stage stop answered "update" is `setup_updated`'s.
+            if state["updating"]:
+                state["updating"] = False
+                raise host.Unread("x") from error
+            return read(*args, **kwargs)
+
+        with (
+            mock.patch.object(host, "stage_transient", side_effect=answering),
+            mock.patch.object(host, "stored_or_unread", side_effect=failing),
+        ):
+            with self.assertRaises(GitHubError) as raised:
+                self.report_in_run("4242", d, cfg, {})
+        self.assertIs(raised.exception, error)
+        self.assertEqual(self.gh.updated, [(6, HEAD)])
+        again = self.report_in_run("4242", d, cfg, {})
+        self.assertIsNone(again["attention"])
+        # The first try failed before it stored the update's result, so the second try updates
+        # the branch again, and starts the fix once.
+        [started] = self.started()
+        self.assertEqual(started["command"], "fix")
+        for bodies in self.bodies().values():
+            for body in bodies:
+                self.assertNotIn("@", body)
+                self.assertNotIn(host.UNFIT_DO, shown(body))
+
     def test_a_report_stopped_at_any_call_after_a_stage_stop_runs_the_command_after_the_wait(
         self,
     ):

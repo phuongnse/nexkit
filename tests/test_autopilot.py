@@ -5657,6 +5657,24 @@ class CIWaitTests(AutopilotCase):
         self.assertEqual(item_state.read(self.gh, 5)[1]["state"], "ready")
         self.assertEqual(self.state(pull)["ci_wait"]["bug"], self.bug)
 
+    def test_a_later_sweep_after_a_refused_update_says_why_the_item_waits_for_a_person(self):
+        pull = self.open_pull(5, 10)
+        self.assertEqual(self.report_round(5, pull)["outcome"], "ci_waiting")
+        self.ci_run("success", 52)
+        self.gh.compares[(self.gh.branch_sha("main"), self.HEAD)] = {"behind_by": 1}
+        with mock.patch.object(self.gh, "update_branch", side_effect=GitHubError(422, "Nope")):
+            self.sweep(self.resolving())
+        cfg = {**self.resolving(), "notify": ["owner"]}
+        for config in (self.resolving(), cfg):
+            [step] = [s for s in autopilot.preview(self.gh, config)[1] if s["number"] == 5]
+            self.assertEqual((step["state"], step["person"]), ("waits", True))
+            self.assertIn("GitHub refused the automatic merge", step["reason"])
+            self.assertIn("Nope", step["reason"])
+        # The sweep that writes and mentions does not crash, and starts nothing.
+        lines = self.sweep(cfg)
+        self.assertEqual((self.fixes(), self.reviews()), ([], []))
+        self.assertTrue(any("GitHub refused the automatic merge" in line for line in lines), lines)
+
     def test_a_failed_dispatch_of_the_review_takes_the_end_of_the_wait_back(self):
         pull = self.open_pull(5, 10)
         self.assertEqual(self.report_round(5, pull)["outcome"], "ci_waiting")

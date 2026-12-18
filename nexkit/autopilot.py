@@ -5942,8 +5942,29 @@ def _ci_step(gh, cfg, issue, pull, run, start, write=False):
     if ends == "held":
         reason = f"{over}, and its checks start once the label that holds this issue is gone"
         return _step(issue, "waits", reason, person=False)
-    # Why, from the same read of the pull request that the engine decided on.
-    return _step(issue, "waits", _conflict_wait(gh, cfg, issue["number"], pull, details))
+    # Why, from the same read of the pull request that the engine decided on, else from the
+    # engine's own attention, such as an update that GitHub refused.
+    why = _conflict_wait(gh, cfg, issue["number"], pull, details)
+    return _step(issue, "waits", why or _engine_wait(gh, cfg, issue["number"], pull, details))
+
+
+def _engine_wait(gh, cfg, number, pull, details):
+    """Why the stored state of issue `number` waits for a person, in `nexkit status`'s words
+    (`host.attention_words`), for a pull request whose end of a base-branch wait gave no
+    conflict: the update of its branch that GitHub refused, or whatever other attention the
+    engine stored. A state with none gets the words of an unknown reason."""
+    from .host import Refused, attention_words, stored  # host imports this module
+
+    try:
+        doc = stored(gh, cfg, number)[1]
+    except Refused:
+        doc = None
+    doc = doc or {}
+    attention = doc.get("attention") or next(
+        (a for a in doc.get("pending") or [] if a.get("kind") == "needPerson"), None
+    )
+    base = (details.get("base") or {}).get("ref")
+    return attention_words(attention or {"reason": "none"}, doc, pull=pull, base=base)
 
 
 def _end_wait(gh, pull):

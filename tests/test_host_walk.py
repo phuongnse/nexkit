@@ -101,9 +101,9 @@ class StoryTests(unittest.TestCase):
 
 
 # A story of a refused `go`. A hold label keeps autopilot off issue 5, so a writer's plan on issue 5
-# that the agent blocks is not planned again, and the run that the plan leaves stays pending. A
-# writer's `/nexkit go` on issue 5 is then refused. Its patched reply names `/nexkit go`; the real
-# reply names no step that the walk can play, so the walk follows nothing in the unpatched story.
+# that the agent blocks is not planned again, and the item is left `failed`. A writer's `/nexkit go`
+# on issue 5 is then refused. Its patched reply names `/nexkit go`, which starts nothing; the real
+# reply names `/nexkit plan`, which the walk follows and which starts the plan again.
 REFUSAL_STORY = ["hold-add:5", "command-plan:5", "command-go:5"]
 REFUSAL_RESULTS = ["blocked:5"]
 REFUSAL_WALK = 0
@@ -144,9 +144,9 @@ class RefusalStoryTests(unittest.TestCase):
             follows={"replies": 1},
         )
         self.assertIn("command /nexkit go on #5: none", trail, trail)
-        # The real reply asks for an autopilot sweep and a new command, and names no step that the
-        # walk can play, so nothing is followed. The next test shows a reply that names one.
-        self.assertEqual([line for line in trail if "follow #5:" in line], [], trail)
+        # The real reply names `/nexkit plan`, which the walk follows, and which starts a plan.
+        followed = [line.strip() for line in trail if "follow #5:" in line]
+        self.assertEqual(followed, ["follow #5: plan"], trail)
         self.assertIsNone(rule, text)
 
     def test_a_real_reply_that_names_a_step_is_followed_and_breaks_no_rule(self):

@@ -238,8 +238,11 @@ READERS = {
     ),
     "host.vouched": vouched,
     "host.after_go": after_go,
-    "host.go_stopped": lambda gh, cfg: lambda: host.go_stopped(
-        gh, cfg, 5, {"status": "error"}, write=True
+    "host.stage_stopped": lambda gh, cfg: lambda: host.stage_stopped(
+        gh, cfg, {"action": "implement", "issue": 5}, {"status": "error"}, write=True
+    ),
+    "host.plan_answered": lambda gh, cfg: lambda: host.plan_answered(
+        gh, cfg, gh.issues[5], [], {}, write=True
     ),
     "host.stopped": stopped,
     "host.stage_transient": stage_transient,

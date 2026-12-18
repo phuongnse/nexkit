@@ -142,6 +142,11 @@ class OutcomeCase(ReportCase):
         found["output"] = {"blocker": "", "questions": [QUESTION]}
         return self.stop(found)
 
+    def blocked_questions_plan(self):
+        found = {"status": "blocked", "error": "Which port?"}
+        found["output"] = {"blocker": "Which port?", "questions": [QUESTION]}
+        return self.stop(found, decision("plan"))
+
     def blocked_nothing(self):
         return self.stop({"status": "blocked", "error": "Need API key"})
 
@@ -199,7 +204,8 @@ class OutcomeCase(ReportCase):
         return stop
 
     def agent_error_off(self):
-        return self.letting_go(self.agent_error_in(decision("plan"), config_off()))
+        # A plan that stops reaches the engine, so no run stays pending for a sweep to let go.
+        return self.agent_error_in(decision("plan"), config_off())
 
     def agent_error_on_pull_off(self):
         return self.letting_go(self.agent_error_in(self.fix(), config_off()))
@@ -752,7 +758,6 @@ NO_REASON = {
 # The cases whose mention asks for every one of its steps, not for any one of them.
 TOGETHER = {
     "on base, close failed",
-    "agent error, no autopilot",
     "agent error, on a pull request, no autopilot",
     "agent failed, no autopilot",
     "agent failed, on a pull request, no autopilot",
@@ -761,6 +766,7 @@ TOGETHER = {
 }
 CASES = {
     "blocked, with questions": ("agent_blocked", "blocked_questions"),
+    "blocked, with questions, after a plan": ("agent_blocked", "blocked_questions_plan"),
     "blocked, nothing to answer": ("agent_blocked", "blocked_nothing"),
     "blocked, nothing to answer, on a pull request": ("agent_blocked", "blocked_nothing_on_pull"),
     "blocked, questions, on a pull request": ("agent_blocked", "blocked_questions_on_pull"),
@@ -1019,11 +1025,13 @@ class OutcomeTests(OutcomeCase):
     def test_the_mention_of_each_variant_says_what_it_should(self):
         wanted = {
             "blocked, nothing to answer": report.BLOCKED_NOTHING[0],
+            "blocked, with questions, after a plan": report.PLAN_BLOCKED,
             "blocked, nothing to answer, on a pull request": report.BLOCKED_NOTHING_PULL_DO,
             "blocked, questions, on a pull request": (
                 "answer the questions in the round's comment with `/nexkit plan <answers>`"
             ),
             "blocked, a new plan, on a pull request": autopilot.REPLAN_IN_PULL_DO,
+            "agent error, no autopilot": report.PLAN_ERROR,
             "agent error, out of time": "comment `/nexkit plan` to split the issue",
             "agent error, out of time, on a pull request": "then post the command again",
             "review failed, cannot sign in": "fix the review agent's secret",
@@ -1045,8 +1053,13 @@ class OutcomeTests(OutcomeCase):
                 self.assertNotIn(report.LET_GO, pull_off)
                 self.assertIn(report.PUSH_REVIEW, pull_off)
                 self.assertNotIn(report.LET_GO, off)
-                self.assertIn(report.CLEAR_STATE, off)
                 self.assertNotIn(report.CLEAR_STATE, taken)
+                if kind == "agent error":
+                    # The plan's stop reached the engine: its command starts at once.
+                    self.assertNotIn(report.LET_GO, taken)
+                    self.assertNotIn(report.CLEAR_STATE, off)
+                else:
+                    self.assertIn(report.CLEAR_STATE, off)
 
     def test_post_the_command_again_is_the_command_of_the_run_that_stopped(self):
         stop = self.stopped("agent error, on a pull request")

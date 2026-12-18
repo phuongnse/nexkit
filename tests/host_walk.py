@@ -130,10 +130,6 @@ NOT_FILED_GO_PLAN = (
     "not filed yet: a refused `/nexkit go` with nothing pending says to comment `/nexkit plan`, "
     "which the engine refuses as unfit in that state, so the reply's step starts nothing"
 )
-NOT_FILED_SWEEP_WAIT = (
-    "not filed yet: a refused command says an autopilot sweep lets its unstarted run go, but the "
-    "sweep leaves that run pending, the wait names another step, and the command is refused again"
-)
 NOT_FILED_REPLY_PLAN = (
     "not filed yet: a refused `/nexkit go` says to comment `/nexkit plan`, which the engine "
     "refuses in that state, and the reply to that refusal says to report a NexKit issue, so the "
@@ -149,17 +145,16 @@ NOT_FILED_RATE_REPORT = (
 )
 # The walks of seed 1657 below 200 that break a rule in today's host, grouped by their cause.
 # `--walk W --seed 1657 --show` plays one of them again.
-LOST_STARTS = (8, 17, 20, 22, 26, 40, 43, 52, 54, 81, 95, 98, 104, 121, 126, 138, 144)
-LOST_STARTS += (148, 151, 163, 172, 173, 182, 187, 199)
-UNREPORTED_WAITS = (41, 64, 140, 149)
+LOST_STARTS = (8, 17, 20, 22, 40, 43, 52, 54, 69, 81, 95, 104, 108, 121, 126, 128, 134)
+LOST_STARTS += (138, 144, 148, 151, 172, 173, 182, 187, 188, 199)
+UNREPORTED_WAITS = (9, 41, 64, 140, 180)
 UNREPORTED_PULLS = (53, 167)
-LOST_ROUNDS = (1, 34, 50, 59, 92, 100, 124, 125, 130, 181)
-CANCELLED_ROUNDS = (5, 58, 106, 109)
-UNREPORTED_ROUNDS = (69, 94, 193)
-STARTED_RUNS = (29, 74, 108, 111, 142, 196)
+LOST_ROUNDS = (1, 34, 50, 92, 124, 125, 130, 181)
+CANCELLED_ROUNDS = (58, 106)
+UNREPORTED_ROUNDS = (94, 163, 193)
+STARTED_RUNS = (70, 142, 196)
 GO_PLANS = (60, 192)
-SWEEP_WAITS = (6, 42)
-REPLY_PLANS = (10, 16, 19, 87, 105, 110, 177, 180, 192)
+REPLY_PLANS = (10, 16, 19, 87, 105, 158, 177, 192)
 WAIT_PLANS = (195,)
 RATE_REPORTS = (67,)
 KNOWN = {
@@ -171,7 +166,6 @@ KNOWN = {
     **{("budget", 1657, w): NOT_FILED_UNREPORTED_ROUND for w in UNREPORTED_ROUNDS},
     **{("step", 1657, w): NOT_FILED_STARTED_RUN for w in STARTED_RUNS},
     **{("step", 1657, w): NOT_FILED_GO_PLAN for w in GO_PLANS},
-    **{("step", 1657, w): NOT_FILED_SWEEP_WAIT for w in SWEEP_WAITS},
     **{("step", 1657, w): NOT_FILED_REPLY_PLAN for w in REPLY_PLANS},
     **{("step", 1657, w): NOT_FILED_WAIT_PLAN for w in WAIT_PLANS},
     **{("stuck", 1657, w): NOT_FILED_RATE_REPORT for w in RATE_REPORTS},

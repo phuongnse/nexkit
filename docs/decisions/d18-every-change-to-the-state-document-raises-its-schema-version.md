@@ -18,8 +18,9 @@ from one that is broken.
   the current one. A document of a version that no step leads from, or of a later version, is
   refused, so a rolled-back engine never guesses.
 - `tests/golden/state/v<N>/` keeps a document of each state for each schema version, and a test
-  steps each one, so a change that refuses a stored document fails. Once the protocol's schemas
-  are frozen, a test also refuses a change to the state schema that keeps its version.
+  steps each one, so a change that refuses a stored document fails. When the copy in
+  `tests/golden/protocol/` holds the current state schema version, a test also refuses a change to
+  the state schema that keeps that version.
 - A stored document that the schema refuses stops the item for a person. A host never builds the
   item's state again over it.
 
@@ -31,8 +32,9 @@ The detail is in [Versions](../engine.md#versions) and [State](../state.md#state
   goldens for that version.
 - A stored item of a version that a step leads from moves on to the current version, and none of
   what it held is lost.
-- Before the protocol's schemas are frozen, a change that keeps the version and fits every golden,
-  such as a new optional field, passes the tests, so its review has to catch it.
+- A change that raises the state schema version leaves the state schema out of the freeze test
+  until a release writes the copy at that version. A change that keeps that version and fits every
+  golden, such as a new optional field, passes the tests until then, so its review has to catch it.
 - A comment whose document is broken needs a person, who deletes it. The next run then stores the
   item's state again, as for an item with no state comment. An edit by hand cannot repair it: a
   state comment that someone other than the App changed is ignored, and the item keeps waiting

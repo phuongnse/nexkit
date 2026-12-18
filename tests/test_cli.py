@@ -27,6 +27,7 @@ from nexkit import (
     progress,
     route,
     scaffold,
+    sweepreads,
 )
 from nexkit.github import GitHub, GitHubError
 from nexkit.globs import branch_matches
@@ -3449,6 +3450,53 @@ class WorkflowSafetyTests(unittest.TestCase):
         self.assertNotIn("persist-credentials: true", maintain)
         self.assertNotIn("secrets.", maintain)
         self.assertIn('["none","maintain"]', self.jobs["report"])
+
+    SWEEP = "fromJSON(needs.route.outputs.decision).task == 'sweep'"
+    SWEEP_READS = f"${{{{ runner.temp }}}}/{sweepreads.FILE}"
+
+    def test_only_a_sweep_saves_its_reads_to_a_file_of_the_runner(self):
+        [step] = [s for s in self.jobs["maintain"].split("\n      - ") if "name: Maintain\n" in s]
+        path = f"format('{{0}}/{sweepreads.FILE}', runner.temp)"
+        self.assertIn(f"NEXKIT_SWEEP_READS: ${{{{ {self.SWEEP} && {path} || '' }}}}\n", step + "\n")
+        self.assertEqual(self.jobs["maintain"].count("NEXKIT_SWEEP_READS"), 1)
+
+    def test_a_sweep_uploads_its_reads_last_with_no_token_and_never_fails_on_it(self):
+        steps = self.jobs["maintain"].split("\n      - ")
+        uploads = [i for i, step in enumerate(steps) if "actions/upload-artifact@" in step]
+        # After `Maintain`, which saves the file also when the sweep fails.
+        self.assertEqual(uploads, [len(steps) - 1])
+        self.assertIn("name: Maintain\n", steps[-2])
+        upload = steps[-1]
+        # The one pin of the action in the pipeline.
+        pins = set(re.findall(r"actions/upload-artifact@\S+ # \S+", self.text))
+        self.assertEqual(len(pins), 1)
+        self.assertIn(next(iter(pins)), upload)
+        self.assertIn(f"\n        if: always() && {self.SWEEP}\n", upload)
+        self.assertIn("\n        continue-on-error: true\n", upload)
+        self.assertIn(f"name: {sweepreads.ARTIFACT}\n", upload)
+        self.assertIn(f"path: {self.SWEEP_READS}\n", upload)
+        self.assertIn("if-no-files-found: ignore", upload)
+        self.assertIn("retention-days: 1", upload)
+        for text in ("token", "secrets", "env:"):
+            self.assertNotIn(text, upload)
+
+    def test_maintain_holds_only_its_permissions_tokens_and_secrets(self):
+        maintain = self.jobs["maintain"]
+        self.assertEqual(
+            self.permissions("maintain"),
+            {"contents": "read", "issues": "read", "pull-requests": "read"},
+        )
+        writes = ("actions", "contents", "issues", "pull-requests", "statuses", "workflows")
+        self.assertEqual(
+            self.minted("maintain"), {"checks": "read", **dict.fromkeys(writes, "write")}
+        )
+        self.assertEqual(maintain.count("app-token@"), 2)
+        found = set(re.findall(r"secrets\[[^\]]+\]", maintain))
+        config = "fromJSON(needs.route.outputs.config).github_app"
+        self.assertEqual(
+            found,
+            {f"secrets[{config}.app_id_secret]", f"secrets[{config}.private_key_secret]"},
+        )
 
     def test_finish_starts_a_sweep_only_after_a_command_whose_report_did_not_finish(self):
         finish = self.jobs["finish"]

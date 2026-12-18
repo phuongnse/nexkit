@@ -63,10 +63,13 @@ made, so closed items drop out.
 The file leaves out collaborator roles, branch protection, rulesets, Dependabot alerts and the
 installation, and `load_reads` drops them from a file too. A file that is missing, broken, of
 another version, repository or API host loads nothing. Loading trusts the file: the caller checks
-where it came from. In the `maintain` job, a sweep loads the file that the previous sweep saved,
-when that sweep's run passes the check in [Repository code and
-CI](security.md#repository-code-and-ci), and saves its own to the path in `NEXKIT_SWEEP_READS`,
-also when it fails. No other job does either, and the alerts client never saves.
+where it came from.
+
+In the `maintain` job, a sweep loads the file that the previous sweep saved, when that sweep's run
+passes the check in [Repository code and CI](security.md#repository-code-and-ci), and saves its own
+to the path in `NEXKIT_SWEEP_READS`, also when it fails. The job's last step uploads that file as
+the `nexkit-sweep-reads` artifact, with no token, and a failed upload never fails the sweep. No
+other job loads, saves or uploads the reads, and the alerts client never saves.
 
 A second line lists the calls that GitHub charged by kind of request, and leaves out the `304`
 answers. A kind is the method and the path, with numbers, shas, refs, the workflow file, file

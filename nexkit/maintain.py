@@ -121,7 +121,7 @@ TASKS = {
     # The merge of those confirmations, in the item's queue: the `step` that carries its note.
     "confirmed": ("merge.auto",),
     # A writer's command that GitHub's rate limit stopped in `route`: the job of the same run
-    # that waits for the reset and starts the command again (`limited_command`). The setting
+    # that pauses it until the reset and starts it again (`limited_command`). The setting
     # that gates it, `usage_limit.resume`, is read in `route.limited_stop`, so the task never
     # comes up with the setting off.
     LIMITED: (),
@@ -2060,14 +2060,20 @@ def limited_event(decision):
 
 
 def limited_command(gh, cfg, decision, workflow, ref, now=None, sleep=time.sleep):
-    """Wait for the reset of the GitHub rate limit that stopped a writer's command in `route`
-    (`decision`, `route.limited_handover`), then start the command again once, as the writer's
+    """Pause the writer's command that a GitHub rate limit stopped in `route` (`decision`,
+    `route.limited_handover`) until the limit resets, then start it again once, as the writer's
     command: the command is routed again as the writer's comment (`route.route`), which stores it
     in the item's state as it does for any command; the engine then stores a `githubLimit` wait
-    that ends at the reset, which counts no budget (`host.lost_again`); a paused run comment
-    shows the table's ⏸️ line with its resume record; and a `step` into the item's queue resumes
-    it (`resume_one`), which says "Resumed ..." and starts the round as `(resumed)`. It makes no
-    GitHub call before the sleep, since GitHub refuses them. The author must be able to write
+    that ends at the reset, which counts no budget (`host.lost_again`); and a paused run comment
+    shows the table's ⏸️ line with its resume record.
+
+    A reset at most `route.LIMITED_WAIT` away is slept for first, with no GitHub call, since
+    GitHub refuses them; then a `step` into the item's queue resumes the command at once
+    (`resume_one`), which says "Resumed ..." and starts the round as `(resumed)`. A reset farther
+    away is not slept for, and a reset that GitHub gave none ends `usage_limit.retry_minutes`
+    after the stop (`pauses.unknown_reset`), with the line that says NexKit could not read it:
+    the run that waits for paused commands, or the hourly schedule, starts the command then
+    (`autopilot.wait_for_resume`). The author must be able to write
     before anything is stored or sent: `route` could not check it. Nothing runs here but the
     host's own code: no agent, no repository code. Returns lines for the job log. `now` gives the
     clock (`datetime.now` when None) and `sleep` waits, for the tests."""
@@ -2075,10 +2081,14 @@ def limited_command(gh, cfg, decision, workflow, ref, now=None, sleep=time.sleep
 
     reset, stopped = parse_iso(decision["reset"]), parse_iso(decision["at"])
     target, command, actor = int(decision["target"]), decision["command"], decision["actor"]
-    if command not in (*ISSUE_COMMANDS, *PR_COMMANDS) or reset is None or stopped is None:
+    if command not in (*ISSUE_COMMANDS, *PR_COMMANDS) or stopped is None:
         return [f"Nothing to start: the hand-over of #{target} is not a command."]
     clock = now or datetime.now
-    sleep(max(0.0, (reset + timedelta(seconds=1) - clock(UTC)).total_seconds()))
+    slept = reset is not None and reset - stopped <= route.LIMITED_WAIT
+    if slept:
+        sleep(max(0.0, (reset + timedelta(seconds=1) - clock(UTC)).total_seconds()))
+    # The end of the wait that the engine stores: the reset, or `retry_minutes` after the stop.
+    until = reset if reset is not None else pauses.unknown_reset(cfg, stopped)
     # The number that a reply names: a person's pull request is named only where its own
     # command, `/nexkit review`, is the step (`route._decide`).
     named = target if decision.get("on_pull") else None
@@ -2111,12 +2121,14 @@ def limited_command(gh, cfg, decision, workflow, ref, now=None, sleep=time.sleep
             what=f"GitHub's API rate limit stopped /nexkit {command} in route",
             fields={"command": command, "target": found["target"], "note": decision["note"]},
             person=True,
-            limit=reset,
+            limit=until,
             write=True,
         )
         if not step or not step.get("pause"):
             return _unstored(gh, target, step, command, None if person else named)
-        return _pause_and_resume(gh, found, step, workflow, ref)
+        return _pause_and_resume(
+            gh, found, step, workflow, ref, cfg, reset is not None, slept, clock(UTC)
+        )
     except (host.Refused, item_state.StateError) as exc:
         refused = exc if isinstance(exc, host.Refused) else host.Unfit(str(exc))
         pull = named if isinstance(refused, host.Unread) or not person else None
@@ -2151,15 +2163,17 @@ def _unstored(gh, target, step, command, pull):
     return _limited_reply(gh, target, reason, "the engine stored no wait")
 
 
-def _pause_and_resume(gh, found, step, workflow, ref):
+def _pause_and_resume(gh, found, step, workflow, ref, cfg, known, slept, now):
     """Show the command that `route` decided (`found`) as paused until the reset, with the resume
-    record `step` holds, and send the `step` that resumes it into the item's queue. Returns lines
-    for the log."""
+    record `step` holds, and have it resume: when the wait has ended, because the job slept for
+    it (`slept`) or it ended by `now`, send the `step` that resumes it into the item's queue; else
+    start the run that waits for paused commands (`autopilot.wait_for_resume`), which may be the
+    hourly schedule alone. `known` is whether GitHub gave the reset. Returns lines for the log."""
     target, pause = found["target"], step["pause"]
     command = pause["command"]
     key = pauses.known(pause.get("for")) or "githubLimit"
     shown = f"`/nexkit {command}`" + (" with the same note" if pause["note"] else "")
-    line = pauses.paused_line(key, shown, pause["at"], True)
+    line = pauses.paused_line(key, shown, pause["at"], known)
     stop = {
         "status": PAUSED,
         "outcome": "paused",
@@ -2174,5 +2188,10 @@ def _pause_and_resume(gh, found, step, workflow, ref):
     else:
         comment_id, row = progress.command_run(comments, found, **stop)
     posted = progress.save_run(gh, target, comment_id, render_run(row, line), comments)
-    autopilot.request_step(gh, workflow, ref, target, note=RESUMED.format(posted), auto="false")
-    return [f"Paused /nexkit {command} on #{target} until {pause['at']}, and sent its resume."]
+    log = f"Paused /nexkit {command} on #{target} until {pause['at']}"
+    at = parse_iso(pause["at"])
+    if slept or (at is not None and at <= now):
+        autopilot.request_step(gh, workflow, ref, target, note=RESUMED.format(posted), auto="false")
+        return [f"{log}, and sent its resume."]
+    failed = autopilot.wait_for_resume(gh, cfg, at, now, workflow, ref)
+    return [f"{log}.", *([failed] if failed else [])]

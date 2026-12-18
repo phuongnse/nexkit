@@ -324,24 +324,24 @@ def _none(reason, reply_to=None):
 # The reply to a person without write access who comments a command.
 NEEDS_WRITE = "@{actor} needs write access to run NexKit commands"
 # The `task` of the decision that hands a writer's command to the `maintain` job of the same
-# run, when GitHub's rate limit stopped `route`: the job waits for the reset, which `route` cannot
-# do, since it holds no GitHub call meanwhile (`limited_handover`).
+# run, when GitHub's rate limit stopped `route`: the job stores the engine's wait and pauses the
+# command, which `route` cannot do, since GitHub refuses its calls (`limited_handover`).
 LIMITED = "limited"
-# How long that job waits for the reset at most: its App token lasts an hour from before the wait.
+# How long that job sleeps for a reset at most: its App token lasts an hour from before the wait.
+# A reset farther away, or unknown, is not slept for: the engine's wait carries it.
 LIMITED_WAIT = timedelta(minutes=45)
 
 
 def limited_stop(error, cfg, now):
-    """Whether `error` is a GitHub rate limit whose reset is known and at most `LIMITED_WAIT`
-    after `now`, with `usage_limit.resume` on in `cfg`: a stop that the run waits for in its
-    `maintain` job. It reads the failed call's own status, message and headers
-    (`GitHubError.rate_limited`, `.reset`), never the core count. With the setting off, no paused
-    run resumes (`maintain.resume_one`), so a hand-over would lose the command."""
+    """Whether `error` is a GitHub rate limit, whatever its reset (near, far or unknown), with
+    `usage_limit.resume` on in `cfg`: a stop that the run hands to its `maintain` job, which
+    sleeps for a reset at most `LIMITED_WAIT` away and pauses the command through the engine's
+    wait for any other. `now` is the time of the stop. It reads the failed call's own status,
+    message and headers (`GitHubError.rate_limited`), never the core count. With the setting off,
+    no paused run resumes (`maintain.resume_one`), so a hand-over would lose the command."""
     return (
         isinstance(error, GitHubError)
         and error.rate_limited
-        and error.reset is not None
-        and error.reset - now <= LIMITED_WAIT
         and bool(cfg)
         and cfg["usage_limit"]["resume"]
     )
@@ -349,7 +349,8 @@ def limited_stop(error, cfg, now):
 
 def limited_handover(event_name, event, error, cfg, now):
     """The decision that hands a writer's comment command to the `maintain` job of this run,
-    when GitHub's rate limit `error` stopped `route` (`limited_stop`), or None. It reads the
+    when GitHub's rate limit `error` stopped `route` (`limited_stop`), or None. Its `reset` is
+    None when GitHub gave none. It reads the
     event alone and makes no GitHub call, since GitHub refuses them. Only a new comment whose
     first line is `/nexkit review`, `plan`, `go` or `fix` counts: a *Request changes* review and
     NexKit's own dispatches keep their handling, and the restart is itself a dispatch, so it is
@@ -379,7 +380,7 @@ def limited_handover(event_name, event, error, cfg, now):
         "note": note,
         "comment_id": comment["id"],
         "actor": login,
-        "reset": iso(error.reset),
+        "reset": iso(error.reset) if error.reset is not None else None,
         "at": iso(now),
     }
 
@@ -1386,7 +1387,7 @@ def _decide(
 
 def _hand_over_limit(refused, asked, source_id, cfg):
     """Re-raise the GitHub rate limit that made `refused` an `Unread`, for a person's comment
-    (`asked`, with its `source_id`), when the run waits for it (`limited_stop`): `cmd_route`
+    (`asked`, with its `source_id`), when the run hands it over (`limited_stop`): `cmd_route`
     hands the command to the `maintain` job. Nothing else is raised, and a dispatch never is, so
     the restart that the limit stops again gets the reply with the step to comment again."""
     cause = refused.__cause__

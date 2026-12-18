@@ -2296,9 +2296,6 @@ def pause_limited(gh, cfg, step, workflow, ref, now=None):
     one, starts the command then, as for any limit wait (`maintain.resume_one`). Its statuses
     stay pending. It counts as no lost run, and mentions no one. Starts the run that waits for
     the reset, however far away it is, unless `usage_limit.wait_minutes` is 0."""
-    # `maintain` imports this module.
-    from .maintain import reach, start_waiting
-
     now = now or datetime.now(UTC)
     stale, pause = step["stale"], step["pause"]
     comments = gh.comments(stale["number"])
@@ -2326,9 +2323,19 @@ def pause_limited(gh, cfg, step, workflow, ref, now=None):
                     run.get("url"),
                 )
         break
-    at = parse_iso(pause["at"])
-    minutes = reach(cfg)
-    if at and minutes and at <= now + PAUSE_WINDOW:
+    return wait_for_resume(gh, cfg, parse_iso(pause["at"]), now, workflow, ref)
+
+
+def wait_for_resume(gh, cfg, at, now, workflow, ref):
+    """Start the run that waits for paused commands when the resume at `at` falls within
+    `PAUSE_WINDOW` of `now` and `usage_limit.wait_minutes` is not 0: the one rule of every pause
+    that a GitHub rate limit causes (`pause_limited`, `maintain.limited_command`), so that the
+    hourly schedule carries what it does not start. Returns a line for the log when GitHub
+    refuses the dispatch, else None."""
+    # `maintain` imports this module.
+    from .maintain import reach, start_waiting
+
+    if at and reach(cfg) and at <= now + PAUSE_WINDOW:
         try:
             start_waiting(gh, workflow, ref)
         except GitHubError as exc:

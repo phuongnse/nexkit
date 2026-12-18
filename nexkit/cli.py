@@ -336,11 +336,15 @@ def _take(gh, cfg, event_name, event):
 
 def limited_minutes(decision):
     """The whole minutes from the time `route` saw GitHub's rate limit to its reset, for the
-    `maintain` job that waits for it: none for a reset that had passed."""
+    `maintain` job that sleeps for it: none for a reset that had passed, that is unknown or that
+    is farther than `route.LIMITED_WAIT`, which the job does not sleep for."""
+    from .route import LIMITED_WAIT
     from .usage import parse_iso
 
     reset, at = parse_iso(decision["reset"]), parse_iso(decision["at"])
-    return max(0, int((reset - at).total_seconds() // 60)) if reset and at else 0
+    if not reset or not at or reset - at > LIMITED_WAIT:
+        return 0
+    return max(0, int((reset - at).total_seconds() // 60))
 
 
 def route_event(gh, loaded, problem, event_name, event):
@@ -456,7 +460,7 @@ def cmd_route(args):
         waits = decision["task"] == "resume"
         minutes = longest_reach(cfg) + MAINTAIN_MINUTES if waits else MAINTAIN_MINUTES
         if decision["task"] == LIMITED:
-            # The job sleeps until the reset (`maintain.limited_command`), and a minute more.
+            # The job sleeps until a near reset (`maintain.limited_command`), and a minute more.
             minutes = MAINTAIN_MINUTES + limited_minutes(decision) + 1
         _output(action="maintain", decision=decision, config=cfg, maintain_timeout=str(minutes))
         return 0

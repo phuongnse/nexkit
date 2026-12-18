@@ -10,6 +10,7 @@ import unittest
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest import mock
+from urllib.error import HTTPError
 
 import nexkit
 import nexkit.config
@@ -2670,11 +2671,12 @@ class UsageLineTests(unittest.TestCase):
     def test_a_pipeline_command_ends_with_its_calls_between_stop_commands_markers(self):
         out, code = self.run_command("finish")
         self.assertEqual(code, 0)
-        match = re.fullmatch(r"::stop-commands::(\w+)\n(.+)\n::\1::\n", out)
+        match = re.fullmatch(r"::stop-commands::(\w+)\n(.+)\n::\1::\n", out, re.DOTALL)
         self.assertTrue(match, out)
         self.assertEqual(
             match.group(2),
-            "GitHub API: 1 call spent; core: 4999 left, resets 14:02 UTC.",
+            "GitHub API: 1 call spent; core: 4999 left, resets 14:02 UTC."
+            "\nGitHub API calls by kind: 1 GET x.",
         )
 
     def test_the_line_is_printed_when_the_command_fails(self):
@@ -2684,6 +2686,86 @@ class UsageLineTests(unittest.TestCase):
 
     def test_a_command_that_called_nothing_prints_no_line(self):
         self.assertEqual(self.run_command("finish", spend=False), ("", 0))
+
+    def run_sweep(self, answers):
+        """The output of a `maintain` sweep over a real client, whose work reads one URL twice
+        and sends a GraphQL query when there are more than two `answers`, which `urlopen`
+        gives in order."""
+        queue = list(answers)
+
+        def opened(req, timeout=None):
+            answer = queue.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        def work(gh, decision, cfg, **kwargs):
+            gh.request("GET", "/repos/acme/app/issues/5/comments")
+            gh.request("GET", "/repos/acme/app/issues/5/comments")
+            if len(answers) > 2:
+                gh.graphql("query OpenWork { x }", {})
+            return []
+
+        out = io.StringIO()
+        with (
+            mock.patch("nexkit.cli._gh", lambda: GitHub(repository="acme/app", token="t")),
+            mock.patch(
+                "nexkit.cli._decision", return_value={"action": "maintain", "task": "sweep"}
+            ),
+            mock.patch("nexkit.cli._config", return_value={}),
+            mock.patch("nexkit.dispatches.watch", return_value=[]),
+            mock.patch("nexkit.maintain.maintain", work),
+            mock.patch.dict(os.environ, {"NEXKIT_DEFAULT_BRANCH": "main"}),
+            mock.patch("nexkit.github.urlopen", side_effect=opened),
+            contextlib.redirect_stdout(out),
+        ):
+            code = cli.main(["maintain"])
+        self.assertEqual(code, 0)
+        return out.getvalue()
+
+    def test_a_maintain_sweep_prints_its_calls_by_kind_after_the_usage_line(self):
+        def answer(body, headers=()):
+            found = mock.MagicMock()
+            found.__enter__.return_value.read.return_value = body
+            found.__enter__.return_value.headers = {**self.HEADERS, **dict(headers)}
+            found.__enter__.return_value.status = 200
+            return found
+
+        out = self.run_sweep(
+            [
+                answer(b"[]", {"ETag": '"a"'}),
+                answer(b"[]", {"ETag": '"b"'}),
+                answer(b'{"data": {}}'),
+            ]
+        )
+        match = re.fullmatch(r"::stop-commands::(\w+)\n(.+)\n::\1::\n", out, re.DOTALL)
+        self.assertTrue(match, out)
+        self.assertEqual(
+            match.group(2),
+            "GitHub API: 3 calls spent; core: 4999 left, resets 14:02 UTC."
+            "\nGitHub API calls by kind: 2 GET issues/{n}/comments, 1 POST graphql OpenWork.",
+        )
+
+    def test_a_job_whose_only_calls_were_answered_304_prints_no_kinds_line(self):
+        def command(args):
+            gh = GitHub(repository="acme/app", token="t")
+            # What an earlier read of the same URL left, so that this one is conditional.
+            gh._etags[f"{gh.api_url}/x"] = ('"a"', b"{}")
+            gh.request("GET", "/x")
+            return 0
+
+        unchanged = HTTPError(
+            "https://api.github.com/x", 304, "Not Modified", self.HEADERS, io.BytesIO()
+        )
+        out = io.StringIO()
+        with (
+            mock.patch("nexkit.cli.cmd_finish", command),
+            mock.patch("nexkit.github.urlopen", side_effect=unchanged),
+            contextlib.redirect_stdout(out),
+        ):
+            self.assertEqual(cli.main(["finish"]), 0)
+        self.assertIn("0 calls spent, 1 more answered 304", out.getvalue())
+        self.assertNotIn("by kind", out.getvalue())
 
     def test_a_local_command_prints_no_line(self):
         self.assertEqual(self.run_command("status", flags=("--own-release",)), ("", 0))

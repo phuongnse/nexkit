@@ -1302,7 +1302,10 @@ def main(argv=None):
                 # What the command spent of GitHub's rate limits, also when it failed. The
                 # local commands print none, so that `status --json` stays JSON.
                 if args.command not in LOCAL_COMMANDS and usage.calls:
-                    print(runlog.stopped(usage.line()), flush=True)
+                    text = usage.line()
+                    if usage.kinds_line():
+                        text += "\n" + usage.kinds_line()
+                    print(runlog.stopped(text), flush=True)
     except (configuration.ConfigError, FileExistsError) as exc:
         print(f"nexkit: {exc}", file=sys.stderr)
         return 2

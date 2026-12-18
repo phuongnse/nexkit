@@ -50,6 +50,11 @@ and a GraphQL query is a read that is never remembered. Each pipeline command en
 line of the calls it spent, those answered `304` and what each rate limit has left. The local
 commands print none.
 
+A second line lists the calls that GitHub charged by kind of request, and leaves out the `304`
+answers. A kind is the method and the path, with numbers, shas, refs, the workflow file, file
+paths and logins replaced, as in `GET issues/{n}/comments`. A GraphQL query is `POST graphql`,
+with its operation name when it has one. A command that spent no charged call prints no such line.
+
 `scripts/` holds the scripts that maintain NexKit itself:
 
 | Script | Purpose |

@@ -12,6 +12,7 @@ import io
 import json
 import re
 import tempfile
+import textwrap
 import tokenize
 import tomllib
 import unittest
@@ -46,7 +47,7 @@ from nexkit import (
     textutil,
     usage,
 )
-from nexkit.engine import MAX_DEPTH, machine, prompt, serve
+from nexkit.engine import MAX_DEPTH, accepts, machine, prompt, serve
 from nexkit.github import GitHubError
 from nexkit.protocol import LIMIT, size
 from nexkit.runtimes import claude_code
@@ -299,6 +300,10 @@ ENGINE_PAGE = DOCS / "engine.md"
 # whitespace is collapsed first, since the list wraps across lines.
 # The section of docs/engine-events.md that lists the reason codes of the step answer.
 REASON_SECTION = re.compile(r"\n## Why the engine starts nothing\n(.*?)(?=\n## |\Z)", re.S)
+# The section of docs/engine-events.md that lists why the engine starts no branch update.
+WITHHELD_SECTION = re.compile(
+    r"\n## Why the engine starts no branch update\n(.*?)(?=\n## |\Z)", re.S
+)
 ENGINE_WORK = re.compile(
     r"every item that is not final has an action that works on it "
     r"\(((?:`\w+`(?:, | or )?)+)\)"
@@ -659,6 +664,44 @@ class ReasonCodeTests(unittest.TestCase):
                 self.fail(f"docs/engine-events.md lists {name!r}, which the schema lacks")
         for field in ("`reason`", "`waitFor`"):
             self.assertIn(field, found.group(1))
+
+    def test_the_page_lists_each_update_withheld_code_in_the_code_s_order_and_no_other(self):
+        page = DOCS / "engine-events.md"
+        found = WITHHELD_SECTION.search(page.read_text())
+        if found is None:
+            self.fail("docs/engine-events.md has no section on why the engine starts no update")
+        # The header row starts with a code too, so only the rows after the separator count.
+        table = found.group(1).partition("| --- | --- |")[2]
+        listed = re.findall(r"^\| `(\w+)` \|", table, re.M)
+        schema_codes = protocol.load("calls/step.answer.schema.json")["properties"][
+            "updateWithheld"
+        ]["enum"]
+        # setup_update returns each code as a string literal, in the order it checks them.
+        source = textwrap.dedent(inspect.getsource(accepts.Accepts.setup_update))
+        returns = [n for n in ast.walk(ast.parse(source)) if isinstance(n, ast.Return)]
+        coded = [
+            n.value.value
+            for n in sorted(returns, key=lambda n: n.lineno)
+            if isinstance(n.value, ast.Constant) and isinstance(n.value.value, str)
+        ]
+        for name in sorted({n for n in listed if listed.count(n) > 1}):
+            with self.subTest(code=name):
+                self.fail(f"docs/engine-events.md lists {name!r} more than once")
+        for name in sorted(set(schema_codes) - set(listed)):
+            with self.subTest(code=name):
+                self.fail(f"docs/engine-events.md does not list {name!r}, which the schema has")
+        for name in sorted(set(listed) - set(schema_codes)):
+            with self.subTest(code=name):
+                self.fail(f"docs/engine-events.md lists {name!r}, which the schema lacks")
+        self.assertEqual(
+            coded, schema_codes, "setup_update does not check the codes in the schema's order"
+        )
+        self.assertEqual(
+            listed,
+            coded,
+            "docs/engine-events.md does not list the updateWithheld codes in the order "
+            "setup_update checks them",
+        )
 
 
 class DocsMapTests(unittest.TestCase):

@@ -35,7 +35,7 @@ from nexkit.state import (
 )
 from tests import support
 from tests.support import APP, BOT_LOGIN, FakeGitHub, make_config, profile_config, with_claude
-from tests.test_host import ACCEPT_ATTENTION, restate, round_stored
+from tests.test_host import ACCEPT_ATTENTION, engine_run, restate, round_stored
 from tests.test_item_state import CREATED
 from tests.test_item_state import step as engine_step
 
@@ -389,6 +389,20 @@ class ClosingAnswerTests(unittest.TestCase):
         self.assertIsNone(closing_answer("2", [other, ASKED]))
         self.assertEqual(closing_answer(NOT_REPRODUCED, [other, ASKED]), NOT_REPRODUCED)
         self.assertEqual(closing_answer("2", [ASKED]), NOT_REPRODUCED)
+
+    def test_a_plan_refused_for_a_running_run_names_the_run_not_the_open_pull_request(self):
+        gh = self.gh = FakeGitHub()
+        gh.add_issue(5)
+        gh.add_pull(6, 5)
+        head = gh.pull(6)["head"]["sha"]
+        run = {**engine_run("fix", head), "started": True}
+        round_stored(gh, self.cfg, 5, 6, state="fixing", pending=[run])
+        decision = self.decide("/nexkit plan Start over")
+        self.assertEqual(decision["action"], "none")
+        self.assertIn(run["id"], decision["reason"])
+        self.assertIn("is running", decision["reason"])
+        self.assertIn("`/nexkit fix` on pull request #6", decision["reason"])
+        self.assertNotIn("already open", decision["reason"])
 
     def test_an_open_pull_request_keeps_its_issue_for_a_person(self):
         gh = self.gh = FakeGitHub()

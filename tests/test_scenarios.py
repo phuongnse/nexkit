@@ -9710,19 +9710,20 @@ class LostAgentRunTest(unittest.TestCase):
         self.lost(pipe)
         doc = self.stored(pipe)
         [action] = [a for a in doc["pending"] if a["kind"] == "runAgent"]
-        action["started"] = True
-        with mock.patch.object(host, "stored", lambda *args: (None, doc)):
-            reason = host.command_refusal(pipe.gh, pipe.cfg, 5, "fix", pull=6)
+        why = {"reason": "running", "waitFor": {**action, "started": True}}
+        reason = host.command_refusal(pipe.gh, pipe.cfg, 5, "fix", pull=6, why=why)
         self.assertIn(action["id"], reason)
         self.assertIn("is running", reason)
         self.assertNotIn("lost_after_minutes", reason)
         self.assertNotIn("/nexkit plan", reason)
 
-    def test_a_refusal_with_nothing_pending_names_the_state(self):
+    def test_a_refusal_with_nothing_pending_names_the_engines_cause_not_the_state(self):
         pipe = self.pipeline()
         round_stored(pipe.gh, pipe.cfg, 5, 6, state="accepting")
-        reason = host.command_refusal(pipe.gh, pipe.cfg, 5, "fix", pull=6)
-        self.assertIn("while the item is `accepting`", reason)
+        decision = self.refused(pipe, "/nexkit fix x")
+        reason = decision["reason"]
+        self.assertIn(host.REFUSAL_WORDS["wrongState"], reason)
+        self.assertNotIn("`accepting`", reason)
         # The engine starts no fix while the item is `accepting`: the reply names the merge, and a
         # push followed by a review, which does start.
         self.assertIn("merge the pull request yourself", reason)

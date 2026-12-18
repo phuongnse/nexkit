@@ -1375,14 +1375,14 @@ def _decide(
     if answer == "answered":
         return _none(EARLIER_RUN)
     if answer != action:
-        if existing:
+        reason = why[-1] if why else None
+        if existing and (reason or {}).get("reason") == "openChange":
             pr = existing[0]["number"]
             return _none(
                 f"Pull request #{pr} is already open for this issue. Use `/nexkit fix` there, "
                 "or close it to start over.",
                 number,
             )
-        reason = why[-1] if why else None
         return {
             **_none(_refusal(host, gh, cfg, number, command, other, reason), number),
             _GENERIC: True,
@@ -1418,8 +1418,8 @@ def _hand_over_limit(refused, asked, source_id, cfg):
 def _refusal(host, gh, cfg, item, command, pull=None, why=None):
     """The reply to a command the engine refuses for a reason the host's replies do not cover.
     `pull` is the number of the item's open NexKit pull request, or None, and `why` the engine's
-    reason for the refusal, `{reason, waitFor?}` or None, which `host.command_refusal` does not
-    read yet."""
+    reason for the refusal, `{reason, waitFor?}` or None, from which `host.command_refusal` words
+    it and reads no stored state."""
     return host.command_refusal(gh, cfg, item, command, pull, why)
 
 

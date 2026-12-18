@@ -1,6 +1,7 @@
 """The reply to a writer's command that started nothing names a step that works, with and without
-an open NexKit pull request. `host.command_refusal` builds that reply for a run that is running, a
-run that has not started, and a state in which nothing is pending, and `host.refused_reason` builds
+an open NexKit pull request. `host.command_refusal` builds that reply from the engine's reason
+alone, for a run or checks that the engine names as running or not started, and for any other
+reason (nothing pending, such as a state that takes no such request). `host.refused_reason` builds
 the reply to an engine refusal, which `command_refusal` also gives where the engine started nothing
 for a pull request or for an unfit state.
 
@@ -43,8 +44,8 @@ FUNCTIONS = ("command_refusal", "refused_reason")
 # request and autopilot takes it, the sweep carries a stored run that has not started out itself.
 SWEEP = "sweep"
 LONG_AGO = "2020-01-01T00:00:00Z"
-# The cases of a pull request with no run pending.
-WAITING = ("nothing pending, pull request accepting", "nothing pending, pull request checking")
+# The case of a pull request with no run pending.
+WAITING = ("nothing pending, pull request accepting",)
 
 
 def covers(site):
@@ -153,13 +154,18 @@ class CommandCase(OutcomeCase):
 
     # A pull request with no run pending.
 
-    def accepting(self, state="accepting"):
+    def accepting(self):
         cfg = config()
-        round_stored(self.gh, cfg, 5, PULL, state=state)
+        round_stored(self.gh, cfg, 5, PULL, state="accepting")
         return self.asked(cfg, "fix", PULL)
 
     def checking(self):
-        return self.accepting("checking")
+        """The checks of the pull request's head that no job started: the engine names them as
+        the run that has not started, whatever the command, so the reply names a push followed by
+        `/nexkit review`, which the checks of the new head follow."""
+        cfg = config()
+        round_stored(self.gh, cfg, 5, PULL, state="checking")
+        return self.asked(cfg, "review", PULL)
 
     # An engine refusal.
 
@@ -223,7 +229,7 @@ CASES = {
     "a run has not started, not taken, pull request": ("unstarted_off_pull", [["push", "review"]]),
     "a run has not started, not taken, no pull request": ("unstarted_off", []),
     "nothing pending, pull request accepting": ("accepting", [["merge"], ["push", "review"]]),
-    "nothing pending, pull request checking": ("checking", [["merge"], ["push", "review"]]),
+    "checks have not started, pull request": ("checking", [["push", "review"]]),
     "the engine refuses, no pull request": ("declined", [["plan"], ["go"]]),
     "the engine refuses, pull request": ("declined_pull", [["fix"], ["review"]]),
     "the engine refuses an unfit state": ("unfit", []),
@@ -235,21 +241,21 @@ CASES = {
 REFUSED = ("host", "refused_reason", "person", "*refused_parts(error, pull, at)", 0)
 SITES = {
     ("host", "command_refusal", "person", "do", 0): ["a go with nothing pending"],
-    ("host", "command_refusal", "person", "<expr>", 0): [
+    ("host", "command_refusal", "person", "do", 1): [
         "a run is running, no pull request",
         "a run is running, pull request",
     ],
     ("host", "command_refusal", "person", "wait", 0): [
         "a run has not started, taken, no pull request"
     ],
-    ("host", "command_refusal", "person", "<expr>", 1): [
+    ("host", "command_refusal", "person", "<expr>", 0): [
         "a run has not started, taken, pull request",
         "a run has not started, not taken, pull request",
+        "checks have not started, pull request",
     ],
     REFUSED: [
         "a run has not started, not taken, no pull request",
         "nothing pending, pull request accepting",
-        "nothing pending, pull request checking",
         "the engine refuses, no pull request",
         "the engine refuses, pull request",
         "the engine refuses an unfit state",
@@ -349,7 +355,8 @@ class CommandTests(CommandCase):
         for name in WAITING:
             with self.subTest(case=name):
                 found = self.stopped(name)
-                self.assertIn("while the item is", found.text)
+                self.assertIn("starts nothing", found.text)
+                self.assertNotIn("`accepting`", found.text)
                 self.assertTrue(found.text.startswith(host.DECLINED_MERGE_DO.format(pull=PULL)))
                 before = found.text.split(reasons.REFUSAL_WHY)[0]
                 self.assertNotIn("/nexkit fix", before)
@@ -358,7 +365,7 @@ class CommandTests(CommandCase):
 
     def test_the_old_step_met_the_same_reply_again(self):
         # What the reply named before: `/nexkit fix` and `/nexkit review` on the pull request, of
-        # which the engine starts nothing while the item is `accepting` or `checking`.
+        # which the engine starts nothing while the item is `accepting`.
         for name in WAITING:
             for command in ("fix", "review"):
                 with self.subTest(case=name, command=command):
@@ -366,7 +373,7 @@ class CommandTests(CommandCase):
                     again = reasons.play(self.gh, found.cfg, 5, command, PULL)
                     self.assertEqual(again["action"], "none")
                     self.assertIn("starts nothing", again["reason"])
-                    self.assertIn("while the item is", again["reason"])
+                    self.assertIn(host.REFUSAL_WORDS["wrongState"], again["reason"])
 
     def test_each_call_of_the_code_has_a_case_and_each_case_a_call(self):
         self.assertEqual(problems(SITES), CLEAN)

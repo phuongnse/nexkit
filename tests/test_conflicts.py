@@ -18,6 +18,7 @@ from unittest import mock
 from nexkit import agent, autopilot, cli, host, item_state, protocol, status
 from nexkit.github import GitHubError, run_url
 from nexkit.maintain import (
+    PUSH_STOP_FAILED_REASON,
     is_conflicting,
     maintain,
     resolve_conflicts,
@@ -326,6 +327,7 @@ class SweepTests(unittest.TestCase):
 
 NEW_BASE = "e" * 40
 CHECKED = "d" * 40
+NEW_HEAD = "f" * 40
 
 
 class SupersededTests(unittest.TestCase):
@@ -553,11 +555,19 @@ class SupersededTests(unittest.TestCase):
         self.assertEqual(self.sweep(), [])
         self.assertEqual(len(rounds_started(self.gh)), 1)
 
+    def push(self, sha=NEW_HEAD):
+        """A push to the pull request's branch, as the run that `route` sends to `maintain`
+        handles it."""
+        self.gh.pulls[6]["head"]["sha"] = sha
+        decision = {"action": "maintain", "task": "pushed", "pr": 6}
+        with mock.patch("nexkit.maintain.time.sleep"):
+            return maintain(self.gh, decision, self.cfg, workflow="nexkit.yml", ref="main")
+
     def test_only_a_round_in_its_checks_or_review_stops(self):
         stops = {"shards", "verify", "combine", "review"}
         stages = ("queued", "agent", "publish", "shards", "verify", "combine", "review", "report")
         for stage in stages:
-            for move in ("behind", "conflicts"):
+            for move in ("behind", "conflicts", "head"):
                 with self.subTest(stage=stage, move=move):
                     self.setUp()
                     if stage == "queued":
@@ -566,18 +576,22 @@ class SupersededTests(unittest.TestCase):
                         self.in_job(50, stage)
                     if move == "behind":
                         self.behind()
-                    else:
+                    elif move == "conflicts":
                         self.gh.pulls[6]["mergeable"] = False
-                    lines = self.sweep()
+                    if move == "head":
+                        lines = self.push()
+                    else:
+                        lines = self.sweep()
                     if stage in stops:
                         self.assertEqual(len(lines), 1)
                         self.assertEqual(self.gh.cancelled, [50])
                         self.assertEqual(self.latest()["run"]["outcome"], "superseded")
                     else:
-                        self.assertEqual(lines, [])
                         self.assertEqual(self.gh.cancelled, [])
                         self.assertEqual(rounds_started(self.gh), [])
                         self.assertEqual(self.latest()["run"]["status"], "running")
+                        if move != "head":
+                            self.assertEqual(lines, [])
 
     def test_a_round_in_its_review_says_it_stopped_the_round(self):
         self.in_job(50, "review")
@@ -595,6 +609,92 @@ class SupersededTests(unittest.TestCase):
         run = self.latest()["run"]
         self.assertEqual((run["status"], run["outcome"]), ("success", "superseded"))
         self.assertEqual(counted(self.gh, 5), 1)
+
+    def test_a_push_during_the_checks_stops_the_round_and_starts_the_review_of_the_new_head(self):
+        [line] = self.push()
+        self.assertIn(
+            "NexKit stopped this round: the branch moved to `fffffff`, and round 3 reviews it.",
+            line,
+        )
+        self.assertNotIn("@", line)
+        self.assertEqual(self.gh.cancelled, [50])
+        [review] = rounds_started(self.gh)
+        self.assertEqual(
+            (review["inputs"]["command"], review["inputs"]["number"], review["inputs"]["auto"]),
+            ("review", "6", "true,pushed"),
+        )
+        run = self.latest()["run"]
+        self.assertEqual((run["status"], run["outcome"]), ("success", "superseded"))
+        self.assertEqual((run["head"], run["checks"]), (CHECKED, "not run"))
+        # The error is on the old head only, in both contexts.
+        stopped = [(s["sha"], s["state"], s["description"]) for s in self.gh.statuses]
+        self.assertEqual(sorted(stopped), [(CHECKED, "error", "Stopped: the branch moved")] * 2)
+        self.assertEqual(counted(self.gh, 5), 1)
+
+    def test_a_push_during_the_review_says_the_same(self):
+        self.in_job(50, "review")
+        [line] = self.push()
+        self.assertIn("the branch moved to `fffffff`, and round 3 reviews it.", line)
+        self.assertEqual(self.gh.cancelled, [50])
+
+    def test_a_writers_command_that_waits_carries_on_and_nothing_is_dispatched(self):
+        self.gh.human_comment(6, "/nexkit review")
+        [line] = self.push()
+        self.assertIn("the branch moved to `fffffff`, and round 3 reviews it.", line)
+        self.assertEqual(self.gh.cancelled, [50])
+        self.assertEqual(rounds_started(self.gh), [])
+        self.assertEqual(self.latest()["run"]["outcome"], "superseded")
+
+    def test_a_command_that_does_not_review_is_named_and_not_called_a_review(self):
+        self.gh.human_comment(5, "/nexkit go")
+        [line] = self.push()
+        self.assertIn("the branch moved to `fffffff`, and the `/nexkit go` posted meanwhile", line)
+        self.assertNotIn("reviews it", line)
+        self.assertEqual(rounds_started(self.gh), [])
+
+    def test_a_comment_that_cannot_carry_on_leaves_the_review_to_nexkit(self):
+        # Before the round, by someone who cannot write, by the App, a plain comment, or taken.
+        self.gh.human_comment(6, "/nexkit review", login="bob", association="NONE")
+        self.gh.human_comment(6, "please /nexkit review")
+        taken = self.gh.human_comment(6, "/nexkit review")
+        restate(
+            self.gh,
+            5,
+            recentEvents=[
+                *item_state.read(self.gh, 5)[1]["recentEvents"],
+                f"comment-{taken['id']}",
+            ],
+        )
+        [line] = self.push()
+        self.assertIn("round 3 reviews it", line)
+        [review] = rounds_started(self.gh)
+        self.assertEqual(review["inputs"]["auto"], "true,pushed")
+
+    def test_a_fix_rounds_own_push_stops_nothing(self):
+        # The stored state holds this head: the engine checks it already.
+        [line] = self.push(CHECKED)
+        self.assertIn("nothing to stop", line)
+        self.assertEqual(
+            (self.gh.cancelled, rounds_started(self.gh), self.gh.statuses), ([], [], [])
+        )
+        self.assertEqual(self.latest()["run"]["status"], "running")
+
+    def test_a_push_that_finds_no_review_to_start_ends_the_round_as_stop_failed(self):
+        with mock.patch.object(self.gh, "dispatch", side_effect=GitHubError(503, "down")):
+            [line] = self.push()
+        self.assertIn("NexKit could not start the review of the new head", line)
+        run = self.latest()["run"]
+        self.assertEqual((run["status"], run["outcome"]), ("failure", "stop_failed"))
+        self.assertEqual(run["attention"], PUSH_STOP_FAILED_REASON)
+        self.assertEqual(self.gh.cancelled, [50])
+
+    def test_a_closed_pull_request_and_a_fork_stop_nothing(self):
+        self.gh.pulls[6]["state"] = "closed"
+        self.assertIn("closed", self.push()[0])
+        self.gh.pulls[6]["state"] = "open"
+        self.gh.pulls[6]["head"]["repo"] = {"full_name": "someone/app"}
+        self.assertIn("fork", self.push()[0])
+        self.assertEqual(self.gh.cancelled, [])
 
     def test_checks_that_can_still_lead_to_a_merge_go_on(self):
         # The head holds `main`'s tip.

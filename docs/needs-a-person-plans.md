@@ -12,7 +12,7 @@ Autopilot already planned once more after a plan that was too large. That plan s
 
 Read the plan's *What changes* and implementation notes, which usually show the steps. Split the issue by hand into parts that each fit one session, with the [`request` skill](../skills/request/SKILL.md), or make it smaller and comment the change, which with autopilot plans it again, or comment `/nexkit plan <the change>`.
 
-File each part as a sub-issue of the issue, then comment `/nexkit split` on the issue, with the parts' numbers or alone to take every sub-issue it has. NexKit then records the split and closes the issue once its parts are closed, as [Closing parent issues](work-without-a-command.md#closing-parent-issues) says.
+File each part as a sub-issue of the issue, then comment `/nexkit split` on the issue, with the parts' numbers or alone to take every sub-issue it has. NexKit then records the split and closes the issue once its parts are closed, as [Closing parent issues](events-that-start-work.md#closing-parent-issues) says.
 
 A part reads every issue above it, as NexKit's parts do, only when someone with write access files it, so link rather than copy the rules. At the deepest level, the scope was set levels above, so split it by hand or implement it yourself.
 

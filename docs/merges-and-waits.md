@@ -46,7 +46,7 @@ When a sweep or an approval tries the merge again, a rate limit, a server error 
 
 ### Merge after a person's part
 
-A person's approval can merge a pull request that GitHub refused to merge, so no merge by hand is needed. Which approvals merge, and on which head, is in [Merging after an approval](work-without-a-command.md#merging-after-an-approval). The approval needs the workflow's `pull_request_review` trigger, its job condition and the approvals' own concurrency group, as `nexkit init` writes them. `nexkit doctor` says when any of them is missing.
+A person's approval can merge a pull request that GitHub refused to merge, so no merge by hand is needed. Which approvals merge, and on which head, is in [Merging after an approval](events-that-start-work.md#merging-after-an-approval). The approval needs the workflow's `pull_request_review` trigger, its job condition and the approvals' own concurrency group, as `nexkit init` writes them. `nexkit doctor` says when any of them is missing.
 
 With autopilot, each sweep also merges the pull request once GitHub reports the pull request as mergeable (`clean`, `unstable` for a check it does not require, or `has_hooks` when the server runs hooks before a push). A head that GitHub reported as mergeable and still refused is not tried again by sweeps.
 
@@ -69,7 +69,8 @@ These rules block every automatic merge:
 GitHub's *Require branches to be up to date before merging* keeps two pull requests that pass alone from breaking the base branch together. Under this rule, checks count only on a head that contains the base branch's tip. NexKit reads the rule from the branch rules API, or from classic branch protection when its token may read it.
 
 - When the base branch moved while a round's agent worked, `publish` merges its tip after the round's commit, if the merge is clean. The checks then run on a head that can merge. See [A base branch that moved while the agent worked](base-branch.md#a-base-branch-that-moved-while-the-agent-worked).
-- When the base branch moves while a round runs its checks or its review, that round cannot lead to a merge. With `conflicts.auto_resolve`, NexKit stops that round, brings the pull request up to date and runs its checks again. A move after the checks, which GitHub refuses at the merge, is handled the same way. See [Stopping a round in its checks or review](work-without-a-command.md#stopping-a-round-in-its-checks-or-review).
+- When the base branch moves while a round runs its checks or its review, that round cannot lead to a merge. With `conflicts.auto_resolve`, NexKit stops that round, brings the pull request up to date and runs its checks again. A move after the checks, which GitHub refuses at the merge, is handled the same way. See [Stopping a round in its checks or review](events-that-start-work.md#stopping-a-round-in-its-checks-or-review).
+- When a push moves the branch of a pull request while a round runs its checks or its review on the old head, NexKit stops that round too, and the review of the new head carries on as the writer's waiting command or as NexKit's own `/nexkit review`. A fix round's own push does not stop it. See [Stopping a round in its checks or review](events-that-start-work.md#stopping-a-round-in-its-checks-or-review).
 - When the update adds no conflict and the pull request's own change is the one the review approved, the approval carries over. The rule then costs a run of the checks, not a second AI review. See [A pull request brought up to date](base-branch.md#a-pull-request-brought-up-to-date).
 
 ### Run workflows after a merge
@@ -119,7 +120,7 @@ To close parents when their sub-issues close, set:
 "close_parent_issues": true
 ```
 
-Turn it on in a repository where a parent is only its sub-issues, for example after a too-large issue is split. NexKit closes the parent as completed when the last open sub-issue closes and at least one sub-issue was completed. Otherwise a person decides. The rules are in [Closing parent issues](work-without-a-command.md#closing-parent-issues).
+Turn it on in a repository where a parent is only its sub-issues, for example after a too-large issue is split. NexKit closes the parent as completed when the last open sub-issue closes and at least one sub-issue was completed. Otherwise a person decides. The rules are in [Closing parent issues](events-that-start-work.md#closing-parent-issues).
 
 NexKit decides on the parent's stored state, which lists at most ten sub-issues. So:
 
@@ -170,13 +171,13 @@ To fix conflicts automatically, set:
 "conflicts": {"auto_resolve": true, "max_rounds": 3}
 ```
 
-With `auto_resolve: false`, the default, a person comments `/nexkit fix` on a pull request that conflicts with its base branch. With `true`, each open pull request that conflicts after the base branch moves gets an automatic fix round. The round merges the base branch and keeps both sides. Which events start a round, and how a round that is running waits or stops, is in [Resolving conflicts](work-without-a-command.md#resolving-conflicts) and [Stopping a round in its checks or review](work-without-a-command.md#stopping-a-round-in-its-checks-or-review).
+With `auto_resolve: false`, the default, a person comments `/nexkit fix` on a pull request that conflicts with its base branch. With `true`, each open pull request that conflicts after the base branch moves gets an automatic fix round. The round merges the base branch and keeps both sides. Which events start a round, and how a round that is running waits or stops, is in [Resolving conflicts](events-that-start-work.md#resolving-conflicts) and [Stopping a round in its checks or review](events-that-start-work.md#stopping-a-round-in-its-checks-or-review).
 
 - A conflict that needs a choice ends the round as `blocked`, with its questions. A person answers with `/nexkit plan <decisions>` on the issue, as `/nexkit fix` is refused while the round waits for answers.
 - When the base branch moved while a round's agent worked and conflicts with the round's commit, the round pushes its commit, skips its checks and AI review, and starts a conflict round at once. See [Failure handling](failure-handling.md#failure-handling).
 - Each pull request gets at most `max_rounds` of these rounds, which is 3 by default, apart from `fix.max_auto_rounds`. It also gets one round per base commit, until another round of the pull request has run.
 - When GitHub refuses a merge because branch protection wants the branch up to date, NexKit merges the base branch into it on GitHub and runs its checks again. Each pull request gets at most `max_rounds` of these updates too, counted apart from its conflict rounds, so by default it can get 3 of each. A refusal that says required checks are "expected" on a pull request that GitHub reports as behind counts the same, also while the merge waits for them. The AI review runs again only when the pull request's own change differs from the one it approved.
-- `nexkit doctor` warns when the `push` trigger is missing. Without it, the other triggers in [Resolving conflicts](work-without-a-command.md#resolving-conflicts) still start the check.
+- `nexkit doctor` warns when the `push` trigger is missing. Without it, the other triggers in [Resolving conflicts](events-that-start-work.md#resolving-conflicts) still start the check.
 
 ## Usage limits
 

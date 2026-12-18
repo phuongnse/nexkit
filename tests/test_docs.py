@@ -153,6 +153,7 @@ HOW_IT_WORKS = (
     "merged-and-closed-work.md",
     "base-branch.md",
     "work-without-a-command.md",
+    "events-that-start-work.md",
     "ci-on-the-default-branch.md",
     "agents-and-profiles.md",
     "failure-handling.md",
@@ -2983,7 +2984,7 @@ VALUES = (
     ("work-without-a-command.md", f"{NUMBERS[context.MAX_EARLIER * 2]} oldest blockers"),
     ("ci-on-the-default-branch.md", f"at most {autopilot.ISSUES_LIMIT:,} of each"),
     (
-        "work-without-a-command.md",
+        "events-that-start-work.md",
         f"has not run within {NUMBERS[int(autopilot.LOST.total_seconds() // 3600)]} hours",
     ),
     (
@@ -3147,7 +3148,7 @@ FAILURE_WORDS_PAGES = ("agents-and-profiles.md", "failure-handling.md")
 FAILURE_WORDS = re.compile(r"contains? (`[^`]+`(?:(?:, | or )`[^`]+`)*), in any case")
 # The autopilot page, and the regexes that find its two job lists: the jobs in which a round can
 # be stopped, and those in which it never is.
-STOP_PAGE = DOCS / "work-without-a-command.md"
+STOP_PAGE = DOCS / "events-that-start-work.md"
 STOPPED_JOBS = re.compile(r"so that only ((?:`[\w-]+`(?:, |,? or )?)+) jobs still run")
 KEPT_JOBS = re.compile(r"A round in ((?:`[\w-]+`(?:, |,? or )?)+) is never stopped")
 # The page and the row of its access table that give the tools of the plan and review stages.
@@ -3173,16 +3174,17 @@ STATUS_KEYS = re.compile(r"It\s+returns:\n(.*?)\n\s*Rely on these states", re.S)
 LISTED_KEY = re.compile(r"^\s*- `(\w+)`[:,]", re.M)
 # The page and the sentence that list the outcomes after which a writer's approval merges. The
 # group keeps the word `as` before the first outcome, which the outcomes are found after.
-APPROVAL_PAGE = DOCS / "work-without-a-command.md"
+APPROVAL_PAGE = DOCS / "events-that-start-work.md"
 APPROVAL_OUTCOMES = re.compile(r"latest round ended (as .+?), merges it on the head")
 # The table of Work without a command, and the task of `maintain.TASKS` that `route` gives
 # each event.
-EVENTS_PAGE = DOCS / "work-without-a-command.md"
+EVENTS_PAGE = DOCS / "events-that-start-work.md"
 EVENTS_HEADER = "| Event | NexKit starts | Setting |"
 EVENT_TASKS = {
     "An issue closes": "parents",
     "A writer approves a NexKit pull request": "approval",
     "The base branch moves": "conflicts",
+    "A push to a pull request's branch": "pushed",
     "A sweep runs": "sweep",
     "A usage limit or a transient error pauses a command": "resume",
 }
@@ -3876,7 +3878,7 @@ class ApprovableTests(unittest.TestCase):
         match = APPROVAL_OUTCOMES.search(text)
         if match is None:
             self.fail(
-                "docs/work-without-a-command.md has no list of the outcomes after which "
+                "docs/events-that-start-work.md has no list of the outcomes after which "
                 "an approval merges"
             )
         listed = sorted(set(re.findall(r"\bas `(\w+)`", match.group(1))))
@@ -3884,13 +3886,13 @@ class ApprovableTests(unittest.TestCase):
         for outcome in sorted(set(code) - set(listed)):
             with self.subTest(outcome=outcome):
                 self.fail(
-                    f"docs/work-without-a-command.md does not list {outcome!r}, after which "
+                    f"docs/events-that-start-work.md does not list {outcome!r}, after which "
                     "maintain.APPROVABLE lets an approval merge"
                 )
         for outcome in sorted(set(listed) - set(code)):
             with self.subTest(outcome=outcome):
                 self.fail(
-                    f"docs/work-without-a-command.md lists {outcome!r}, which "
+                    f"docs/events-that-start-work.md lists {outcome!r}, which "
                     "maintain.APPROVABLE does not hold"
                 )
 
@@ -3899,21 +3901,21 @@ class EventSettingsTests(unittest.TestCase):
     def test_the_event_table_lists_the_settings_that_gate_each_task_and_no_other(self):
         rows = table(EVENTS_PAGE, EVENTS_HEADER)
         if not rows:
-            self.fail("docs/work-without-a-command.md has no table of events and settings")
+            self.fail("docs/events-that-start-work.md has no table of events and settings")
         for event in sorted(set(EVENT_TASKS) - {cells[0] for cells in rows if cells}):
             with self.subTest(event=event):
                 self.fail(
-                    f"docs/work-without-a-command.md has no row for {event!r}, "
+                    f"docs/events-that-start-work.md has no row for {event!r}, "
                     "which EVENT_TASKS maps to a task"
                 )
         for cells in rows:
             event = cells[0] if cells else ""
             with self.subTest(event=event):
                 if len(cells) != 3:
-                    self.fail(f"docs/work-without-a-command.md row {event!r} has no setting cell")
+                    self.fail(f"docs/events-that-start-work.md row {event!r} has no setting cell")
                 if event not in EVENT_TASKS:
                     self.fail(
-                        f"docs/work-without-a-command.md has a row for {event!r}, which "
+                        f"docs/events-that-start-work.md has a row for {event!r}, which "
                         "EVENT_TASKS does not map to a task"
                     )
                 task = EVENT_TASKS[event]
@@ -3927,13 +3929,13 @@ class EventSettingsTests(unittest.TestCase):
                 for setting in sorted(gates - listed):
                     with self.subTest(setting=setting):
                         self.fail(
-                            f"docs/work-without-a-command.md row {event!r} does not list "
+                            f"docs/events-that-start-work.md row {event!r} does not list "
                             f"{setting!r}, which maintain.TASKS[{task!r}] gates"
                         )
                 for setting in sorted(listed - gates):
                     with self.subTest(setting=setting):
                         self.fail(
-                            f"docs/work-without-a-command.md row {event!r} lists {setting!r}, "
+                            f"docs/events-that-start-work.md row {event!r} lists {setting!r}, "
                             f"which maintain.TASKS[{task!r}] does not gate"
                         )
 

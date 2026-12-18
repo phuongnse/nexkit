@@ -81,7 +81,7 @@ A round in `agent`, `publish` or `report` is never stopped: its agent time and p
 
 A push to the branch of an open pull request of this repository stops a round the same way, whether the pull request is NexKit's or a person's own. `route` takes it from a `pull_request_target` event of the action `synchronize`.
 
-A fork, a closed pull request and any other action start nothing, and the run's log says why. The workflow that `nexkit init` installs sends no such event, so a push starts nothing there.
+A fork, a closed pull request and any other action start nothing, and the run's log says why. The workflow that `nexkit init` installs sends the event through its `pull_request_target` trigger, in the group `nexkit-pushed-<pr>`. A workflow without the trigger leaves the old round running, and `nexkit doctor` reports it.
 
 When the round runs only its checks or its review, NexKit asks the engine what the new head leaves, and stops the run only when the engine cancels the work on the old version. A fix round whose own push made the head is no such case, since the engine holds that head already, so its checks go on.
 

@@ -65,15 +65,14 @@ files or repository settings, and wait for confirmation.
    Run one command with the App flags of the case above, or with neither when the App is to be
    created:
    `nexkit init --check "test=<command>" [--check "lint=<command>"] [--setup "<command>"] --model <model> [--app-id ID --app-private-key FILE | --app-slug SLUG]`
-   For each check that needs more than a name and a command, add its flags from
-   [checks.md](checks.md).
+   A check that needs more than a name and a command takes the flags in [checks.md](checks.md).
 
    Show the generated `.nexkit/config.json` and `.github/workflows/nexkit.yml`. The config declares
-   the `claude` agent with `"oauth_token_secret": "CLAUDE_CODE_OAUTH_TOKEN"`. With an Anthropic
-   API key, change it to `"api_key_secret": "ANTHROPIC_API_KEY"`. The config names each secret
-   that NexKit reads and never holds a value. Keep the workflow's `secrets: inherit`, which lets
-   the pipeline read secrets by those names, and its first job, `item`, which names the work item
-   of each run.
+   the `claude` agent with `"oauth_token_secret": "CLAUDE_CODE_OAUTH_TOKEN"`. With an API key,
+   change it to `"api_key_secret": "ANTHROPIC_API_KEY"`. The config names secrets,
+   never values. Keep the workflow's `secrets: inherit`, so the pipeline
+   reads secrets by those names, its `pull_request_target` trigger for pushes to pull
+   request branches, and its first job, `item`, which names each run's work item.
 
 5. **Add the agents' credentials** as repository secrets. With a Claude Pro or Max subscription,
    the user runs `claude setup-token` in their own terminal (in this session they can type

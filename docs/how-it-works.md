@@ -133,6 +133,7 @@ Other comments do not wait in an item's queue. GitHub keeps one waiting run per 
 | `nexkit-resume` | the run that waits for paused commands, and for the reset of the App's API calls | no |
 | `nexkit-approved-<pr>` | an approval of a pull request | no |
 | `nexkit-criteria-<issue>` | a person's edit of a plan comment of NexKit's | no |
+| `nexkit-pushed-<pr>` | a push to a pull request's branch | no |
 | One group per other event | the schedule, a push, a finished workflow run and the like | no |
 
 A resume, an approval, a writer's tick of the plan's criteria, a part's end and a sweep each send a `step` dispatch into the group of the item they act on, so its commands and rounds keep their order. [Resuming after the reset](usage-limits.md#resuming-after-the-reset), [Merging after an approval](events-that-start-work.md#merging-after-an-approval), [Parent issues](merges-and-waits.md#parent-issues) and [Step runs](work-without-a-command.md#step-runs) say what each run does.

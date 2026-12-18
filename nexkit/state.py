@@ -694,13 +694,42 @@ def replans_issue(item):
     return bool(recommended) and recommended in replanning_options(item)
 
 
+def waiting_options(item):
+    """[{option, issue}] for a question's options that wait for an open issue: the option's
+    text and the number of the issue that holds the work. Agents name them in `waits_for` by
+    the option's number, from 1, and the issue's number; records keep the option's text in
+    `waiting`. Never the option that only closes the issue or one that a new plan carries
+    out, and one entry for each option: each option means one thing."""
+    options = options_of(item)
+    found = []
+    if isinstance(item.get("waiting"), list):
+        for entry in item["waiting"]:
+            if isinstance(entry, dict) and entry.get("option") in options:
+                found.append((entry["option"], entry.get("issue")))
+    else:
+        entries = item.get("waits_for")
+        for entry in entries if isinstance(entries, list) else []:
+            number = entry.get("option") if isinstance(entry, dict) else None
+            valid = isinstance(number, int) and not isinstance(number, bool)
+            if valid and 0 < number <= len(options):
+                found.append((options[number - 1], entry.get("issue")))
+    skipped = {closing_option(item), *replanning_options(item)}
+    kept = {}
+    for option, issue in found:
+        valid = isinstance(issue, int) and not isinstance(issue, bool) and issue > 0
+        if valid and option not in skipped and option not in kept:
+            kept[option] = issue
+    return [{"option": option, "issue": issue} for option, issue in kept.items()]
+
+
 def questions(items):
     """Questions as {question, options, recommended}, with the recommended option's text
     or "", `closing` with the text of the option that only closes the issue, if any, and
     `closes` when that option is the recommended one; `replanning` with the texts of the
     options that only a new plan carries out, if any, and `replans` when the recommended
-    one is among them. Plans from before 4.1 hold plain strings, without options. Every text
-    stays whole: comments show them so. Records keep `stored_questions`."""
+    one is among them; `waiting` with the text of each option that waits for an open issue
+    and that issue's number, if any. Plans from before 4.1 hold plain strings, without options.
+    Every text stays whole: comments show them so. Records keep `stored_questions`."""
     found = []
     for item in items or []:
         if isinstance(item, str):
@@ -711,6 +740,7 @@ def questions(items):
         recommended = recommended_option(item)
         closing = closing_option(item)
         replanning = replanning_options(item)
+        waiting = waiting_options(item)
         found.append(
             {
                 "question": str(item["question"]).strip(),
@@ -720,6 +750,7 @@ def questions(items):
                 **({"closes": True} if closes_issue(item) else {}),
                 **({"replanning": replanning} if replanning else {}),
                 **({"replans": True} if replans_issue(item) else {}),
+                **({"waiting": waiting} if waiting else {}),
             }
         )
     return found[:MAX_QUESTIONS]
@@ -743,6 +774,11 @@ def stored_questions(items):
             **(
                 {"replanning": [cut(o) for o in item["replanning"]]} if "replanning" in item else {}
             ),
+            **(
+                {"waiting": [{**w, "option": cut(w["option"])} for w in item["waiting"]]}
+                if "waiting" in item
+                else {}
+            ),
         }
         for item in questions(items)
     ]
@@ -752,14 +788,22 @@ def stored_questions(items):
 CLOSING_MARK = " (NexKit closes the issue as not planned)"
 # How comments mark an option that changes the issue's scope, which a new plan carries out.
 REPLAN_MARK = " (needs a new plan: answer with `/nexkit plan` on the issue)"
+# How comments mark an option that waits for an open issue to close.
+WAITS_MARK = " (waits for #{} to close)"
 
 
 def option_marks(item, option):
-    """The marks after an option of a question: recommended, the one that closes, and
-    those that need a new plan."""
+    """The marks after an option of a question: recommended, the one that closes, those that
+    need a new plan, and those that wait for an open issue, with its number."""
     marks = " (recommended)" if option == item.get("recommended") else ""
     marks += CLOSING_MARK if option == item.get("closing") else ""
-    return marks + (REPLAN_MARK if option in (item.get("replanning") or []) else "")
+    marks += REPLAN_MARK if option in (item.get("replanning") or []) else ""
+    for waiting in item.get("waiting") or []:
+        if isinstance(waiting, dict) and waiting.get("option") == option:
+            issue = waiting.get("issue")
+            if isinstance(issue, int) and not isinstance(issue, bool):
+                marks += WAITS_MARK.format(int(issue))
+    return marks
 
 
 # What an answer may differ by from the option it picks: case, runs of whitespace, quotes
@@ -771,26 +815,48 @@ def _plain_answer(text):
     return " ".join(str(text or "").split()).strip(_ANSWER_EDGES).casefold()
 
 
-def closing_answer(text, items):
-    """The option that only closes the issue, among those of the questions `items`, that a
-    person's answer `text` picks: its text as it is, give or take case, whitespace, quotes
-    and final punctuation, or its number ("2", "option 2") when NexKit asked one question
-    only. Otherwise None: anything more or else is a note for the next round."""
+def _picked_option(text, items, eligible):
+    """The option that a person's answer `text` picks among the questions `items`, of those that
+    `eligible(item)` lists for a question: its text as it is, give or take case, whitespace,
+    quotes and final punctuation, or its number ("2", "option 2") when NexKit asked one question
+    only. Otherwise None: anything more or else is a note for the next round. Returns
+    (item, option)."""
     asked = questions(items)
-    found = [(item, closing_option(item)) for item in asked]
-    found = [(item, option) for item, option in found if option]
+    found = [(item, option) for item in asked for option in eligible(item)]
     answer = _plain_answer(text)
     if not answer:
         return None
-    for _, option in found:
+    for item, option in found:
         if answer == _plain_answer(option):
-            return option
+            return item, option
     number = re.fullmatch(r"(?:option\s*)?#?(\d+)", answer)
-    if number and len(asked) == 1 and found:
-        item, option = found[0]
-        if options_of(item).index(option) + 1 == int(number.group(1)):
-            return option
+    if number and len(asked) == 1:
+        for item, option in found:
+            if options_of(item).index(option) + 1 == int(number.group(1)):
+                return item, option
     return None
+
+
+def closing_answer(text, items):
+    """The option that only closes the issue, among those of the questions `items`, that a
+    person's answer `text` picks (`_picked_option`); otherwise None."""
+    picked = _picked_option(text, items, lambda item: [o for o in [closing_option(item)] if o])
+    return picked[1] if picked else None
+
+
+def waiting_answer(text, items):
+    """(option, issue) of the option that waits for an open issue, among those of the questions
+    `items`, that a person's answer `text` picks (`_picked_option`); otherwise None."""
+
+    def eligible(item):
+        return [waiting["option"] for waiting in waiting_options(item)]
+
+    picked = _picked_option(text, items, eligible)
+    if not picked:
+        return None
+    item, option = picked
+    issue = next(w["issue"] for w in waiting_options(item) if w["option"] == option)
+    return option, issue
 
 
 def asked_last(comments):

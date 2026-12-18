@@ -4396,6 +4396,75 @@ class AfterGoTest(HostCase):
         [(taken, _)] = host.take(self.gh, self.cfg, 5)
         self.assertEqual((taken["kind"], taken["by"]["role"]), ("commented", "reader"))
 
+    WAITS = {
+        "question": "Who downloads them?",
+        "options": ["Wait for the download", "Skip it"],
+        "recommended": 0,
+        "waits_for": [{"option": 1, "issue": 4}],
+    }
+
+    def waiting_pick(self, body, login="alice", cfg=None, answered=True, issue=4):
+        """Issue 5's blocked go asks `WAITS`, issue `issue` is open, and `login` comments `body`
+        on 5. Gives what `take` stored for the comment and the blockers that 5 has after it."""
+        self.issue(issue)
+        self.stopped(5, [self.WAITS])
+        if answered:
+            self.settled(5, cfg)
+        self.gh.human_comment(5, body, login=login, at=LATER)
+        taken = host.take(self.gh, cfg or self.cfg, 5)
+        return taken, self.gh.blockers[5]
+
+    def test_a_writer_s_comment_of_an_option_that_waits_for_an_open_issue_marks_the_issue(self):
+        taken, blockers = self.waiting_pick("Wait for the download")
+        self.assertEqual([e["kind"] for e, _ in taken], ["commented"])
+        self.assertEqual(blockers, [4])
+        # The same pick again adds no second mark.
+        self.assertEqual(autopilot.mark_prerequisites(self.gh, self.gh.issues[5], [4]), [4])
+        self.assertEqual(self.gh.blockers[5], [4])
+
+    def test_a_comment_that_is_more_than_the_waiting_option_or_not_a_writer_s_adds_no_mark(self):
+        for body, login in (
+            ("Wait for the download, please", "alice"),
+            ("Skip it", "alice"),
+            ("Wait for the download", "bob"),
+        ):
+            with self.subTest(body=body, login=login):
+                self.setUp()
+                _, blockers = self.waiting_pick(body, login=login)
+                self.assertEqual(blockers, [])
+
+    def test_a_pick_of_a_waiting_option_adds_no_mark_for_an_issue_autopilot_does_not_take(self):
+        cfg = make_config(autopilot={"enabled": False})
+        _, blockers = self.waiting_pick("Wait for the download", cfg=cfg)
+        self.assertEqual(blockers, [])
+
+    def test_a_pick_of_a_waiting_option_adds_no_mark_for_an_issue_that_is_closed(self):
+        self.issue(4)
+        self.gh.issues[4]["state"] = "closed"
+        self.stopped(5, [self.WAITS])
+        self.settled(5)
+        self.gh.human_comment(5, "Wait for the download", at=LATER)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            host.take(self.gh, self.cfg, 5)
+        self.assertEqual(self.gh.blockers[5], [])
+        self.assertIn("Left out #4 as a prerequisite of #5: it is closed.", out.getvalue())
+
+    def test_a_github_error_while_marking_a_waiting_pick_only_warns(self):
+        self.issue(4)
+        self.stopped(5, [self.WAITS])
+        self.settled(5)
+        self.gh.human_comment(5, "Wait for the download", at=LATER)
+        out = io.StringIO()
+        error = GitHubError(502, "Bad gateway")
+        with (
+            mock.patch.object(self.gh, "add_blocked_by", side_effect=error),
+            contextlib.redirect_stdout(out),
+        ):
+            taken = host.take(self.gh, self.cfg, 5)
+        self.assertEqual([e["kind"] for e, _ in taken], ["commented"])
+        self.assertIn("::warning::Could not mark #5 blocked by the issue", out.getvalue())
+
     def test_a_blocker_s_close_that_the_stored_state_holds_is_not_sent_again(self):
         comment = self.failed(5, attention="Crashed.")
         comment["created_at"] = "2026-01-02T00:00:00Z"

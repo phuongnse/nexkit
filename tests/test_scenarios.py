@@ -7828,6 +7828,77 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(played[2:], [("plan", 7), ("go", 7), ("plan", 5), ("go", 5)])
         self.assertTrue(all(pipe.gh.issues[n]["state"] == "closed" for n in (5, 7)))
 
+    def waiting_go(self, recommended):
+        """A pipeline whose issue 4 asks a question with no recommended option, so it waits for a
+        person, and whose issue 5's first go blocks with an option that waits for issue 4."""
+        asked = [{"question": "Which port?", "options": ["80", "8080"], "recommended": 0}]
+        plans, gos = [], itertools.count()
+
+        def script(pipe, inputs):
+            number = int(inputs["number"])
+            if inputs["command"] == "plan":
+                plans.append(number)
+                return plan(questions=asked) if number == 4 and plans.count(4) == 1 else plan()
+            if number == 5 and next(gos) < 1:
+                found = blocked(recommended=recommended)
+                question = found["agent"]["output"]["questions"][0]
+                question["waits_for"] = [{"option": 1, "issue": 4}]
+                return found
+            return done()
+
+        pipe = Pipeline(self, config(), script)
+        pipe.issue(4)
+        pipe.issue(5)
+        return pipe
+
+    def test_an_answer_that_waits_for_an_open_issue_holds_the_go_until_it_closes(self):
+        pipe = self.waiting_go(recommended=1)
+        played = pipe.play()
+        self.assertEqual(pipe.gh.blockers[5], [4])
+        self.assertEqual(played.count(("go", 5)), 1)
+        self.assertNotIn(("go", 4), played)
+        # Hours of sweeps start nothing while issue 4 is open.
+        self.assertEqual(pipe.play(), played)
+        self.assertEqual(pipe.gh.issues[5]["state"], "open")
+        # The person answers issue 4, which goes on and closes. Issue 5's go then runs again by
+        # itself, with autopilot's answers.
+        at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        pipe.gh.human_comment(4, "Use port 8080.", at=at)
+        played = pipe.play()
+        self.assertIn(("go", 4), played)
+        self.assertEqual(played.count(("go", 5)), 2)
+        self.assertLess(played.index(("go", 4)), len(played) - 1 - played[::-1].index(("go", 5)))
+        self.assertEqual(pipe.gh.issues[5]["state"], "closed")
+        bodies = " ".join(c["body"] for c in pipe.gh.comments(5))
+        self.assertIn("answers for the owner", bodies)
+
+    def test_a_writer_s_pick_of_an_option_that_waits_for_an_open_issue_holds_the_round(self):
+        pipe = self.waiting_go(recommended=0)
+        played = pipe.play()
+        self.assertEqual(pipe.gh.blockers[5], [])
+        self.assertEqual(played.count(("go", 5)), 1)
+        at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        # Text that says more than the option is a note for the next round, not a pick.
+        other = self.waiting_go(recommended=0)
+        other.play()
+        other.gh.human_comment(5, "Someone with gh downloads them, please.", at=at)
+        other.take_run(5)
+        self.assertEqual(other.gh.blockers[5], [])
+        pipe.gh.human_comment(5, "Someone with gh downloads them", at=at)
+        pipe.take_run(5)
+        self.assertEqual(pipe.gh.blockers[5], [4])
+        played = pipe.play()
+        self.assertEqual(played.count(("plan", 5)), 1)
+        self.assertEqual(played.count(("go", 5)), 1)
+        self.assertNotIn(("go", 4), played)
+        # Issue 4 is answered and closes: issue 5 is planned again with the answer, then goes.
+        pipe.gh.human_comment(4, "Use port 8080.", at=at)
+        played = pipe.play()
+        self.assertEqual(played.count(("plan", 5)), 2)
+        self.assertEqual(played.count(("go", 5)), 2)
+        self.assertLess(played.index(("go", 4)), played.index(("plan", 5), played.index(("go", 4))))
+        self.assertEqual(pipe.gh.issues[5]["state"], "closed")
+
     def test_a_part_stored_while_its_blocker_was_open_plans_once_the_blocker_closed(self):
         def script(pipe, inputs):
             return plan() if inputs["command"] == "plan" else done()

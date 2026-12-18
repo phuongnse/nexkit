@@ -152,7 +152,7 @@ Text in `no_change` alone never closes an issue. Autopilot answers no round or p
 
 A plan that is too large becomes sub-issues, in order: every part it lists, or none. Each part names the earlier parts it needs (`depends_on`). NexKit keeps only earlier parts, so the parts cannot wait for each other in a cycle, and it records each as a *blocked by* relationship. A part may also name outside issues it needs (`prerequisites`), which block it too. Parts that need no other part start together, in the sweep that the splitting `step` run starts.
 
-Each part is reviewed only against its own acceptance criteria. So the plan prompt asks that a part that later parts depend on has criteria that prove end to end the behaviour they rely on. An example is a request that goes through every service a later part calls.
+Each part is reviewed only against its own acceptance criteria. So the plan prompt asks that a part that later parts depend on has criteria that prove end to end the behaviour they rely on.
 
 The plan of a part that needs earlier parts gets the text, state and latest plan of at most six of those parts, the oldest first, found among its twelve oldest blockers. It must name what it assumes those parts do, and check it in the code. Each assumption goes in `decisions`, with the code that shows it. One the code does not bear out, or a part still open, goes in `risks` or `questions`.
 
@@ -166,7 +166,9 @@ An implement or fix agent that ran out of time leads to one re-plan, with a note
 
 Apart from the runs again after a transient error (see [Failure handling](failure-handling.md#failure-handling)), this is the only case where an agent error leads to more agent work, and it changes the plan rather than repeating the run.
 
-A blocked `/nexkit go` that recommends an option changing the issue's scope, named in `replans`, gets `/nexkit plan` with the answers. Another `/nexkit go` cannot carry that option out. The plan splits the issue as any plan that is too large does, and the `/nexkit go` after it counts as the round the answers started. A blocked fix round with such an option waits for a person, since a new plan would leave its pull request behind.
+A blocked `/nexkit go` that recommends an option changing the issue's scope, named in `replans`, gets `/nexkit plan` with the answers. The plan splits the issue as any too-large plan does, and its `/nexkit go` counts as the round the answers started. A blocked fix round with such an option waits for a person, since a new plan would leave its pull request behind.
+
+For a recommended option that waits for an open issue (`waits_for`), `report` marks the issue *blocked by* it.
 
 ### Limits on parts
 

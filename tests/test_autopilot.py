@@ -2595,6 +2595,40 @@ class AskedAgainTests(AnswerAndSplitCase):
         self.assertEqual(result["attention"], step["reason"])
 
 
+class AnswerWaitsTests(unittest.TestCase):
+    def ask(self, **fields):
+        return {
+            "question": "Who?",
+            "options": ["Wait for #4", "Wait for #6", "Split it", "Close it"],
+            "recommended": 1,
+            "waits_for": [{"option": 1, "issue": 4}, {"option": 2, "issue": 6}],
+            **fields,
+        }
+
+    def test_the_recommended_options_that_wait_name_their_issues_in_order_and_once(self):
+        self.assertEqual(autopilot.answer_waits([self.ask()]), [4])
+        other = self.ask(recommended=2)
+        self.assertEqual(autopilot.answer_waits([self.ask(), other]), [4, 6])
+        self.assertEqual(autopilot.answer_waits([self.ask(), self.ask()]), [4])
+        # Records keep the texts of the options, which read the same way.
+        self.assertEqual(autopilot.answer_waits(state.stored_questions([self.ask()])), [4])
+
+    def test_an_answer_that_waits_for_no_issue_names_none(self):
+        self.assertEqual(autopilot.answer_waits([]), [])
+        self.assertEqual(autopilot.answer_waits(None), [])
+        self.assertEqual(autopilot.answer_waits([self.ask(recommended=0)]), [])
+        self.assertEqual(autopilot.answer_waits([self.ask(recommended=3, replans=[3])]), [])
+        self.assertEqual(autopilot.answer_waits([self.ask(waits_for=[])]), [])
+
+    def test_an_answer_that_replans_or_closes_names_none_for_any_question(self):
+        # A recommended option that only a new plan carries out or that closes is not the same
+        # round again, whatever another question's answer waits for.
+        replans = self.ask(recommended=3, replans=[3])
+        closes = self.ask(recommended=4, closes=4)
+        self.assertEqual(autopilot.answer_waits([self.ask(), replans]), [])
+        self.assertEqual(autopilot.answer_waits([self.ask(), closes]), [])
+
+
 class SplitTests(AnswerAndSplitCase):
     PARTS = [
         {"title": "First part", "body": "Do A.", "depends_on": []},

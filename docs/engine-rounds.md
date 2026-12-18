@@ -30,7 +30,8 @@ This page is for people who change how a round counts, or who add a round. After
   it, since the push's checks judge the change.
 
   A round that never ran counts nothing, and neither does one that ended without a judgment. That
-  covers a round lost until a person decides (`outage`), one stopped on transient errors after the
+  covers a round that waits to run again, such as after a lost run under a hold, when NexKit's own
+  or a person's request takes it over. It covers also a round lost until a person decides (`outage`), one stopped on transient errors after the
   last wait, and one stopped at a usage limit with no reset. A round that GitHub never ran and
   then ran again counts once, when the second run ends.
 

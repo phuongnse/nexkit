@@ -1,0 +1,94 @@
+{
+  "policies": {
+    "fixRounds": 2,
+    "lostWaits": [
+      0
+    ]
+  },
+  "state": {
+    "example": "reviewing",
+    "set": {
+      "rounds": {
+        "started": 1,
+        "counted": 0,
+        "conflicts": 0,
+        "signatures": [],
+        "findings": [],
+        "criteria": [],
+        "checklist": []
+      },
+      "policies": {
+        "planApproval": "person",
+        "reviewAfterFailingChecks": "onlyAfterPassing",
+        "accept": "person",
+        "fixRounds": 2,
+        "whenRoundsRunOut": "person",
+        "conflicts": "person",
+        "conflictRounds": 3,
+        "splits": false
+      }
+    }
+  },
+  "steps": [
+    {
+      "event": {
+        "kind": "actionFinished",
+        "action": "runAgent",
+        "result": "@agent:reviewChanges"
+      },
+      "state": "fixing",
+      "changed": true,
+      "actions": [
+        "runAgent"
+      ],
+      "expect": {
+        "rounds.counted": 0,
+        "rounds.toCount": true
+      },
+      "note": "The engine issues the automatic fix round and counts nothing yet."
+    },
+    {
+      "event": {
+        "kind": "held"
+      },
+      "state": "fixing",
+      "changed": true,
+      "actions": []
+    },
+    {
+      "event": {
+        "kind": "actionLost",
+        "action": "runAgent"
+      },
+      "state": "fixing",
+      "changed": true,
+      "actions": [],
+      "expect": {
+        "rounds.counted": 0,
+        "rounds.toCount": true,
+        "pending": [],
+        "hold": true,
+        "again.lost": 1
+      },
+      "note": "A hold keeps the restart of the lost round back: it waits, marked `toCount`, with no run pending."
+    },
+    {
+      "event": {
+        "kind": "requested",
+        "what": "fix",
+        "by": null,
+        "automatic": true
+      },
+      "state": "fixing",
+      "changed": true,
+      "actions": [
+        "runAgent"
+      ],
+      "expect": {
+        "rounds.counted": 0,
+        "rounds.toCount": true
+      },
+      "note": "NexKit's own automatic request takes over the round that waited. That round never ran to its end, so it counts nothing, and the new round is marked `toCount`."
+    }
+  ]
+}

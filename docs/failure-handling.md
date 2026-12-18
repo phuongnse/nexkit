@@ -4,7 +4,7 @@ This page is for a person whose NexKit run failed or stopped. After reading it, 
 
 ## Failure handling
 
-This section lists each failure that stops or delays a run, what NexKit does about it, and the page that holds the detail. The jobs of a run are in [How it works](how-it-works.md).
+This section lists each failure that stops or delays a run, what NexKit does about it, and the page that holds the detail. The jobs of a run are in [How it works](how-it-works.md). A stop that the person it concerns cannot see, with why and their step, is a bug ([D22](decisions/d22-every-stop-of-a-persons-action-is-shown-to-them-with-why-and-the-step-to-take.md)).
 
 | What happened | NexKit does |
 |---|---|

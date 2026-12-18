@@ -69,7 +69,7 @@ In the `maintain` job, a sweep loads the file that the previous sweep saved, whe
 passes the check in [Repository code and CI](security.md#repository-code-and-ci), and saves its own
 to the path in `NEXKIT_SWEEP_READS`, also when it fails. The job's last step uploads that file as
 the `nexkit-sweep-reads` artifact, with no token, and a failed upload never fails the sweep. No
-other job does either, and the alerts client never saves.
+other job loads, saves or uploads the reads, and the alerts client never saves.
 
 A second line lists the calls that GitHub charged by kind of request, and leaves out the `304`
 answers. A kind is the method and the path, with numbers, shas, refs, the workflow file, file

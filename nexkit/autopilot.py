@@ -82,6 +82,7 @@ from .state import (
     by_bot,
     changed_by,
     ci_wait_reason,
+    closes_issue,
     find_run,
     formatting_only,
     inert_markers,
@@ -94,12 +95,15 @@ from .state import (
     protected_of,
     questions,
     read_state,
+    recommended_option,
+    replans_issue,
     round_questions,
     run_action,
     run_body,
     run_comments,
     run_kinds,
     unticked,
+    waiting_options,
 )
 from .textutil import MAX_PARTS
 from .usage import PAUSE_WINDOW, iso, parse_iso, shown
@@ -870,6 +874,24 @@ def mark_prerequisites(gh, issue, numbers):
         if number not in marked:
             gh.add_blocked_by(issue["number"], gh.issue(number)["id"])
     return kept
+
+
+def answer_waits(items):
+    """The numbers of the open issues, in order and each once, that the recommended options of
+    the stored questions `items` wait for (`state.waiting_options`). Empty when any question
+    recommends an option that only a new plan carries out or that only closes the issue: that
+    answer is not the same round again, and waits for no issue. Only numbers: `mark_prerequisites`
+    checks them against GitHub."""
+    found = questions(items)
+    if any(replans_issue(item) or closes_issue(item) for item in found):
+        return []
+    numbers = []
+    for item in found:
+        recommended = recommended_option(item)
+        for waiting in waiting_options(item):
+            if waiting["option"] == recommended and waiting["issue"] not in numbers:
+                numbers.append(waiting["issue"])
+    return numbers
 
 
 def depth(issue, above):

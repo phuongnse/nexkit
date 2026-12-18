@@ -52,6 +52,16 @@ Autopilot starts no `/nexkit go` while a named issue is open. Once it closes, th
 
 A plan adds no mark when it is split, since its parts name their own prerequisites. It adds none when it finds that no change is needed, or when the issue has a pull request. If GitHub refuses a mark, the job log has a warning and the issue stays unmarked, so its go may start early. A later plan never removes a mark. Remove a wrong mark by hand, in the issue's relationships.
 
+### An answer waits for an issue it names
+
+A blocked `/nexkit go` may say which of its options waits for an open issue that holds the work (`waits_for`), and the run's comment marks that option *(waits for #N to close)*. When autopilot answers with that option, it marks the issue *blocked by* the named issue. The same numbers count as for a plan: an open issue of this repository, not the issue itself, an issue above it or a pull request, at most ten. The job log has a line for each number it leaves out.
+
+Autopilot starts nothing for the issue while the named issue is open. Once it closes, the next sweep starts `/nexkit go` again with autopilot's answers. A blocker outside the scope waits for a person, as the entry above says.
+
+A writer can pick the option by commenting its text alone, or its number when NexKit asked one question. The issue gets the same mark. Once the named issue closes, autopilot plans the issue again with the writer's answer, then starts `/nexkit go`. A comment that says more than the option is a note for the next round and adds no mark. Only a writer's comment on an issue that autopilot takes counts.
+
+A recommended option that changes the scope or closes the issue adds no mark. A person's own `/nexkit go` or `/nexkit plan` runs at once. A fix round on a pull request is unchanged. If GitHub refuses a mark, the job log has a warning and the issue stays unmarked, so its round may run again early. Nothing removes a mark: remove a wrong one by hand, in the issue's relationships.
+
 ## Parent issues
 
 NexKit closes a parent issue only by the rules of [Parent issues](merges-and-waits.md#parent-issues). These entries cover a parent that stays open.

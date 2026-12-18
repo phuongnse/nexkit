@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 from nexkit import autopilot, cli, host, item_state, progress, publish, state
+from nexkit import report as reports
 from nexkit.github import GitHubError, run_url
 from nexkit.maintain import WAIT_INPUTS
 from nexkit.progress import trigger
@@ -4441,6 +4442,54 @@ class LinkedTextsTests(ReportCase):
         self.assertIn("**Read for the agent:** `#3 with its discussion`.", body)
         self.assertNotIn("Linked but not read", body)
         self.assertEqual(linked_line(None, {"linked": "x"}, {"linked": {"read": [1]}}), "")
+
+
+class AnswerWaitsTests(ReportCase):
+    """The mark that autopilot's answer to a blocked `/nexkit go` leaves on the issue when the
+    option it picks waits for an open issue."""
+
+    def agent(self, **question):
+        asked = {
+            "question": "Who downloads them?",
+            "options": ["Wait for #4", "Skip it"],
+            "recommended": 1,
+            "waits_for": [{"option": 1, "issue": 4}],
+            **question,
+        }
+        return {"status": "blocked", "output": {"questions": [asked]}}
+
+    def mark(self, agent):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            reports._mark_answer_waits(self.gh, {"issue": 5}, agent)
+        return out.getvalue()
+
+    def test_a_recommended_option_that_waits_for_an_open_issue_marks_the_issue(self):
+        self.gh.add_issue(4)
+        self.mark(self.agent())
+        self.assertEqual(self.gh.blockers[5], [4])
+
+    def test_an_option_that_is_not_recommended_or_names_no_open_issue_adds_no_mark(self):
+        self.gh.add_issue(4)
+        self.gh.add_issue(7, state="closed")
+        for agent in (
+            self.agent(recommended=2),
+            self.agent(recommended=0),
+            self.agent(waits_for=[]),
+            self.agent(waits_for=[{"option": 1, "issue": 7}]),
+            self.agent(waits_for=[{"option": 1, "issue": 5}]),
+            self.agent(replans=[1]),
+            self.agent(closes=1),
+        ):
+            self.mark(agent)
+            self.assertEqual(self.gh.blockers[5], [])
+
+    def test_a_github_error_while_marking_only_warns(self):
+        self.gh.add_issue(4)
+        with mock.patch.object(self.gh, "add_blocked_by", side_effect=GitHubError(502, "Bad")):
+            printed = self.mark(self.agent())
+        self.assertIn("::warning::Could not mark #5 blocked by the issue its answer waits", printed)
+        self.assertEqual(self.gh.blockers[5], [])
 
 
 class FindingPlaceTests(unittest.TestCase):

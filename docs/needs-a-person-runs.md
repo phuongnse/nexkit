@@ -25,7 +25,9 @@ NexKit then closes the issue as not planned, with a comment that quotes the answ
 
 While a NexKit pull request for the issue is open, close both yourself. Agents offer closing only as such an option; a round on a pull request never offers it.
 
-When a question comes back, the recommended option did not settle it. Read what is new in it and why, and answer from the plan, the issue and the docs, not with the same option again. To wait for another issue, mark the issue *blocked by* it, with its reason line (see the [`request` skill](../skills/request/SKILL.md)). With autopilot, it is planned again once that issue closes. A question that asks you to download or attach a CI run's files is answered as [Evidence from a CI run is missing](needs-a-person.md#evidence-from-a-ci-run-is-missing) says.
+When a question comes back, the recommended option did not settle it. Read what is new in it and why, and answer from the plan, the issue and the docs, not with the same option again. To wait for another issue, mark the issue *blocked by* it, with its reason line (see the [`request` skill](../skills/request/SKILL.md)). With autopilot, it is planned again once that issue closes.
+
+With autopilot, a writer can instead comment an option marked *(waits for #N to close)* alone ([how](autopilot-waits.md#an-answer-waits-for-an-issue-it-names)). A question that asks you to download or attach a CI run's files is answered as [Evidence from a CI run is missing](needs-a-person.md#evidence-from-a-ci-run-is-missing) says.
 
 ### A run kept stopping on a transient error
 

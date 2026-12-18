@@ -574,6 +574,82 @@ class PromptTests(unittest.TestCase):
         self.assertEqual(marks, state.REPLAN_MARK)
         self.assertEqual(state.questions(recorded), recorded)
 
+    def test_options_that_wait_for_an_open_issue_are_kept_only_where_they_name_options(self):
+        from nexkit import state
+
+        options = ["Wait for #4", "Wait for #9", "Split it", "Close the issue"]
+        item = {
+            "question": "A?",
+            "options": options,
+            "recommended": 1,
+            "closes": 4,
+            "replans": [3],
+            "waits_for": [
+                {"option": 1, "issue": 4},
+                {"option": 1, "issue": 8},
+                {"option": 2, "issue": 0},
+                {"option": 2, "issue": True},
+                {"option": 5, "issue": 4},
+                {"option": 3, "issue": 4},
+                {"option": 4, "issue": 4},
+                {"option": True, "issue": 4},
+                {"option": 2},
+                "x",
+            ],
+        }
+        # Only a valid option that neither closes nor replans, with a positive integer issue, and
+        # one entry for each option.
+        self.assertEqual(state.waiting_options(item), [{"option": options[0], "issue": 4}])
+        [recorded] = state.questions([item])
+        self.assertEqual(recorded["waiting"], [{"option": options[0], "issue": 4}])
+        self.assertEqual(state.questions([recorded]), [recorded])
+        [stored] = state.stored_questions([item])
+        self.assertEqual(stored["waiting"], recorded["waiting"])
+        long = {**item, "options": ["o" * 700, "b"], "closes": 0, "replans": [], "recommended": 1}
+        long["waits_for"] = [{"option": 1, "issue": 4}]
+        [stored] = state.stored_questions([long])
+        self.assertEqual(stored["waiting"], [{"option": stored["options"][0], "issue": 4}])
+        self.assertEqual(len(stored["waiting"][0]["option"]), len(stored["options"][0]))
+        # A question that names none, or a non-list, keeps no `waiting`.
+        unnamed = (
+            {},
+            {"waits_for": []},
+            {"waits_for": 4},
+            {"waits_for": [{"option": 9, "issue": 4}]},
+        )
+        for none in unnamed:
+            [plain] = state.questions([{"question": "B?", "options": ["a", "b"], **none}])
+            self.assertNotIn("waiting", plain)
+        # The comments mark each such option with the issue it waits for.
+        self.assertEqual(
+            state.option_marks(recorded, options[0]),
+            " (recommended)" + state.WAITS_MARK.format(4),
+        )
+        self.assertEqual(state.WAITS_MARK.format(4), " (waits for #4 to close)")
+        self.assertEqual(state.option_marks(recorded, options[1]), "")
+
+    def test_a_person_picks_an_option_that_waits_only_by_its_text_or_number(self):
+        from nexkit import state
+
+        item = {
+            "question": "A?",
+            "options": ["Skip it", "Wait for #4", "Wait for #9"],
+            "recommended": 0,
+            "waits_for": [{"option": 2, "issue": 4}, {"option": 3, "issue": 9}],
+        }
+        self.assertEqual(state.waiting_answer("wait for #4.", [item]), ("Wait for #4", 4))
+        self.assertEqual(state.waiting_answer("3", [item]), ("Wait for #9", 9))
+        self.assertEqual(state.waiting_answer("option 2", [item]), ("Wait for #4", 4))
+        for text in ("Wait for #4, please", "Skip it", "1", "4", "", None):
+            self.assertIsNone(state.waiting_answer(text, [item]), text)
+        # A number picks only when one question was asked.
+        other = {"question": "B?", "options": ["x", "y"], "recommended": 0}
+        self.assertIsNone(state.waiting_answer("2", [item, other]))
+        self.assertEqual(state.waiting_answer("Wait for #4", [item, other]), ("Wait for #4", 4))
+        # The closing option is no waiting option.
+        closing = {**item, "closes": 1, "waits_for": [{"option": 1, "issue": 4}]}
+        self.assertIsNone(state.waiting_answer("Skip it", [closing]))
+
     def test_an_implement_or_fix_question_names_the_options_that_need_a_new_plan(self):
         for stage in ("implement", "fix"):
             item = agent.SCHEMAS[stage]["properties"]["questions"]["items"]

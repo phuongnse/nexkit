@@ -1182,6 +1182,24 @@ def _take_changes(gh, cfg, issue):
     print(f"Took {len(taken)} event(s) of #{issue} before the round's end.")
 
 
+def _mark_answer_waits(gh, decision, agent):
+    """After autopilot's answers to a blocked `/nexkit go` are stored, mark the issue *blocked by*
+    each open issue that its recommended options wait for (`autopilot.answer_waits`), so that no
+    run starts until they close. A failure leaves the issue unmarked, and its round may run again
+    before the issue closes: the job log says so."""
+    waits = autopilot.answer_waits(round_questions(agent))
+    if not waits:
+        return
+    number = decision["issue"]
+    try:
+        autopilot.mark_prerequisites(gh, gh.issue(number), waits)
+    except GitHubError as exc:
+        print(
+            f"::warning::Could not mark #{number} blocked by the issue its answer waits for, so "
+            f"its round may run again early: {autopilot.logged(exc)}"
+        )
+
+
 def _taken(gh, cfg, number):
     """Whether autopilot takes issue `number` (`host.item_taken`)."""
     from .host import item_taken
@@ -3836,6 +3854,8 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
             if reason and autopilot.carries_on(gh, cfg, decision, outcome, agent, ran=agent_ran):
                 reason = None
                 message += "\n\nNexKit autopilot carries on from here."
+                if action == "implement" and outcome == "agent_blocked" and not decision.get("pr"):
+                    _mark_answer_waits(gh, decision, agent)
             if shortened:
                 message = f"{message}\n\n{shortened}"
             if decision.get("pr"):

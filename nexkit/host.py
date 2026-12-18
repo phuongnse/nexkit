@@ -530,6 +530,7 @@ from .state import (
     recommended_option,
     replanning_options,
     run_comments,
+    waiting_answer,
 )
 
 # A runner's result that spent nothing the host knows: `spent` fills it from `run.json`.
@@ -1438,7 +1439,10 @@ def take(gh, cfg, number, tries=item_state.TRIES, sleep=time.sleep, changes_only
     (`autopilot.held`), and the removing always counts. A comment of someone outside the
     repository's collaborators, or text of a command that is not
     taken as one, is sent with the role `outside`, which the engine ignores, as autopilot ignores it
-    (`autopilot._commented_after`). A writer's comment that picks the option that only closes the
+    (`autopilot._commented_after`). A writer's comment that is the text of an option alone that
+    waits for an open issue, on the questions of a blocked `/nexkit go`, is stored as a comment and
+    then marks the issue *blocked by* that issue when autopilot takes it, so that nothing starts
+    until it closes (`_mark_pick`). A writer's comment that picks the option that only closes the
     issue, on questions that the state holds, is sent as an `answered` event, and so is a writer's
     `/nexkit plan` or `/nexkit go` whose note picks that option while no change is open: the engine
     closes the issue only on an answer. Each is answered by
@@ -1593,13 +1597,17 @@ def _take(gh, cfg, number, tries, sleep, changes_only=False):
                     state, moved, _split_policies(gh, number, found_policies, state, filed)
                 )
             actions, changed = list(found["actions"]), found["changed"]
+            # Whether a blocked `/nexkit go`'s questions wait for this event: a writer's comment
+            # that picks an option that waits for an open issue then holds the round
+            # (`_mark_pick`). Read here, written after the answer is stored.
+            blocked = _blocked_go(state)
             found = step(
                 found["state"],
                 event,
                 _split_policies(gh, number, found_policies, found["state"], filed),
             )
             changed = changed or found["changed"]
-            stored[:] = [changed, event]
+            stored[:] = [changed, event, blocked]
             return found["state"], [*actions, *found["actions"]], changed
 
         state, actions = item_state.apply(
@@ -1614,9 +1622,45 @@ def _take(gh, cfg, number, tries, sleep, changes_only=False):
         )
         if stored and (stored[0] or waits):
             _acknowledge(gh, stored[1])
+        if stored and stored[2]:
+            _mark_pick(gh, cfg, number, comments, stored[1], one)
         if stored and stored[0]:
             taken.append((stored[1], actions))
     return taken
+
+
+def _blocked_go(state):
+    """Whether the stored `state` waits for a person's answer to the questions of a blocked
+    `/nexkit go` (`_waiting_asked`), which has no change open."""
+    waiting, asked = _waiting_asked(state), state.get("questions")
+    implement = bool(asked) and asked.get("stage") == "implement"
+    return bool(waiting and implement and asked["ref"] == waiting[0])
+
+
+def _mark_pick(gh, cfg, number, comments, event, one):
+    """Mark issue `number` *blocked by* the open issue that a writer's comment waits for, when
+    the stored `commented` event `event`, from the source `one`, is the text of an option alone
+    that waits for it (`state.waiting_answer`) among the questions of the issue's blocked
+    `/nexkit go` (`state.asked_last` of its `comments`), and autopilot takes the issue. The
+    issue then waits as any *blocked by* issue does, until that issue closes, and autopilot plans
+    it again with the answer. The issue comes from NexKit's run marker, never from the comment.
+    A failure only warns: the round may then run again early. Called only after the event's
+    answer is stored, and never for a person's own command."""
+    if event["kind"] != "commented" or event["by"]["role"] != "writer":
+        return
+    asked = asked_last(comments)
+    picked = waiting_answer(one.raw.get("body"), asked[1]) if asked else None
+    if not picked:
+        return
+    try:
+        issue = gh.issue(number)
+        if autopilot.takes(cfg) and autopilot.taken(gh, cfg, issue):
+            autopilot.mark_prerequisites(gh, issue, [picked[1]])
+    except GitHubError as exc:
+        print(
+            f"::warning::Could not mark #{number} blocked by the issue that a writer's answer "
+            f"waits for, so it may be planned again early: {autopilot.logged(exc)}"
+        )
 
 
 def _acknowledge(gh, event):

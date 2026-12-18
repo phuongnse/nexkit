@@ -3496,18 +3496,18 @@ class StopJobsTests(unittest.TestCase):
         listed = set(re.findall(r"`([^`]+)`", stopped.group(1)))
         never = set(re.findall(r"`([^`]+)`", kept.group(1)))
         jobs = jobs_of((ROOT / ".github/workflows/pipeline.yml").read_text())
-        for job in sorted(listed - maintain.CHECK_JOBS):
+        for job in sorted(listed - maintain.STOP_JOBS):
             with self.subTest(job=job):
-                self.fail(f"{page} lists {job!r}, which maintain.CHECK_JOBS lacks")
-        for job in sorted(maintain.CHECK_JOBS - listed):
+                self.fail(f"{page} lists {job!r}, which maintain.STOP_JOBS lacks")
+        for job in sorted(maintain.STOP_JOBS - listed):
             with self.subTest(job=job):
-                self.fail(f"{page} does not list {job!r}, which maintain.CHECK_JOBS has")
-        for job in sorted(never & maintain.CHECK_JOBS):
+                self.fail(f"{page} does not list {job!r}, which maintain.STOP_JOBS has")
+        for job in sorted(never & maintain.STOP_JOBS):
             with self.subTest(job=job):
-                self.fail(f"{page} lists {job!r} as never stopped, but it is in CHECK_JOBS")
-        for job in sorted((never | maintain.CHECK_JOBS) - set(jobs)):
+                self.fail(f"{page} lists {job!r} as never stopped, but it is in STOP_JOBS")
+        for job in sorted((never | maintain.STOP_JOBS) - set(jobs)):
             with self.subTest(job=job):
-                self.fail(f"pipeline.yml has no job {job!r}, which {page} or CHECK_JOBS names")
+                self.fail(f"pipeline.yml has no job {job!r}, which {page} or STOP_JOBS names")
 
 
 class RetryDelayTests(unittest.TestCase):

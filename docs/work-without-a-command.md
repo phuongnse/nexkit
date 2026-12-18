@@ -131,7 +131,7 @@ A command that autopilot started, or an automatic round, starts again as the sam
 - A `/nexkit go` whose round opened its pull request starts `/nexkit review` on it instead, since `route` refuses a second go.
 - A `/nexkit go` that a collaborator's comment replaced with a plan before its run began is not started again. Autopilot starts `/nexkit plan`.
 - With autopilot off and `conflicts.auto_resolve` on, a sweep, the schedule or a push to the default branch ends such a comment too, when it is the latest round of a conflicting pull request. It then starts that pull request's conflict round.
-- A continued run, or a round that started the next one by itself, records the command it started. When that command's run has posted nothing after `autopilot.lost_after_minutes`, a sweep starts it once more. The issue waits for a person if that start does not run either.
+- A continued run, or a round that started the next one by itself, records the command it started. When that command's run has posted nothing after `autopilot.lost_after_minutes`, a sweep starts it once more. If that start does not run, the issue waits for a person.
 - A round whose comment records no command it started waits for a person after six hours.
 - A run whose stored state already holds a wait for a time, such as after a transient error or a usage limit, starts its command again when that wait ends, with no person, even when its report was lost. Before then the issue shows as active.
 - A run that GitHub's rate limit stopped is paused, not lost: see [Failure handling](failure-handling.md#failure-handling).
@@ -184,7 +184,7 @@ Each sweep looks at each open milestone in scope: the current one for the milest
 
 ### Changes after the merge or the close
 
-Each sweep also looks at the issues that closed in the last seven days and that NexKit worked on. A writer's comment or edit after the merge or the close gets one reply, which says that the work was not carried on and asks for a new issue. It starts nothing. See [A change after the merge or the close](merged-and-closed-work.md#a-change-after-the-merge-or-the-close).
+Each sweep also looks at the issues that NexKit worked on and that closed in the last seven days. A writer's comment or edit after the merge or the close gets one reply that says the work was not carried on and asks for a new issue. It starts nothing. See [A change after the merge or the close](merged-and-closed-work.md#a-change-after-the-merge-or-the-close).
 
 ### What autopilot reads
 
@@ -192,11 +192,11 @@ The plan comment ends with a hidden record of its questions and its split, after
 
 ### Replaced sweeps and lost steps
 
-A sweep is a `workflow_dispatch` with the command `autopilot`. Its `number` input is `autopilot` too, so `nexkit item` gives every sweep the group `nexkit-autopilot`. Sweeps run one at a time, and GitHub keeps one waiting sweep, which sees everything a replaced one would have. A replaced sweep's note changes little, since what is done comes from GitHub (see [Done notices](#done-notices)). A sweep that replaced one after a run whose report did not finish does not wait for that run. So it, or a later sweep, handles the run once it ended.
+A sweep is a `workflow_dispatch` with the command `autopilot`. Its `number` input is `autopilot` too, so `nexkit item` gives every sweep the group `nexkit-autopilot`. Sweeps run one at a time, and GitHub keeps one waiting sweep, which sees everything a replaced one would have. A replaced sweep's note changes little, since GitHub shows what is done (see [Done notices](#done-notices)). A sweep that replaced one after a run whose report did not finish does not wait for that run, so it or a later sweep handles the run once it ended.
 
-Issue and milestone events other than a closed issue run in that group too, and each starts a sweep. That holds even for one that changes nothing in scope, such as a milestone event with the `null` scope, since it may have replaced a sweep that waited.
+Issue and milestone events other than a closed issue run in that group too, and each starts a sweep, even one that changes nothing in scope, such as a milestone event with the `null` scope, as it may have replaced a waiting sweep.
 
-A step that GitHub replaced or never ran leaves the issue as it was, so the next sweep sends it again. The notice in [Done notices](#done-notices) comes from what GitHub shows. So a sweep that replaced the one a closed issue started says it as well.
+A step that GitHub replaced leaves the issue as it was, so the next sweep sends it again. Its sender sends a step that GitHub never started again ([Failure handling](failure-handling.md#failure-handling)). The notice in [Done notices](#done-notices) comes from what GitHub shows, so a sweep that replaced a closed issue's sweep says it too.
 
 A dispatch that names no run, as on older GitHub Enterprise Servers, or whose run cannot be read, counts as lost after `autopilot.lost_after_minutes`. Only the first sweep after that time notices it: at the end of any NexKit run, or on the hourly schedule.
 

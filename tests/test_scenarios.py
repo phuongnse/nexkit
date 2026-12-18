@@ -251,6 +251,12 @@ class Pipeline:
         self.lose = collections.Counter()
         self.lost_dispatches = []
         self.watched = []
+        # When on, a newer `autopilot` dispatch replaces each earlier one that still waits to
+        # start, as GitHub does in the concurrency group `nexkit-autopilot`: the replaced run
+        # ends cancelled and still lists its `item` job. Off, every sweep that was asked for runs.
+        self.queue_sweeps = False
+        # The ids of the runs that played as sweeps, which `played` does not list.
+        self.swept = []
         # Set by a walk while NexKit has not seen a change that GitHub sends it no event for, so
         # that no mention is due until a sweep runs, which clears it in `drain_one`
         # (`tests/host_walk.py`).
@@ -336,8 +342,25 @@ class Pipeline:
                         "started_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
                     }
                 ]
+            if command == "autopilot" and self.queue_sweeps:
+                self.replace_queued_sweeps()
         url = f"https://github.com/acme/app/actions/runs/{run_id}"
         return {"workflow_run_id": run_id, "html_url": url} if run_details else None
+
+    def replace_queued_sweeps(self):
+        """The newest sweep takes the place of each earlier one that waits to start: that run
+        ends cancelled, and still lists its `item` job, as GitHub shows a replaced run."""
+        for earlier in self.gh.dispatches[:-1]:
+            run_id = earlier.get("run_id")
+            if (
+                earlier["workflow"] == "nexkit.yml"
+                and earlier["inputs"].get("command") == "autopilot"
+                and self.gh.runs[run_id]["status"] == "queued"
+            ):
+                self.gh.runs[run_id] = {"status": "completed", "conclusion": "cancelled"}
+                self.gh.jobs[run_id] = [
+                    {"name": "item", "status": "completed", "conclusion": "cancelled"}
+                ]
 
     def job(self, work):
         """Play the end of a job that sent dispatches: `work` runs with a record of its own,
@@ -409,11 +432,15 @@ class Pipeline:
             if self.workflow:
                 self.workflow(self, dispatch["workflow"])
         elif self.gh.runs.get(dispatch["run_id"], {}).get("status") == "completed":
-            # GitHub dropped the run when it was sent: the job that sent it sends it again.
+            # GitHub dropped the run when it was sent, or a newer sweep replaced it in the
+            # queue: the job that sent it sends a dropped run again.
             return
         elif inputs["command"] == "resume":
             self.waited(inputs)
         elif inputs["command"] == "autopilot":
+            # A run that started is no longer queued, so a newer sweep leaves it running.
+            self.gh.runs[dispatch["run_id"]] = {"status": "in_progress"}
+            self.swept.append(dispatch["run_id"])
             decision = route(self.gh, "workflow_dispatch", {}, inputs)
             self.job(
                 lambda: maintain(
@@ -1703,6 +1730,42 @@ class ScenarioTests(unittest.TestCase):
         again = sweeps[sweeps.index(dropped) + 1]
         self.assertEqual(again["inputs"], dropped["inputs"])
         self.assertNotEqual(again["run_id"], dropped["run_id"])
+
+    def test_sweeps_asked_for_while_one_is_queued_lead_to_one_more_sweep(self):
+        def script(pipe, inputs):
+            return plan() if inputs["command"] == "plan" else done()
+
+        for queue in (True, False):
+            with self.subTest(queue=queue):
+                pipe = Pipeline(self, config(), script)
+                pipe.queue_sweeps = queue
+                pipe.issue(5)
+                before = len(pipe.gh.dispatches)
+                # One job asks for four sweeps while none has started.
+                pipe.job(
+                    lambda pipe=pipe: [
+                        autopilot.request(pipe.gh, "nexkit.yml", "main") for _ in range(4)
+                    ]
+                )
+                requested = pipe.gh.dispatches[before : before + 4]
+                self.assertEqual([d["inputs"]["command"] for d in requested], ["autopilot"] * 4)
+                ids = [d["run_id"] for d in requested]
+                pipe.drain()
+                if not queue:
+                    self.assertTrue(set(ids) <= set(pipe.swept))
+                    continue
+                self.assertEqual([i for i in ids if i in pipe.swept], [ids[3]])
+                for replaced in ids[:3]:
+                    self.assertEqual(pipe.gh.runs[replaced]["status"], "completed")
+                    self.assertEqual(pipe.gh.runs[replaced]["conclusion"], "cancelled")
+                    self.assertTrue(pipe.gh.jobs[replaced])
+                self.assertEqual(pipe.lost_dispatches, [])
+                self.assertFalse([line for line in pipe.watched if "never started" in line])
+                # The job's check sent no sweep again: the next dispatch after the four is the
+                # played sweep's own `step`.
+                after = pipe.gh.dispatches[before + 4]
+                self.assertEqual(after["inputs"]["command"], "step")
+                self.assertEqual(pipe.played[0][:2], ("plan", 5))
 
     def test_a_round_that_blocks_after_autopilots_answer_waits(self):
         # Every go blocks, recommending that a person download the artifacts.

@@ -64,6 +64,11 @@ installation, and `load_reads` drops them from a file too. A file that is missin
 another version, repository or API host loads nothing. Loading trusts the file: the caller checks
 where it came from. No job saves or loads one yet.
 
+A second line lists the calls that GitHub charged by kind of request, and leaves out the `304`
+answers. A kind is the method and the path, with numbers, shas, refs, the workflow file, file
+paths and logins replaced, as in `GET issues/{n}/comments`. A GraphQL query is `POST graphql`,
+with its operation name when it has one. A command that spent no charged call prints no such line.
+
 `scripts/` holds the scripts that maintain NexKit itself:
 
 | Script | Purpose |

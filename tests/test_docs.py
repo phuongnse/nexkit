@@ -3268,6 +3268,9 @@ ACCESS_PAGE = DOCS / "agents-and-profiles.md"
 # The sentence of the agents page that lists the fields of a result that take their empty value
 # when the result leaves them out.
 OPTIONAL_FIELDS = re.compile(r"takes that empty value instead: ((?:`\w+`(?:, |,? or )?)+)")
+# The sentence of the agents page that lists the keys NexKit leaves out of the result schema it
+# gives a runtime: protocol.ANNOTATIONS.
+ANNOTATION_LIST = re.compile(r"result schema without ((?:`[^`]+`(?:, |,? and )?)+)")
 READ_ACCESS_ROW = "| plan, review |"
 # The status skill's list of issue states: the `issues` bullet names them after "a `state` (". The
 # lookahead keeps the match inside that bullet, so a bullet without the list is not read as another.
@@ -3736,6 +3739,26 @@ class OptionalFieldsTests(unittest.TestCase):
         for field in sorted(set(listed) - code):
             with self.subTest(field=field):
                 self.fail(f"{page} lists {field!r}, which agent.OPTIONAL does not define")
+
+
+class AnnotationsTests(unittest.TestCase):
+    def test_the_page_lists_each_key_the_runtime_schema_drops_and_no_other(self):
+        # Lines are wrapped, so the page is searched with its spaces made one each.
+        text = " ".join(ACCESS_PAGE.read_text().split())
+        page = f"docs/{ACCESS_PAGE.name}"
+        match = ANNOTATION_LIST.search(text)
+        if match is None:
+            self.fail(f"{page} has no list of the keys left out of the result schema")
+        listed = re.findall(r"`([^`]+)`", match.group(1))
+        for key in sorted({k for k in listed if listed.count(k) > 1}):
+            with self.subTest(key=key):
+                self.fail(f"{page} lists {key!r} more than once")
+        for key in sorted(set(protocol.ANNOTATIONS) - set(listed)):
+            with self.subTest(key=key):
+                self.fail(f"{page} does not list {key!r}, which protocol.ANNOTATIONS holds")
+        for key in sorted(set(listed) - set(protocol.ANNOTATIONS)):
+            with self.subTest(key=key):
+                self.fail(f"{page} lists {key!r}, which protocol.ANNOTATIONS does not hold")
 
 
 def state_values(node):

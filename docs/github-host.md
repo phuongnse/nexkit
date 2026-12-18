@@ -216,6 +216,8 @@ Every dispatch of NexKit's own workflow goes through `nexkit/dispatches.py`, whi
 the run it started and records it. `tests/test_dispatches.py` fails on a `.dispatch(` call in
 `nexkit/` that bypasses it, unless the sender's `OUTSIDE` list names the function with a reason.
 
+At the end of their work, the `maintain`, `report` and `finish` jobs call `dispatches.watch`. It reads each sweep, `step` run and waiting run that the job sent, and sends a run that GitHub ended without listing a job once more, with the same inputs. It decides nothing about an item: it repeats a dispatch that followed an engine answer, which `NAMED` of `tests/answers.py` lists as `dispatches.watch`. The record lives in the job's memory only, and GitHub holds each run's state.
+
 ### Write the state comment
 
 The state comment's write checks the revision too, as a backstop to the item's concurrency group. The host writes a state only as the next revision of the one its caller read, and reads the comment again by its id just before it edits it, making no write when the stored revision moved. GitHub has no compare-and-set, so a write by anyone else between that read and the edit is still overwritten: the check narrows the race and does not close it.

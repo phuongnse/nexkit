@@ -36,15 +36,17 @@ leaves those steps to the owner.
 6. Stop. Give the owner the `--missing` command to run again right before the merge, and the
    scenario to run again for any new item that is not `unit`. Give the owner too the steps that
    remain, as commands to run after the merge, with the release notes written to a file. First the
-   prerelease, then [the pin](pin.md) to it; for a later prerelease, the next `-rc.<N>`:
+   prerelease, with the notes of `python3 scripts/release_notes.py X.Y.Z-rc.1`, whose links and
+   refs name its own tag, then [the pin](pin.md) to it; for a later prerelease, the next
+   `-rc.<N>`:
 
    ```sh
    gh release create vX.Y.Z-rc.1 --prerelease --target <merge commit> --title 'NexKit X.Y.Z-rc.1' --notes-file <file>
    ```
 
    Then, once the prerelease meets the conditions of
-   [Releases](../../../docs/delivery.md#releases), the release on the same commit and the
-   milestones:
+   [Releases](../../../docs/delivery.md#releases), the release on the same commit, with the notes
+   of `python3 scripts/release_notes.py X.Y.Z`, and the milestones:
 
    ```sh
    gh release create vX.Y.Z --target <commit of the last prerelease> --title 'NexKit X.Y.Z' --notes-file <file>

@@ -1,6 +1,6 @@
 # D23. A release ships only after its prerelease ran on NexKit's own repository
 
-Status: **Proposed**
+Status: **Agreed**
 
 ## Context
 
@@ -35,12 +35,15 @@ The detail is in [NexKit on this repository](../delivery.md#nexkit-on-this-repos
 
 ## Consequences
 
-- A change runs on real work before any other repository gets it, and a release that ships has run
-  on NexKit's own repository first.
+- A change runs on real work before any repository that pins a release gets it, and a release that
+  ships has run on NexKit's own repository first.
 - A fix reaches this repository at the next prerelease, not the next release, so the pin stays
   close to `main`.
 - Each version is tagged at least twice: one prerelease or more, then the release on the last
   one's commit. The release workflow and the pin check must accept a prerelease tag.
+- Through a prerelease, `main` already holds a version that has no release yet. The plugin, which
+  runs from `main`, and the install line of the setup page name its tag before it exists, so a
+  new setup in that time fails until the release is published.
 - NexKit's own work runs on code that no other repository has proven. A failure stops NexKit's own
   issues until the next prerelease. Sessions still work `hand-made` issues meanwhile.
 

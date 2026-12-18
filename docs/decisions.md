@@ -30,4 +30,4 @@ status means, how a superseded decision is listed and when a change needs one.
 | [D20](decisions/d20-the-engine-makes-every-decision-about-a-work-item-and-a-host-only-reports-and-carries-out.md) | The engine makes every decision about a work item, and a host only reports and carries out | Proposed |
 | [D21](decisions/d21-a-fix-for-one-case-of-a-kind-goes-through-the-kinds-one-mechanism.md) | A fix for one case of a kind goes through the kind's one mechanism | Agreed |
 | [D22](decisions/d22-every-stop-of-a-persons-action-is-shown-to-them-with-why-and-the-step-to-take.md) | Every stop of a person's action is shown to them, with why and the step to take | Agreed |
-| [D23](decisions/d23-a-release-ships-only-after-its-prerelease-ran-on-nexkits-own-repository.md) | A release ships only after its prerelease ran on NexKit's own repository | Proposed |
+| [D23](decisions/d23-a-release-ships-only-after-its-prerelease-ran-on-nexkits-own-repository.md) | A release ships only after its prerelease ran on NexKit's own repository | Agreed |

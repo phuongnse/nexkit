@@ -148,8 +148,9 @@ over the version or the changelog.
 - The release closes each milestone except *Releases and upkeep* that has no open issue, or whose
   only open issues can merge only once NexKit's own pin moves to this release, with the parent
   issues above them. Its pull request moves that milestone's row under *Done*, with the release
-  that first had the feature in *Since*. The owner closes the milestone after the merge, or, for
-  one that waits for the pin, once the pin's pull request has merged and its issues have closed.
+  that first had the feature in *Since*. The owner closes the milestone once the release, not its
+  prerelease, is published, or, for one that waits for the pin, once the release's pin has merged
+  and its issues have closed.
 - The release pull request of 7.0, and each later one that raises `protocol.MINOR`, also runs
   `python3 scripts/protocol_freeze.py` and commits `tests/golden/protocol/`, the copy of the
   protocol's schemas that a test compares with the tree ([versions](engine.md#versions)).

@@ -44,7 +44,22 @@ The agent holds no GitHub token, so it cannot open a link. NexKit reads the link
 
 Links count outside code only, as GitHub links them, on the server the workflow runs on. NexKit tries at most 20 linked comments and 10 linked issues or pull requests, in the order they were linked, each once. Only texts of collaborators count, and so do NexKit's own plans and issues, which the agents read without NexKit's markers and the records for people.
 
-Every link NexKit did not read is listed under *Links NexKit did not read*, with why, up to 30 of them and then how many more. The reasons are another repository, a review comment or a discussion, which NexKit does not read, a text a person outside the collaborators wrote, a NexKit plan whose continuation is missing or was changed, a link past the limits, or a text that could not be read. A plan split over several comments is read whole or not at all, because a part alone would give the agent an incomplete plan.
+Every link NexKit did not read is listed under *Links NexKit did not read*, with why, up to 30 of them and then how many more.
+
+NexKit gives one of these reasons:
+
+- a link to another repository
+- a review comment, which NexKit does not read
+- a discussion, which NexKit does not read
+- a comment, issue or pull request that no collaborator wrote
+- an issue above this one whose text no collaborator wrote and no writer vouched for
+- a NexKit plan whose continuation is missing or was changed
+- a parent issue that does not have this issue as a part that NexKit or a writer opened
+- an issue that this issue's text names as the one it was split from, when NexKit did not make that split
+- a link past the limits
+- a text that could not be read
+
+A plan split over several comments is read whole or not at all, because a part alone would give the agent an incomplete plan.
 
 When the work depends on one of them and nothing the agent has settles it, the plan asks a question with no recommended option. An implement or fix round stops blocked with one, so a person answers and autopilot does not.
 

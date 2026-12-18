@@ -1483,11 +1483,40 @@ class PipelineCommandTests(unittest.TestCase):
         self.assertEqual(self.gh.issue_comments, before)
         self.assertEqual((self.gh.reactions, self.gh.dispatches), ([], []))
 
-    def test_a_rate_limit_that_the_run_does_not_wait_for_keeps_the_reply_to_comment_again(self):
+    def test_a_rate_limit_with_a_far_or_unknown_reset_goes_to_the_maintain_job_with_no_wait(self):
         for name, error in (("far", self.limit(120)), ("unknown", self.limit(None))):
             with self.subTest(name):
                 self.gh.issue_comments[5] = []
                 self.gh.comments_errors[5] = error
+                out = self.run_route("issue_comment", self.writer_comment())
+                decision = json.loads(out["decision"])
+                self.assertEqual((out["action"], decision["task"]), ("maintain", "limited"))
+                self.assertEqual(decision["reset"] is None, name == "unknown")
+                # The job does not sleep, so its timeout holds no wait minutes.
+                self.assertEqual(cli.limited_minutes(decision), 0)
+                self.assertEqual(out["maintain_timeout"], str(cli.MAINTAIN_MINUTES + 1))
+                self.assertEqual(self.gh.issue_comments[5], [])
+
+    def test_limited_minutes_counts_only_the_reset_that_the_job_sleeps_for(self):
+        at = datetime(2026, 12, 18, 9, 0, tzinfo=UTC)
+
+        def minutes(reset_in):
+            reset = None if reset_in is None else at + timedelta(minutes=reset_in)
+            decision = {"reset": reset and reset.strftime("%Y-%m-%dT%H:%M:%SZ")}
+            return cli.limited_minutes({**decision, "at": "2026-12-18T09:00:00Z"})
+
+        self.assertEqual([minutes(5), minutes(45), minutes(-3)], [5, 45, 0])
+        self.assertEqual([minutes(46), minutes(120), minutes(None)], [0, 0, 0])
+
+    def test_a_rate_limit_with_resume_off_keeps_the_reply_to_comment_again(self):
+        path = self.root / "repo/.nexkit/config.json"
+        raw = json.loads(path.read_text())
+        raw.update(usage_limit={"resume": False})
+        path.write_text(json.dumps(raw))
+        for name, error in (("near", 5), ("far", 120), ("unknown", None)):
+            with self.subTest(name):
+                self.gh.issue_comments[5] = []
+                self.gh.comments_errors[5] = self.limit(error)
                 out = self.run_route("issue_comment", self.writer_comment())
                 self.assertEqual(out["action"], "none")
                 [reply] = [c for c in self.gh.issue_comments[5] if c["user"]["login"] == BOT_LOGIN]
@@ -1500,13 +1529,13 @@ class PipelineCommandTests(unittest.TestCase):
         self.assertEqual(out["action"], "none")
         self.assertTrue(self.gh.issue_comments[5][-1]["body"].startswith(host.UNREAD_DO))
 
-    def test_take_raises_only_the_rate_limit_that_the_run_waits_for(self):
+    def test_take_raises_only_the_rate_limit_that_the_run_hands_over(self):
         cfg = self.config()
         comment = self.writer_comment()
         for name, error, event_name, event, raises in (
             ("near", self.limit(5), "issue_comment", comment, True),
-            ("far", self.limit(120), "issue_comment", comment, False),
-            ("unknown", self.limit(None), "issue_comment", comment, False),
+            ("far", self.limit(120), "issue_comment", comment, True),
+            ("unknown", self.limit(None), "issue_comment", comment, True),
             ("a server error", GitHubError(502, "Bad Gateway"), "issue_comment", comment, False),
             ("not a command", self.limit(5), "issue_comment", self.writer_comment("Thanks"), False),
             (

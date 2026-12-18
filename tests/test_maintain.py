@@ -1068,7 +1068,7 @@ class LimitedCommandTests(unittest.TestCase):
         self.slept = []
 
     def decision(self, actor="olivia", command="plan", reset_in=5, target=7, **fields):
-        reset = self.NOW + timedelta(minutes=reset_in)
+        reset = None if reset_in is None else self.NOW + timedelta(minutes=reset_in)
         return {
             "action": "maintain",
             "task": "limited",
@@ -1078,7 +1078,7 @@ class LimitedCommandTests(unittest.TestCase):
             "note": "",
             "comment_id": 31,
             "actor": actor,
-            "reset": autopilot.iso(reset),
+            "reset": reset and autopilot.iso(reset),
             "at": autopilot.iso(self.NOW),
             **fields,
         }
@@ -1154,6 +1154,58 @@ class LimitedCommandTests(unittest.TestCase):
                 "auto": "false",
             },
         )
+
+    def test_a_far_reset_is_not_slept_for_and_the_waiting_run_starts_not_a_step(self):
+        lines = self.run_job(decision=self.decision(reset_in=90))
+        self.assertEqual(self.slept, [])
+        doc = item_state.read(self.gh, 7)[1]
+        [wait] = [w for w in doc["waits"] if w["for"] == "githubLimit"]
+        self.assertEqual(wait["until"], "2026-12-18T10:30:00Z")
+        self.assertEqual((doc["rounds"]["counted"], doc["again"].get("lost", 0)), (0, 0))
+        [paused] = self.gh.run_comments(7)
+        self.assertEqual(paused["run"]["status"], "paused")
+        self.assertEqual(paused["run"]["resume"]["at"], "2026-12-18T10:30:00Z")
+        self.assertIn("GitHub's API rate limit", paused["body"])
+        self.assertNotIn("could not read when it resets", paused["body"])
+        self.assertNotIn("@olivia", paused["body"].replace("`@olivia`", ""))
+        [waiting] = self.gh.dispatches
+        self.assertEqual(waiting["inputs"]["command"], "resume")
+        self.assertNotEqual(waiting["inputs"]["command"], "step")
+        self.assertEqual(len(lines), 1)
+        self.assertIn("until 2026-12-18T10:30:00Z", lines[0])
+
+    def test_an_unknown_reset_waits_for_the_retry_minutes_and_says_it_could_not_be_read(self):
+        self.run_job(decision=self.decision(reset_in=None))
+        self.assertEqual(self.slept, [])
+        until = "2026-12-18T10:00:00Z"
+        self.assertEqual(self.cfg["usage_limit"]["retry_minutes"], 60)
+        doc = item_state.read(self.gh, 7)[1]
+        [wait] = [w for w in doc["waits"] if w["for"] == "githubLimit"]
+        self.assertEqual(wait["until"], until)
+        [paused] = self.gh.run_comments(7)
+        self.assertEqual(paused["run"]["resume"]["at"], until)
+        self.assertIn("could not read when it resets", paused["body"])
+        [waiting] = self.gh.dispatches
+        self.assertEqual(waiting["inputs"]["command"], "resume")
+
+    def test_a_wait_beyond_the_waiting_runs_reach_is_left_to_the_hourly_schedule(self):
+        for name, cfg, reset_in in (
+            ("no wait", make_config(usage_limit={"wait_minutes": 0}), 90),
+            ("a reset past the window", self.cfg, 24 * 60 * 9),
+        ):
+            with self.subTest(name):
+                self.gh.dispatches.clear()
+                self.cfg = cfg
+                self.run_job(decision=self.decision(reset_in=reset_in, target=7))
+                self.assertEqual(self.gh.dispatches, [])
+                self.assertEqual(self.slept, [])
+                self.gh.issue_comments[7] = []
+
+    def test_a_refused_waiting_run_leaves_the_paused_comment_and_is_logged(self):
+        refusing = support.Stopping(self.gh, at=("dispatch", 0), error=GitHubError(502, "Bad"))
+        lines = self.run_job(gh=refusing, decision=self.decision(reset_in=90))
+        self.assertEqual(len(self.gh.run_comments(7)), 1)
+        self.assertTrue(any("Could not start the run that waits" in line for line in lines), lines)
 
     def test_a_person_who_cannot_write_gets_the_reply_and_nothing_is_stored_or_sent(self):
         self.run_job(decision=self.decision(actor="bob"))

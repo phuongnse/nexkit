@@ -182,9 +182,9 @@ class CommandCase(OutcomeCase):
 
     def unread(self):
         """GitHub refuses to read the item's comments with a server error, until the person has
-        waited for it to answer again. A rate limit with a reset that the run waits for never gets
-        this reply for a person's comment: the run waits for the reset and starts the command
-        again (`route.limited_handover`)."""
+        waited for it to answer again. A rate limit never gets this reply for a person's comment
+        while `usage_limit.resume` is on: the run hands the command over, pauses it and starts it
+        again after the reset (`route.limited_handover`)."""
         cfg = config()
         self.stored(cfg)
         self.gh.comments_errors[5] = GitHubError(502, "Bad Gateway")

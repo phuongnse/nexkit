@@ -377,7 +377,7 @@ class Pipeline:
         Returns what `work` returned. The lines of the check go to `watched`."""
         with dispatches.scope():
             out = work()
-            self.watched.extend(dispatches.watch(self.gh))
+            self.watched.extend(dispatches.watch(self.gh, cfg=self.cfg))
         return out
 
     def issue(self, number, **kw):
@@ -1766,6 +1766,45 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(pipe.gh.runs[lost["run_id"]]["conclusion"], "cancelled")
         self.assertNotEqual(lost["run_id"], again["run_id"])
         self.assertEqual(pipe.gh.issues[5]["state"], "closed")
+
+    def test_a_step_that_github_never_starts_twice_makes_its_issue_wait_for_a_person(self):
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                # The sweep after the plan sends the step that starts `go`: lose it and its resend.
+                pipe.lose["step"] = 2
+                return plan()
+            return done()
+
+        pipe = Pipeline(self, config(), script)
+        pipe.issue(5)
+        autopilot.request(pipe.gh, "nexkit.yml", "main")
+        pipe.drain()
+        self.assertEqual([(c, n) for c, n, _ in pipe.played], [("plan", 5)])
+        lost = [d for d in pipe.lost_dispatches if d["inputs"]["command"] == "step"]
+        self.assertEqual(len(lost), 2)
+        self.assertEqual(lost[0]["inputs"], lost[1]["inputs"])
+        self.assertEqual(lost[0]["inputs"]["number"], "5")
+        self.assertEqual(pipe.gh.issues[5]["state"], "open")
+        stored = item_state.read(pipe.gh, 5)[1]
+        self.assertEqual(stored["state"], "failed")
+        self.assertEqual(stored["attention"]["reason"], "outage")
+        [mention] = pipe.gh.comments_matching(5, "@olivia")
+        self.assertIn("githubstatus.com", mention["body"])
+        self.assertIn("`/nexkit plan`", mention["body"])
+        self.assertTrue(any("waits for a person" in line for line in pipe.watched))
+        # Later sweeps send no step and mention no one again: it waits for a person.
+        steps = len([d for d in pipe.gh.dispatches if d["inputs"]["command"] == "step"])
+        for _ in range(2):
+            pipe.later(timedelta(hours=7))
+            autopilot.request(pipe.gh, "nexkit.yml", "main")
+            pipe.drain()
+        self.assertEqual(
+            len([d for d in pipe.gh.dispatches if d["inputs"]["command"] == "step"]), steps
+        )
+        self.assertEqual([(c, n) for c, n, _ in pipe.played], [("plan", 5)])
+        self.assertEqual(len(pipe.gh.comments_matching(5, "@olivia")), 1)
+        self.assertEqual(pipe.gh.issues[5]["state"], "open")
+        pipe.check(quiet=True)
 
     def test_a_sweep_that_report_sends_and_github_never_ran_is_sent_again(self):
         ends = []

@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from nexkit import dispatches
+from nexkit import autopilot, dispatches, host
 from nexkit.github import GitHubError
 from tests.support import FakeGitHub
 
@@ -247,20 +247,41 @@ class Watch(unittest.TestCase):
             dispatches.watch(self.gh)
         self.assertIn(dispatches.WAITING, str(caught.exception))
 
-    def test_a_step_lost_twice_calls_the_step_entry_and_raises_nothing(self):
-        inputs = {"command": "step", "number": "4", "note": "", "auto": "1"}
+    def lose_step_twice(self, inputs):
         self.lose(self.send(dispatches.STEP, inputs))
         self.gh.runs[2] = {"status": "completed", "conclusion": "cancelled"}
+
+    def test_a_step_lost_twice_calls_the_step_entry_and_raises_nothing(self):
+        inputs = {"command": "step", "number": "4", "note": "", "auto": "autopilot"}
+        self.lose_step_twice(inputs)
         entry = mock.Mock(return_value="left to a sweep")
+        cfg = {"notify": []}
         with mock.patch.dict(dispatches.SECOND_LOSS, {dispatches.STEP: entry}):
-            lines = dispatches.watch(self.gh)
+            lines = dispatches.watch(self.gh, cfg=cfg)
         entry.assert_called_once()
         args = entry.call_args.args
         self.assertIs(args[0], self.gh)
-        self.assertEqual(args[1]["kind"], dispatches.STEP)
-        self.assertEqual(args[1]["inputs"], inputs)
-        self.assertEqual(args[1]["run_id"], 2)
+        self.assertIs(args[1], cfg)
+        self.assertEqual(args[2]["kind"], dispatches.STEP)
+        self.assertEqual(args[2]["inputs"], inputs)
+        self.assertEqual(args[2]["run_id"], 2)
         self.assertIn("left to a sweep", lines)
+
+    def test_a_step_lost_twice_with_no_configuration_is_left_to_the_next_sweep(self):
+        self.lose_step_twice({"command": "step", "number": "4", "note": "", "auto": "autopilot"})
+        with mock.patch("nexkit.host.step_lost") as engine:
+            lines = dispatches.watch(self.gh)
+        engine.assert_not_called()
+        self.assertEqual(
+            lines[-1], "GitHub never started the step for #4 twice: a later sweep handles it"
+        )
+
+    def test_an_entry_that_returns_lines_extends_the_log(self):
+        self.lose_step_twice({"command": "step", "number": "4", "note": "", "auto": "autopilot"})
+        entry = mock.Mock(return_value=["one", "two"])
+        with mock.patch.dict(dispatches.SECOND_LOSS, {dispatches.STEP: entry}):
+            lines = dispatches.watch(self.gh, cfg={})
+        self.assertEqual(lines[-2:], ["one", "two"])
 
     def test_a_kind_outside_the_table_is_never_read(self):
         self.send(dispatches.START)
@@ -300,6 +321,66 @@ class Watch(unittest.TestCase):
         with self.assertRaises(RuntimeError), dispatches.scope():
             raise RuntimeError("x")
         self.assertEqual(len(dispatches.sent()), 1)
+
+
+class StepLost(unittest.TestCase):
+    """What follows a sweep's step that GitHub never started twice (`autopilot.step_lost`): only
+    a step with no note and the `auto` of autopilot asks the engine."""
+
+    LEFT = "GitHub never started the step for #4 twice: a later sweep handles it"
+
+    def setUp(self):
+        self.gh = FakeGitHub()
+        self.gh.add_issue(4)
+        engine = mock.patch("nexkit.host.step_lost", return_value=None)
+        self.engine = engine.start()
+        self.addCleanup(engine.stop)
+
+    def entry(self, **inputs):
+        found = {"command": "step", "number": "4", "note": "", "auto": "autopilot", **inputs}
+        return {
+            "kind": dispatches.STEP,
+            "workflow": "nexkit.yml",
+            "ref": "main",
+            "inputs": found,
+            "run_id": 2,
+            "url": "u",
+        }
+
+    def test_a_sweeps_step_asks_the_engine_and_is_left_when_it_has_nothing_to_lose(self):
+        cfg = {"notify": []}
+        self.assertEqual(autopilot.step_lost(self.gh, cfg, self.entry()), [self.LEFT])
+        self.engine.assert_called_once()
+        args = self.engine.call_args.args
+        self.assertEqual((args[0], args[1], args[2]), (self.gh, cfg, 4))
+
+    def test_a_step_with_a_note_is_left_to_the_next_sweep_and_asks_no_engine(self):
+        for note in ("approved", "resume"):
+            with self.subTest(note=note):
+                self.assertEqual(
+                    autopilot.step_lost(self.gh, {}, self.entry(note=note)), [self.LEFT]
+                )
+        self.engine.assert_not_called()
+
+    def test_a_step_that_is_not_autopilots_is_left_to_the_next_sweep_and_asks_no_engine(self):
+        for auto in ("false", "", "autopilot,resume"):
+            with self.subTest(auto=auto):
+                self.assertEqual(
+                    autopilot.step_lost(self.gh, {}, self.entry(auto=auto)), [self.LEFT]
+                )
+        self.engine.assert_not_called()
+
+    def test_a_refusal_of_the_engine_is_a_line_after_the_old_one(self):
+        self.engine.side_effect = host.Unread("no state")
+        lines = autopilot.step_lost(self.gh, {}, self.entry())
+        self.assertEqual(lines[0], self.LEFT)
+        self.assertIn("Could not make #4 wait for a person", lines[1])
+
+    def test_a_github_error_is_a_line_after_the_old_one(self):
+        self.engine.side_effect = GitHubError(500, "down")
+        lines = autopilot.step_lost(self.gh, {}, self.entry())
+        self.assertEqual(lines[0], self.LEFT)
+        self.assertIn("Could not make #4 wait for a person", lines[1])
 
 
 if __name__ == "__main__":

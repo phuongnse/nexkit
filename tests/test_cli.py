@@ -2661,7 +2661,7 @@ class WatchOfSentRunsTests(unittest.TestCase):
                 watch = mock.Mock(return_value=["a run was sent once more"])
                 out, code = self.run_command(argv, target, result, watch)
                 self.assertEqual(code, 0)
-                watch.assert_called_once_with(self.gh)
+                watch.assert_called_once_with(self.gh, cfg={})
                 self.assertIn("a run was sent once more", out)
 
     def test_a_run_lost_twice_fails_the_job_and_prints_what_the_check_logged(self):

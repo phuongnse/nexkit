@@ -976,13 +976,14 @@ def cmd_publish(args):
     return 0
 
 
-def _watch(gh):
+def _watch(gh, cfg):
     """Check the sweeps, steps and waiting runs this job sent, and send a lost one once more.
-    A run lost twice that `dispatches.SECOND_LOSS` fails on fails the job."""
+    A run lost twice that `dispatches.SECOND_LOSS` fails on fails the job. A step lost twice
+    makes its issue wait for a person, which needs `cfg`."""
     from . import dispatches
 
     try:
-        lines = dispatches.watch(gh)
+        lines = dispatches.watch(gh, cfg=cfg)
     except dispatches.Lost as exc:
         for line in exc.lines:
             print(line)
@@ -1000,10 +1001,11 @@ def cmd_report(args):
     try:
         gh = _gh()
         decision = _decision()
+        cfg = _config()
         outcome = report(
             gh,
             decision,
-            _config(),
+            cfg,
             json.loads(os.environ.get("NEXKIT_NEEDS") or "{}"),
             args.artifacts,
             workflow_ref=os.environ.get("GITHUB_WORKFLOW_REF", ""),
@@ -1018,7 +1020,7 @@ def cmd_report(args):
                 show_rate_limit(gh, decision, exc)
         raise
     print(json.dumps(outcome, indent=2))
-    _watch(gh)
+    _watch(gh, cfg)
     return 0
 
 
@@ -1058,6 +1060,7 @@ def cmd_maintain(args):
     workflow = workflow_file(os.environ.get("GITHUB_WORKFLOW_REF", ""))
     ref = os.environ.get("NEXKIT_DEFAULT_BRANCH") or gh.default_branch()
     # Only a sweep keeps its reads from one job to the next, and never the alerts client's.
+    cfg = _config()
     sweep = decision.get("task") == "sweep"
     path = os.environ.get("NEXKIT_SWEEP_READS") if sweep else None
     if sweep:
@@ -1066,14 +1069,14 @@ def cmd_maintain(args):
         lines = maintain(
             gh,
             decision,
-            _config(),
+            cfg,
             workflow=workflow,
             ref=ref,
             alerts=GitHub(token=token) if token else None,
         )
         for line in lines:
             print(line)
-        _watch(gh)
+        _watch(gh, cfg)
     finally:
         if path:
             print(stopped(save(gh, path)), flush=True)
@@ -1085,16 +1088,17 @@ def cmd_finish(args):
     from .report import workflow_file
 
     gh = _gh()
+    cfg = _config()
     lines = after_unreported(
         gh,
-        _config(),
+        cfg,
         workflow_file(os.environ.get("GITHUB_WORKFLOW_REF", "")),
         os.environ.get("NEXKIT_DEFAULT_BRANCH") or gh.default_branch(),
         os.environ["GITHUB_RUN_ID"],
     )
     for line in lines:
         print(line)
-    _watch(gh)
+    _watch(gh, cfg)
     return 0
 
 

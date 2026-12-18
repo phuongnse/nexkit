@@ -458,8 +458,10 @@ the wait of the document it is decided on (`wait_id`). A run in the item's group
 and the `step` that starts a due resume, `maintain.resume_one`), only on top of an existing state
 comment, at the next revision, with `item_state.apply`: a write that lost reads the state again,
 waits and decides again, and when every try lost, the run warns and carries out the answer anyway,
-which the next decision stores again. A run outside that group only previews: the sweep,
-`nexkit status`, the push run, the hourly schedule
+which the next decision stores again. One job outside that group stores too: the job that sent a
+`step` run that GitHub never started, twice in a row, stores the engine's answer that the item's
+stored agent run is lost (`step_lost`), since nothing runs in the group during an outage. Any other
+run outside that group only previews: the sweep, `nexkit status`, the push run, the hourly schedule
 and another item's merge, which decide `base_moved` and `stopped_counts` in groups of their own,
 and the `resume` run, which only sends the `step`. `diagnosis` reads the
 `diagnose` list of the fix run that the engine answered, or the repeated checks that the round's
@@ -6073,6 +6075,51 @@ def not_run(gh, cfg, number, pull, write=False):
     else:
         raise Unfit(f"The engine answers {sorted(kinds)} to a run that never started.")
     return word, found[0], state
+
+
+def step_lost(gh, cfg, number, now):
+    """The answer to a `step` run that GitHub never started, twice in a row, which a sweep sent
+    to start the agent run that the stored state of work item `number` holds as pending with no
+    `started` mark, as the engine decides it: that run is lost, with no wait to start it again
+    (`lostWaits` is empty), so the item fails and waits for a person with the reason `outage`.
+    Returns None when the item has no state comment, since only a run in its group posts the
+    first one (`store_created`), or when its stored state holds no such run. Otherwise returns
+    (action, state): the run that was let go and the state after the answer, which is stored
+    with `item_state.apply` (`decide_all` with `write`). The sending job calls it from outside
+    the item's group, as nothing runs in the group during an outage. The write is the usual
+    conditional one, but GitHub has no compare-and-set, so a run of the group that writes at the
+    same moment may race with it. The event's id holds the action's, so the same loss, told
+    twice, is dropped.
+    Raises `Refused` with no `cfg`, before it reads anything. A GitHub error reaches the
+    caller."""
+    if cfg is None:
+        raise Unread(NO_CONFIG)
+    comment, doc = stored(gh, cfg, number)
+    if comment is None or not any(
+        autopilot._unstarted_run(a) for a in (doc or {}).get("pending") or []
+    ):
+        return None
+    found = []
+
+    def events(state):
+        pending = (state or {}).get("pending") or []
+        found[:] = [a for a in pending if autopilot._unstarted_run(a)][:1]
+        if not found:
+            return []
+        action = found[0]
+        version = action.get("changeVersion")
+        fields = {
+            "action": action["id"],
+            "changeVersion": version,
+            "tokens": None,
+            "seconds": None,
+        }
+        name = f"step-lost-{number}-{action['id']}"
+        return [_event("actionLost", number, usage.iso(now), name, **fields)]
+
+    found_policies = {**policies(cfg), "lostWaits": []}
+    state, _ = decide_all(gh, cfg, number, events, found_policies=found_policies, write=True)
+    return (found[0], state) if found else None
 
 
 # -- a stage that stops at a usage limit or on a transient error, and its resume ------------

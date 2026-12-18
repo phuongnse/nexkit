@@ -265,6 +265,7 @@ READERS = {
         gh, cfg, 5, 6, HEAD, False, write=True
     ),
     "host.lost_again": lost_again,
+    "host.step_lost": lambda gh, cfg: lambda: host.step_lost(gh, cfg, 5, NOW),
     "maintain._conflict_rounds_stored": lambda gh, cfg: lambda: maintain._conflict_rounds_stored(
         gh, 5
     ),

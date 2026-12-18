@@ -34,7 +34,7 @@ Autopilot works through the open issues in scope without commands, so nobody nee
 gh workflow run nexkit.yml -f command=autopilot -f number=autopilot
 ```
 
-Sweeps then run by themselves, as [What starts a sweep](work-without-a-command.md#what-starts-a-sweep) lists. They run one at a time, with no agent and no agent credential. The workflow must listen to the events that start them, as `nexkit init` writes it, and to `workflow_run` ([When a finished run is noticed](#when-a-finished-run-is-noticed)). `nexkit doctor` warns when it does not. Commands that autopilot starts show as `/nexkit plan (autopilot)`, and a person can still post any command.
+Sweeps then run by themselves, as [What starts a sweep](work-without-a-command.md#what-starts-a-sweep) lists. They run one at a time, with no agent and no agent credential. A sweep asked for while another waits to start replaces it in the queue, so many requests lead to one more sweep. The workflow must listen to the events that start them, as `nexkit init` writes it, and to `workflow_run` ([When a finished run is noticed](#when-a-finished-run-is-noticed)). `nexkit doctor` warns when it does not. Commands that autopilot starts show as `/nexkit plan (autopilot)`, and a person can still post any command.
 
 ### What autopilot does with each issue
 

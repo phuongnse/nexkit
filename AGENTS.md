@@ -90,4 +90,4 @@ and the plugin. Read [the package](docs/architecture.md#the-package) to find a m
   [D3](docs/decisions/d3-agent-jobs-hold-no-write-token.md).
 - A session outside NexKit takes only `hand-made` issues, and never merges, pushes a tag or
   releases. See [NexKit on this repository](docs/delivery.md#nexkit-on-this-repository) and
-  [D11](docs/decisions/d11-nexkit-works-its-own-issues-on-a-release.md).
+  [D23](docs/decisions/d23-a-release-ships-only-after-its-prerelease-ran-on-nexkits-own-repository.md).

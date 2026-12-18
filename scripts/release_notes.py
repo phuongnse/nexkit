@@ -2,6 +2,7 @@
 """Print the GitHub release notes of a NexKit version.
 
     release_notes.py [VERSION]              default: the version in nexkit/__init__.py
+    release_notes.py X.Y.Z-rc.N             a prerelease's notes: the entry of X.Y.Z, at its tag
     release_notes.py --missing [VERSION]    the commits the entry leaves out
 
 The notes are the version's CHANGELOG.md entry, with links made absolute at the tag, then
@@ -43,6 +44,8 @@ to set up without the plugin."""
 RELATIVE_LINK = re.compile(r"\]\((?!https?://|#|mailto:)([^)\s]+)\)")
 ITEM = re.compile(r"^(?:[-*]|\d+\.) ")
 TAG = re.compile(r"v(\d+)\.(\d+)\.(\d+)")
+# A prerelease of a version, whose notes are that version's entry at the prerelease's tag.
+PRERELEASE = re.compile(r"(\d+\.\d+\.\d+)-rc\.[1-9]\d*")
 NUMBER = re.compile(r"#(\d+)")
 RANGE = re.compile(r"#(\d+) to #(\d+)")
 
@@ -89,8 +92,11 @@ def absolute(text, tag, repo=KIT_REPOSITORY):
 
 
 def notes(version, text):
+    """The notes of VERSION, or of the prerelease VERSION `X.Y.Z-rc.N`: the entry of X.Y.Z, with
+    its links and refs at the prerelease's own tag, which exists while `vX.Y.Z` does not yet."""
     tag = f"v{version}"
-    changes, steps = upgrade_steps(entry(text, version))
+    prerelease = PRERELEASE.fullmatch(version)
+    changes, steps = upgrade_steps(entry(text, prerelease.group(1) if prerelease else version))
     refs = (
         f"In `{WORKFLOW_PATH}`, change each ref of NexKit to `{tag}`: the `uses:` refs of the "
         f"`nexkit` and `item` jobs, and `nexkit_ref`. "

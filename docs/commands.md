@@ -54,8 +54,9 @@ One installed `nexkit` serves every repository that pins 7.2.0 or later. `nexkit
 into `~/.cache/nexkit/releases` (`$XDG_CACHE_HOME`, or `%LOCALAPPDATA%` on Windows, when set), say
 on stderr which release runs and from which folder, and reuse it after.
 
-A branch, such as `main`, is looked up each time and fetched again when it moved. They fetch only a
-release tag or a branch, by its full ref, never a commit or a pull request's ref, which anyone could
+A branch, such as `main`, is looked up each time and fetched again when it moved. A prerelease's
+tag, `vX.Y.Z-rc.N`, is fetched as a release, also of the installed version, since its code may
+differ. They fetch only a release tag or a branch, by its full ref, never a commit or a pull request's ref, which anyone could
 have added: for such a `nexkit_ref` they say so and run the installed release. `--own-release`, or
 `NEXKIT_OWN_RELEASE=1`, runs the installed release instead; `nexkit init` always does.
 

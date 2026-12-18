@@ -6,6 +6,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import textwrap
 import unittest
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -4530,7 +4531,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
 
     def test_a_release_is_the_package_version_on_main(self):
         build = self.jobs["build"]
-        self.assertIn('if [ "$TAG" != "v$version" ]; then', build)
+        self.assertIn("PRERELEASE: ${{ github.event.release.prerelease }}", build)
         self.assertIn('git merge-base --is-ancestor "$GITHUB_SHA" origin/main', build)
         # Quoted: the number 0 is falsy, so `&& 0 || 1` gives a shallow checkout for a
         # release, without origin/main, and every release fails (v6.13.0).
@@ -4539,6 +4540,66 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertIn("print(nexkit.PYTHON_IMAGE)", build)
         self.assertIn('--build-arg PYTHON_IMAGE="$base"', build)
         self.assertIn('--tag "$IMAGE:$VERSION" .', build)
+
+    def run_version_step(self, tag, prerelease, event="release", version="7.5.0"):
+        """(exit code, the step's outputs, its error line) of the `version` step of `build`,
+        run by bash with a `python` that gives `version` and a `git` that finds every commit on
+        main, for a release of `tag`."""
+        step = next(
+            s for s in self.jobs["build"].split("\n      - ") if s.startswith("id: version")
+        )
+        script = textwrap.dedent(step.split("        run: |\n", 1)[1])
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            for name, body in (("python", f"echo {version}"), ("git", "exit 0")):
+                (folder / name).write_text(f"#!/bin/sh\n{body}\n")
+                (folder / name).chmod(0o755)
+            output = folder / "output"
+            output.write_text("")
+            env = {
+                "PATH": f"{folder}:{os.environ['PATH']}",
+                "EVENT": event,
+                "TAG": tag,
+                "PRERELEASE": prerelease,
+                "GITHUB_OUTPUT": str(output),
+                "GITHUB_SHA": "0" * 40,
+            }
+            proc = subprocess.run(
+                ["bash", "-e", "-c", script], env=env, capture_output=True, text=True
+            )
+            return proc.returncode, output.read_text(), proc.stdout.strip()
+
+    def test_a_release_is_the_version_and_a_prerelease_of_it_is_marked_one(self):
+        """A release's tag is `v<version>` and a prerelease's `v<version>-rc.<N>`, and GitHub
+        marks exactly the prerelease as one. The image takes the tag's version."""
+        for tag, prerelease, version in (
+            ("v7.5.0", "false", "7.5.0"),
+            ("v7.5.0-rc.1", "true", "7.5.0-rc.1"),
+            ("v7.5.0-rc.12", "true", "7.5.0-rc.12"),
+        ):
+            with self.subTest(tag=tag):
+                self.assertEqual(
+                    self.run_version_step(tag, prerelease), (0, f"version={version}\n", "")
+                )
+        for tag, prerelease in (
+            ("v7.5.0", "true"),
+            ("v7.5.0-rc.1", "false"),
+            ("v7.5.1", "false"),
+            ("v7.5.1-rc.1", "true"),
+            ("v7.5.0-rc.0", "true"),
+            ("v7.5.0-rc.01", "true"),
+            ("v7.5.0-beta.1", "true"),
+            ("v7.5.0rc1", "true"),
+            ("v7x5x0", "false"),
+            ("7.5.0", "false"),
+            ("v7.5.0-rc.1 ", "true"),
+        ):
+            with self.subTest(tag=tag, prerelease=prerelease):
+                code, output, error = self.run_version_step(tag, prerelease)
+                self.assertEqual((code, output), (1, ""))
+                self.assertTrue(error.startswith(f"::error::The release {tag} "), error)
+        # Any other event builds the version in the code.
+        self.assertEqual(self.run_version_step("", "", event="push"), (0, "version=7.5.0\n", ""))
 
     def test_the_image_passes_the_whole_conformance_suite_over_http(self):
         """Every build plays each request of the suite against the running image, and a

@@ -67,6 +67,16 @@ class ReleaseNotesTests(unittest.TestCase):
         )
         self.assertNotIn("1.0.0", text)
 
+    def test_a_prerelease_has_its_version_s_entry_at_its_own_tag(self):
+        text = release_notes.notes("2.0.0-rc.3", CHANGELOG)
+        self.assertEqual(
+            text, release_notes.notes("2.0.0", CHANGELOG).replace("v2.0.0", "v2.0.0-rc.3")
+        )
+        self.assertIn("blob/v2.0.0-rc.3/docs/configuration.md#caches", text)
+        self.assertIn("change each ref of NexKit to `v2.0.0-rc.3`", text)
+        with self.assertRaisesRegex(release_notes.NotesError, "no entry for 2.0.0-rc.0"):
+            release_notes.notes("2.0.0-rc.0", CHANGELOG)
+
     def test_an_entry_without_upgrade_steps_changes_nothing_else(self):
         text = release_notes.notes("1.0.0", CHANGELOG)
         self.assertIn("2. Run `nexkit doctor`.\n\nThe configuration and the caller's", text)

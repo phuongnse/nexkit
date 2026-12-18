@@ -129,6 +129,24 @@ class PinTests(unittest.TestCase):
         self.assertIsNone(pin.pinned(["status", "--repo", str(self.repo), "--repo", "/none"]))
         self.assertIsNotNone(pin.pinned(["status", "--repo", "/none", "--repo", str(self.repo)]))
 
+    def test_a_prerelease_is_fetched_as_a_release_also_of_this_version(self):
+        # The prerelease of this version runs from its tag, since its code may differ.
+        self.release("1.0.0 rc 1")
+        git(self.kit, "tag", "v1.0.0-rc.1")
+        self.pin_to("v1.0.0-rc.1")
+        argv = ["status", "--repo", str(self.repo)]
+        with mock.patch.object(pin, "__version__", "1.0.0"):
+            code, err = self.main(*argv)
+            self.assertIn("fetched NexKit v1.0.0-rc.1", err)
+            [run] = self.runs()
+            self.assertEqual("1.0.0 rc 1", run["release"])
+            # The release itself is this NexKit, which runs as it is.
+            self.pin_to("v1.0.0")
+            self.assertNotIn("pins NexKit", self.ran_this_release(*argv))
+        self.assertTrue(pin.RELEASE.fullmatch("v7.5.0-rc.12"))
+        for ref in ("v7.5.0-rc.0", "v7.5.0-rc.01", "v7.5.0-beta.1", "v7.5.0-rc1", "v7.5.0rc1"):
+            self.assertIsNone(pin.RELEASE.fullmatch(ref), ref)
+
     def test_a_branch_is_fetched_again_when_it_moved(self):
         self.pin_to("main")
         argv = ("status", "--repo", str(self.repo))

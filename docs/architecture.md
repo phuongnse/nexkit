@@ -46,9 +46,23 @@ files in its `bin/` folder.
 `github.py` remembers the ETag and body of each read for the life of one command, and asks again
 with `If-None-Match`, so that an unchanged answer comes back as `304 Not Modified`, which GitHub
 leaves out of the rate limit. A write through the client makes it forget everything it remembered,
-and a GraphQL query is a read that is never remembered. Each pipeline command ends with one log
-line of the calls it spent, those answered `304` and what each rate limit has left. The local
-commands print none.
+except that a workflow dispatch forgets only what it read under `actions/`.
+
+A GraphQL query is a read that is never remembered, apart from the two that name who edited a
+NexKit comment or an issue. Their answers are kept while the `updated_at` of the comment or issue,
+from a REST answer, is unchanged, so a changed item asks again by itself. Each pipeline command
+ends with one log line of the calls it spent, those answered `304` and what each rate limit has
+left. The local commands print none.
+
+`save_reads` writes what a command read, with each answer's ETag and body and the editors answers
+it used, to a file. `load_reads` in a later command makes those reads conditional, so that
+unchanged ones cost no charged call. The file holds only this repository's reads that the command
+made, so closed items drop out.
+
+The file leaves out collaborator roles, branch protection, rulesets, Dependabot alerts and the
+installation, and `load_reads` drops them from a file too. A file that is missing, broken, of
+another version, repository or API host loads nothing. Loading trusts the file: the caller checks
+where it came from. No job saves or loads one yet.
 
 A second line lists the calls that GitHub charged by kind of request, and leaves out the `304`
 answers. A kind is the method and the path, with numbers, shas, refs, the workflow file, file

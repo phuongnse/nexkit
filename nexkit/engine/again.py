@@ -239,6 +239,10 @@ class Again:
             self.need("untrusted", result["error"] or UNTRUSTED)
             return
         stopped = stage != "plan" and self.stopped_without_result(result, stage)
+        if stopped and self.s["rounds"].get("conflictRound") and self.out_of_budget():
+            # The conflict round's agent spent the item's budget: it ran, so it counts before
+            # `move` fails the item.
+            self.end_round(True)
         if stopped and self.stop_for_budget():
             return
         if result["limit"]:

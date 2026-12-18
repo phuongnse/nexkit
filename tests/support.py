@@ -210,6 +210,31 @@ def play_resume(gh, cfg, now=None, workflow="nexkit.yml", ref="main"):
     return found, upcoming
 
 
+@contextlib.contextmanager
+def frozen_clock(at, *modules):
+    """While it runs, every module of `nexkit` and `tests`, and the modules named in `modules`
+    (a script is `__main__`), read `at` as the time that `datetime.now` gives, so that the
+    same events play the same in every run."""
+
+    class Clock(datetime):
+        """`datetime`, whose `now` is `at`."""
+
+        @classmethod
+        def now(cls, tz=None):
+            return at.astimezone(tz) if tz else at.replace(tzinfo=None)
+
+    names = [
+        name
+        for name, module in list(sys.modules.items())
+        if (name.split(".")[0] in ("nexkit", "tests") or name in modules)
+        and getattr(module, "datetime", None) is datetime
+    ]
+    with contextlib.ExitStack() as stack:
+        for name in names:
+            stack.enter_context(mock.patch.object(sys.modules[name], "datetime", Clock))
+        yield
+
+
 # What a stage's agent gives that fits its result schema, so that the host stores the round's
 # agent result, as GitHub's publish job does (`host.round_published`).
 FIX_OUTPUT = {"status": "done", "summary": "Fixed.", "checks_run": []}

@@ -5790,6 +5790,7 @@ def _hold_row(number, label, *rest):
     return row
 
 
+@_failing_on_github()
 def stage_limited(gh, cfg, decision, reset, label=None, write=False):
     """Until when the run of `decision`, a plan, implement or fix stage whose agent stopped at
     the usage limit, waits to run again as the engine decides it (`report.pause`), or None
@@ -5799,7 +5800,9 @@ def stage_limited(gh, cfg, decision, reset, label=None, write=False):
     state is not held. With `write`, which the `report` of the item's group passes, the answer
     is stored (`decide_all`). A `report` that runs again in the same run, after it stored the stop
     (`_ran_here`), sends nothing and gives the stored answer: the `until` of the pending wait, or
-    None for a person; `MOVED_ON` when a later event came after this run's. Raises `Refused`."""
+    None for a person; `MOVED_ON` when a later event came after this run's. A GitHub error while
+    the state is read raises that `GitHubError`, so that `report` fails on it
+    (`_failing_on_github`); only a state that cannot be read or does not fit raises `Refused`."""
     number = decision["issue"]
     doc = stored_or_unread(gh, cfg, number)[1] if cfg is not None else None
     here = _ran_here(doc)
@@ -5835,6 +5838,7 @@ def stage_limited(gh, cfg, decision, reset, label=None, write=False):
     raise Unfit(f"The engine answers {sorted(kinds)} after a usage limit, which it cannot do.")
 
 
+@_failing_on_github()
 def stage_transient(
     gh, cfg, decision, now, error, label=None, write=False, behind=None, setup=False
 ):
@@ -5858,7 +5862,9 @@ def stage_transient(
     nothing and gives the answer that the stored state holds: `("update",)` while an update of the
     branch is pending, `UPDATED` once this run's update result is stored too (`setup_updated`
     then gives the answer after it), otherwise the answer of the pending wait or run, or
-    `("failed",)`. It gives `MOVED_ON` when a later event came after this run's."""
+    `("failed",)`. It gives `MOVED_ON` when a later event came after this run's. A GitHub error
+    while the state is read raises that `GitHubError`, so that `report` fails on it
+    (`_failing_on_github`); only a state that cannot be read or does not fit raises `Refused`."""
     number = decision["issue"]
     doc = stored_or_unread(gh, cfg, number)[1] if cfg is not None else None
     here = _ran_here(doc)
@@ -5906,6 +5912,7 @@ def _setup_update_name(decision):
     return f"setup-update-{decision['pr']}-{_stage_version(decision)}-{_run_event_id()}"
 
 
+@_failing_on_github()
 def setup_updated(gh, cfg, decision, head, why=None, write=False):
     """What follows the update of the branch of the fix round of `decision`, which the engine
     asked for after the round's `setup` stopped on a head behind its base (`stage_transient`
@@ -5918,8 +5925,10 @@ def setup_updated(gh, cfg, decision, head, why=None, write=False):
     refusal, as `stage_transient` says. It decides on the stored state alone. `write` stores the
     answer (`decide_all`). A `report` that runs again in the same run, once the stored state holds
     this run's update result, sends nothing and gives the answer that state holds, or `MOVED_ON`
-    when a later event came after this run's (`_ran_here`). Raises `Refused`, also when the stored
-    state holds no pending `updateChange`, and then stores nothing."""
+    when a later event came after this run's (`_ran_here`). A GitHub error while the state is read
+    raises that `GitHubError`, so that `report` fails on it (`_failing_on_github`). Otherwise
+    raises `Refused`, also when the stored state holds no pending `updateChange`, and then stores
+    nothing."""
     number, pr = decision["issue"], decision["pr"]
     name = _setup_update_name(decision)
     doc = stored_or_unread(gh, cfg, number)[1] if cfg is not None else None

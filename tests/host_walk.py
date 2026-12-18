@@ -40,8 +40,8 @@ reach NexKit only at its next sweep, so no mention is checked until a sweep runs
 followed push does the same.
 
 Walk W of seed S plays the same events whatever else runs. Every walk reads one fixed clock
-(`frozen_clock`), so the same seed also plays the same events in every run. A broken rule prints
-`--walk W --seed S`, and `--show` prints its steps, which can become a scenario in
+(`support.frozen_clock`), so the same seed also plays the same events in every run. A broken rule
+prints `--walk W --seed S`, and `--show` prints its steps, which can become a scenario in
 `tests/test_scenarios.py`. It prints how often each rule broke, with one example, and exits 1 when
 one broke that `KNOWN` does not list.
 
@@ -68,7 +68,7 @@ if str(ROOT) not in sys.path:
 from nexkit import autopilot, item_state  # noqa: E402
 from nexkit.maintain import maintain, paused_runs  # noqa: E402
 from nexkit.route import route, work_item  # noqa: E402
-from tests import reasons  # noqa: E402
+from tests import reasons, support  # noqa: E402
 from tests import test_scenarios as scenarios  # noqa: E402
 from tests.support import make_config  # noqa: E402
 
@@ -157,7 +157,7 @@ LOST_ROUNDS = (1, 34, 50, 59, 92, 100, 124, 125, 130, 181)
 CANCELLED_ROUNDS = (5, 58, 106, 109)
 UNREPORTED_ROUNDS = (69, 94, 193)
 STARTED_RUNS = (29, 74, 108, 111, 142, 196)
-GO_PLANS = (60,)
+GO_PLANS = (60, 192)
 SWEEP_WAITS = (6, 42)
 REPLY_PLANS = (10, 16, 19, 87, 105, 110, 177, 180, 192)
 WAIT_PLANS = (195,)
@@ -289,30 +289,6 @@ class Step(Exception):
 # walk that read the wall clock could break a rule in one run and not in the next, with its seed the
 # same. `Pipeline.later` still moves the stored times, as it always did.
 CLOCK = datetime(2026, 12, 17, 12, 0, 0, tzinfo=UTC)
-
-
-class Clock(datetime):
-    """`datetime`, whose `now` is the walk's clock."""
-
-    @classmethod
-    def now(cls, tz=None):
-        return CLOCK.astimezone(tz) if tz else CLOCK.replace(tzinfo=None)
-
-
-@contextlib.contextmanager
-def frozen_clock():
-    """While it runs, every module of `nexkit` and `tests`, and this one as a script, reads
-    `Clock` for `datetime`."""
-    names = [
-        name
-        for name, module in list(sys.modules.items())
-        if (name.split(".")[0] in ("nexkit", "tests") or name == __name__)
-        and getattr(module, "datetime", None) is datetime
-    ]
-    with contextlib.ExitStack() as stack:
-        for name in names:
-            stack.enter_context(mock.patch.object(sys.modules[name], "datetime", Clock))
-        yield
 
 
 def now():
@@ -966,7 +942,10 @@ def walk(w, seed, steps, show=False, kinds=None, results=None, follows=None):
     `Walk.play`."""
     test = unittest.TestCase()
     try:
-        with frozen_clock(), contextlib.redirect_stdout(io.StringIO() if not show else sys.stdout):
+        with (
+            support.frozen_clock(CLOCK, __name__),
+            contextlib.redirect_stdout(io.StringIO() if not show else sys.stdout),
+        ):
             one = Walk(test, w, seed, show)
             broke = one.play(steps, kinds, results, follows)
     finally:

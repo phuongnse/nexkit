@@ -137,6 +137,10 @@ def conflict_wait(gh, cfg):
     return lambda: autopilot._conflict_wait(gh, cfg, 5, 6)
 
 
+def engine_wait(gh, cfg):
+    return lambda: autopilot._engine_wait(gh, cfg, 5, 6, gh.pull(6))
+
+
 def unrun(gh, cfg):
     return lambda: autopilot._unrun(
         gh, cfg, gh.issues[5], 6, comments(gh), [], START, NOW, lambda: {"state": "waits"}
@@ -212,6 +216,7 @@ def change_check_input(gh, cfg):
 # One driver per reader: `driver(gh, cfg)` sets up the fake and gives the call of the reader.
 READERS = {
     "autopilot._conflict_wait": conflict_wait,
+    "autopilot._engine_wait": engine_wait,
     "autopilot._unrun": unrun,
     "context.change_check_input": change_check_input,
     "host.conflict_refusal": lambda gh, cfg: lambda: host.conflict_refusal(gh, cfg, 5, 6, "main"),

@@ -72,7 +72,7 @@ This table gives the outcome for each state of an open issue in scope, at each s
 | Anything else that needs a person | Nothing: a person decides, and `notify` mentions them once. `nexkit status` lists it under *Needs a person* (see [People stay in charge](work-without-a-command.md#people-stay-in-charge)). |
 | Running or paused, or its pull request is open and NexKit carries it on | Nothing: the run, or the pull request's automatic rounds, carry it on. |
 | Approved pull request, and GitHub refused the merge until checks pass | Tries the merge again, and merges once they pass. A failing required check gets an automatic fix round within `fix.max_auto_rounds`, unless the default branch fails the same way while its bug issue is open. A new commit gets `/nexkit review`. Checks that neither pass nor fail within six hours wait for a person. |
-| Pull request waits for a bug issue about the default branch | Nothing while that workflow fails and the issue is open. Then it starts the fix round it waited for (see [Watch CI on the default branch](#watch-ci-on-the-default-branch)). |
+| Pull request waits for a bug issue about the default branch | Nothing while that workflow fails and the issue is open. Then it starts its review (see [Watch CI on the default branch](#watch-ci-on-the-default-branch)). |
 | The last issue in scope closed | Mentions `notify` once, that the milestone is done, and asks a person to close it. With `null`, the same for each finished milestone, without asking a person to close it, while the other milestones go on (see [Done notices](work-without-a-command.md#done-notices)). |
 
 ### Choose the scope
@@ -182,7 +182,7 @@ The cost is time: a failure is found at the next run, not after the merge that c
 
 When the latest run of a watched workflow fails, its failed jobs run once more, never more often. When a later attempt fails too, autopilot opens a `bug` issue in scope, labelled `nexkit:ci`. That issue mentions `notify`, and by default goes before every other issue, since `autopilot.priority` lists `nexkit:ci` first.
 
-A pull request that fails the same way waits for it as `waiting`, without using `fix.max_auto_rounds`. Once the workflow passes on the default branch again, or the issue closes, a sweep starts the fix round. The records, and the runs that are not recorded, are in [CI on the default branch](ci-on-the-default-branch.md#ci-on-the-default-branch).
+A pull request that fails the same way waits for it as `waiting`, without using `fix.max_auto_rounds`. Once the workflow passes on the default branch again, or the issue closes, a sweep starts `/nexkit review`. The records, and the runs that are not recorded, are in [CI on the default branch](ci-on-the-default-branch.md#ci-on-the-default-branch).
 
 A check fails the same way when the first line of its `run` is the command of a failed step, such as `scripts/test.sh` in both. When both name failing tests, every test failing in the check must have failed there too. The check names its tests from the JUnit XML files in `results`, and annotations name the rest. So a test reporter that writes JUnit files and annotates failures gets the fix round at once, with `checks: read` as `nexkit init` writes it. See [Failing checks the default branch has](base-branch.md#failing-checks-the-default-branch-has).
 

@@ -1,0 +1,152 @@
+{
+  "policies": {
+    "fixRounds": 1
+  },
+  "steps": [
+    {
+      "event": {
+        "kind": "created"
+      },
+      "state": "new",
+      "changed": true,
+      "actions": []
+    },
+    {
+      "event": {
+        "kind": "requested",
+        "what": "go"
+      },
+      "state": "working",
+      "changed": true,
+      "actions": [
+        "runAgent"
+      ]
+    },
+    {
+      "event": {
+        "kind": "actionFinished",
+        "action": "runAgent",
+        "result": "@agent:implement"
+      },
+      "state": "working",
+      "changed": true,
+      "actions": [
+        "publish"
+      ]
+    },
+    {
+      "event": {
+        "kind": "actionFinished",
+        "action": "publish",
+        "result": {
+          "change": {
+            "id": "308",
+            "version": "v1"
+          },
+          "refused": null,
+          "observed": {
+            "changeId": "308",
+            "version": "v1",
+            "conflicts": false,
+            "merged": false,
+            "empty": false
+          }
+        }
+      },
+      "state": "checking",
+      "changed": true,
+      "actions": [
+        "runChecks"
+      ]
+    },
+    {
+      "event": {
+        "kind": "held"
+      },
+      "state": "checking",
+      "changed": true,
+      "actions": []
+    },
+    {
+      "event": {
+        "kind": "actionFinished",
+        "action": "runChecks",
+        "result": {
+          "checks": [
+            {
+              "name": "test",
+              "passed": false,
+              "skipped": false,
+              "signature": "fail test_x",
+              "knownBaseFailure": true
+            }
+          ],
+          "baseFailure": "9"
+        }
+      },
+      "state": "reviewing",
+      "changed": true,
+      "actions": [
+        "runAgent"
+      ],
+      "expect": {
+        "rounds.baseFailure": "9"
+      }
+    },
+    {
+      "event": {
+        "kind": "actionFinished",
+        "action": "runAgent",
+        "result": "@agent:review"
+      },
+      "state": "fixing",
+      "changed": true,
+      "actions": [],
+      "expect": {
+        "waits": [
+          {
+            "for": "baseFailure",
+            "id": "w7.1",
+            "on": "9",
+            "until": null
+          }
+        ],
+        "rounds.counted": 0,
+        "hold": true,
+        "rounds.started": 1,
+        "rounds.due": true
+      }
+    },
+    {
+      "event": {
+        "kind": "blockerClosed",
+        "blocker": "9",
+        "completed": true
+      },
+      "state": "checking",
+      "changed": true,
+      "actions": [],
+      "expect": {
+        "rounds.counted": 0,
+        "rounds.started": 1,
+        "waits": [],
+        "hold": true
+      },
+      "note": "The end of the base failure checks the item again, but the hold keeps the checks back."
+    },
+    {
+      "event": {
+        "kind": "released"
+      },
+      "state": "checking",
+      "changed": true,
+      "actions": [
+        "runChecks"
+      ],
+      "expect": {
+        "rounds.counted": 0,
+        "rounds.started": 1
+      }
+    }
+  ]
+}

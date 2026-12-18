@@ -36,6 +36,23 @@ FOLDERS = ("nexkit/engine/", "nexkit/protocol/")
 SUITE = ["tests.test_conformance", "tests.test_sweep"]
 
 MUTANTS = {
+    # The end of a wait for the base branch's failure issues the due fix round again, which
+    # counts when it ends, instead of checking the item (`base-end`). The conformance suite and
+    # the walker see it.
+    "base-failure-end-issues-the-fix-round": {
+        "path": ROUNDS,
+        "old": """any(wait["for"] == "baseFailure" for wait in ended)""",
+        "new": """False""",
+    },
+    # A base failure waits only while a fix round is left, so with none left it asks a person to
+    # fix the base branch's failure (`base-end`). The conformance suite sees it.
+    "base-failure-needs-a-person-when-no-round-is-left": {
+        "path": ROUNDS,
+        "old": """        if base:
+            # The failure""",
+        "new": """        if base and rounds["counted"] < self.p["fixRounds"]:
+            # The failure""",
+    },
     # A fix round that carried a change and published the version it found sets a recheck, so a
     # failing review waits for a person instead of starting an automatic round
     # (`carried-recheck`). The conformance suite and the walker see it.
@@ -495,9 +512,9 @@ MUTANTS = {
     # see it.
     "hold-ignored-on-fix": {
         "path": ROUNDS,
-        "old": """            elif not self.s["hold"]:
+        "old": """            if not self.s["hold"]:
                 self.issue_fix()""",
-        "new": """            else:
+        "new": """            if True:
                 self.issue_fix()""",
     },
     # A diagnosis round includes the first check that repeated. The conformance suite sees it.

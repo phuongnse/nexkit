@@ -65,9 +65,11 @@ start, with no person, as for a blocked `/nexkit go`.
 It decides the end of a round's wait too, in the sweep: once the label that held back a merge
 or an automatic fix round is gone, a head pushed meanwhile is reviewed, and the fix round runs,
 while `fix.max_auto_rounds` has one left, counted when it ends; once the base branch's failure
-that a fix round waited for ends, its bug issue closed or the base passing again, the same.
-These decide on the stored state alone, and a hold that `take` released already is carried out
-from the stored pending action, with no second release.
+that a fix round waited for ends, its bug issue closed or the base passing again, the pull
+request is checked and reviewed again instead, after the update that a head behind its base
+gets, and no round is counted (`base_passes`). These decide on the stored state alone, and a
+hold that `take` released already is carried out from the stored pending action, with no second
+release.
 And it decides which rounds count: an automatic fix round that NexKit stopped gives its count
 back (`report._stop_round`), and required checks that fail at the merge
 start a fix round, wait for the base branch, or leave the rounds used up
@@ -5092,33 +5094,87 @@ def released(gh, cfg, issue, pull, run, head, write=False):
     return _wait_end(state, actions or state["pending"])
 
 
-def base_passes(gh, cfg, issue, pull, run, write=False):
+def base_passes(gh, cfg, issue, pull, run, details, write=False):
     """What follows the end of the wait of `issue`'s pull request `pull`, whose round, the
     marker `run`, waits while the base branch has the same failure (`ci_waiting`), once its
     bug issue closed or the base passes again, which the host sends as the end of that bug
-    issue (`autopilot._ci_step`): `fix`, counted now, or `used_up`. It decides on the stored
-    state alone, with the rounds used from the stored `rounds.counted`. With `write`, which only
-    the item's own `step` run passes, the answer is stored (`decide`). When the end of the wait
-    is stored already, the action that the stored state has pending is carried out. Raises
+    issue (`autopilot._ci_step`). The round that waited issues no fix round and counts none: the
+    pull request is checked and reviewed again on its head, as the engine decides, so this
+    returns `review`; `update`, when the head is observed behind the base branch's tip and
+    `conflicts.auto_resolve` leaves an update (`maintain.update_branch` carries it out and
+    starts the review); `round`, the conflict round, or `waits` for a person, when the head
+    conflicts with its base, as the conflict policy says; or `held`, while a label holds the
+    issue, since its release then starts the checks (`released`). `details` is the pull request
+    as `_ci_step` read it: its head, whether it conflicts and its base. The observation of the
+    head, sent first in one row with the end of the wait, carries the stored revision in its id
+    (`_revision`), and none is sent once the end is stored already: the action that the stored
+    state has pending is carried out. It decides on the stored state alone. With `write`, which
+    only the item's own `step` run passes, the answer is stored (`decide_all`). Raises
     `Refused`."""
     bug = str((run.get("ci_wait") or {}).get("bug") or "none")
-    event = _event("blockerClosed", issue, None, f"base-{pull}-{bug}", blocker=bug, completed=True)
-    state, actions = decide(gh, cfg, issue, event, pull=pull, write=write)
-    return _wait_end(state, actions or state["pending"])
+    head = str((details.get("head") or {}).get("sha") or "none")
+    conflicts = details.get("mergeable") is False
+    behind = False
+    if not conflicts and head != "none":
+        # GitHub's own comparison with the base branch's tip: the branch may be behind it
+        # whatever its rules say, since the checks of this head must run on the base's fix.
+        from .maintain import is_behind  # maintain imports this module
+
+        base = (details.get("base") or {}).get("ref") or ""
+        try:
+            behind = bool(base) and is_behind(gh, gh.branch_sha(base), head)
+        except GitHubError:
+            behind = False
+
+    def events(state):
+        if state is not None and not any(
+            wait["for"] == "baseFailure" and wait["on"] == bug for wait in state["waits"]
+        ):
+            return []
+        fields = {"changeId": str(pull), "version": head, "conflicts": conflicts}
+        fields.update(merged=False, empty=False)
+        if behind:
+            fields["behind"] = True
+        name = f"base-head-{pull}-{head}-r{_revision(state)}"
+        end = f"base-{pull}-{bug}"
+        return [
+            _event("changeObserved", issue, None, name, **fields),
+            _event("blockerClosed", issue, None, end, blocker=bug, completed=True),
+        ]
+
+    state, answers = decide_all(gh, cfg, issue, events, pull=pull, write=write)
+    return _base_end(state, answers)
+
+
+def _base_end(state, answers):
+    """What `base_passes` returns, by the engine's answers to the end of the wait, or the
+    actions that the stored state has pending when it gave none."""
+    kinds = _answered(answers) or {action["kind"]: action for action in state["pending"]}
+    if "runChecks" in kinds:
+        return "review"
+    if "updateChange" in kinds:
+        return "update"
+    if (kinds.get("runAgent") or {}).get("stage") == "fix":
+        return "round"
+    if "needPerson" in kinds:
+        return "waits"
+    if state["hold"]:
+        return "held"
+    raise Unfit(f"The engine answers {sorted(kinds)} after a wait, which the host cannot do.")
 
 
 def required_failed(gh, cfg, issue, pr, wait, seen=None, write=False):
     """What follows required checks that failed at the merge of the NexKit pull request `pr`, as
     the engine decides it (`report._required_failed`): `auto_fix`, counted, `ci_waiting` while
-    they fail as the base branch does, which `wait` names (`autopilot.ci_wait`), or `needs_human`
-    when no automatic fix round is left. The result answers the `accept` that the item's stored
-    state holds as pending, with its id and change version, and the automatic fix rounds used are
-    the stored ones; `seen`, a dict, gets the number of the round under way as `counted`
-    (`round_shown`). `wait` is looked up
-    whatever the count, since the engine decides whether the base branch's failure matters: it
-    ignores it when no fix round is left. The host tries a merge only when no label holds the
-    issue. `write` stores the answer (`decide_all`). Raises `Refused`, also when the stored state
-    holds no pending `accept`, and then stores nothing."""
+    they fail as the base branch does, which `wait` names (`autopilot.ci_wait`), whether or not a
+    fix round is left, or `needs_human` when no automatic fix round is left. The result answers
+    the `accept` that the item's stored state holds as pending, with its id and change version,
+    and the automatic fix rounds used are the stored ones; `seen`, a dict, gets the number of the
+    round under way as `counted` (`round_shown`). `wait` is looked up whatever the count, since
+    the engine decides whether the base branch's failure matters: it waits for it whatever the
+    count, as the wait no longer ends in a fix round. The host tries a merge only when no label
+    holds the issue. `write` stores the answer (`decide_all`). Raises `Refused`, also when the
+    stored state holds no pending `accept`, and then stores nothing."""
 
     def row(state):
         pending = _pending_action(state, "accept")

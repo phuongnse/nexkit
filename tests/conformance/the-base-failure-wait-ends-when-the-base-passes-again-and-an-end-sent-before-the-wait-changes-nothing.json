@@ -113,10 +113,10 @@
         "blocker": "9",
         "completed": true
       },
-      "state": "fixing",
+      "state": "checking",
       "changed": true,
       "actions": [
-        "runAgent"
+        "runChecks"
       ],
       "expect": {
         "rounds.counted": 0,

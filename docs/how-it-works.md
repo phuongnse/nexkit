@@ -104,7 +104,7 @@ A re-plan that only such comments started before `/nexkit go` ends the same way,
 | Plan posted without either | no |
 | The agent returned `blocked` | yes, unless autopilot answers it |
 | The agent failed or errored, publishing failed, or the review did not complete | yes, unless the error was transient and the command runs again after its [`retry.wait_minutes`](merges-and-waits.md#transient-errors) wait, or autopilot asks for a split after an implement or fix agent ran out of time ([limits on parts](work-without-a-command.md#limits-on-parts)) |
-| Checks fail only as the default branch does while autopilot's `bug` issue about that is open (`ci_waiting`) | no: an automatic fix round starts once the default branch passes (see [Failing checks the default branch has](base-branch.md#failing-checks-the-default-branch-has)) |
+| Checks fail only as the default branch does while autopilot's `bug` issue about that is open (`ci_waiting`) | no: it is checked and reviewed again once the default branch passes (see [Failing checks the default branch has](base-branch.md#failing-checks-the-default-branch-has)) |
 | Checks or review still fail and no automatic fix rounds remain | yes |
 | Checks or review still fail after a fix round found nothing to change for a cause outside the code and ran them again | yes |
 | Ready, with `merge.auto` off | yes |

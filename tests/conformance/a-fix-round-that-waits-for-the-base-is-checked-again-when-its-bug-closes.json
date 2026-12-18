@@ -11,7 +11,19 @@
           "until": null,
           "on": "77"
         }
-      ]
+      ],
+      "rounds": {
+        "started": 2,
+        "counted": 1,
+        "conflicts": 0,
+        "signatures": [
+          "fail test_close_race"
+        ],
+        "findings": [],
+        "criteria": [],
+        "checklist": [],
+        "due": true
+      }
     }
   },
   "steps": [
@@ -31,14 +43,17 @@
         "blocker": "77",
         "completed": true
       },
-      "state": "fixing",
+      "state": "checking",
       "changed": true,
       "actions": [
-        "runAgent"
+        "runChecks"
       ],
       "expect": {
+        "rounds.counted": 1,
+        "rounds.started": 2,
         "waits": []
-      }
+      },
+      "note": "The wait's end checks the item again and issues no fix round, so nothing is counted."
     }
   ]
 }

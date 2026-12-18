@@ -48,7 +48,7 @@ mistake. A plan and a review check a change against each of them.
   `outbox`, `carried`, `counts`, `budget`, `give-back`, `due`, `automatic`, `diagnosis`,
   `usage-limit`, `retry`, `lost`, `not-run`, `no-change-asked`, `hold`, `answers`, `questions`, `after-failure`, `split`,
   `parent-end`, `revise`, `trust`, `start`, `accept-conflict`, `sweep`, `required-checks`, `accept-behind`,
-  `behind-checks`, `setup-update`, `accept-again`, `approvals`, `refusals`, `started`, `waiting`,
+  `behind-checks`, `setup-update`, `base-end`, `accept-again`, `approvals`, `refusals`, `started`, `waiting`,
   `requirements`, `carrying` and `carried-recheck`.
 
   A rule that only the

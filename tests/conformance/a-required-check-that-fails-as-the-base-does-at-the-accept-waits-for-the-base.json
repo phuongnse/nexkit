@@ -120,13 +120,14 @@
         "blocker": "9",
         "completed": false
       },
-      "state": "fixing",
+      "state": "checking",
       "changed": true,
       "actions": [
-        "runAgent"
+        "runChecks"
       ],
       "expect": {
-        "rounds.counted": 0
+        "rounds.counted": 0,
+        "waits": []
       }
     }
   ]

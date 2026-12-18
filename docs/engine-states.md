@@ -218,7 +218,8 @@ Three things sit beside the state:
   A host reports the base branch passing again, which ends the failure's wait, naming its item,
   though that item stays open. An end that comes before the engine recorded the wait changes
   nothing, so a host sends it again each time it finds the item closed, or the base passing, while
-  the wait stands.
+  the wait stands. That end issues no fix round: the item is checked again, and a head observed
+  behind its base is updated first.
 
   When the last wait or hold on a state whose work does not run ends, that work starts again as the
   same round, which counts nothing. A fix round waiting to be issued is issued then, and counted when it ends.

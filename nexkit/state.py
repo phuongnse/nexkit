@@ -1496,8 +1496,8 @@ def render_state(state):
         lines += [
             "",
             f"⏳ This pull request {ci_wait_reason(wait)}. Once `{wait.get('workflow')}` "
-            f"passes there again, or #{wait.get('bug')} is closed, NexKit autopilot starts "
-            f"an automatic fix round that merges `{wait.get('branch')}` first.",
+            f"passes there again, or #{wait.get('bug')} is closed, NexKit autopilot checks and "
+            f"reviews it again, after updating it from `{wait.get('branch')}` when it is behind.",
         ]
     lines += [
         "",

@@ -69,8 +69,79 @@
               "name": "test",
               "passed": false,
               "skipped": false,
-              "signature": "fail test_x",
-              "knownBaseFailure": true
+              "signature": "FAIL A",
+              "knownBaseFailure": false
+            }
+          ]
+        }
+      },
+      "state": "reviewing",
+      "changed": true,
+      "actions": [
+        "runAgent"
+      ]
+    },
+    {
+      "event": {
+        "kind": "actionFinished",
+        "action": "runAgent",
+        "result": "@agent:review"
+      },
+      "state": "fixing",
+      "changed": true,
+      "actions": [
+        "runAgent"
+      ]
+    },
+    {
+      "event": {
+        "kind": "actionFinished",
+        "action": "runAgent",
+        "result": "@agent:fix"
+      },
+      "state": "fixing",
+      "changed": true,
+      "actions": [
+        "publish"
+      ]
+    },
+    {
+      "event": {
+        "kind": "actionFinished",
+        "action": "publish",
+        "result": {
+          "change": {
+            "id": "308",
+            "version": "v2"
+          },
+          "refused": null,
+          "observed": {
+            "changeId": "308",
+            "version": "v2",
+            "conflicts": false,
+            "merged": false,
+            "empty": false
+          }
+        }
+      },
+      "state": "checking",
+      "changed": true,
+      "actions": [
+        "runChecks"
+      ]
+    },
+    {
+      "event": {
+        "kind": "actionFinished",
+        "action": "runChecks",
+        "result": {
+          "checks": [
+            {
+              "name": "test",
+              "passed": false,
+              "skipped": false,
+              "signature": "FAIL A",
+              "knownBaseFailure": false
             }
           ],
           "baseFailure": "9"
@@ -82,7 +153,9 @@
         "runAgent"
       ],
       "expect": {
-        "rounds.baseFailure": "9"
+        "rounds.baseFailure": "9",
+        "rounds.counted": 0,
+        "rounds.toCount": true
       }
     },
     {
@@ -95,43 +168,13 @@
       "changed": true,
       "actions": [],
       "expect": {
-        "waits": [
-          {
-            "for": "baseFailure",
-            "id": "w6.1",
-            "on": "9",
-            "until": null
-          }
-        ],
-        "rounds.counted": 0,
-        "rounds.due": true
-      }
-    },
-    {
-      "event": {
-        "kind": "blockerClosed",
-        "blocker": "8",
-        "completed": true
+        "rounds.counted": 1,
+        "rounds.due": true,
+        "waits.0.for": "baseFailure",
+        "waits.0.on": "9",
+        "attention": null
       },
-      "state": "fixing",
-      "changed": false,
-      "actions": []
-    },
-    {
-      "event": {
-        "kind": "blockerClosed",
-        "blocker": "9",
-        "completed": true
-      },
-      "state": "fixing",
-      "changed": true,
-      "actions": [
-        "runAgent"
-      ],
-      "expect": {
-        "pending.-1.stage": "fix",
-        "rounds.counted": 0
-      }
+      "note": "No fix round is left, and the failure is the base branch's: the item waits for it and needs no person."
     }
   ]
 }

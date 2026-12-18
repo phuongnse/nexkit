@@ -7,7 +7,9 @@ This page is for people who change how a round counts, or who add a round. After
   that failure ends (see [Wait](engine-states.md#what-sits-beside-the-state)), and while a hold is on (see [Hold](engine-states.md#what-sits-beside-the-state)). The checks' result names that
   failure with its item.
 
-  A round that waited (`rounds.due`) runs only while `fixRounds`, as the host gives it then, has one
+  A base branch's failure waits whatever the count, since its end issues no fix round: the item is
+  checked again instead, and the checks and review that follow decide the next round. Any other
+  round that waited (`rounds.due`) runs only while `fixRounds`, as the host gives it then, has one
   left, and otherwise a person decides (`roundsUsedUp`). While it waits, a person's push and review
   request are checked, and a person's fix request runs that fix. The round that waited stops
   waiting, and none of these counts, since the checks and review that follow decide the next round.

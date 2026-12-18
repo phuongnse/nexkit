@@ -22,16 +22,28 @@ its report (`rate-limited-report`). The `rate-limit` event leaves the App too fe
 reset, 10 to 60 minutes away.
 After each event it plays the runs that the event started and checks `RULES`: the rules that
 `Pipeline.check` asserts (an issue in scope is carried on or waits for a person, listed and
-mentioned, and the fix budget counts right), a loop of dispatches, and a crash. When a sweep ran,
-or a scheduled run did, and nothing is left to run, it checks that nothing is stuck. A sweep leaves
-a paused run alone, since its resume is still on its way. A scheduled run checks even while runs
-are paused. Each walk ends with a scheduled run, and then time moves on (`Pipeline.play`).
+mentioned, and the fix budget counts right), a loop of dispatches, a crash, and `step`. When a sweep
+ran, or a scheduled run did, and nothing is left to run, it checks that nothing is stuck. A sweep
+leaves a paused run alone, since its resume is still on its way. A scheduled run checks even while
+runs are paused. Each walk ends with a scheduled run, and then time moves on (`Pipeline.play`).
 A walk stops at its first broken rule: the state after it is already wrong.
 
-Walk W of seed S plays the same events whatever else runs, so a broken rule prints
+The walk also follows the steps that a person is asked for, as `tests.reasons.follow` plays them:
+the step that a mention names for an issue that waits for a person, and the step that a reply names
+to a writer's command that started nothing. It does so at a rate of `FOLLOW`, from its own random
+generator. A step is followed only when it can be played: a command, a deletion, or an action on
+the fake GitHub, such as a merge or a push. A pull request that a person closes is not followed,
+and neither is a step that a person does by hand first. The `step` rule fails when a followed
+command starts nothing, or when the issue still waits for the same reason with its stored state
+unchanged after the step and the runs that it started. A push, a blocker mark and a lapse of time
+reach NexKit only at its next sweep, so no mention is checked until a sweep runs (`UNSEEN`). A
+followed push does the same.
+
+Walk W of seed S plays the same events whatever else runs. Every walk reads one fixed clock
+(`frozen_clock`), so the same seed also plays the same events in every run. A broken rule prints
 `--walk W --seed S`, and `--show` prints its steps, which can become a scenario in
-`tests/test_scenarios.py`. Not played: following the step that a person is asked for. It prints how
-often each rule broke, with one example, and exits 1 when one broke that `KNOWN` does not list.
+`tests/test_scenarios.py`. It prints how often each rule broke, with one example, and exits 1 when
+one broke that `KNOWN` does not list.
 
 `tests/test_host_walk.py` plays a fixed sample of walks in the unit tests, and shows that a broken
 autopilot is seen. `tests/walk.py` plays the engine in the same way.
@@ -53,9 +65,10 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from nexkit import autopilot  # noqa: E402
+from nexkit import autopilot, item_state  # noqa: E402
 from nexkit.maintain import maintain, paused_runs  # noqa: E402
 from nexkit.route import route, work_item  # noqa: E402
+from tests import reasons  # noqa: E402
 from tests import test_scenarios as scenarios  # noqa: E402
 from tests.support import make_config  # noqa: E402
 
@@ -66,6 +79,8 @@ RULES = {
     "budget": "automatic fix rounds count only rounds that ran or published, within the limit",
     "loop": "one event starts a bounded number of runs",
     "crash": "the host raises no exception",
+    "step": "a step that a person is asked for starts its command, or changes the issue's wait or "
+    "stored state",
 }
 # What `Pipeline.check` says first in the message of each rule that it asserts.
 PREFIXES = {
@@ -107,27 +122,46 @@ NOT_FILED_UNREPORTED_PULL = (
     "that follows finds the pull request open, or its round on its way, and starts no review or "
     "round for it"
 )
+NOT_FILED_STARTED_RUN = (
+    "not filed yet: a run that has ended still holds its agent run as started, so a reply says to "
+    "wait for that run to end, and no run is left to end, so the command is refused again"
+)
+NOT_FILED_GO_PLAN = (
+    "not filed yet: a refused `/nexkit go` with nothing pending says to comment `/nexkit plan`, "
+    "which the engine refuses as unfit in that state, so the reply's step starts nothing"
+)
+NOT_FILED_SWEEP_WAIT = (
+    "not filed yet: a refused command says an autopilot sweep lets its unstarted run go, but the "
+    "sweep leaves that run pending, the wait names another step, and the command is refused again"
+)
+NOT_FILED_REPLY_PLAN = (
+    "not filed yet: a refused `/nexkit go` says to comment `/nexkit plan`, which the engine "
+    "refuses in that state, and the reply to that refusal says to report a NexKit issue, so the "
+    "step starts nothing"
+)
+NOT_FILED_WAIT_PLAN = (
+    "not filed yet: a wait for a person names `/nexkit plan` on an issue whose pull request is "
+    "open, which the engine refuses and answers with `/nexkit fix`, so the step starts nothing"
+)
+NOT_FILED_RATE_REPORT = (
+    "not filed yet: after a run's report that GitHub's rate limit stopped, with no reset, the "
+    "issue stays active with its pull request open and nothing running, and a sweep starts nothing"
+)
 # The walks of seed 1657 below 200 that break a rule in today's host, grouped by their cause.
 # `--walk W --seed 1657 --show` plays one of them again.
-LOST_STARTS = (8, 17, 20, 22, 26, 40, 43, 52, 54, 81, 95, 98, 104, 121) + (
-    123,
-    126,
-    138,
-    144,
-    148,
-    151,
-    163,
-    172,
-    173,
-    182,
-    187,
-    199,
-)
+LOST_STARTS = (8, 17, 20, 22, 26, 40, 43, 52, 54, 81, 95, 98, 104, 121, 126, 138, 144)
+LOST_STARTS += (148, 151, 163, 172, 173, 182, 187, 199)
 UNREPORTED_WAITS = (41, 64, 140, 149)
 UNREPORTED_PULLS = (53, 167)
 LOST_ROUNDS = (1, 34, 50, 59, 92, 100, 124, 125, 130, 181)
-CANCELLED_ROUNDS = (5, 58, 106, 109, 142, 196)
+CANCELLED_ROUNDS = (5, 58, 106, 109)
 UNREPORTED_ROUNDS = (69, 94, 193)
+STARTED_RUNS = (29, 74, 108, 111, 142, 196)
+GO_PLANS = (60,)
+SWEEP_WAITS = (6, 42)
+REPLY_PLANS = (10, 16, 19, 87, 105, 110, 177, 180, 192)
+WAIT_PLANS = (195,)
+RATE_REPORTS = (67,)
 KNOWN = {
     **{("stuck", 1657, w): NOT_FILED_LOST_START for w in LOST_STARTS},
     **{("stuck", 1657, w): NOT_FILED_UNREPORTED_WAIT for w in UNREPORTED_WAITS},
@@ -135,6 +169,12 @@ KNOWN = {
     **{("budget", 1657, w): NOT_FILED_LOST_ROUND for w in LOST_ROUNDS},
     **{("budget", 1657, w): NOT_FILED_CANCELLED_ROUND for w in CANCELLED_ROUNDS},
     **{("budget", 1657, w): NOT_FILED_UNREPORTED_ROUND for w in UNREPORTED_ROUNDS},
+    **{("step", 1657, w): NOT_FILED_STARTED_RUN for w in STARTED_RUNS},
+    **{("step", 1657, w): NOT_FILED_GO_PLAN for w in GO_PLANS},
+    **{("step", 1657, w): NOT_FILED_SWEEP_WAIT for w in SWEEP_WAITS},
+    **{("step", 1657, w): NOT_FILED_REPLY_PLAN for w in REPLY_PLANS},
+    **{("step", 1657, w): NOT_FILED_WAIT_PLAN for w in WAIT_PLANS},
+    **{("stuck", 1657, w): NOT_FILED_RATE_REPORT for w in RATE_REPORTS},
 }
 
 # The events of a walk, which the sample of the unit tests must play at least once each.
@@ -170,7 +210,7 @@ RESULTS = (
     "paused-reset",
     "paused-no-reset",
 )
-KINDS = (*EVENTS, *RESULTS)
+KINDS = (*EVENTS, *RESULTS, "follow")
 # The dispatches that `dispatch-lost` may make GitHub drop, and the commands that run an agent.
 LOSABLE = ("resume", "step", "autopilot")
 AGENT_COMMANDS = ("plan", "go", "fix", "review")
@@ -186,6 +226,27 @@ DISPATCHED = (
 # The minutes until a usage limit's reset, when a run's pause names one: some are further away than
 # `usage_limit.wait_minutes`, which is 330 by default.
 RESETS = (20, 50, 200, 400, 600)
+# How likely a person's step is followed: a wait that a mention names, and a reply to a command that
+# started nothing. Each draw comes from the walk's own generator, which the walk's events never use.
+# A followed step still changes the state that later events see, so following one changes the
+# events that the walk plays after it.
+FOLLOW = 0.3
+# The actions of `reasons.ACTIONS` that need a pull request, and the commands that act on one. A
+# step that needs a pull request is followed only when the item has an open one.
+NEEDS_PULL = ("merge", "close-pull", "approve", "push", "merge-base", "fix", "review")
+# The steps that the walk does not follow. A person closes a pull request without any event that
+# NexKit gets (its workflow takes no `pull_request` event), so the mention of what that leaves
+# waits for the next hourly schedule, as `Walk.play` plays it, and a check at once would fail.
+UNFOLLOWED = ("close-pull",)
+# The wait that a reply names for an autopilot sweep to let a run that has not started go, once
+# the item's state has not changed for a while. The walk plays it as time passing and a sweep.
+SWEEP_WAIT = re.compile(r"an autopilot sweep lets the run go\b")
+# A reply that asks a person to do a step by hand first, such as splitting the issue, is not
+# followed: the walk cannot do that work, and the command that follows it would fail for that.
+BY_HAND = re.compile(r"\bby hand\b")
+# The events that GitHub sends NexKit no event for: the workflow takes no push, no blocker and no
+# time that passes alone. NexKit sees them at its next sweep, so no mention is due before it.
+UNSEEN = ("push", "blocker-add", "blocker-remove", "schedule-lost")
 
 # How likely each kind is against the others: a sweep and a close are rarer than the rest, so that
 # a walk keeps its issues for a while, and what needs a pull request is likelier, since a pull
@@ -219,6 +280,41 @@ class Loop(Exception):
     """One event started more dispatches than `LOOP`."""
 
 
+class Step(Exception):
+    """A step that a person is asked for starts nothing, or leaves the issue's wait and stored
+    state as they were."""
+
+
+# The time that every walk sees. NexKit and the scenarios read the clock with `datetime.now`, so a
+# walk that read the wall clock could break a rule in one run and not in the next, with its seed the
+# same. `Pipeline.later` still moves the stored times, as it always did.
+CLOCK = datetime(2026, 12, 17, 12, 0, 0, tzinfo=UTC)
+
+
+class Clock(datetime):
+    """`datetime`, whose `now` is the walk's clock."""
+
+    @classmethod
+    def now(cls, tz=None):
+        return CLOCK.astimezone(tz) if tz else CLOCK.replace(tzinfo=None)
+
+
+@contextlib.contextmanager
+def frozen_clock():
+    """While it runs, every module of `nexkit` and `tests`, and this one as a script, reads
+    `Clock` for `datetime`."""
+    names = [
+        name
+        for name, module in list(sys.modules.items())
+        if (name.split(".")[0] in ("nexkit", "tests") or name == __name__)
+        and getattr(module, "datetime", None) is datetime
+    ]
+    with contextlib.ExitStack() as stack:
+        for name in names:
+            stack.enter_context(mock.patch.object(sys.modules[name], "datetime", Clock))
+        yield
+
+
 def now():
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -227,6 +323,8 @@ def rule_of(exc):
     """The rule that a failed assertion of `Pipeline` names, or `crash`."""
     if isinstance(exc, Loop):
         return "loop"
+    if isinstance(exc, Step):
+        return "step"
     if isinstance(exc, AssertionError):
         message = str(exc)
         for prefix, rule in PREFIXES.items():
@@ -243,6 +341,10 @@ class Walk:
     def __init__(self, test, w, seed, show=False):
         self.w, self.seed, self.show = w, seed, show
         self.rng = random.Random(seed * 100003 + w)
+        # Its own generator for following a step, so that the draw of whether to follow uses none of
+        # `rng`. The walk's later events still change with a followed step (see `FOLLOW`).
+        self.follow_rng = random.Random(seed * 100003 + w + 7919)
+        self.follows = {"waits": FOLLOW, "replies": FOLLOW}
         self.counts = collections.Counter()
         self.trail = []
         # How many of `pipe.lost_dispatches` the walk counted and noted already.
@@ -279,8 +381,9 @@ class Walk:
         """The scripted outcome of a run: the next forced one of a story, `done` once a story has
         no more, or one drawn from the walk's generator."""
         command = inputs["command"]
-        if self.forced_results:
-            kind = self.forced_results.pop(0)
+        taken = self.take_forced(str(inputs.get("number") or ""))
+        if taken is not None:
+            kind = taken
         elif self.forced_kinds is not None:
             kind = "done"
         else:
@@ -288,6 +391,16 @@ class Walk:
         self.counts[kind] += 1
         self.note(f"  result of {command} #{inputs['number']}: {kind}")
         return self.outcome(kind, command, inputs)
+
+    def take_forced(self, number):
+        """The first forced result that the run of issue `number` takes, removed from the story's
+        list, or None. A result `kind:N` is for the run of issue N only; a plain one for any run."""
+        for index, entry in enumerate(self.forced_results):
+            kind, _, target = entry.partition(":")
+            if not target or target == number:
+                self.forced_results.pop(index)
+                return kind
+        return None
 
     def draw_kind(self, command, inputs):
         """The kind of a run's outcome, by the walk's generator. `DISPATCHED` kinds are drawn only
@@ -516,12 +629,15 @@ class Walk:
         if self.show:
             print(text)
 
-    def command(self, name):
+    def command(self, name, number=None):
+        """A writer's command on `number`, or on a number that the walk draws. When the reply to
+        a command that started nothing names a step, the walk sometimes follows it."""
         on_pull = name in ("fix", "review")
-        if on_pull:
-            number, _ = self.rng.choice(self.open_pulls())
-        else:
-            number = self.rng.choice(self.open_issues())
+        if number is None:
+            if on_pull:
+                number, _ = self.rng.choice(self.open_pulls())
+            else:
+                number = self.rng.choice(self.open_issues())
         text = f"/nexkit {name}"
         if name == "split":
             blockers = self.gh.blockers
@@ -540,6 +656,21 @@ class Walk:
         decision, _ = scenarios.routed(self.gh, self.pipe.cfg, event)
         self.note(f"command {shown} on #{number}: {decision['action']}")
         self.carry_out(decision)
+        if decision["action"] == "none" and decision.get("reply_to"):
+            self.follow_reply(number, on_pull, decision)
+
+    def follow_reply(self, number, on_pull, decision):
+        """Sometimes follow the steps that the reply to a refused command names, on the item of
+        the command: its issue, and the pull request it names (`number`) or the issue's own."""
+        if not self.follows.get("replies") or self.follow_rng.random() >= self.follows["replies"]:
+            return
+        pulls = self.open_pulls()
+        if on_pull:
+            item, pull = dict(pulls).get(number, number), number
+        else:
+            item = number
+            pull = next((pull for pull, issue in pulls if issue == number), None)
+        self.follow(item, decision["reason"], pull)
 
     def carry_out(self, decision):
         """What the run of a decision does, as `Pipeline.run` plays it."""
@@ -564,9 +695,18 @@ class Walk:
         event = {"ref": "refs/heads/main", "repository": {"default_branch": "main"}}
         self.route("push", event)
 
+    def sweep(self):
+        """An autopilot sweep is requested, as a sweep of the hourly schedule or a person's request
+        does, from a job that plays the check of what it sent (`Pipeline.job`). It sees the
+        changes that GitHub sent NexKit no event for once it runs, which `Pipeline.drain_one`
+        records. If GitHub never runs it, the job sends it again, and the changes stay unseen
+        until a sweep runs."""
+        self.pipe.job(lambda: autopilot.request(self.gh, "nexkit.yml", "main"))
+
     def event(self, kind):
         """Play one event of `kind`, and count it. `dispatch-lost` names its target after a colon,
-        or draws one: it arms the next event's drain, which GitHub then drops the dispatch of."""
+        or draws one: it arms the next event's drain, which GitHub then drops the dispatch of. A
+        command may name its issue after a colon too, as `command-go:5` does."""
         gh, rng = self.gh, self.rng
         name, _, target = kind.partition(":")
         if name == "dispatch-lost":
@@ -576,12 +716,14 @@ class Walk:
             self.note(f"  the next {command} dispatch is lost")
             self.counts[name] += 1
             return
-        if kind.startswith("command-"):
-            self.command(kind.removeprefix("command-"))
-            self.counts[kind] += 1
+        if name.startswith("command-"):
+            # A story may name the issue of its command, as `command-go:5` does.
+            self.command(name.removeprefix("command-"), int(target) if target else None)
+            self.counts[name] += 1
             return
+        kind = name
         if kind == "sweep":
-            self.pipe.job(lambda: autopilot.request(gh, "nexkit.yml", "main"))
+            self.sweep()
         elif kind == "rate-limit":
             # The App has too few calls for a round until a reset, 10 to 60 minutes away.
             left = rng.choice([autopilot.ROUND_CALLS - 1, 0])
@@ -589,7 +731,8 @@ class Walk:
             gh.rate = (left, datetime.now(UTC) + timedelta(minutes=minutes))
             self.note(f"GitHub's API has {left} calls left until its reset in {minutes} minutes")
         elif kind == "schedule":
-            # An hour passes, and then the scheduled run plays.
+            # An hour passes, and then the scheduled run plays. It requests the sweep that sees
+            # every change, which clears `unseen` once it runs.
             self.pipe.later(timedelta(hours=1))
             self.route("schedule", {})
             self.scheduled = True
@@ -620,7 +763,7 @@ class Walk:
             self.note(f"a person closes #{number}")
             self.issue_event(number, "closed")
         elif kind == "hold-add":
-            number = rng.choice(self.holdable())
+            number = int(target) if target else rng.choice(self.holdable())
             gh.add_labels(number, [HOLD])
             gh.label_event(number, HOLD, "labeled", at=now())
             self.note(f"a person labels #{number} {HOLD}")
@@ -643,6 +786,97 @@ class Walk:
             gh.blockers[number].remove(blocker)
             self.note(f"#{number} is no longer blocked by #{blocker}")
         self.counts[kind] += 1
+
+    # -- the steps that a person is asked for --------------------------------------------
+
+    def seen(self, number):
+        """(the state, the reason and the stored state) of issue `number`: the state and the
+        reason of its step in autopilot's preview, or None for both when it has none."""
+        steps = autopilot.preview(self.gh, self.pipe.cfg)[1]
+        step = next((one for one in steps if one["number"] == number), None)
+        stored = item_state.read(self.gh, number)[1]
+        if step is None:
+            return None, None, stored
+        return step["state"], step["reason"], stored
+
+    def follow_wait(self):
+        """Sometimes follow the step that a mention names for an issue that waits for a person."""
+        if not self.follows.get("waits"):
+            return
+        waiting = [
+            step
+            for step in autopilot.preview(self.gh, self.pipe.cfg)[1]
+            if step["state"] == "waits"
+            and step.get("person")
+            and step.get("mentioned")
+            and reasons.steps(step["reason"], actions=True)
+        ]
+        if waiting and self.follow_rng.random() < self.follows["waits"]:
+            step = self.follow_rng.choice(waiting)
+            self.follow(step["number"], step["reason"], step.get("pull"))
+
+    def follow(self, number, text, pull):
+        """Follow the steps that `text` names for issue `number` and its pull request `pull`, as
+        `reasons.follow` plays them on the fake GitHub, then run what they start. A reply names
+        alternatives, so the walk follows the steps that prepare the item and one other, drawn at
+        random. Raises `Step` when a command it plays starts nothing, or when the issue still waits
+        for the same reason with its stored state unchanged."""
+        named = [step for step in reasons.steps(text, actions=True) if step not in UNFOLLOWED]
+        if not named or (pull is None and any(step in NEEDS_PULL for step in named)):
+            return
+        if BY_HAND.search(text):
+            return
+        preparing = [step for step in named if step in reasons.PREPARE]
+        others = [step for step in named if step not in reasons.PREPARE]
+        chosen = preparing + ([self.follow_rng.choice(others)] if others else [])
+        before = self.seen(number)
+        self.counts["follow"] += 1
+        self.note(f"  follow #{number}: {', '.join(chosen)}")
+        if SWEEP_WAIT.search(text):
+            # The wait ends when a sweep finds the state unchanged for a while: time passes first.
+            minutes = self.pipe.cfg["autopilot"]["lost_after_minutes"]
+            self.pipe.later(timedelta(minutes=minutes))
+            self.sweep()
+            self.drain()
+        followed = reasons.follow(
+            self.gh,
+            self.pipe.cfg,
+            number,
+            text,
+            pull,
+            actions=True,
+            only=chosen,
+            where=autopilot.locate(self.gh, self.pipe.cfg),
+            push=self.pipe.head,
+        )
+        if "push" in chosen or "merge-base" in chosen:
+            # A followed push reaches NexKit only at its next sweep, as a person's push does.
+            self.pipe.unseen = True
+        for step, result in followed:
+            if step in reasons.STARTS and result["action"] == "none":
+                raise Step(
+                    f"step: `/nexkit {step}` for #{number} starts nothing: {result['reason'][:200]}"
+                )
+        for step, result in followed:
+            if step == "merge":
+                self.push_to_base()
+                if self.gh.issues[number]["state"] == "closed":
+                    self.issue_event(number, "closed")
+            elif step == "close-issue":
+                self.issue_event(number, "closed")
+            elif isinstance(result, dict) and "action" in result:
+                self.carry_out(result)
+        self.drain()
+        self.pipe.check()
+        if (
+            self.gh.issues[number]["state"] == "open"
+            and before[0] == "waits"
+            and self.seen(number) == before
+        ):
+            raise Step(
+                f"step: #{number} waits for the same reason after {chosen}, its state "
+                f"unchanged: {before[1]}"
+            )
 
     # -- the walk ---------------------------------------------------------------------------
 
@@ -677,12 +911,17 @@ class Walk:
         self.pipe.check()
         self.pipe.check(quiet=True)
 
-    def play(self, steps, kinds=None, results=None):
+    def play(self, steps, kinds=None, results=None, follows=None):
         """Play the walk, or a story: the fixed `kinds` of events, whose runs take the fixed
-        `results` in turn, and then `done`. Returns (the rule it broke, its step, its failure), or
+        `results` in turn, and then `done`. A result `kind:N` is for the next run of issue N only.
+        A walk follows the steps it meets at `FOLLOW`. A story follows none, unless `follows` says
+        so, as `{"replies": 1}` does. Returns (the rule it broke, its step, its failure), or
         None."""
         self.forced_kinds = None if kinds is None else list(kinds)
         self.forced_results = list(results or [])
+        if follows is None:
+            follows = {} if kinds is not None else {"waits": FOLLOW, "replies": FOLLOW}
+        self.follows = follows
         pipe, step = self.pipe, 0
         try:
             for step in range(1, steps + 1):
@@ -694,6 +933,8 @@ class Walk:
                 self.note(f"step {step}: {kind}")
                 before = len(self.gh.dispatches)
                 self.event(kind)
+                if kind in UNSEEN:
+                    pipe.unseen = True
                 self.drain()
                 if not kind.startswith("dispatch-lost"):
                     # An armed loss meets the event after it, and no other.
@@ -707,6 +948,7 @@ class Walk:
                     paused = list(paused_runs(self.gh, datetime.now(UTC), pipe.cfg))
                     if scheduled or (self.sweeps(before) and not paused):
                         pipe.check(quiet=True)
+                self.follow_wait()
             step += 1
             self.note("the end: a scheduled run, then time moves on")
             pipe.lose.clear()
@@ -718,14 +960,15 @@ class Walk:
         return None
 
 
-def walk(w, seed, steps, show=False, kinds=None, results=None):
+def walk(w, seed, steps, show=False, kinds=None, results=None, follows=None):
     """Walk `w` of `seed`: (the rule it broke, its step, its failure, its trail, its counts), the
-    rule None for a walk that broke none. `kinds` and `results` play a story, as `Walk.play`."""
+    rule None for a walk that broke none. `kinds`, `results` and `follows` play a story, as
+    `Walk.play`."""
     test = unittest.TestCase()
     try:
-        with contextlib.redirect_stdout(io.StringIO() if not show else sys.stdout):
+        with frozen_clock(), contextlib.redirect_stdout(io.StringIO() if not show else sys.stdout):
             one = Walk(test, w, seed, show)
-            broke = one.play(steps, kinds, results)
+            broke = one.play(steps, kinds, results, follows)
     finally:
         test.doCleanups()
     rule, at, text = broke or (None, 0, "")

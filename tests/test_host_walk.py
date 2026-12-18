@@ -100,6 +100,70 @@ class StoryTests(unittest.TestCase):
         self.assertIsNone(rule, text)
 
 
+# A story of a refused `go`. A hold label keeps autopilot off issue 5, so a writer's plan on issue 5
+# that the agent blocks is not planned again, and the run that the plan leaves stays pending. A
+# writer's `/nexkit go` on issue 5 is then refused. Its patched reply names `/nexkit go`; the real
+# reply names no step that the walk can play, so the walk follows nothing in the unpatched story.
+REFUSAL_STORY = ["hold-add:5", "command-plan:5", "command-go:5"]
+REFUSAL_RESULTS = ["blocked:5"]
+REFUSAL_WALK = 0
+# A story whose refused command gets a reply that names a step the walk can play: `go` opens a
+# pull request, and route then answers `/nexkit plan` with the step `/nexkit fix` on that pull
+# request. The reply is route's own, not `host.command_refusal`, so the story takes no patch.
+REPLY_STORY = ["command-go:5", "command-plan:5"]
+REPLY_RESULTS = ["findings:5"]
+
+
+def named_go(*args, **kwargs):
+    """A reply to a refused `/nexkit go` that names the command: the step that starts nothing."""
+    return autopilot.person("comment `/nexkit go` on the issue", "the round stopped")
+
+
+class RefusalStoryTests(unittest.TestCase):
+    def test_a_reply_that_names_a_command_the_engine_refuses_breaks_the_step_rule(self):
+        with mock.patch("nexkit.host.command_refusal", named_go):
+            rule, _, text, trail, _ = host_walk.walk(
+                REFUSAL_WALK,
+                SEED,
+                10,
+                kinds=REFUSAL_STORY,
+                results=REFUSAL_RESULTS,
+                follows={"replies": 1},
+            )
+        self.assertIn("command /nexkit go on #5: none", trail)
+        self.assertEqual(rule, "step", text)
+        self.assertIn("/nexkit go", text)
+
+    def test_the_same_story_breaks_no_rule_when_the_reply_is_the_real_one(self):
+        rule, _, text, trail, _ = host_walk.walk(
+            REFUSAL_WALK,
+            SEED,
+            10,
+            kinds=REFUSAL_STORY,
+            results=REFUSAL_RESULTS,
+            follows={"replies": 1},
+        )
+        self.assertIn("command /nexkit go on #5: none", trail, trail)
+        # The real reply asks for an autopilot sweep and a new command, and names no step that the
+        # walk can play, so nothing is followed. The next test shows a reply that names one.
+        self.assertEqual([line for line in trail if "follow #5:" in line], [], trail)
+        self.assertIsNone(rule, text)
+
+    def test_a_real_reply_that_names_a_step_is_followed_and_breaks_no_rule(self):
+        rule, _, text, trail, _ = host_walk.walk(
+            REFUSAL_WALK,
+            SEED,
+            10,
+            kinds=REPLY_STORY,
+            results=REPLY_RESULTS,
+            follows={"replies": 1},
+        )
+        self.assertIn("command /nexkit plan on #5: none", trail, trail)
+        followed = [line.strip() for line in trail if line.strip().startswith("follow #5:")]
+        self.assertTrue(followed, trail)
+        self.assertIsNone(rule, text)
+
+
 class WalkerTests(unittest.TestCase):
     def test_a_walk_plays_the_same_events_for_the_same_seed_and_walk(self):
         first, second = host_walk.walk(3, SEED, 12), host_walk.walk(3, SEED, 12)
@@ -127,6 +191,8 @@ class WalkerTests(unittest.TestCase):
             self.assertEqual(host_walk.rule_of(found), rule)
         self.assertEqual(host_walk.rule_of(AssertionError("a loop: []")), "loop")
         self.assertEqual(host_walk.rule_of(host_walk.Loop("many")), "loop")
+        found = host_walk.Step("step: `/nexkit go` starts nothing")
+        self.assertEqual(host_walk.rule_of(found), "step")
         self.assertEqual(host_walk.rule_of(KeyError("x")), "crash")
 
     def broke(self, walks, known):

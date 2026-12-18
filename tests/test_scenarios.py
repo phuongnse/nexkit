@@ -249,6 +249,10 @@ class Pipeline:
         self.lose = collections.Counter()
         self.lost_dispatches = []
         self.watched = []
+        # Set by a walk while NexKit has not seen a change that GitHub sends it no event for, so
+        # that no mention is due until a sweep runs, which clears it in `drain_one`
+        # (`tests/host_walk.py`).
+        self.unseen = False
         self.runs = itertools.count(100)
         self.heads = itertools.count(1)
         self.played = []  # (command, number, outcome) for each run
@@ -420,6 +424,8 @@ class Pipeline:
                 )
             )
             self.gh.runs[dispatch["run_id"]] = {"status": "completed"}
+            # The sweep that runs has seen every change that GitHub sent it no event for.
+            self.unseen = False
             self.check()
         else:
             self.run(dispatch)
@@ -1032,7 +1038,7 @@ class Pipeline:
                 self.test.assertTrue(
                     any((n, step["reason"]) in listed for n in numbers), f"not listed: {where}"
                 )
-                if self.cfg["notify"] and not sweeping:
+                if self.cfg["notify"] and not sweeping and not self.unseen:
                     self.test.assertTrue(step.get("mentioned"), f"nobody mentioned: {where}")
             if quiet:
                 # Or it waits for an issue that waits for a person, who hears about that one.

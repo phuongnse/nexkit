@@ -257,12 +257,16 @@ READERS = {
     "host._decided": lambda gh, cfg: lambda: host._decided(gh, cfg, 5, 6, [], False),
     "host.approved": approved,
     "host.part_ended": part_ended,
+    "host.head_moved": lambda gh, cfg: lambda: host.head_moved(gh, cfg, 5, 6, "b" * 40),
     "host.stopped_counts": lambda gh, cfg: lambda: host.stopped_counts(
         gh, cfg, 5, 6, HEAD, False, write=True
     ),
     "host.lost_again": lost_again,
     "maintain._conflict_rounds_stored": lambda gh, cfg: lambda: maintain._conflict_rounds_stored(
         gh, 5
+    ),
+    "maintain._waiting_command": lambda gh, cfg: lambda: maintain._waiting_command(
+        gh, cfg, 5, 6, 5, 0
     ),
     "maintain.answer_split": answer_split,
     "maintain._uncarried_reply": uncarried_reply,

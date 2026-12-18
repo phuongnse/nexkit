@@ -95,9 +95,9 @@ class EveryDispatchGoesThroughTheSender(unittest.TestCase):
     def test_every_kind_is_named_by_a_call_site(self):
         self.assertEqual(kinds_named(sources()), set(dispatches.KINDS))
 
-    def test_the_kinds_are_ten_and_distinct(self):
-        self.assertEqual(len(dispatches.KINDS), 10)
-        self.assertEqual(len(set(dispatches.KINDS)), 10)
+    def test_the_kinds_are_eleven_and_distinct(self):
+        self.assertEqual(len(dispatches.KINDS), 11)
+        self.assertEqual(len(set(dispatches.KINDS)), 11)
 
 
 class Send(unittest.TestCase):

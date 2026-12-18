@@ -27,6 +27,7 @@ START = "command start"
 ROUND = "automatic round"
 CONFLICTS = "conflict round"
 UPDATE_REVIEW = "review after a branch update"
+PUSH_REVIEW = "review after a push"
 REFUSED_SWEEP = "refused-command sweep"
 FINISH_SWEEP = "finish sweep"
 
@@ -39,6 +40,7 @@ KINDS = (
     ROUND,
     CONFLICTS,
     UPDATE_REVIEW,
+    PUSH_REVIEW,
     REFUSED_SWEEP,
     FINISH_SWEEP,
 )

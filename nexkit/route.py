@@ -186,6 +186,10 @@ RETRY = "retry"
 RETRY_KIND = re.compile(r"retry(?::(\d{1,2}))?")
 RESUME_KIND = re.compile(r"resume(?::([a-z]+))?")
 CARRY = "carry"
+# The `auto` kind of the review that `maintain` dispatches after a push to a pull request's
+# branch stopped the round of the old head (also the `task` of that push's run): the run stores
+# the observation of the new head before it carries out the pending action.
+PUSHED = "pushed"
 # Also the `command` of the dispatch that starts an autopilot sweep.
 AUTOPILOT = "autopilot"
 # The `auto` kind of the fix round that autopilot starts to carry a writer's change of requirements
@@ -536,6 +540,22 @@ def _route(gh, event_name, event, inputs, cfg, taken, problem=None):
     if event_name == "schedule":
         return {"action": "maintain", "task": "schedule"}
 
+    if event_name == "pull_request_target":
+        # A push to the branch of a pull request: `maintain` stops the round that checks or
+        # reviews the old head, and the review of the new head follows. The workflow that
+        # `nexkit init` installs does not send this event yet.
+        pull = event.get("pull_request") or {}
+        if event.get("action") != "synchronize":
+            return _none("Only a push to a pull request's branch (`synchronize`) is handled")
+        if ((pull.get("head") or {}).get("repo") or {}).get("full_name") != gh.repository:
+            return _none(
+                "This pull request comes from a fork, so NexKit runs nothing on it: its checks "
+                "would run code that nobody with write access pushed."
+            )
+        if pull.get("state") != "open":
+            return _none("The pull request is closed")
+        return {"action": "maintain", "task": PUSHED, "pr": pull["number"]}
+
     if event_name == "push":
         # A person or NexKit pushed or merged into a branch.
         branch = (event.get("ref") or "").removeprefix("refs/heads/")
@@ -644,6 +664,13 @@ def _route(gh, event_name, event, inputs, cfg, taken, problem=None):
             updated=(
                 command == "review"
                 and CARRY in kinds
+                and "resumed" not in kinds
+                and not retry_number(kinds)
+            ),
+            # Only the first dispatch of the review after a push stores the head's observation.
+            moved=(
+                command == "review"
+                and PUSHED in kinds
                 and "resumed" not in kinds
                 and not retry_number(kinds)
             ),
@@ -999,6 +1026,7 @@ def _decide(
     updated=False,
     asked=False,
     automatic=False,
+    moved=False,
 ):
     """The decision for a person's command, or NexKit's own dispatch of one. A command starts
     its stage only as the engine answers it (`host.command`), on the item's stored state alone;
@@ -1021,7 +1049,10 @@ def _decide(
     command that the engine refuses gets its reply.
     `updated` says that this is the first dispatch of the review after NexKit updated a
     pull request's branch (`maintain.update_branch`), which its own run stores in the item's
-    state (`host.command`), except for a person's pull request. `automatic` says that this is
+    state (`host.command`), except for a person's pull request. `moved` says that this is the first
+    dispatch of the review after a push stopped a round (its `auto` input names `pushed`): the run
+    stores the observation of the pull request's new head before it carries out a pending action
+    (`host.command`). `automatic` says that this is
     NexKit's own first automatic fix round (its `auto` input names `true`, and not `conflicts`,
     `retry` or `resumed`), which the engine marks `toCount`, and counts when it ends, when nothing
     is pending for it (`host.command`). `asked` says that a person's
@@ -1102,6 +1133,7 @@ def _decide(
                 review_id=review_id,
                 observe_conflict=observe_conflict,
                 updated=updated,
+                moved=moved,
                 **given,
             )
         except host.Refused as exc:

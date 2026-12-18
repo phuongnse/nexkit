@@ -3814,6 +3814,7 @@ def command(
     observe_conflict=False,
     updated=False,
     automatic=False,
+    moved=False,
 ):
     """What the engine answers to a person's command `what` (`plan`, `go`, `fix` or `review`)
     on work item `item` (`route._decide`): `plan`, `implement`, `fix` or `review` for the stage
@@ -3853,7 +3854,12 @@ def command(
     The review that follows a branch update (`updated`, which `route` sets for a `review`
     dispatch whose `auto` input names `carry` and neither `resumed` nor `retry`) stores that
     update first (`_branch_updated`), before it looks for a pending action, and starts when the
-    engine answers its checks. With nothing pending, an automatic fix round (`automatic`, which
+    engine answers its checks. The review that follows a push to the pull request's branch
+    (`moved`, which `route` sets for a `review` dispatch whose `auto` input names `pushed` and
+    neither `resumed` nor `retry`) stores the observation of the new head first, named
+    `dispatch-<run id>-moved` (`_moved_head`), since the stored state still holds the pending checks
+    of the old head, which the dispatch would otherwise carry out. With nothing pending, an
+    automatic fix round (`automatic`, which
     `route` sets when the `auto` input names `true` and none of `conflicts`, `retry` or
     `resumed`) is a new request named `dispatch-<run id>` (`_dispatch_id`) that says it is
     automatic, with `by` null: the engine marks it `toCount`, counts it when it ends and diagnoses
@@ -3940,6 +3946,17 @@ def command(
     first_round = False
     if not sourced:
         comment, found = stored_or_unread(gh, cfg, item)
+        same = str(((found or {}).get("change") or {}).get("id")) == str(pull)
+        if moved and what == "review" and change and found and same:
+            # The head moved after the pending checks were stored for the old one: the engine
+            # takes the new head first, which cancels those checks and asks for the new head's.
+            # A repeat of this run finds the observation stored.
+            seen = _moved_head(
+                item, found, {**request, "id": _dispatch_id(found)}, lambda _: change["version"]
+            )
+            if seen and seen["id"] not in found["recentEvents"]:
+                found, _ = decide(gh, cfg, item, seen, pull=pull, write=True)
+                seen_doc = found
         action = _carried(found, what) if dispatched else None
         if action:
             # The run has begun: a person's comment from now on leaves the action as it is. The
@@ -4985,6 +5002,22 @@ def base_moved(
     if not kinds or "needPerson" in kinds:
         return "waits"
     raise Unfit(f"The engine answers {sorted(kinds)} after a base branch moved.")
+
+
+def head_moved(gh, cfg, issue, pr, head):
+    """The version that the pull request `pr` of work item `issue` is stored at, when its new head
+    `head` supersedes it: the engine answers a `cancel` to the observation of `head`
+    (`maintain.stop_superseded`). None when it answers none, as after a fix round's own push,
+    which the stored state holds already, or when the item has no stored state to ask. It is a
+    preview and writes nothing, since the push run is not in the item's group. The review that
+    follows (`command`, whose `moved` is set for the dispatch's `pushed` kind) stores the
+    observation. Raises `Refused`."""
+    comment, found = stored_or_unread(gh, cfg, issue)
+    change = (found or {}).get("change") or {}
+    if comment is None or str(change.get("id")) != str(pr) or change.get("version") == head:
+        return None
+    _, actions = decide(gh, cfg, issue, head_observed(issue, pr, head), pull=pr, write=False)
+    return change["version"] if any(action["kind"] == "cancel" for action in actions) else None
 
 
 # -- the checks a fix round diagnoses ------------------------------------------------------

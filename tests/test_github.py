@@ -8,7 +8,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlsplit
 
 from nexkit import autopilot, state
-from nexkit.github import LOG_CUT, GitHub, GitHubError, Usage, counting
+from nexkit.github import LOG_CUT, GitHub, GitHubError, Usage, counting, request_kind
 from tests.support import make_config
 
 
@@ -813,6 +813,21 @@ class ConditionalTests(unittest.TestCase):
     def etag(self, req):
         return req.get_header("If-none-match")
 
+    def test_requests_are_counted_by_kind_and_a_304_answer_is_left_out(self):
+        with self.run_with(
+            Answer({"n": 1}, {"ETag": '"a"'}),
+            not_modified(),
+            Answer({"data": {}}),
+        ):
+            self.gh.request("GET", "/issues/5/comments")
+            self.gh.request("GET", "/issues/5/comments")
+            self.gh.graphql("query OpenWork { x }", {})
+        self.assertEqual(
+            self.gh.usage.kinds,
+            {"GET issues/{n}/comments": 1, "POST graphql OpenWork": 1},
+        )
+        self.assertEqual(self.gh.usage.calls, 3)
+
     def test_a_second_read_is_conditional_and_a_304_returns_the_first_body(self):
         with self.run_with(Answer({"n": 1}, {"ETag": '"a"'}), not_modified()):
             first = self.gh.request("GET", "/x")
@@ -962,6 +977,84 @@ class ConditionalTests(unittest.TestCase):
             "GitHub API: 4 calls spent; core: 10 left, resets 00:00 UTC;"
             " graphql: 20 left, resets 00:01 UTC.",
         )
+
+    def test_a_request_kind_templates_what_names_one_item(self):
+        sha = "a" * 40
+        api = "https://api.github.com/repos/acme/app"
+        table = [
+            ("GET", f"{api}/issues/5/comments", "GET issues/{n}/comments"),
+            ("PATCH", f"{api}/issues/comments/123", "PATCH issues/comments/{n}"),
+            ("GET", f"{api}/commits/{sha}/check-runs", "GET commits/{sha}/check-runs"),
+            ("GET", f"{api}/git/ref/heads/nexkit/issue-12", "GET git/ref/heads/{ref}"),
+            ("GET", f"{api}/git/matching-refs/heads/nexkit/", "GET git/matching-refs/heads/{ref}"),
+            (
+                "GET",
+                f"{api}/branches/main/protection/required_status_checks",
+                "GET branches/{ref}/protection/required_status_checks",
+            ),
+            ("GET", f"{api}/branches/feat/x", "GET branches/{ref}"),
+            ("GET", f"{api}/rules/branches/main", "GET rules/branches/{ref}"),
+            ("GET", f"{api}/compare/main...nexkit/issue-3", "GET compare/{ref}...{ref}"),
+            (
+                "POST",
+                f"{api}/actions/workflows/nexkit.yml/dispatches",
+                "POST actions/workflows/{workflow}/dispatches",
+            ),
+            ("GET", f"{api}/contents/.nexkit/config.json?ref=main", "GET contents/{path}"),
+            ("GET", f"{api}/collaborators/alice/permission", "GET collaborators/{user}/permission"),
+            ("GET", "https://api.github.com/users/alice", "GET users/{user}"),
+            ("GET", "https://api.github.com/rate_limit", "GET rate_limit"),
+            ("GET", api, "GET repository"),
+            (
+                "GET",
+                "https://ghe.example/api/v3/repos/acme/app/pulls/7",
+                "GET pulls/{n}",
+            ),
+            (
+                "GET",
+                f"{api}/issues?state=open&per_page=100&page=2",
+                "GET issues",
+            ),
+        ]
+        for method, url, kind in table:
+            with self.subTest(url=url):
+                self.assertEqual(request_kind(method, url), kind)
+
+    def test_a_graphql_request_kind_has_the_operation_name_when_there_is_one(self):
+        url = "https://api.github.com/graphql"
+        for query, kind in (
+            ("query OpenWork($a: Int) { x }", "POST graphql OpenWork"),
+            ("  mutation Foo { x }", "POST graphql Foo"),
+            ("query($ids: [ID!]!) { x }", "POST graphql"),
+            ("{ viewer { login } }", "POST graphql"),
+        ):
+            with self.subTest(query=query):
+                self.assertEqual(request_kind("POST", url, query), kind)
+
+    def test_the_usage_counts_charged_calls_by_kind(self):
+        usage = Usage()
+        self.assertIsNone(usage.kinds_line())
+        usage.record({}, kind="GET b")
+        usage.record({}, kind="GET a")
+        usage.record({}, kind="GET b")
+        usage.record({}, kind="POST graphql OpenWork")
+        usage.record({}, kind="GET a")
+        usage.record({}, free=True, kind="GET free")
+        usage.record({})
+        self.assertEqual(usage.calls, 7)
+        self.assertEqual(
+            usage.kinds,
+            {"GET a": 2, "GET b": 2, "POST graphql OpenWork": 1},
+        )
+        self.assertEqual(
+            usage.kinds_line(),
+            "GitHub API calls by kind: 2 GET a, 2 GET b, 1 POST graphql OpenWork.",
+        )
+
+    def test_the_usage_has_no_kinds_line_when_only_free_calls_were_made(self):
+        usage = Usage()
+        usage.record({}, free=True, kind="GET a")
+        self.assertIsNone(usage.kinds_line())
 
     def test_clients_made_while_counting_share_one_usage(self):
         with counting() as usage:

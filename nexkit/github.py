@@ -5,14 +5,15 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import sys
 import threading
 import time
-from collections import deque
+from collections import Counter, deque
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
 from . import state
@@ -258,6 +259,57 @@ def alerts_off(text):
     return "alerts are disabled" in str(text).lower()
 
 
+_SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
+_OPERATION = re.compile(r"\s*(?:query|mutation)\s+([A-Za-z_]\w*)")
+
+
+def request_kind(method, url, query=None):
+    """The kind of a request, to count what a command spent by kind: the method and the path
+    without the repository, with each part that names one item (a number, a sha, a branch or
+    ref, the workflow file, a file path, a user) replaced by a placeholder such as `{n}`. A
+    GraphQL `query` is `POST graphql` and its operation name, when it has one."""
+    if query is not None:
+        found = _OPERATION.match(query) if isinstance(query, str) else None
+        return f"{method} graphql" + (f" {found.group(1)}" if found else "")
+    path = urlsplit(url).path
+    path = path.removeprefix("/api/v3")
+    path = re.sub(r"^/repos/[^/]+/[^/]+", "", path).strip("/")
+    if not path:
+        return f"{method} repository"
+    parts = path.split("/")
+    out = []
+    i = 0
+    while i < len(parts):
+        part = parts[i]
+        before = parts[i - 1] if i else ""
+        if part.isascii() and part.isdigit():
+            out.append("{n}")
+        elif _SHA.fullmatch(part):
+            out.append("{sha}")
+        elif before in ("heads", "tags") or parts[max(i - 2, 0) : i] == ["rules", "branches"]:
+            out.append("{ref}")
+            break
+        elif before == "branches" and i == 1:
+            end = parts.index("protection") if "protection" in parts else len(parts)
+            out.append("{ref}")
+            i = end
+            continue
+        elif before == "compare":
+            out.append("{ref}...{ref}")
+            break
+        elif before == "workflows" and i >= 2 and parts[i - 2] == "actions":
+            out.append("{workflow}")
+        elif before == "contents":
+            out.append("{path}")
+            break
+        elif before in ("collaborators", "users"):
+            out.append("{user}")
+        else:
+            out.append(part)
+        i += 1
+    return f"{method} {'/'.join(out)}"
+
+
 class Usage:
     """What a command spent of GitHub's rate limits: the requests it sent to the API, those
     answered `304 Not Modified` at no cost, and what each limit had left by the last answer."""
@@ -265,12 +317,15 @@ class Usage:
     def __init__(self):
         self.calls = 0
         self.free = 0
+        # {kind of request: calls GitHub charged}
+        self.kinds = Counter()
         # {resource: (calls left, reset as epoch seconds)}
         self.limits = {}
         self._lock = threading.Lock()
 
-    def record(self, headers, free=False):
-        """Count one request, with the rate-limit headers of its answer. Only digits count."""
+    def record(self, headers, free=False, kind=None):
+        """Count one request, with the rate-limit headers of its answer. Only digits count.
+        A request that was charged is also counted under its `kind`."""
         get = getattr(headers, "get", None)
         found = None
         if get is not None:
@@ -289,6 +344,8 @@ class Usage:
         with self._lock:
             self.calls += 1
             self.free += bool(free)
+            if kind and not free:
+                self.kinds[kind] += 1
             if found:
                 self.limits[found[0]] = found[1]
 
@@ -306,6 +363,14 @@ class Usage:
                 at = "?"
             left.append(f"{name}: {remaining} left, resets {at} UTC")
         return text + ("; " + "; ".join(left) if left else "") + "."
+
+    def kinds_line(self):
+        """One line for the log: the charged calls by kind of request, the most first. None
+        when no call was charged."""
+        if not self.kinds:
+            return None
+        ordered = sorted(self.kinds.items(), key=lambda item: (-item[1], item[0]))
+        return "GitHub API calls by kind: " + ", ".join(f"{n} {kind}" for kind, n in ordered) + "."
 
 
 _counting = []
@@ -349,6 +414,8 @@ class GitHub:
         if params:
             url += "?" + urlencode(params)
         data = json.dumps(body).encode() if body is not None else None
+        graphql = url == self._graphql_url() and isinstance(body, dict)
+        kind = request_kind(method, url, body.get("query") if graphql else None)
         headers = {
             "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": "2022-11-28",
@@ -374,7 +441,7 @@ class GitHub:
             try:
                 with urlopen(Request(url, data, sent, method=method), timeout=60) as resp:
                     raw = resp.read()
-                    self.usage.record(resp.headers)
+                    self.usage.record(resp.headers, kind=kind)
                     etag = resp.headers.get("ETag") if method == "GET" else None
                     stored = isinstance(etag, str) and etag and getattr(resp, "status", 200) == 200
                     if raw and stored:
@@ -382,7 +449,7 @@ class GitHub:
                             self._etags[url] = (etag, raw)
                     return json.loads(raw) if raw else None
             except HTTPError as exc:
-                self.usage.record(exc.headers, free=exc.code == 304 and bool(known))
+                self.usage.record(exc.headers, free=exc.code == 304 and bool(known), kind=kind)
                 if exc.code == 304 and known:
                     return json.loads(known[1])
                 error = GitHubError(
@@ -417,14 +484,15 @@ class GitHub:
         headers = {"User-Agent": "nexkit", "X-GitHub-Api-Version": "2022-11-28"}
         if self.token:
             headers["Authorization"] = f"Bearer {self.token}"
+        kind = request_kind("GET", f"{self.api_url}{path}")
         try:
             with build_opener(_NoRedirect).open(
                 Request(f"{self.api_url}{path}", headers=headers), timeout=120
             ) as resp:
-                self.usage.record(resp.headers)
+                self.usage.record(resp.headers, kind=kind)
                 return _read(resp, limit, end)
         except HTTPError as exc:
-            self.usage.record(exc.headers)
+            self.usage.record(exc.headers, kind=kind)
             if exc.code not in (301, 302, 303, 307, 308) or not exc.headers.get("Location"):
                 raise GitHubError(
                     exc.code,

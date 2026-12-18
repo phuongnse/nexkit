@@ -6847,6 +6847,47 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(pipe.gh.issues[5]["state"], "open")
         self.assertTrue(pipe.gh.comments_matching(5, "Every sub-issue of this parent issue"))
 
+    def test_a_part_that_needs_an_outside_issue_waits_for_it_then_is_planned_by_itself(self):
+        # Issue 4 asks a question with no recommended option, so it waits for a person. Issue 5
+        # is split, and its second part needs issue 4, an open issue outside the split. The
+        # first part asks one too, so that the parent, which waits for its parts, is carried
+        # by a person.
+        parts = [
+            {"title": "First part", "body": "A.", "depends_on": []},
+            {"title": "Second part", "body": "B.", "depends_on": [], "prerequisites": [4]},
+        ]
+        asked = [{"question": "Which port?", "options": ["80", "8080"], "recommended": 0}]
+        plans = []
+
+        def script(pipe, inputs):
+            if inputs["command"] != "plan":
+                return done()
+            number = int(inputs["number"])
+            plans.append(number)
+            if number == 5:
+                return plan(too_large=True, split=parts)
+            first = number in (4, 6) and plans.count(number) == 1
+            return plan(questions=asked) if first else plan()
+
+        pipe = Pipeline(self, config(), script)
+        pipe.issue(4)
+        pipe.issue(5)
+        played = pipe.play()
+        self.assertEqual(pipe.gh.blockers[7], [4])
+        self.assertEqual(pipe.gh.blockers[6], [])
+        self.assertIn(("plan", 6), played)
+        self.assertNotIn(("plan", 7), played)
+        self.assertNotIn(("go", 4), played)
+        # The person answers issue 4, which goes on and closes. Issue 7 is then planned by itself.
+        at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        pipe.gh.human_comment(4, "Use port 8080.", at=at)
+        played = pipe.play()
+        self.assertIn(("go", 4), played)
+        self.assertEqual(pipe.gh.issues[4]["state"], "closed")
+        self.assertIn(("plan", 7), played)
+        self.assertLess(played.index(("go", 4)), played.index(("plan", 7)))
+        self.assertEqual(pipe.gh.issues[7]["state"], "closed")
+
     def revised_split(self, revision, merge=True, parts=3, ask=lambda number: True, during=None):
         """A pipeline in which autopilot split `#5` into `parts` parts, whose second plan of `#5` is
         `revision(pipe)`, a list of split entries. The plan of each part whose number `ask` (a

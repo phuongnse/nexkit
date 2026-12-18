@@ -198,6 +198,8 @@ DEPTH_DO = (
 )
 # The most parent issues that a sweep walks up from an issue: GitHub's own nesting limit.
 LINEAGE = 8
+# The most open issues that the work of one issue may wait for as its named prerequisites.
+MAX_PREREQUISITES = 10
 # A bug issue that autopilot opened because a workflow failed twice on the default branch,
 # and the commit each of its reports is about.
 # The workflow file and the run that opened an issue, at the start of its text, where
@@ -806,6 +808,54 @@ def lineage(gh, issue):
         seen.add(parent["number"])
         number = parent["number"]
     return found
+
+
+def prerequisites(gh, issue, numbers, exclude=()):
+    """(kept, left): the open issues of this repository among `numbers` that the work of `issue`
+    may wait for, at most 10, in order, and a log line for each number left out. Never `issue`,
+    an issue above it (`lineage`), anything in `exclude`, a pull request, a closed issue, one in
+    another repository (`in_repository`), or one blocked by `issue` or an issue above it, which
+    would make them wait for each other. A 404 leaves a number out, and any other GitHubError is
+    raised, so that a transient error never lets work start too early. `numbers` come from an
+    agent: they are untrusted, and the lines print only integers."""
+    if not numbers:
+        return [], []
+    number = issue["number"]
+    related = {number, *(above["number"] for above in lineage(gh, issue))}
+    kept, left = [], []
+
+    def leave(found, why):
+        left.append(f"Left out #{found} as a prerequisite of #{number}: {why}.")
+
+    for found in dict.fromkeys(numbers):
+        if not isinstance(found, int) or isinstance(found, bool) or found < 1:
+            continue
+        if found in related:
+            leave(found, "it is the issue itself or an issue above it")
+            continue
+        if found in exclude:
+            leave(found, "it is a part of the same split")
+            continue
+        try:
+            other = gh.issue(found)
+        except GitHubError as exc:
+            if exc.status != 404:
+                raise
+            leave(found, "it does not exist")
+            continue
+        if other.get("pull_request") is not None:
+            leave(found, "it is a pull request")
+        elif other.get("state") != "open":
+            leave(found, "it is closed")
+        elif not in_repository(gh, other):
+            leave(found, "it is in another repository")
+        elif len(kept) >= MAX_PREREQUISITES:
+            leave(found, f"a part waits for at most {MAX_PREREQUISITES} issues")
+        elif any(blocker["number"] in related for blocker in gh.blocked_by(found)):
+            leave(found, "it waits for the issue or one above it, so they would wait in a circle")
+        else:
+            kept.append(found)
+    return kept, left
 
 
 def depth(issue, above):
@@ -3752,12 +3802,19 @@ def split(gh, step, now=None):
     for index, part in enumerate(step["parts"], 1):
         # A plan from before parts named their dependencies: each part needs the one before.
         needs = part["depends_on"] if "depends_on" in part else [index - 1] if index > 1 else []
+        # Every part's prerequisites are checked before any part is filed, so an error leaves
+        # nothing filed. The parts of this split do not exist yet, so GitHub finds no issue for
+        # a number that names one.
+        items, left = prerequisites(gh, parent, part.get("prerequisites") or [])
+        for line in left:
+            print(line)
         filing.append(
             {
                 "key": index,
                 "title": part["title"],
                 "body": part["body"],
                 "needs": [earlier for earlier in needs if 0 < earlier < index],
+                "needs_items": items,
             }
         )
     created = list(_file_parts(gh, number, filing, mark, milestone, labels, plan).values())
@@ -3871,17 +3928,22 @@ def revise(gh, cfg, step, now=None):
         why += f", which followed {_linked(f'the change of #{number}', step['cause'])}"
     # The parts that an earlier try filed take the first added keys, in order.
     listed = set(step.get("listed") or [])
+    subs = [sub for sub in gh.sub_issues(number) if in_repository(gh, sub)]
     filed = sorted(
-        sub["number"]
-        for sub in gh.sub_issues(number)
-        if in_repository(gh, sub) and _part_of(sub, number) and str(sub["number"]) not in listed
+        sub["number"] for sub in subs if _part_of(sub, number) and str(sub["number"]) not in listed
     )
     added = step["parts"]
     made = {part["key"]: item for part, item in zip(added, filed, strict=False)}
+    siblings = {sub["number"] for sub in subs}
     todo = []
     for part in added[len(made) :]:
+        # The issues outside the split that the part names, checked before any part is filed.
+        named, left = prerequisites(gh, parent, part.get("prerequisites") or [], siblings)
+        for line in left:
+            print(line)
         # A part that needs one that an earlier try filed is blocked by it as by any other issue.
         items = [*(part.get("needs_items") or []), *(made[k] for k in part["needs"] if k in made)]
+        items += [found for found in named if found not in items]
         needs = [key for key in part["needs"] if key not in made]
         todo.append({**part, "needs": needs, "needs_items": items})
     for key, issue in _file_parts(gh, number, todo, mark, milestone, labels, plan).items():

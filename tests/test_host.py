@@ -674,6 +674,21 @@ class RevisedSplitTest(HostCase):
         self.assertEqual([held["item"] for held in doc["parts"]], ["6", "7", "8", "9"])
         self.assertIsNone(doc.get("attention"))
 
+    def test_an_added_part_is_blocked_by_the_outside_issues_it_names_and_the_parts_it_needs(self):
+        self.gh.add_issue(3, user="alice")
+        self.gh.add_issue(4, state="closed", reason="completed", user="alice")
+        # Part 8 is a part of the split: naming it adds no second mark.
+        added = {**self.RECORDED[2], "prerequisites": [3, 8, 4, 99]}
+        self.RECORDED = [*self.RECORDED[:2], added]
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.carry_out()
+        self.assertEqual(self.gh.blockers[9], [8, 3])
+        printed = out.getvalue()
+        for number in (8, 4, 99):
+            self.assertIn(f"Left out #{number} as a prerequisite of #5", printed)
+        self.assertNotIn("Left out #3 ", printed)
+
     def test_a_dropped_part_with_an_open_pull_request_stays_open_and_asks_a_person(self):
         self.gh.add_pull(20, 7)
         self.carry_out()
@@ -8804,6 +8819,21 @@ class PlanRecordPartsTest(TestCase):
             [(e.get("part"), e.get("changed")) for e in split],
             [(3, True), (4, None), (5, None)] + [(None, None)] * 5,
         )
+
+    def test_the_record_keeps_prerequisites_as_distinct_positive_integers_at_most_ten(self):
+        entries = [
+            {"title": "A", "prerequisites": [3, True, -1, 0, "4", 5.5, 3, 7, None]},
+            {"title": "B", "prerequisites": 3},
+            {"title": "C", "prerequisites": []},
+            {"title": "D"},
+            {"title": "E", "prerequisites": list(range(1, 20))},
+        ]
+        split = plan_record({"too_large": True, "split": entries})["split"]
+        self.assertEqual(split[0]["prerequisites"], [3, 7])
+        self.assertEqual(split[4]["prerequisites"], list(range(1, 11)))
+        # An entry with none keeps no field, so a record from before it stays as it was.
+        for entry in split[1:4]:
+            self.assertNotIn("prerequisites", entry)
 
     def test_the_result_carries_part_and_changed_of_a_kept_part_only(self):
         record = {

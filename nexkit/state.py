@@ -549,6 +549,7 @@ def plan_record(output, passed=(), comments=1):
                 "body": (item.get("body") or "").strip(),
                 "depends_on": depends_on(item, number),
                 **_kept_part(item),
+                **({"prerequisites": needed} if (needed := prerequisite_numbers(item)) else {}),
             }
             for number, item in enumerate(split if len(split) <= MAX_PARTS else [], 1)
         ]
@@ -607,6 +608,20 @@ def depends_on(part, number):
     found = found if isinstance(found, list) else []
     valid = {d for d in found if isinstance(d, int) and not isinstance(d, bool) and 0 < d < number}
     return sorted(valid)
+
+
+def prerequisite_numbers(item):
+    """The issue numbers that the plan's split `item` names as `prerequisites`: ints above 0 and
+    not bools, each once, in order, at most 10. The agent's numbers are only checked as numbers
+    here; `autopilot.prerequisites` checks them against GitHub."""
+    found = item.get("prerequisites")
+    if not isinstance(found, list):
+        return []
+    numbers = []
+    for value in found:
+        if part_number(value) is not None and value not in numbers:
+            numbers.append(value)
+    return numbers[:10]
 
 
 def plan_data(comment):

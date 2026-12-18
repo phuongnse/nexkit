@@ -150,7 +150,7 @@ Autopilot answers once in a row. If the plan or round its answers started asks a
 
 Text in `no_change` alone never closes an issue. Autopilot answers no round or plan that recommends closing otherwise, which a person decides. [Let autopilot answer questions](autopilot.md#let-autopilot-answer-questions) has the other answer rules, and [A question without a recommended option, or asked again](needs-a-person-runs.md#a-question-without-a-recommended-option-or-asked-again) says what a person does.
 
-A plan that is too large becomes sub-issues, in order: every part it lists, or none. Each part names the earlier parts it needs (`depends_on`). NexKit keeps only earlier parts, so the parts cannot wait for each other in a cycle, and it records each as a *blocked by* relationship. Parts that need no other part start together, in the sweep that the splitting `step` run starts.
+A plan that is too large becomes sub-issues, in order: every part it lists, or none. Each part names the earlier parts it needs (`depends_on`). NexKit keeps only earlier parts, so the parts cannot wait for each other in a cycle, and it records each as a *blocked by* relationship. A part may also name outside issues it needs (`prerequisites`), which block it too. Parts that need no other part start together, in the sweep that the splitting `step` run starts.
 
 Each part is reviewed only against its own acceptance criteria. So the plan prompt asks that a part that later parts depend on has criteria that prove end to end the behaviour they rely on. An example is a request that goes through every service a later part calls.
 

@@ -3745,7 +3745,7 @@ class ScenarioTests(unittest.TestCase):
         data = collect(pipe.gh, pipe.cfg, workers=1)
         self.assertEqual(data["needs_person"], [])
         [pull] = data["pull_requests"]
-        self.assertEqual(pull["state"], "held")
+        self.assertTrue(pull["hold"])
         # Without the label, the next sweep starts what it held back, and `#5` runs.
         pipe.gh.issues[5]["labels"] = pipe.gh.issues[6]["labels"] = []
         self.assertEqual(pipe.play(), [("plan", 6), ("go", 6), ("plan", 5), ("fix", 7), ("go", 5)])
@@ -4187,9 +4187,13 @@ class ScenarioTests(unittest.TestCase):
         data = collect(pipe.gh, pipe.cfg)
         self.assertEqual(data["needs_person"], [])
         [issue] = data["issues"]
-        self.assertEqual((issue["state"], issue["pull"]), ("in_pull_request", 6))
+        self.assertEqual((issue["state"], issue["pull"]), ("reviewing", 6))
         [pull] = data["pull_requests"]
-        self.assertEqual(pull["state"], "retrying")
+        self.assertEqual(pull["state"], "reviewing")
+        [wait] = pull["waits"]
+        self.assertEqual(wait["for"], "time")
+        self.assertTrue(wait["until"])
+        self.assertEqual(issue["waits"], pull["waits"])
         self.assertFalse(pipe.gh.comments_matching(5, "a person is needed"))
         pipe.play()
         self.assertEqual(pipe.played[-1][::2], ("review", "merged"))

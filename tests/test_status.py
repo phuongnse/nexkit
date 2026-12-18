@@ -1,4 +1,6 @@
+import ast
 import contextlib
+import inspect
 import io
 import json
 import os
@@ -8,10 +10,9 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
-from nexkit import autopilot, cli, host, item_state, protocol, report
+from nexkit import autopilot, cli, host, item_state, protocol, report, status
 from nexkit.config import CONFIG_PATH
 from nexkit.github import GitHubError
-from nexkit.report import READY
 from nexkit.state import PLAN_MARKER, profile_record, render_run
 from nexkit.status import collect, render
 from nexkit.usage import iso, shown
@@ -41,10 +42,14 @@ class StatusTests(unittest.TestCase):
 
     def stored(self, number, attention=None, **fields):
         """Store the state of issue `number` as the engine leaves it, with `attention` and
-        `fields` over the first state."""
-        doc = host.created_state(self.gh, make_config(), number)
-        stored = {**doc, **fields, "attention": attention}
-        self.assertTrue(item_state.write(self.gh, number, stored, (None, None)))
+        `fields` over the first state, or over the state stored before. It has no waits unless
+        `fields` gives some."""
+        found = item_state.read(self.gh, number)
+        doc = found[1] or host.created_state(self.gh, make_config(), number)
+        stored = {**doc, "waits": [], **fields, "attention": attention}
+        if found[1]:
+            stored["revision"] = found[1]["revision"] + 1
+        self.assertTrue(item_state.write(self.gh, number, stored, found))
         return stored
 
     def stored_doc(self, number):
@@ -73,24 +78,38 @@ class StatusTests(unittest.TestCase):
         self.round(
             6, 1, outcome="ready", attention="the pull request is ready for a human decision"
         )
-        # What waits for a person comes from the stored states alone.
+        # Each state and what waits for a person come from the stored states alone.
         ask = {"reason": "question", "text": "The plan has questions.", "ref": None}
-        self.stored(2, ask, state="awaitingApproval")
         crashed = {"reason": "failed", "text": "The run stopped on an error.", "ref": None}
+        self.stored(1, state="planning")
+        self.stored(2, ask, state="awaitingApproval")
+        self.stored(3, state="working")
         self.stored(4, crashed, state="failed")
-        self.stored(5, {"reason": "accept", "text": "The change passed.", "ref": None})
+        self.stored(
+            5, {"reason": "accept", "text": "The change passed.", "ref": None}, state="ready"
+        )
+        self.stored(7, state="fixing")
+        self.stored(27, state="planning")
+        for number in (9, 11, 13, 15, 17):
+            self.gh.add_issue(number, title=f"Issue {number}")
         self.gh.add_pull(8, 9)
         self.gh.pulls[8]["mergeable"] = False
         self.round(8, 1, outcome="needs_human", attention="checks or review still need attention")
+        self.stored(9, state="fixing")
         self.gh.add_pull(10, 11)
         self.round(10, 2, status="running")
+        self.stored(11, state="checking")
         self.gh.add_pull(12, 13)
-        self.round(12, 1, status="paused", outcome="paused", resume={"at": "2026-10-11T04:40:00Z"})
+        at = "2026-10-11T04:40:00Z"
+        self.round(12, 1, status="paused", outcome="paused", resume={"at": at})
+        wait = {"id": "w1", "for": "usageLimit", "until": at, "on": None}
+        self.stored(13, state="fixing", waits=[wait])
         self.gh.add_pull(14, 15)
         self.round(14, 1, checks="passed", verdict="approve")  # before outcomes were recorded
         self.gh.add_pull(16, 17)
         self.round(16, 1, outcome="ready")
         self.round(16, 2, outcome="up_to_date")
+        self.stored(17, state="reviewing", hold=True)
         self.gh.add_pull(30, 31, branch="feature/x")
 
         self.merged(20, 21, "2026-10-10T08:00:00Z")
@@ -98,6 +117,12 @@ class StatusTests(unittest.TestCase):
         self.gh.runs[1] = {"status": "completed", "conclusion": "success"}
         self.merged(22, 23, "2026-10-10T09:00:00Z", by="alice")
         self.merged(24, 25, "2026-10-09T08:00:00Z")
+        self.merged(26, 28, "2026-10-08T08:00:00Z")  # the engine did not store it as accepted
+        for number in (21, 23, 25):
+            self.gh.add_issue(number, title=f"Issue {number}")
+            self.stored(number, state="accepted")
+        self.gh.add_issue(28, title="Issue 28")
+        self.stored(28, state="ready")
 
         data = collect(self.gh, make_config(), workers=2)
         issues = {i["number"]: i for i in data["issues"]}
@@ -105,11 +130,11 @@ class StatusTests(unittest.TestCase):
             {n: i["state"] for n, i in issues.items()},
             {
                 1: "planning",
-                2: "planned",
-                3: "implementing",
+                2: "awaitingApproval",
+                3: "working",
                 4: "failed",
-                5: "in_pull_request",
-                7: "in_pull_request",
+                5: "ready",
+                7: "fixing",
                 27: "planning",
             },
         )
@@ -120,16 +145,18 @@ class StatusTests(unittest.TestCase):
             {n: p["state"] for n, p in pulls.items()},
             {
                 6: "ready",
-                8: "conflicting",
-                10: "running",
-                12: "paused",
-                14: "ready",
-                16: "ready",
-                18: "running",
+                8: "fixing",
+                10: "checking",
+                12: "fixing",
+                14: None,
+                16: "reviewing",
+                18: "fixing",
             },
         )
+        self.assertEqual([n for n, p in pulls.items() if p["conflicting"]], [8])
         self.assertEqual(pulls[10]["round"], 2)
-        self.assertEqual(pulls[12]["resume_at"], "2026-10-11T04:40:00Z")
+        self.assertEqual(pulls[12]["waits"], [{"for": "usageLimit", "until": at, "on": None}])
+        self.assertTrue(pulls[16]["hold"])
         self.assertEqual(pulls[6]["link"], self.gh.comments(6)[-1]["html_url"])
         self.assertEqual(
             [(m["number"], m["workflows"]) for m in data["recent_merges"]],
@@ -140,34 +167,73 @@ class StatusTests(unittest.TestCase):
             [
                 (2, "issue", autopilot.QUESTIONS_REASON),
                 (4, "issue", host.attention_words(crashed, self.stored_doc(4))),
-                (6, "pull_request", READY),
+                (
+                    6,
+                    "pull_request",
+                    host.attention_words(
+                        {"reason": "accept", "text": "The change passed.", "ref": None},
+                        self.stored_doc(5),
+                        pull=6,
+                        base="main",
+                    ),
+                ),
             ],
         )
         # A pull request whose round comment says something and whose state says nothing is
         # not listed, and the entry of an issue with a pull request goes on the pull request.
-        self.assertEqual(pulls[6]["attention"], READY)
+        self.assertIn("attention", pulls[6])
         self.assertNotIn("attention", pulls[14])
         self.assertNotIn("attention", issues[5])
         text = render(data)
-        self.assertIn("#2     planned          Issue 2 (profile hard)", text)
-        self.assertIn("#10    running", text)
+        self.assertIn("#2     awaitingApproval Issue 2 (profile hard)", text)
+        self.assertIn("#5     ready            Issue 5 (#6)", text)
+        self.assertIn("#10    checking", text)
         self.assertIn("round 2 (fix)", text)
+        self.assertIn(f"resumes after {at}", text)
+        self.assertIn("held by a label", text)
+        self.assertIn("conflicts with its base branch", text)
+        self.assertIn("#14    no state", text)
         self.assertIn("[ci.yml: success]", text)
-        self.assertTrue(text.rstrip().endswith(f"#6     {READY}"))
+        self.assertTrue(text.rstrip().endswith(data["needs_person"][-1]["reason"].split("\n")[-1]))
 
-    def test_a_command_that_waits_to_run_again_after_a_transient_error_needs_nobody(self):
+    def test_the_stored_state_decides_whatever_the_round_comments_say(self):
+        self.command(5, "go", "success", outcome="implemented")
+        self.gh.add_pull(6, 5)
+        self.round(6, 1, outcome="merged", status="failure")
+        self.stored(5, state="fixing")
+        data = collect(self.gh, make_config(), workers=1)
+        [issue] = [i for i in data["issues"] if i["number"] == 5]
+        [pull] = data["pull_requests"]
+        self.assertEqual((issue["state"], pull["state"]), ("fixing", "fixing"))
+        self.assertEqual(issue["pull"], 6)
+        self.assertEqual(data["needs_person"], [])
+        self.assertIn("#6     fixing", render(data))
+
+    def test_an_issue_with_a_run_comment_and_no_state_comment_has_no_state(self):
+        self.command(4, "go", "failure", outcome="agent_error", attention="the run crashed")
+        data = collect(self.gh, make_config(), workers=1)
+        [issue] = data["issues"]
+        self.assertEqual((issue["state"], issue["hold"], issue["waits"]), (None, False, []))
+        self.assertIn("#4     no state         Issue 4", render(data))
+        self.assertEqual(data["needs_person"], [])
+
+    def test_a_time_wait_is_shown_with_its_time_and_needs_nobody(self):
         at = iso(datetime.now(UTC) + timedelta(minutes=30))
         go = {"command": "go", "number": 3, "auto": "retry:2", "at": at, "retry": 2}
         self.command(3, "go", "paused", outcome="retry_waiting", resume=go)
         self.gh.add_pull(8, 9)
+        self.gh.add_issue(9, title="Issue 9")
         resume = {"command": "review", "number": 8, "auto": "retry", "at": at, "retry": 1}
         self.round(8, 1, status="paused", outcome="retry_waiting", resume=resume)
+        wait = {"id": "w1", "for": "time", "until": at, "on": None}
+        self.stored(3, state="fixing", waits=[wait])
+        self.stored(9, state="fixing", waits=[wait])
         cfg = make_config(autopilot={"enabled": True, "scope": None})
         data = collect(self.gh, cfg, workers=1)
         [issue] = [i for i in data["issues"] if i["number"] == 3]
-        self.assertEqual((issue["state"], issue["retry_at"]), ("retrying", at))
+        self.assertEqual(issue["waits"], [{"for": "time", "until": at, "on": None}])
         [pull] = data["pull_requests"]
-        self.assertEqual((pull["state"], pull["retry_at"]), ("retrying", at))
+        self.assertEqual(pull["waits"], issue["waits"])
         self.assertEqual(data["needs_person"], [])
         [step] = [s for s in data["autopilot"]["issues"] if s["number"] == 3]
         self.assertEqual(step["state"], "active")
@@ -175,7 +241,7 @@ class StatusTests(unittest.TestCase):
             step["reason"], f"`/nexkit go` runs again after {shown(at)}, after a transient error"
         )
         text = render(data)
-        self.assertIn(f"#3     retrying         Issue 3 (runs again after {at})", text)
+        self.assertIn(f"#3     fixing           Issue 3 (runs again after {at})", text)
         self.assertIn(f"round 1 (fix), runs again after {at}", text)
         # Long past its time with no run started, it waits for a person.
         late = iso(datetime.now(UTC) - timedelta(hours=7))
@@ -185,20 +251,59 @@ class StatusTests(unittest.TestCase):
         self.assertIn("check that NexKit's workflow has its `schedule` trigger", need["reason"])
         self.assertIn("and no run started it", need["reason"])
 
-    def test_conflicts_wait_for_nexkit_with_auto_resolve_conflicts(self):
+    def test_each_kind_of_wait_is_shown_in_words(self):
+        at = "2026-10-11T04:40:00Z"
+        waits = [
+            {"id": "w1", "for": "usageLimit", "until": at, "on": None},
+            {"id": "w2", "for": "githubLimit", "until": at, "on": None},
+            {"id": "w3", "for": "baseFailure", "until": None, "on": "44"},
+            {"id": "w4", "for": "blocker", "until": None, "on": "45"},
+            {"id": "w5", "for": "parts", "until": None, "on": None},
+            {"id": "w6", "for": "requiredChecks", "until": at, "on": None},
+            {"id": "w7", "for": "start", "until": None, "on": None},
+        ]
+        self.command(3, "go", "success", outcome="implemented")
+        self.stored(3, state="fixing", waits=waits)
+        text = render(collect(self.gh, make_config(), workers=1))
+        for said in (
+            f"resumes after {at}",
+            f"waits for GitHub's rate limit until {at}",
+            "waits for #44",
+            "waits for #45",
+            "waits for its parts",
+            f"waits for required checks until {at}",
+            "waits to start",
+        ):
+            self.assertIn(said, text)
+
+    def test_status_reads_no_outcome_of_a_round_comment(self):
+        tree = ast.parse(inspect.getsource(status))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Constant):
+                self.assertNotEqual(node.slice.value, "outcome", f"line {node.lineno}")
+            elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+                if node.func.attr == "get" and node.args and isinstance(node.args[0], ast.Constant):
+                    self.assertNotEqual(node.args[0].value, "outcome", f"line {node.lineno}")
+
+    def test_a_conflicting_pull_request_keeps_its_state_and_gets_the_conflicting_flag(self):
+        self.gh.add_issue(9, title="Issue 9")
         self.gh.add_pull(8, 9)
         self.gh.pulls[8]["mergeable"] = False
         self.round(8, 1, outcome="needs_human")
+        self.stored(9, state="fixing")
         data = collect(self.gh, make_config(conflicts={"auto_resolve": True}), workers=1)
-        self.assertEqual(data["pull_requests"][0]["state"], "conflicting")
+        [pull] = data["pull_requests"]
+        self.assertEqual((pull["state"], pull["conflicting"]), ("fixing", True))
         self.assertEqual(data["needs_person"], [])
 
-    def test_a_pull_request_whose_issue_closed_lists_no_reason_of_its_round(self):
+    def test_a_pull_request_whose_issue_closed_shows_the_stored_state(self):
+        self.gh.add_issue(9, title="Issue 9")
         self.gh.add_pull(8, 9)
         reason = (
             "the issue closed before NexKit merged its pull request; merge or close it yourself"
         )
         self.round(8, 1, outcome="merge_issue_closed", attention=reason)
+        self.stored(9, state="ready")
         data = collect(self.gh, make_config(merge={"auto": True}), workers=1)
         self.assertEqual(data["pull_requests"][0]["state"], "ready")
         # The round's own text is no reason: only the stored state names one.
@@ -255,7 +360,7 @@ class StatusTests(unittest.TestCase):
         self.round(6, 1, outcome="ready", attention="a human decides")
         self.stored(5, None, state="ready")
         data = collect(self.gh, make_config(), workers=1)
-        self.assertEqual({i["number"]: i["state"] for i in data["issues"]}[4], "failed")
+        self.assertEqual({i["number"]: i["state"] for i in data["issues"]}[4], None)
         self.assertEqual(data["needs_person"], [])
 
     def test_a_refused_merge_of_a_conflicting_change_gives_the_conflict_step(self):
@@ -318,8 +423,8 @@ class StatusTests(unittest.TestCase):
         data = collect(self.gh, make_config(), workers=1)
         self.assertEqual(data["needs_person"], [])
 
-    def split_wait(self):
-        """Pull request 8 waits as `split_waiting`. Its issue 9 is a part that autopilot filed of
+    def split_wait(self, state="accepting"):
+        """Pull request 8 is stored as `state`. Its issue 9 is a part that autopilot filed of
         issue 4, whose plan a writer changed."""
         self.gh.add_pull(8, 9)
         self.gh.add_issue(9, title="Part", body="<!-- nexkit:part 4 -->\nDo it.", user=BOT_LOGIN)
@@ -327,48 +432,61 @@ class StatusTests(unittest.TestCase):
         self.gh.comment(4, f"{PLAN_MARKER}\n## Plan\n\nDo it.")
         self.gh.human_comment(4, "Please change the plan.")
         self.round(8, 1, outcome="split_waiting")
+        self.stored(9, state=state)
 
-    def test_a_merge_that_waits_for_a_split_above_is_waiting_and_needs_nobody(self):
-        self.split_wait()
-        data = collect(self.gh, make_config(autopilot={"enabled": True}), workers=1)
-        [pull] = data["pull_requests"]
-        self.assertEqual((pull["state"], pull["waits_for"]), ("waiting", 4))
-        self.assertIn("re-plan of #4 above it", pull["reason"])
-        self.assertEqual(data["needs_person"], [])
-        self.assertIn("waits for #4", render(data))
-        self.assertNotIn("#None", render(data))
+    def test_a_merge_that_waits_for_a_split_above_names_it_and_needs_nobody(self):
+        for state in ("ready", "accepting"):
+            with self.subTest(state=state):
+                self.gh.pulls.clear()
+                self.split_wait(state)
+                data = collect(self.gh, make_config(autopilot={"enabled": True}), workers=1)
+                [pull] = data["pull_requests"]
+                self.assertEqual((pull["state"], pull["waits_for"]), (state, 4))
+                self.assertIn("re-plan of #4 above it", pull["reason"])
+                self.assertEqual(data["needs_person"], [])
+                self.assertIn("waits for #4", render(data))
+                self.assertNotIn("#None", render(data))
 
-    def test_a_split_wait_names_no_issue_once_the_issue_above_is_closed(self):
+    def test_a_split_wait_names_nothing_once_the_issue_above_is_closed(self):
         self.split_wait()
         self.gh.issues[4]["state"] = "closed"
         data = collect(self.gh, make_config(autopilot={"enabled": True}), workers=1)
         [pull] = data["pull_requests"]
-        self.assertEqual((pull["state"], pull["waits_for"]), ("waiting", None))
-        self.assertIn("next autopilot sweep merges it", pull["reason"])
-        self.assertIn("next autopilot sweep merges it", render(data))
+        self.assertNotIn("waits_for", pull)
         self.assertNotIn("#None", render(data))
+        self.assertNotIn("waits for", render(data))
 
-    def test_a_split_wait_without_autopilot_keeps_its_reason_in_words(self):
+    def test_a_split_wait_is_not_looked_for_without_autopilot_or_in_another_state(self):
         self.split_wait()
         data = collect(self.gh, make_config(), workers=1)
-        [pull] = data["pull_requests"]
-        self.assertEqual((pull["state"], pull["waits_for"]), ("waiting", None))
-        self.assertIn("re-plan of a split issue above it", pull["reason"])
-        self.assertNotIn("#None", render(data))
+        self.assertNotIn("waits_for", data["pull_requests"][0])
+        self.stored(9, state="fixing")
+        data = collect(self.gh, make_config(autopilot={"enabled": True}), workers=1)
+        self.assertNotIn("waits_for", data["pull_requests"][0])
 
-    def test_a_split_wait_whose_issues_above_cannot_be_read_keeps_its_reason(self):
+    def test_a_split_wait_is_not_looked_for_when_the_stored_state_needs_a_person(self):
+        self.split_wait()
+        refused = {"reason": "acceptRefused", "text": "The accept was refused.", "ref": None}
+        self.stored(9, refused, state="accepting")
+        data = collect(self.gh, make_config(autopilot={"enabled": True}), workers=1)
+        self.assertNotIn("waits_for", data["pull_requests"][0])
+        self.assertEqual([n["number"] for n in data["needs_person"]], [8])
+
+    def test_a_split_wait_whose_issues_above_cannot_be_read_keeps_the_state(self):
         self.split_wait()
         with mock.patch.object(autopilot, "split_above", side_effect=GitHubError(502, "down")):
             data = collect(self.gh, make_config(autopilot={"enabled": True}), workers=1)
         [pull] = data["pull_requests"]
-        self.assertEqual((pull["state"], pull["waits_for"]), ("waiting", None))
+        self.assertEqual(pull["state"], "accepting")
+        self.assertNotIn("waits_for", pull)
         self.assertNotIn("#None", render(data))
 
     def test_lists_pull_requests_closed_because_the_base_branch_holds_their_change(self):
-        for number, issue, outcome in ((30, 27, "already_on_base"), (32, 7, "needs_human")):
+        for number, issue, state in ((30, 27, "noChange"), (32, 7, "dropped")):
             self.gh.add_pull(number, issue, state="closed")
             self.gh.pulls[number].update(closed_at="2026-10-01T00:00:00Z", title=f"PR {number}")
-            self.round(number, 1, outcome=outcome, on_base="b" * 40)
+            self.round(number, 1, outcome="already_on_base", on_base="b" * 40)
+            self.stored(issue, state=state)
         data = collect(self.gh, make_config(), workers=1)
         self.assertEqual(
             data["recent_closed"],
@@ -460,6 +578,7 @@ class StatusTests(unittest.TestCase):
     def test_command(self):
         self.gh.files[CONFIG_PATH] = self.config()
         self.command(1, "plan", "running")
+        self.stored(1, state="planning")
         code, out, err = self.status("--json")
         self.assertEqual((code, err), (0, ""))
         data = json.loads(out)
@@ -474,6 +593,7 @@ class StatusTests(unittest.TestCase):
         # status would count nothing that the App wrote as NexKit's.
         self.gh.files[CONFIG_PATH] = self.config(notify=["olivia"])
         self.command(1, "plan", "running")
+        self.stored(1, state="planning")
         with tempfile.TemporaryDirectory() as root:
             (Path(root) / ".nexkit").mkdir()
             (Path(root) / CONFIG_PATH).write_text(json.dumps({"agents": CLAUDE}))

@@ -3642,28 +3642,6 @@ def state_values(node):
     return []
 
 
-def states_set_in(function):
-    """The states that a function sets: the value of each `state` key, subscript assignment or
-    keyword in its source."""
-    states = set()
-    for node in ast.walk(ast.parse(inspect.getsource(function))):
-        if isinstance(node, ast.Assign):
-            for target in node.targets:
-                if (
-                    isinstance(target, ast.Subscript)
-                    and isinstance(target.slice, ast.Constant)
-                    and target.slice.value == "state"
-                ):
-                    states.update(state_values(node.value))
-        elif isinstance(node, ast.keyword) and node.arg == "state":
-            states.update(state_values(node.value))
-        elif isinstance(node, ast.Dict):
-            for key, value in zip(node.keys, node.values, strict=True):
-                if isinstance(key, ast.Constant) and key.value == "state":
-                    states.update(state_values(value))
-    return states
-
-
 def autopilot_states_of_code():
     """The states that autopilot's steps take. `_step` takes its state second, in `autopilot`
     and in `host`. The `step` method that `host` wraps `_step` in takes it first. Only
@@ -3690,55 +3668,9 @@ def autopilot_states_of_code():
     return states
 
 
-def _allowed_by_enclosing_if(node, name, parents):
-    """The strings of the tuple in the nearest `if name in (...)` whose body holds the return
-    `node`, or [] when that tuple holds a value the test cannot read."""
-    child, parent = node, parents.get(node)
-    while parent is not None:
-        test = parent.test if isinstance(parent, ast.If) else None
-        if (
-            isinstance(test, ast.Compare)
-            and len(test.ops) == 1
-            and isinstance(test.ops[0], ast.In)
-            and isinstance(test.left, ast.Name)
-            and test.left.id == name
-            and isinstance(test.comparators[0], ast.Tuple)
-            and child in parent.body
-        ):
-            elts = test.comparators[0].elts
-            if all(isinstance(e, ast.Constant) and isinstance(e.value, str) for e in elts):
-                return [e.value for e in elts]
-            return []
-        child, parent = parent, parents.get(parent)
-    return []
-
-
-def _returned_states(node, value, parents):
-    """The states that a return's value can be: the strings of a conditional's branches, and
-    the strings that the `if` around the return allows for a name. Any other value fails."""
-    if isinstance(value, ast.IfExp):
-        return _returned_states(node, value.body, parents) | _returned_states(
-            node, value.orelse, parents
-        )
-    if isinstance(value, ast.Constant) and isinstance(value.value, str):
-        return {value.value}
-    if isinstance(value, ast.Name):
-        allowed = _allowed_by_enclosing_if(node, value.id, parents)
-        if allowed:
-            return set(allowed)
-    raise AssertionError(f"pull_state returns something the test cannot read at line {node.lineno}")
-
-
-def pull_states_of_code():
-    """The states that `status.pull_state` returns, and those that `status.pull_item` sets when
-    a pull request has no rounds."""
-    tree = ast.parse(inspect.getsource(status.pull_state))
-    parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
-    states = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Return):
-            states.update(_returned_states(node, node.value, parents))
-    return states | states_set_in(status.pull_item)
+def engine_states_of_code():
+    """The states of an item that status shows: the engine's, which the protocol's schema lists."""
+    return set(protocol.load("common.schema.json")["$defs"]["state"]["enum"])
 
 
 def status_keys_of_code():
@@ -3780,20 +3712,20 @@ class StatusSkillTests(unittest.TestCase):
         listed = set(LISTED_STATE.findall(match.group(1)))
         if not listed:
             self.fail("skills/status/SKILL.md lists no issue state")
-        code = states_set_in(status.issue_item)
+        code = engine_states_of_code()
         if not code:
-            self.fail("status.issue_item sets no issue state that the test can read")
+            self.fail("common.schema.json lists no state that the test can read")
         for issue_state in sorted(code - listed):
             with self.subTest(state=issue_state):
                 self.fail(
                     f"skills/status/SKILL.md does not list {issue_state!r}, "
-                    "which status.issue_item sets"
+                    "which common.schema.json gives an issue"
                 )
         for issue_state in sorted(listed - code):
             with self.subTest(state=issue_state):
                 self.fail(
                     f"skills/status/SKILL.md lists {issue_state!r}, "
-                    "which status.issue_item does not set"
+                    "which common.schema.json does not give an issue"
                 )
 
     def test_the_skill_lists_each_autopilot_state_the_code_gives_and_no_other(self):
@@ -3833,20 +3765,20 @@ class StatusSkillTests(unittest.TestCase):
         listed = set(LISTED_STATE.findall(match.group(1)))
         if not listed:
             self.fail("skills/status/SKILL.md lists no pull request state")
-        code = pull_states_of_code()
+        code = engine_states_of_code()
         if not code:
-            self.fail("status.pull_state gives no pull request state that the test can read")
+            self.fail("common.schema.json lists no state that the test can read")
         for pull_state in sorted(code - listed):
             with self.subTest(state=pull_state):
                 self.fail(
                     f"skills/status/SKILL.md does not list {pull_state!r}, "
-                    "which status.pull_state or status.pull_item gives"
+                    "which common.schema.json gives a pull request"
                 )
         for pull_state in sorted(listed - code):
             with self.subTest(state=pull_state):
                 self.fail(
                     f"skills/status/SKILL.md lists {pull_state!r}, "
-                    "which status.pull_state or status.pull_item does not give"
+                    "which common.schema.json does not give a pull request"
                 )
 
     def test_the_skill_lists_each_key_status_returns_and_no_other(self):

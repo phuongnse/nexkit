@@ -628,8 +628,8 @@ def _route(gh, event_name, event, inputs, cfg, taken, problem=None):
             by=sender,
             taken=taken,
             dispatched=bool(kinds - {"false"}),
-            # Only NexKit's own first automatic fix round counts: a conflict round, a run again
-            # and a resume do not (`state.counted_fix`).
+            # Only NexKit's own first automatic fix round is marked to count: a conflict round, a
+            # run again and a resume do not (`state.counted_fix`).
             automatic=(
                 "true" in kinds
                 and not conflicts
@@ -1023,8 +1023,8 @@ def _decide(
     pull request's branch (`maintain.update_branch`), which its own run stores in the item's
     state (`host.command`), except for a person's pull request. `automatic` says that this is
     NexKit's own first automatic fix round (its `auto` input names `true`, and not `conflicts`,
-    `retry` or `resumed`), which the engine counts and marks automatic when nothing is pending
-    for it (`host.command`). `asked` says that a person's
+    `retry` or `resumed`), which the engine marks `toCount`, and counts when it ends, when nothing
+    is pending for it (`host.command`). `asked` says that a person's
     comment or *Request changes* review gave the command: on a pull request whose implement round
     still runs it is refused in the GitHub host's words, before the engine, which refuses it too.
     It also lets a writer's `/nexkit plan` or `/nexkit go` on an issue with no open NexKit pull

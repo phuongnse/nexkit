@@ -93,7 +93,7 @@
         "runAgent"
       ],
       "expect": {
-        "rounds.counted": 1
+        "rounds.counted": 0
       }
     },
     {
@@ -167,10 +167,10 @@
         "runAgent"
       ],
       "expect": {
-        "rounds.counted": 2,
-        "rounds.automatic": true
+        "rounds.counted": 1,
+        "rounds.toCount": true
       },
-      "note": "The round's agent runs: the count is 2."
+      "note": "The round's agent runs: it is not counted yet, so the count stays 1."
     },
     {
       "event": {
@@ -186,7 +186,7 @@
       "expect": {
         "rounds.counted": 1
       },
-      "note": "A person's push while the round's agent works gives its count back: the same round runs again, since its change never reached the branch."
+      "note": "A person's push while the round's agent works ends the round uncounted: the same round runs again, since its change never reached the branch."
     },
     {
       "event": {
@@ -222,8 +222,8 @@
         "runAgent"
       ],
       "expect": {
-        "rounds.counted": 2,
-        "rounds.automatic": true
+        "rounds.counted": 1,
+        "rounds.toCount": true
       }
     },
     {

@@ -14,25 +14,34 @@ This page is for people who change how a round counts, or who add a round. After
 - **A fix round that found the cause outside** left the change as it was, and is followed by no other. What still fails on that version is a person's (`roundsUsedUp`), until a person's request starts work on it again. A round that carried a change of requirements sets no such mark.
 - **Which rounds count.** Only an automatic fix round counts toward `fixRounds`: one the engine
   issues, or a `fix` request with `automatic` true that the host sends with `by` null for NexKit's
-  own dispatch. Such a request counts and diagnoses like the engine's own round. A `fix` request
+  own dispatch. Such a request is marked and diagnoses like the engine's own round. A `fix` request
   without `automatic` is a person's and counts nothing.
 
-  A round counts when its run is issued. A fix round
-  stopped before its review ends gives its count back, since its work was not judged. The engine
-  stops it when a conflict round takes over or a person pushes while its agent runs, and the host
-  may stop it (`stopped`). Once the round has published, a person's push keeps its count, since the
-  push's checks judge the change. A round whose agent stopped by itself keeps its count.
+  A round counts when it ends, not when its run is issued. The engine marks the round under way
+  `rounds.toCount` when it issues the run, and `rounds.counted` stays as it was while the round
+  runs. A round that ran counts once, when it ends: when its checks or review judge it, when a
+  conflict round or a person's request takes over after it published, or when its agent stopped by
+  itself with a result. That covers an error, a time-out, no result, output that does not fit and
+  blocked.
 
-  A round that was never judged gives its count back where it ends for a person. That covers a
-  round lost until a person decides (`outage`), one stopped on transient errors after the last
-  wait, and one stopped at a usage limit with no reset. The engine ends every automatic round in
-  one method, `end_round`: it keeps the count of a round that ran and gives back that of one that
-  did not, and no other code lowers the count.
+  A round that was stopped before its review ends counts nothing, since its work was not judged.
+  The engine stops it when a conflict round takes over or a person pushes while its agent
+  runs, and the host may stop it (`stopped`). Once the round has published, a person's push counts
+  it, since the push's checks judge the change.
 
-  A round marked `rounds.toCount` holds no count yet: `end_round` counts it once when it ran, and
-  counts nothing when it did not.
+  A round that never ran counts nothing, and neither does one that ended without a judgment. That
+  covers a round lost until a person decides (`outage`), one stopped on transient errors after the
+  last wait, and one stopped at a usage limit with no reset. A round that GitHub never ran and
+  then ran again counts once, when the second run ends.
+
+  The engine ends every automatic round in one method, `end_round`, which is the only code that
+  changes `counted`. It adds one for a `toCount` round that ran, and nothing for one that did not.
+
+  A state stored before version 7 may hold `rounds.automatic` instead: its round was counted when
+  it started. `end_round` keeps that count when the round ran and takes it back when it did not.
+  The engine no longer sets `automatic`.
 - **Diagnosis rounds.** The checks keep a digest of each failing check's name and failure signature, at most 300 of them. When a check after a fix round fails with the signature it had before, the fix round did not find its cause, so the next automatic fix round looks into that cause first: its `runAgent` names those checks in `diagnose`, the first ten of them.
   - Checks after no fix round, such as an implement round, a person's push or review request, keep only the checks that repeated and fail the same way again. A conflict round that resolves a conflict is a fix round, and its checks compare too. One that makes the change again has no earlier checks to compare.
   - Only an automatic fix round diagnoses, and so does the same round run again after a wait. A person's fix round, a conflict round and a round the engine's answers run again name no check.
   - A fix round that waits for the base branch's failure forgets what repeated. A round whose change conflicts at its publish runs no checks, so the next checks have nothing to compare.
-  - A diagnosis round that a hold keeps back diagnoses when it runs. The host's automatic fix request is not held back: it runs, counts and diagnoses under a hold.
+  - A diagnosis round that a hold keeps back diagnoses when it runs. The host's automatic fix request is not held back: it runs, is marked to count and diagnoses under a hold.

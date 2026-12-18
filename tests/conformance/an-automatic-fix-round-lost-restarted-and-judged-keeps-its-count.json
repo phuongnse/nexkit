@@ -97,8 +97,8 @@
         "runAgent"
       ],
       "expect": {
-        "rounds.counted": 1,
-        "rounds.automatic": true
+        "rounds.counted": 0,
+        "rounds.toCount": true
       }
     },
     {
@@ -112,11 +112,11 @@
         "runAgent"
       ],
       "expect": {
-        "rounds.counted": 1,
-        "rounds.automatic": true,
+        "rounds.counted": 0,
+        "rounds.toCount": true,
         "again.lost": 1
       },
-      "note": "A lost round that starts again counts nothing more."
+      "note": "A lost round that starts again is not counted while it runs."
     },
     {
       "event": {
@@ -192,9 +192,10 @@
         "rounds.counted": 1
       },
       "absent": [
-        "rounds.automatic"
+        "rounds.automatic",
+        "rounds.toCount"
       ],
-      "note": "An automatic fix round lost, started again and judged by its review keeps its count of one."
+      "note": "An automatic fix round lost, started again and judged by its review is counted once, when its review judges it."
     }
   ]
 }

@@ -186,8 +186,9 @@ MUTANTS = {
         if self.stop_for_budget():""",
         "new": """        if self.stop_for_budget():""",
     },
-    # A round whose checks or review judged it stays `automatic`, so a later stop could give
-    # its count back. Neither check sees it yet.
+    # A round whose checks or review judged it stays marked `toCount` and is never counted, so a
+    # later stop could end it as one that did not run. The conformance suite and the walker
+    # see it.
     "judged-round-keeps-automatic": {
         "path": ROUNDS,
         "old": """        rounds = self.s["rounds"]
@@ -206,8 +207,9 @@ MUTANTS = {
         "new": """            if False:
 """,
     },
-    # Only an automatic fix round that stopped gives its count back, not any stopped work.
-    # The conformance suite and the walker see it.
+    # Only a stored `automatic` fix round that stopped gives its count back, not any stopped
+    # work: with a count of any round, it takes one off for a round that did not run. The
+    # conformance suite and the walker see it.
     "give-back-any": {
         "path": PLUMBING,
         "old": """        if rounds.pop("automatic", None) and not ran:""",
@@ -259,8 +261,9 @@ MUTANTS = {
         "new": "",
     },
     # Each of the following came from an independent review.
-    # A stopped automatic fix round gives its count back. The conformance suite and the walker
-    # see it.
+    # A stopped fix round that a state stored before version 7 marks `automatic` gives its count
+    # back. The engine never sets `automatic` now, so only the conformance cases that seed it see
+    # it, and the walker does not.
     "no-give-back": {
         "path": PLUMBING,
         "old": """if rounds.pop("automatic", None) and not ran:""",
@@ -277,6 +280,24 @@ MUTANTS = {
         "path": PLUMBING,
         "old": """if rounds.pop("toCount", None) and ran:""",
         "new": """if rounds.pop("toCount", None) and True:""",
+    },
+    # A fix round is counted when its run is issued, as before version 7. The `counts` rule of
+    # the walker and the conformance suite see it.
+    "issue-fix-counts-at-start": {
+        "path": ROUNDS,
+        "old": """        rounds["toCount"] = True
+        self.run("fix", diagnose=True)""",
+        "new": """        rounds["counted"] += 1
+        rounds["toCount"] = True
+        self.run("fix", diagnose=True)""",
+    },
+    # A fix round that is issued is not marked, so it is never counted when it ends. The
+    # conformance suite and the walker see it.
+    "issue-fix-marks-nothing": {
+        "path": ROUNDS,
+        "old": """        rounds["toCount"] = True
+        self.run("fix", diagnose=True)""",
+        "new": """        self.run("fix", diagnose=True)""",
     },
     # A round marked `toCount` is no automatic round: it diagnoses nothing when it restarts.
     "automatic-round-ignores-to-count": {
@@ -297,7 +318,7 @@ MUTANTS = {
     # and the walker see it.
     "lost-for-good-keeps-the-count": {
         "path": AGAIN_RULES,
-        "old": """            # Lost for good, so never judged: it gives its count back.
+        "old": """            # Lost for good, so never judged: it is not counted.
             self.give_back(action)
 """,
         "new": "",
@@ -390,8 +411,8 @@ MUTANTS = {
             elif self.update_left():""",
         "new": """            if self.update_left():""",
     },
-    # An automatic fix request starts as an automatic round: counted, marked automatic, and
-    # diagnosed. The conformance suite and the walker see it.
+    # An automatic fix request starts as an automatic round: marked `toCount` and diagnosed. The
+    # conformance suite and the walker see it.
     "automatic-request-counts-nothing": {
         "path": EVENTS,
         "old": """            if event.get("automatic"):""",
@@ -681,8 +702,8 @@ MUTANTS = {
 """,
         "new": "",
     },
-    # A vouched fix round is counted, so it does not go past `fixRounds`. The conformance suite
-    # and the walker see it.
+    # A vouched fix round is issued through `issue_fix`, so it is marked and does not go past
+    # `fixRounds`. The conformance suite and the walker see it.
     "vouch-fix-round-is-not-counted": {
         "path": EVENTS,
         "old": """            if not self.s["hold"]:

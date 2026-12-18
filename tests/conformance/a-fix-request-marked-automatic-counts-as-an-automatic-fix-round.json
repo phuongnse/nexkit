@@ -46,14 +46,14 @@
         "runAgent"
       ],
       "expect": {
-        "rounds.counted": 2,
-        "rounds.automatic": true,
+        "rounds.counted": 1,
+        "rounds.toCount": true,
         "pending.-1.stage": "fix",
         "pending.-1.diagnose": [
           "test"
         ]
       },
-      "note": "NexKit's own automatic fix round is counted, marked automatic and diagnoses the repeated checks, as the engine's due round does."
+      "note": "NexKit's own automatic fix round is marked `toCount`, counted when it ends, and diagnoses the repeated checks, as the engine's due round does."
     }
   ]
 }

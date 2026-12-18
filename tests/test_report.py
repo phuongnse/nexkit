@@ -63,6 +63,7 @@ from tests.support import (
     store_fields,
     store_pending,
     store_steps,
+    under_way,
 )
 
 HEAD = "c" * 40
@@ -1194,6 +1195,35 @@ class ReportTests(ReportCase):
         self.assertIn(f"brought by {'b' * 40}, but NexKit's engine refused to decide", row["body"])
         # Its count comes back, as when GitHub refuses the close.
         self.assertEqual(counted(self.gh, 5), 0)
+
+    def test_the_first_automatic_round_that_nexkit_stops_ends_with_nothing_counted(self):
+        # The round is not counted while it runs, so a stop has no count to give back. The stop
+        # is still sent, so that the item does not stay in `fixing` with a run that never ends.
+        self.gh.comment(6, render_state(empty_state(5)))
+        found = {
+            "stage": "fix",
+            "status": "already_on_base",
+            "summary": "",
+            "error": "`main` already holds the change of this pull request.",
+            "merge_base": "c" * 40,
+            "on_base": "b" * 40,
+        }
+        self.write("nexkit-agent", "result.json", found)
+        d = decision("fix", pr=6, target=6, head=HEAD, auto=True)
+        self.store_round(d, None, HEAD, False)
+        read = item_state.read(self.gh, 5)
+        rounds = {key: value for key, value in read[1]["rounds"].items() if key != "automatic"}
+        doc = {**read[1], "rounds": {**rounds, "counted": 0, "toCount": True}}
+        doc["revision"] += 1
+        self.assertTrue(item_state.write(self.gh, 5, doc, read))
+        self.assertEqual((counted(self.gh, 5), under_way(self.gh, 5)), (0, True))
+        with mock.patch.object(host, "on_base_found", side_effect=host.Refused("no")):
+            outcome = self.run_report(d=d, published=False, stored=True)
+        self.assertEqual(outcome["outcome"], "on_base_failed")
+        stored = item_state.read(self.gh, 5)[1]
+        self.assertEqual((counted(self.gh, 5), under_way(self.gh, 5)), (0, False))
+        self.assertEqual(stored["state"], "failed")
+        self.assertFalse([a for a in stored["pending"] if a["kind"] == "runAgent"])
 
     def test_a_changed_round_with_a_no_change_note_publishes_and_keeps_the_issue_open(self):
         self.candidate()
@@ -2601,7 +2631,9 @@ class ReportTests(ReportCase):
         self.candidate(checks_pass=False, review=review_result("request_changes", [finding]))
         cfg = make_config(fix={"max_auto_rounds": 3})
         self.assertEqual(self.run_report(cfg=cfg)["outcome"], "auto_fix")
-        self.assertEqual(counted(self.gh, 5), 1)
+        # The round is under way: the engine counts it when it ends, and the comment shows it
+        # as the next one.
+        self.assertEqual((counted(self.gh, 5), under_way(self.gh, 5)), (0, True))
         self.assertIn("Starting automatic fix round 1 of 3", self.gh.run_comments(6)[-1]["body"])
         self.assertNotIn("auto_fixes", read_state(self.gh.comments(6))[1])
         [shown] = [c for c in self.gh.comments(6) if "nexkit:state" in c["body"]]
@@ -2628,12 +2660,19 @@ class ReportTests(ReportCase):
         )
         self.assertIn(("nexkit/checks", "failure"), self.statuses())
         _, state = read_state(self.gh.comments(6))
-        self.assertEqual(counted(self.gh, 5), 1)
+        self.assertEqual((counted(self.gh, 5), under_way(self.gh, 5)), (0, True))
         self.assertIn(
             "Starting automatic fix round 1 of 1 for", self.gh.run_comments(6)[-1]["body"]
         )
         self.assertEqual(state["feedback"]["review"]["findings"][0]["body"], "Wrong sign")
 
+        # The fix round's change is published and its checks are on their way.
+        store_fields(
+            self.gh,
+            5,
+            state="checking",
+            pending=[{"id": "a9.1", "next": None, "kind": "runChecks", "changeVersion": HEAD}],
+        )
         second = self.run_report(d=decision("fix", pr=6, target=6, head=HEAD, auto=True), cfg=cfg)
         self.assertEqual(second["outcome"], "needs_human")
         self.assertEqual(len(self.gh.dispatches), 1)

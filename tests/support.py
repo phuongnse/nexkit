@@ -1092,6 +1092,15 @@ def counted(gh, number):
     return doc["rounds"]["counted"] if doc else 0
 
 
+def under_way(gh, number):
+    """Whether item `number` has an automatic fix round under way that is not counted yet: its
+    stored `rounds.toCount`."""
+    from nexkit import item_state
+
+    doc = item_state.read(gh, number)[1]
+    return bool(doc and doc["rounds"].get("toCount"))
+
+
 def store_steps(gh, cfg, number, events, policies=None):
     """Store the state that NexKit's own runs store after `events`, which the engine answers in
     turn on item `number`: the stored state, or the `created` first state (`host.created_state`)

@@ -62,15 +62,15 @@ The usual path runs through `new`, `planning`, `awaitingApproval`, `working`, `c
   the latest observation still says the version conflicts. Meanwhile a question or a failure keeps
   its attention. A person is told of a conflict on a version once, and the item stays in `ready` for
   them even if the conflict clears without a push.
-- **Conflict rounds count.** A round that resolves a conflict is no automatic fix round, though one whose change conflicts at its publish keeps its count. A conflict round counts toward `conflictRounds` alone, and gives that count back when it ends as `upToDate`. When no round is left, a conflict goes to a person in `ready`.
-- **A fix round with nothing to do.** A fix round whose host found, before the agent ran, that the change merges cleanly into its base (`upToDate`) ends with nothing to do. It clears the conflict observed on the version and counts no fix round, so an automatic round gives its count back. A conflict round also gives back its conflict round, but a person's fix round keeps it. The item goes to `ready` when the last review was of this version, did not request changes, left no criterion unmet and saw no failing check. Otherwise it goes to its checks.
+- **Conflict rounds count.** A round that resolves a conflict is no automatic fix round, though one whose change conflicts at its publish is counted when it publishes. A conflict round counts toward `conflictRounds` alone, and gives that count back when it ends as `upToDate`. When no round is left, a conflict goes to a person in `ready`.
+- **A fix round with nothing to do.** A fix round whose host found, before the agent ran, that the change merges cleanly into its base (`upToDate`) ends with nothing to do. It clears the conflict observed on the version and counts no fix round, so an automatic round is not counted. A conflict round also gives back its conflict round, but a person's fix round keeps it. The item goes to `ready` when the last review was of this version, did not request changes, left no criterion unmet and saw no failing check. Otherwise it goes to its checks.
 - **An agent run that never started (protocol 1.2).** A result with `notRun` says the host found that a run never started and that no run will carry it out. `notRun` is read before every other field of the result.
-  - The engine undoes the round: `rounds.started` goes back by one, a fix round's record is dropped and an automatic fix round gives its count back. A conflict round keeps its count in `rounds.conflicts`.
+  - The engine undoes the round: `rounds.started` goes back by one, a fix round's record is dropped and an automatic fix round is not counted. A conflict round keeps its count in `rounds.conflicts`.
   - A fix run goes to `ready` when it would for a fix round with nothing to do, and the accept, the conflict policy or a person's decision follows as usual.
   - In every other case, and for every other stage, the item goes to `failed` and a person is asked with `failed`: the run never started. A person's request, such as a fix, then carries it on.
   - A `notRun` result for a run that has started is an engine error, and nothing changes.
 - **A round whose comments ask for no change (protocol 1.7).** A result with `noChangeAsked` says the host found, before the round's agent ran or from the fix agent's own result that changed no files, that the comments that started a plan or a fix round ask for no change. It is read right after `notRun`, and it is valid for a run that has started.
-  - A fix round that carries a change of requirements is undone as `notRun` undoes it: `rounds.started` goes back by one, its record is dropped and no round is counted, so an automatic round gives its count back. The change it carried is dropped too. A later change (`next`) stays and starts its own fix round. The item goes to `ready` when the last review passed this version, and otherwise to its checks, as after a fix round with nothing to do. The conflict observed stays as it is.
+  - A fix round that carries a change of requirements is undone as `notRun` undoes it: `rounds.started` goes back by one, its record is dropped and no round is counted, so an automatic round is not counted. The change it carried is dropped too. A later change (`next`) stays and starts its own fix round. The item goes to `ready` when the last review passed this version, and otherwise to its checks, as after a fix round with nothing to do. The conflict observed stays as it is.
   - A plan run takes the stored plan again and posts no new plan. A clean plan under automatic approval starts its change again, and a plan that waited for a person waits again. An item that was split goes back to `split` and waits on its parts, with no new parts and no question to a person. A change that came while the plan ran still plans the item once more.
   - A plan run on an item with no stored plan goes to `failed`, and a person is asked with `failed`.
   - On any other run, and on a fix round that carries no change of requirements, it is an engine error, and nothing changes.
@@ -80,7 +80,7 @@ The usual path runs through `new`, `planning`, `awaitingApproval`, `working`, `c
   left: under any conflict policy but `person`, with no hold, on a change that is not a person's
   own, and while `rounds.updates` is below `conflictRounds`.
 
-  The engine cancels the checks, which gives back an automatic fix round's count, and answers
+  The engine cancels the checks, which ends an automatic fix round without counting it, and answers
   `updateChange`. The item stays in `checking`, since the update's result goes to its checks again.
   Checks asked for in the same step are withdrawn instead. Otherwise the checks run to their end,
   and the merge's own `behind` refusal decides. A conflict wins over `behind`. A version a person
@@ -132,18 +132,18 @@ The usual path runs through `new`, `planning`, `awaitingApproval`, `working`, `c
   before its agent, or an accept refused as `untrusted`, which is not a refusal the host gave. The
   engine marks the item with attention `untrusted`: in `failed` for a round, in `ready` for a merge.
 
-  An automatic fix round that stopped this way gives its count back, and a comment does not plan it
+  An automatic fix round that stopped this way is not counted, and a comment does not plan it
   again. A `trust` from a writer, sent after the stop, ends it. An item with no change plans again.
 
-  An item with a change starts an automatic fix round, counted, and a stopped merge runs its checks
+  An item with a change starts an automatic fix round, counted when it ends, and a stopped merge runs its checks
   and review again. Where no automatic fix round is left, a person decides (`roundsUsedUp`). A
   `trust` from anyone else, or on any other stop, changes nothing.
 - **Drop and stop.** From every state that is not final, `dropRequested` goes to `dropped`, and the engine cancels the step that runs. A host's `stopped` event goes to `failed`.
-- **A limit that ends by itself** (`usageLimit` and `githubLimit`, named by the wait's `for`) waits for the reset that the host reports. The same stage then runs again as the same round, counting nothing and diagnosing again if it did. The host shows each such wait the same way. A review then starts again under [the rule for a review that starts again](#stops-and-limits). A limit with no reset waits for a person in `failed`, and an automatic fix round that was running gives its count back first, since nothing judged it.
+- **A limit that ends by itself** (`usageLimit` and `githubLimit`, named by the wait's `for`) waits for the reset that the host reports. The same stage then runs again as the same round, counting nothing and diagnosing again if it did. The host shows each such wait the same way. A review then starts again under [the rule for a review that starts again](#stops-and-limits). A limit with no reset waits for a person in `failed`, and an automatic fix round that was running ends first without a count, since nothing judged it.
 - **The item's budget** (`budgets.item`) that runs out goes to `failed` and keeps its change. It is checked where an implement, fix or review run would start, and where such a run stops without a usable result. Its attention says whether tokens or time ran out. A fix round the stop prevents counts nothing.
 - **A transient error**, without a usage limit, runs the same stage again after each wait of
   `retryWaits` in turn, as the same round, which counts nothing and diagnoses again if it did. A
-  wait of 0 runs it in the same step. A review then starts again under [the same rule](#stops-and-limits). After the last wait, the next transient stop goes to `failed` for a person, or to `roundFailed` for an implement round on an item with no change. An automatic fix round gives its count back first, since nothing judged it.
+  wait of 0 runs it in the same step. A review then starts again under [the same rule](#stops-and-limits). After the last wait, the next transient stop goes to `failed` for a person, or to `roundFailed` for an implement round on an item with no change. An automatic fix round ends first without a count, since nothing judged it.
 
   A fix run's `setup` stop on a branch behind its base is updated first (*Changes and conflicts*).
 
@@ -216,7 +216,7 @@ Three things sit beside the state:
   the wait stands.
 
   When the last wait or hold on a state whose work does not run ends, that work starts again as the
-  same round, which counts nothing, except that a fix round waiting to be issued is counted then.
+  same round, which counts nothing. A fix round waiting to be issued is issued then, and counted when it ends.
   Checks or an accept starting again follow the latest observation first. A request to start does
   the same for a state that waits to start. A review whose wait or hold ends asks for its checks
   first, as [Stops and limits](#stops-and-limits) says.

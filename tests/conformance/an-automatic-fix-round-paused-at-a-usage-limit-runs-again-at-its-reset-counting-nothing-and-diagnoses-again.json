@@ -164,7 +164,7 @@
         "runAgent"
       ],
       "expect": {
-        "rounds.counted": 2,
+        "rounds.counted": 1,
         "rounds.started": 3,
         "pending.-1.diagnose": [
           "test"
@@ -213,7 +213,7 @@
         "runAgent"
       ],
       "expect": {
-        "rounds.counted": 2,
+        "rounds.counted": 1,
         "rounds.started": 3,
         "pending.-1.stage": "fix",
         "pending.-1.diagnose": [

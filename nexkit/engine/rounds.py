@@ -16,7 +16,7 @@ class Rounds:
         nothing too, unless it carried a change of requirements. The round waits while the base
         branch has the same failure, for the item about it to close or the base to pass again,
         since a fix here would only fix that again; and while a hold is on, as nothing new
-        starts by itself (`due`). It is counted when its run is issued (`issue_fix`)."""
+        starts by itself (`due`). It is counted when it ends (`end_round`)."""
         rounds = self.s["rounds"]
         # The round's checks or review judged it, so its count stands.
         self.end_round(True)
@@ -46,9 +46,10 @@ class Rounds:
         self.used_up()
 
     def issue_fix(self, fresh=False):
-        """Issue the automatic fix round that is due, counted now, while `fixRounds` has one
-        left; otherwise a person decides. `fresh`: the round was kept back, so it starts with
-        the policies the host gives now, so a change of `fixRounds` while it waited applies."""
+        """Issue the automatic fix round that is due, marked `toCount` and counted when it
+        ends, while `fixRounds` has one left; otherwise a person decides. `fresh`: the round was
+        kept back, so it starts with the policies the host gives now, so a change of `fixRounds`
+        while it waited applies."""
         rounds = self.s["rounds"]
         # The round is issued now, so it no longer waits.
         rounds.pop("due", None)
@@ -62,8 +63,7 @@ class Rounds:
             return
         if self.stop_for_budget():
             return
-        rounds["counted"] += 1
-        rounds["automatic"] = True
+        rounds["toCount"] = True
         self.run("fix", diagnose=True)
 
     def used_up(self):

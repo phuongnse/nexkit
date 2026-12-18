@@ -49,8 +49,8 @@
         "runAgent"
       ],
       "expect": {
-        "rounds.counted": 2,
-        "rounds.automatic": true
+        "rounds.counted": 1,
+        "rounds.toCount": true
       }
     },
     {
@@ -65,8 +65,8 @@
         "runAgent"
       ],
       "expect": {
-        "rounds.counted": 2,
-        "rounds.automatic": true,
+        "rounds.counted": 1,
+        "rounds.toCount": true,
         "again.transient": 1
       }
     },
@@ -86,9 +86,10 @@
         "attention.reason": "failed"
       },
       "absent": [
-        "rounds.automatic"
+        "rounds.automatic",
+        "rounds.toCount"
       ],
-      "note": "An automatic fix round that stopped on a transient error after its last wait was never judged, so it gives its count back."
+      "note": "An automatic fix round that stopped on a transient error after its last wait was never judged, so it is never counted."
     }
   ]
 }

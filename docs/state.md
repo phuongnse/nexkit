@@ -33,7 +33,7 @@ All state is on GitHub: in the comments and issue texts below, in the commit sta
 
 Three Actions artifacts hold more state, and each can expire: the `nexkit-rate-limit` artifact of a run whose `report` a GitHub rate limit stopped and that did not wait for the reset, which a sweep reads, the `nexkit-checks` artifact of the run that the pull request's state comment names, which a fix round reads for its result files, and, with `parallel_checks`, the `nexkit-checks-<group>` artifacts of a stopped round. A run that finds one expired leaves that detail out and carries on. Run comments only show runs.
 
-The pull request's state comment, edited in place, holds a hidden JSON record of the latest feedback: the run that holds its checks' result files, and the checks that failed the same way before and after the last fix round. It holds no count of automatic fix rounds: they are the item state's `rounds.counted`.
+The pull request's state comment, edited in place, holds a hidden JSON record of the latest feedback: the run that holds its checks' result files, and the checks that failed the same way before and after the last fix round. It holds no count of automatic fix rounds: they are the item state's `rounds.counted`, which counts each automatic round when it ends.
 
 It also holds the `bug` issue that the pull request waits for, the last completed review (its commit and up to 30 of its findings: past 30, the blocking ones first, then the others in the reviewer's order, with how many were left out; the findings are the ones it raised and the earlier ones it marked still open), and the recent fix rounds (summary, cause, note, the checks that still failed with their failure signatures and, after a merge, the files that had conflicts).
 
@@ -141,7 +141,7 @@ A person meets these outcomes in run comments and in `nexkit status --json`. [Wh
 | `issue_closed` | The issue closed while its plan or `/nexkit go` ran, so NexKit published nothing. |
 | `merge_issue_closed` | The pull request is approved, but its issue is closed, so NexKit did not merge it. A person merges or closes it. |
 | `pull_closed` | A person merged or closed the approved pull request first, so NexKit did not merge it. Nobody is mentioned. Reopened, it waits for a person, who pushes a new commit and comments `/nexkit review`. |
-| `agent_untrusted` | Someone without write access edited a vouched issue, so the round ran no agent. A new `/nexkit trust` starts it again. It counts against neither `fix.max_auto_rounds` nor `conflicts.max_rounds`. An automatic fix round gives its count back. See [Vouching for an issue](autopilot.md#vouching-for-an-issue). |
+| `agent_untrusted` | Someone without write access edited a vouched issue, so the round ran no agent. A new `/nexkit trust` starts it again. It counts against neither `fix.max_auto_rounds` nor `conflicts.max_rounds`. An automatic fix round is not counted. See [Vouching for an issue](autopilot.md#vouching-for-an-issue). |
 | `merge_untrusted` | The same edit stopped a merge. A new `/nexkit trust` starts `/nexkit review`, which merges as usual. |
 | `person_reviewed` | `/nexkit review` checked a person's pull request and changed nothing on it. See [A person's pull request](a-persons-pull-request.md#a-persons-pull-request). |
 | `no_change` | An implement round found that no change is needed, so the issue closes with its finding, at once or through autopilot's answer. A plan's finding closes it through autopilot. |

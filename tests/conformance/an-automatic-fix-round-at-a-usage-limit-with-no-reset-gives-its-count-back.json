@@ -46,8 +46,8 @@
         "runAgent"
       ],
       "expect": {
-        "rounds.counted": 2,
-        "rounds.automatic": true
+        "rounds.counted": 1,
+        "rounds.toCount": true
       }
     },
     {
@@ -81,9 +81,10 @@
         "waits": []
       },
       "absent": [
-        "rounds.automatic"
+        "rounds.automatic",
+        "rounds.toCount"
       ],
-      "note": "An automatic fix round stopped at a usage limit that gives no reset was never judged, so it gives its count back."
+      "note": "An automatic fix round stopped at a usage limit that gives no reset was never judged, so it is never counted."
     }
   ]
 }

@@ -182,7 +182,7 @@
         "runAgent"
       ],
       "expect": {
-        "rounds.counted": 2,
+        "rounds.counted": 1,
         "pending.-1.stage": "fix",
         "pending.-1.diagnose": []
       }

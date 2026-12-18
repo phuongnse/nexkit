@@ -121,12 +121,20 @@ class CommandCase(OutcomeCase):
         stop = self.agent_error_in(decision("plan"), config())
         return self.asked(stop.cfg, "plan", again="plan")
 
+    def unstarted_fix(self, cfg):
+        """A fix round whose report ended its run, stored again as the dispatch of a round that
+        GitHub never ran: the stop of a round with nothing counted ends its run, so the run is
+        put back by hand."""
+        stop = self.agent_error_in(self.fix(), cfg)
+        store_fields(self.gh, 5, state="fixing", pending=[engine_run("fix", HEAD)], attention=None)
+        return stop
+
     def unstarted_taken_pull(self):
-        stop = self.letting_go(self.agent_error_in(self.fix(), config()))
+        stop = self.letting_go(self.unstarted_fix(config()))
         return self.asked(stop.cfg, "fix", PULL, again="fix", clear=stop.clear)
 
     def unstarted_off_pull(self):
-        stop = self.agent_error_in(self.fix(), config_off())
+        stop = self.unstarted_fix(config_off())
         return self.asked(stop.cfg, "review", PULL)
 
     def unstarted_off(self):

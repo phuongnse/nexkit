@@ -2490,10 +2490,10 @@ def _released(gh, cfg, issue, pull, comment, run, pull_comments, start, now, wri
     back its merge, its automatic fix round or its conflict round (`HELD`): that, now, for
     what is still so. A head that moved meanwhile, such as by a person's own commit, gets
     `/nexkit review` instead, as does a conflict that is gone. The engine decides what
-    follows a held merge or fix round (`host.released`): the fix round is counted only now,
-    while `fix.max_auto_rounds` has one left. An issue whose next step the engine refuses
-    to decide waits for a person, alone. With `write`, which only the step run of the item's
-    group passes, the engine's answer is stored."""
+    follows a held merge or fix round (`host.released`): the fix round is issued only now,
+    while `fix.max_auto_rounds` has one left, and counted when it ends. An issue whose next step
+    the engine refuses to decide waits for a person, alone. With `write`, which only the step run
+    of the item's group passes, the engine's answer is stored."""
     from .host import Refused, refused_reason
 
     back = run.get("held_back")

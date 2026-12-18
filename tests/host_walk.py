@@ -98,19 +98,10 @@ NOT_FILED_LOST_START = (
     "started, waits for the next sweep to start it again, so the check after a sweep finds "
     "nothing running for its issue"
 )
-NOT_FILED_LOST_ROUND = (
-    "not filed yet: a fix round that GitHub never ran still counts in the engine's stored "
-    "count, while `budget` counts only the rounds that ran or published"
-)
-NOT_FILED_CANCELLED_ROUND = (
-    "not filed yet: a fix round that a newer run cancelled after its round comment counts in "
-    "`budget`, which reads the comment, but the engine's stored count does not, since no "
-    "report stored it; a person decides which is right"
-)
-NOT_FILED_UNREPORTED_ROUND = (
-    "not filed yet: a fix round whose run ended without its report counts once in the engine's "
-    "stored count, but `budget` counts its comment and the fix dispatch that runs it again as "
-    "two rounds"
+NOT_FILED_LONG_EVENT = (
+    "not filed yet: one event of the walk starts 43 dispatches that are no steps, three more than "
+    "`LOOP` allows, as several issues have rounds that are lost, paused and cancelled; a break "
+    "of `budget` hid it until the engine counted a fix round only when it ends"
 )
 NOT_FILED_UNREPORTED_WAIT = (
     "not filed yet: a run that ended without its report waits for the time that autopilot starts "
@@ -151,11 +142,10 @@ NOT_FILED_RATE_REPORT = (
 # `--walk W --seed 1657 --show` plays one of them again.
 LOST_STARTS = (8, 17, 20, 22, 26, 40, 43, 52, 54, 81, 95, 98, 104, 121, 126, 138, 144)
 LOST_STARTS += (148, 151, 163, 172, 173, 182, 187, 199)
+LOST_STARTS += (34, 50, 92, 94, 100, 124, 125, 130, 181)
 UNREPORTED_WAITS = (41, 64, 140, 149)
 UNREPORTED_PULLS = (53, 167)
-LOST_ROUNDS = (1, 34, 50, 59, 92, 100, 124, 125, 130, 181)
-CANCELLED_ROUNDS = (5, 58, 106, 109)
-UNREPORTED_ROUNDS = (69, 94, 193)
+LONG_EVENTS = (58,)
 STARTED_RUNS = (29, 74, 108, 111, 142, 196)
 GO_PLANS = (60, 192)
 SWEEP_WAITS = (6, 42)
@@ -166,9 +156,7 @@ KNOWN = {
     **{("stuck", 1657, w): NOT_FILED_LOST_START for w in LOST_STARTS},
     **{("stuck", 1657, w): NOT_FILED_UNREPORTED_WAIT for w in UNREPORTED_WAITS},
     **{("stuck", 1657, w): NOT_FILED_UNREPORTED_PULL for w in UNREPORTED_PULLS},
-    **{("budget", 1657, w): NOT_FILED_LOST_ROUND for w in LOST_ROUNDS},
-    **{("budget", 1657, w): NOT_FILED_CANCELLED_ROUND for w in CANCELLED_ROUNDS},
-    **{("budget", 1657, w): NOT_FILED_UNREPORTED_ROUND for w in UNREPORTED_ROUNDS},
+    **{("loop", 1657, w): NOT_FILED_LONG_EVENT for w in LONG_EVENTS},
     **{("step", 1657, w): NOT_FILED_STARTED_RUN for w in STARTED_RUNS},
     **{("step", 1657, w): NOT_FILED_GO_PLAN for w in GO_PLANS},
     **{("step", 1657, w): NOT_FILED_SWEEP_WAIT for w in SWEEP_WAITS},

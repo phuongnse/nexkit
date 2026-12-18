@@ -46,9 +46,9 @@
         "runAgent"
       ],
       "expect": {
-        "rounds.counted": 2,
+        "rounds.counted": 1,
         "rounds.started": 3,
-        "rounds.automatic": true
+        "rounds.toCount": true
       }
     },
     {
@@ -69,9 +69,10 @@
       },
       "absent": [
         "rounds.automatic",
-        "rounds.fixRound"
+        "rounds.fixRound",
+        "rounds.toCount"
       ],
-      "note": "An automatic fix round that never started gives its count back and takes back its start."
+      "note": "An automatic fix round that never started is never counted and takes back its start."
     }
   ]
 }

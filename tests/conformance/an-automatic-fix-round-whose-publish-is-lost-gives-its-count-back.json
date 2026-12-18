@@ -46,8 +46,8 @@
         "runAgent"
       ],
       "expect": {
-        "rounds.counted": 2,
-        "rounds.automatic": true
+        "rounds.counted": 1,
+        "rounds.toCount": true
       }
     },
     {
@@ -62,8 +62,8 @@
         "publish"
       ],
       "expect": {
-        "rounds.counted": 2,
-        "rounds.automatic": true
+        "rounds.counted": 1,
+        "rounds.toCount": true
       }
     },
     {
@@ -81,9 +81,10 @@
         "attention.reason": "outage"
       },
       "absent": [
-        "rounds.automatic"
+        "rounds.automatic",
+        "rounds.toCount"
       ],
-      "note": "An automatic fix round whose publish is lost for good was never judged, so it gives its count back."
+      "note": "An automatic fix round whose publish is lost for good was never judged, so it is never counted."
     }
   ]
 }

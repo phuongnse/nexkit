@@ -144,7 +144,7 @@ class Accepts:
             if self.state != "fixing":
                 # The round published: its change stays under the new version, and its checks
                 # judge it, so its count stands. In `fixing`, `move` still cancels the agent and
-                # `give_back` returns the count.
+                # `give_back` ends the round without a count.
                 self.end_round(True)
             self.check()
             if self.behind_in_checks():
@@ -281,7 +281,7 @@ class Accepts:
     def up_to_date(self, action):
         """End a fix round whose host found that the change merges cleanly into its base: it
         had nothing to do. Clear the conflict observed on this version and the round's record,
-        and count no fix round: an automatic fix round gives its count back, as `not_run` does,
+        and count no fix round: an automatic fix round is not counted, as `not_run` does,
         and a person's fix round never took one. A conflict round, which the record shows (the
         engine started it, no diagnosis, no automatic fix round, under `resolve`), also gives
         back the conflict round it was counted as. Go to `ready` when the last review was of

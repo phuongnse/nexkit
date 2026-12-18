@@ -194,10 +194,10 @@
         "runAgent"
       ],
       "expect": {
-        "rounds.counted": 1,
+        "rounds.counted": 0,
         "pending.-1.diagnose": []
       },
-      "note": "The stop gave the automatic round's count back."
+      "note": "The stop ended the automatic round without counting it."
     }
   ]
 }

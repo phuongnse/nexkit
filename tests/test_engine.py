@@ -254,16 +254,13 @@ def round_count_edits(source):
 
 
 class RoundCountTest(unittest.TestCase):
-    def test_only_end_round_ends_a_round_or_lowers_its_count(self):
-        # An automatic fix round ends, and gives its count back or keeps it, in `end_round`
-        # alone (docs/engine-rounds.md). `issue_fix` is the one place that raises the count.
+    def test_only_end_round_ends_a_round_or_changes_its_count(self):
+        # An automatic fix round ends, and is counted or not, in `end_round` alone
+        # (docs/engine-rounds.md). `issue_fix` only marks the round `toCount`.
         found = []
         for path in sorted((ROOT / "nexkit" / "engine").glob("*.py")):
             for function, line, what in round_count_edits(path.read_text()):
-                allowed = function == "end_round" or (
-                    function == "issue_fix" and what == "sets counted (AugAssign)"
-                )
-                if not allowed:
+                if function != "end_round":
                     found.append(f"{path.name}:{line} {function} {what}")
         self.assertEqual(found, [])
 

@@ -141,7 +141,8 @@ AGAIN_FOR = {
 MARKERS = {
     # Set after the move into `fixing`; issuing the round ends it (`Step.issue_fix`).
     ("rounds", "due"): ((), None),
-    # A fix round's count stands once its checks or review judged it (`Step.ready`).
+    # Stored before state schema 7: the round under way is counted already, and gives its count
+    # back when it did not run. The engine no longer sets it (`Step.end_round`).
     ("rounds", "automatic"): (COUNTING, None),
     # The round is counted when it ends (`Step.end_round`).
     ("rounds", "toCount"): (COUNTING, None),

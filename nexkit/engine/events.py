@@ -607,8 +607,8 @@ class Events:
             self.s["policies"], self.p = {}, self.given
             self.move("fixing")
             if event.get("automatic"):
-                # NexKit's own automatic fix round, dispatched with nothing pending: counted
-                # and marked as the engine's due round.
+                # NexKit's own automatic fix round, dispatched with nothing pending: marked
+                # `toCount`, counted when it ends.
                 self.issue_fix()
             else:
                 self.s["used"]["since"] = self.at
@@ -643,8 +643,9 @@ class Events:
     def vouched(self, event):
         """A writer's `/nexkit trust` after an untrusted edit stopped the item
         starts the work that a person's next command would start. A plan on
-        an item with no change; on one with a change, an automatic fix round, counted, or a
-        person when none is left; the checks and review of an accept that stopped, in `ready`.
+        an item with no change; on one with a change, an automatic fix round, counted when it
+        ends, or a person when none is left; the checks and review of an accept that stopped,
+        in `ready`.
         A request from anyone else, or on any other stop, changes nothing."""
         by = event["by"]
         if (
@@ -657,8 +658,8 @@ class Events:
         if self.state == "failed" and not self.s["change"]:
             self.start_plan()
         elif self.state == "failed":
-            # The round that stopped gave its count back; the vouched one counts when it starts,
-            # unless a hold keeps it back.
+            # The round that stopped was not counted; the vouched one is issued now and counted
+            # when it ends, unless a hold keeps it back.
             self.s["policies"], self.p = {}, self.given
             self.move("fixing")
             self.s["rounds"]["due"] = True

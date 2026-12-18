@@ -69,7 +69,7 @@ a wait for a hold or the base branch, and which rounds count).
 
 The `publish` job after a round's push, the `report` after a stage, a round or at a merge, the
 `step` run, the approval's merge and the `step` that starts a due resume write them. So does the job
-that sent a sweep's `step` run that GitHub never started twice, from outside the group
+that sent a sweep's `step` run GitHub never started twice, from outside the group
 (`host.step_lost`). A decision that sends several
 events in a row, such as a hold and then the stop, stores one answer: the state after the last
 event, at the revision it read plus one. So does every answer the host stores, `take`'s too.

@@ -212,9 +212,9 @@ class ChecksTests(unittest.TestCase):
         rows = audit.roadmap_rows((ROOT / "docs/roadmap.md").read_text())
         self.assertEqual(rows[18], "Done")
         # Review is done again: 7.3.0 shipped its work and its last issue closed after it.
-        # Commands and rounds is under way, with a follow-up issue of its own open.
         self.assertEqual(rows[9], "Done")
-        self.assertEqual(rows[8], "Under way")
+        # Commands and rounds is done: its milestone closed.
+        self.assertEqual(rows[8], "Done")
         # Engine and hosts and Autopilot are done again: their milestones have no open issue.
         self.assertEqual(rows[1], "Done")
         self.assertEqual(rows[13], "Done")

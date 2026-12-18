@@ -44,6 +44,14 @@ A plan may name, for a part of a split, the open issues outside the split that i
 
 The part is not planned until those issues close, and then autopilot plans it by itself. A blocker outside the scope waits for a person, as the entry above says. Only this field counts: text such as "Depends on #12" is not read. Remove a wrong mark by hand. Splits filed before this field existed have no such marks, and a revised split marks only the parts it adds.
 
+### A plan waits for an issue it names
+
+A plan that is not split may name the open issues that must close before its work starts (`prerequisites`). When the plan is posted on an issue autopilot takes, autopilot marks the issue *blocked by* each one. The same numbers count as for a part: an open issue of this repository, not the issue itself, an issue above it or a pull request, at most ten. The job log has a line for each number it leaves out.
+
+Autopilot starts no `/nexkit go` while a named issue is open. Once it closes, the next sweep starts the go by itself. A blocker outside the scope waits for a person, as the entry above says. Only this field counts: text such as "Depends on #12" is not read.
+
+A plan adds no mark when it is split, since its parts name their own prerequisites. It adds none when it finds that no change is needed, or when the issue has a pull request. If GitHub refuses a mark, the job log has a warning and the issue stays unmarked, so its go may start early. A later plan never removes a mark. Remove a wrong mark by hand, in the issue's relationships.
+
 ## Parent issues
 
 NexKit closes a parent issue only by the rules of [Parent issues](merges-and-waits.md#parent-issues). These entries cover a parent that stays open.

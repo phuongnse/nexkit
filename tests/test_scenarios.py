@@ -6889,6 +6889,76 @@ class ScenarioTests(unittest.TestCase):
         self.assertLess(played.index(("go", 4)), played.index(("plan", 7)))
         self.assertEqual(pipe.gh.issues[7]["state"], "closed")
 
+    def test_a_plan_that_names_an_open_issue_waits_for_it_before_the_go(self):
+        # Issue 4 asks a question with no recommended option, so it waits for a person. Issue 5
+        # is planned with no questions and names issue 4 as a prerequisite: its go waits.
+        asked = [{"question": "Which port?", "options": ["80", "8080"], "recommended": 0}]
+        plans = []
+
+        def script(pipe, inputs):
+            if inputs["command"] != "plan":
+                return done()
+            number = int(inputs["number"])
+            plans.append(number)
+            if number == 5:
+                found = plan()
+                found["agent"]["output"]["prerequisites"] = [4]
+                return found
+            return plan(questions=asked) if plans.count(number) == 1 else plan()
+
+        pipe = Pipeline(self, config(), script)
+        pipe.issue(4)
+        pipe.issue(5)
+        played = pipe.play()
+        self.assertEqual(pipe.gh.blockers[5], [4])
+        self.assertIn(("plan", 5), played)
+        self.assertNotIn(("go", 5), played)
+        self.assertNotIn(("go", 4), played)
+        # The person answers issue 4, which goes on and closes. Issue 5's go then starts by itself.
+        at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        pipe.gh.human_comment(4, "Use port 8080.", at=at)
+        played = pipe.play()
+        self.assertIn(("go", 4), played)
+        self.assertIn(("go", 5), played)
+        self.assertLess(played.index(("go", 4)), played.index(("go", 5)))
+        self.assertEqual(pipe.gh.issues[5]["state"], "closed")
+
+    def test_a_split_plan_or_one_with_no_change_adds_no_mark_for_its_prerequisites(self):
+        asked = [{"question": "Which port?", "options": ["80", "8080"], "recommended": 0}]
+        parts = [
+            {"title": "First part", "body": "A.", "depends_on": []},
+            {"title": "Second part", "body": "B.", "depends_on": [1]},
+        ]
+
+        def script_of(own):
+            def script(pipe, inputs):
+                if inputs["command"] != "plan":
+                    return done()
+                if inputs["number"] != "5":
+                    return plan(questions=asked)
+                found = own()
+                found["agent"]["output"]["prerequisites"] = [4]
+                return found
+
+            return script
+
+        pipe = Pipeline(self, config(), script_of(lambda: plan(too_large=True, split=parts)))
+        pipe.issue(4)
+        pipe.issue(5)
+        played = pipe.play()
+        self.assertEqual(pipe.gh.blockers[5], [])
+        titles = [sub["title"] for sub in pipe.gh.sub_issues(5)]
+        self.assertEqual(titles, ["First part", "Second part"])
+        self.assertIn(("plan", 6), played)
+
+        finding = "The failure came from outside the repository."
+        pipe = Pipeline(self, config(), script_of(lambda: plan(no_change=finding)))
+        pipe.issue(4)
+        pipe.issue(5)
+        pipe.play()
+        self.assertEqual(pipe.gh.blockers[5], [])
+        self.assertEqual(pipe.gh.issues[5]["state"], "closed")
+
     def revised_split(self, revision, merge=True, parts=3, ask=lambda number: True, during=None):
         """A pipeline in which autopilot split `#5` into `parts` parts, whose second plan of `#5` is
         `revision(pipe)`, a list of split entries. The plan of each part whose number `ask` (a

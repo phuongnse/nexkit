@@ -129,6 +129,9 @@ change.
   request that goes through every service a later part calls, not only that the part
   starts or answers: name that behaviour in the part's body, with the criteria that
   prove it.
+- `prerequisites`: when `too_large` is false, the numbers of open requests that must close before this
+  work can start, or an empty list. Ledger waits for them before it starts the work. Name only
+  real prerequisites, never this request or one above it. A split names them per part instead.
 - `revision`: for a re-plan, as *How to use the latest plan* says. For a first plan,
   `started_over` is false and `changes` is empty.
 - `protected`: the protected settings that the change must modify, each as a setting in

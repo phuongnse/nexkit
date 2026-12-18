@@ -34,16 +34,17 @@ Autopilot works through the open issues in scope without commands, so nobody nee
 gh workflow run nexkit.yml -f command=autopilot -f number=autopilot
 ```
 
-Sweeps then run by themselves, as [What starts a sweep](work-without-a-command.md#what-starts-a-sweep) lists. They run one at a time, with no agent and no agent credential. A sweep asked for while another waits to start replaces it in the queue, so many requests lead to one more sweep. The workflow must listen to the events that start them, as `nexkit init` writes it, and to `workflow_run` ([When a finished run is noticed](#when-a-finished-run-is-noticed)). `nexkit doctor` warns when it does not. Commands that autopilot starts show as `/nexkit plan (autopilot)`, and a person can still post any command.
+Sweeps then run by themselves, as [What starts a sweep](work-without-a-command.md#what-starts-a-sweep) lists. They run one at a time, with no agent and no agent credential. A sweep asked for while another waits to start replaces it in the queue, so many requests make one more sweep. The workflow must listen to the events that start them, as `nexkit init` writes it, and to `workflow_run` ([When a finished run is noticed](#when-a-finished-run-is-noticed)). `nexkit doctor` warns when it does not. Commands that autopilot starts show as `/nexkit plan (autopilot)`, and a person can still post any command.
 
 ### What autopilot does with each issue
 
-This table gives the outcome for each state of an open issue in scope, at each sweep.
+This table gives, at each sweep, the outcome for each state of an open issue in scope.
 
 | The issue | Autopilot |
 |---|---|
 | Ready, with no plan | Starts `/nexkit plan`. |
 | Plan has no questions and is not too large | Starts `/nexkit go`. |
+| Plan names issues to close first (`prerequisites`) | Waits for them, then starts `/nexkit go` ([how](autopilot-waits.md#a-plan-waits-for-an-issue-it-names)). |
 | Plan's change needs protected paths (`protected`) | Nothing: a person makes the change by hand, and `notify` is mentioned. |
 | Plan finds that no change is needed (`no_change`) | Closes the issue as completed, with the finding and the run that passed since. |
 | Collaborators commented, or a writer edited the issue's title or text, their comment or the plan comment, after the plan | Starts `/nexkit plan` again with their changes. When only plain comments came, the plan's job first runs the [change check](change-a-plan.md#change-a-plan): a question or a thanks runs no plan agent and posts no plan, and autopilot goes on from the plan it has. An edit by someone who cannot write, by a bot, or that changes only whitespace, Markdown formatting or checkboxes starts nothing, and a plan comment with an incomplete edit history waits for a person. |
@@ -56,8 +57,8 @@ This table gives the outcome for each state of an open issue in scope, at each s
 | Blocked, and a recommended option only closes the issue, other than as the row above says | Nothing: a person answers, and `nexkit status` lists it under *Needs a person*. |
 | Blocked, because its change needs protected paths | Nothing: a person makes that change, and `notify` is mentioned. |
 | Plan's parts are titled like the issue | Creates no parts, and starts `/nexkit plan` once more with a note naming those titles. |
-| Plan is too large and suggests no parts | Starts `/nexkit plan` once more, asking for parts that each fit one session. A second such plan waits for a person. |
-| Plan splits it into more than `autopilot.max_parts` parts, ten by default | Creates no parts, and starts `/nexkit plan` once more, asking for fewer, larger parts. A second such plan waits for a person. Autopilot never files a split cut. |
+| Plan is too large and suggests no parts | Starts `/nexkit plan` once more, asking for parts that each fit one session. A second one waits for a person. |
+| Plan splits it into more than `autopilot.max_parts` parts, ten by default | Creates no parts, and starts `/nexkit plan` once more, asking for fewer, larger parts. A second one waits for a person. Autopilot never files a split cut. |
 | Blocked or failed `/nexkit go`, not for running out of time, and something changed since its round started. A change is a collaborator's comment, other than with a command, a writer's edit of the issue's title or text or of their own comment, or an issue that blocks it closed, such as one a person marked as its blocker after the round asked to wait for it. | Starts `/nexkit plan`, so the plan holds the change. Otherwise it waits for a person. A blocker that closed before the round started changes nothing. |
 | `/nexkit go` or fix round ran out of time | Starts `/nexkit plan` once, asking for parts that each fit one session. When that plan does not split the issue and needs nobody, starts `/nexkit go`, or `/nexkit fix` on its pull request. |
 | Parent whose sub-issues are all closed | With `close_parent_issues`, NexKit closes it, unless a person must decide: no sub-issue completed, a parent whose stored state was written before it had sub-issues, or its only completed one is past the first ten. Without the setting, a person closes it. Its own plan, when it finds no change, closes it. |
@@ -199,13 +200,13 @@ on:
     branches: [main]
 ```
 
-The `nexkit` job's `if` must let `"workflow_run"` through, as `nexkit init` writes it. A run that passed at once starts no sweep, unless a `bug` issue about its workflow is open. GitHub sends this event also for the runs that NexKit starts, since it starts them as its App. Without the trigger, the end of the next NexKit run notices a finished run, and failing that, the hourly schedule does.
+The `nexkit` job's `if` must let `"workflow_run"` through, as `nexkit init` writes it. A run that passed at once starts no sweep, unless a `bug` issue about its workflow is open. GitHub sends this event for NexKit's own runs too. Without the trigger, the end of the next NexKit run notices a finished run, or else the hourly schedule does.
 
 ### Parts of a split
 
-Each part is a sub-issue that takes the issue's milestone and labels, so it runs in the same wave. Parts that autopilot creates are trusted, since they start with a NexKit marker and are sub-issues of a trusted issue. A part whose own plan is too large is split again. [Limits on parts](work-without-a-command.md#limits-on-parts) sets the limits: a part inherits the time-outs of the issues above it, a part titled like its parent gets no part, and parts go at most `autopilot.max_depth` levels deep, three by default.
+Each part is a sub-issue that takes the issue's milestone and labels, so it runs in the same wave. Parts that autopilot creates are trusted: they start with a NexKit marker and are sub-issues of a trusted issue. A part whose own plan is too large is split again. [Limits on parts](work-without-a-command.md#limits-on-parts) sets the limits: a part inherits the time-outs of the issues above it, a part titled like its parent gets no part, and parts go at most `autopilot.max_depth` levels deep, three by default.
 
-A part may name open issues outside the split that it needs (`prerequisites`) and waits for them ([which count](autopilot-waits.md#a-part-waits-for-an-outside-issue-it-names)).
+A part may name outside issues it needs (`prerequisites`) and waits for them ([which count](autopilot-waits.md#a-part-waits-for-an-outside-issue-it-names)).
 
 A writer's change to an issue that autopilot split plans it once more, and the parent's next step carries out the new plan's revision of its parts. [Answers and splits](work-without-a-command.md#answers-and-splits) says how.
 

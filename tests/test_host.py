@@ -8835,6 +8835,16 @@ class PlanRecordPartsTest(TestCase):
         for entry in split[1:4]:
             self.assertNotIn("prerequisites", entry)
 
+    def test_the_record_keeps_the_plans_own_prerequisites_as_checked_numbers(self):
+        record = plan_record({"prerequisites": [3, True, -1, "4", 3, 7]})
+        self.assertEqual(record["prerequisites"], [3, 7])
+        self.assertEqual(
+            plan_record({"prerequisites": list(range(1, 20))})["prerequisites"],
+            list(range(1, 11)),
+        )
+        for output in ({}, {"prerequisites": []}, {"prerequisites": 3}):
+            self.assertNotIn("prerequisites", plan_record(output))
+
     def test_the_result_carries_part_and_changed_of_a_kept_part_only(self):
         record = {
             "too_large": True,

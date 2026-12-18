@@ -850,12 +850,26 @@ def prerequisites(gh, issue, numbers, exclude=()):
         elif not in_repository(gh, other):
             leave(found, "it is in another repository")
         elif len(kept) >= MAX_PREREQUISITES:
-            leave(found, f"a part waits for at most {MAX_PREREQUISITES} issues")
+            leave(found, f"the work waits for at most {MAX_PREREQUISITES} issues")
         elif any(blocker["number"] in related for blocker in gh.blocked_by(found)):
             leave(found, "it waits for the issue or one above it, so they would wait in a circle")
         else:
             kept.append(found)
     return kept, left
+
+
+def mark_prerequisites(gh, issue, numbers):
+    """Mark `issue` *blocked by* each open issue among `numbers` that `prerequisites` keeps and
+    that does not block it yet, and print a line for each number left out. Returns the numbers
+    kept. Raises GitHubError."""
+    kept, left = prerequisites(gh, issue, numbers)
+    for line in left:
+        print(line)
+    marked = {blocker["number"] for blocker in gh.blocked_by(issue["number"])}
+    for number in kept:
+        if number not in marked:
+            gh.add_blocked_by(issue["number"], gh.issue(number)["id"])
+    return kept
 
 
 def depth(issue, above):

@@ -2736,12 +2736,18 @@ class MaintenanceSkillsTests(unittest.TestCase):
                     self.assertIn(anchor, anchors(file), f"{where} links #{anchor} of {file.name}")
 
     def test_each_task_of_nexkit_maintain_links_a_delivery_section(self):
+        home = self.MAINTAIN.resolve()
         tasks = sorted(
+            file.resolve() for file in self.MAINTAIN.glob("*.md") if file.name != "SKILL.md"
+        )
+        self.assertTrue(tasks, "nexkit-maintain has no task file beside SKILL.md")
+        linked = {
             file
             for file, _ in links(self.MAINTAIN / "SKILL.md")
-            if file.suffix == ".md" and file.parent == self.MAINTAIN.resolve()
-        )
-        self.assertEqual(len(tasks), 6, "SKILL.md must link the six task files beside it")
+            if file.suffix == ".md" and file.parent == home
+        }
+        for task in tasks:
+            self.assertIn(task, linked, f"SKILL.md does not link the task file {task.name}")
         delivery = anchors(DOCS / "delivery.md")
         for task in tasks:
             sections = [

@@ -1,8 +1,9 @@
 # Delivery
 
 This page is for a person or an agent who works on NexKit. After it, you can take an issue, open
-and label a pull request, tell apart your work and NexKit's on this repository, and make a release.
-Issues, pull requests and their links hold the state of this work, never a local note.
+and label a pull request, tell apart your work and NexKit's on this repository, change a rule, and
+make a release. Issues, pull requests and their links hold the state of this work, never a local
+note.
 
 ## Issues and pull requests
 
@@ -98,6 +99,23 @@ and NexKit runs only a release that has proven itself elsewhere. The reasons are
   `.nexkit/` among them. It never merges.
 - No agent pushes a tag or releases: the owner does, and moves the pin to a release only once it
   runs well elsewhere.
+
+## Changing a rule
+
+A lesson, such as one from an incident, can become a rule or a change to how work is done. This
+section says where that change goes, so that AGENTS.md and the review checklist do not grow with
+each lesson.
+
+- **Amend before you add.** The rule's home is the section or decision that
+  [What goes where](writing-docs.md#what-goes-where) names. Change its text first, and follow
+  [Decisions](writing-docs.md#decisions) for a change to a decision.
+- **Check it by a test where one can.** [Rules for tests](testing.md#rules-for-tests) says when a
+  test checks a rule. A checklist item is added only as
+  [Issues and pull requests](#issues-and-pull-requests) allows.
+- **Change AGENTS.md by amending or linking only.** Keep the change within
+  [Structure](writing-docs.md#structure), which sets AGENTS.md's word limits.
+- **Label a decision or an AGENTS.md change `hand-made`.** The owner's session takes it, and the
+  owner agrees to it. NexKit takes the rest.
 
 ## Releases
 

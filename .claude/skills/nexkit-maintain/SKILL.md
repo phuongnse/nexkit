@@ -1,6 +1,6 @@
 ---
 name: nexkit-maintain
-description: How the owner's own session works NexKit on this repository - writing an issue, breaking a milestone down, listing what waits for the owner, making a hand-made change, releasing a version and moving the pin of NexKit's own workflow. Use when the owner asks for one of these in a session on NexKit's repository. Not for agents inside the NexKit pipeline, and not for repositories that use NexKit, which use the plugin's skills.
+description: How the owner's own session works NexKit on this repository - writing an issue, breaking a milestone down, listing what waits for the owner, making a hand-made change, changing a rule or the process, releasing a version and moving the pin of NexKit's own workflow. Use when the owner asks for one of these in a session on NexKit's repository. Not for agents inside the NexKit pipeline, and not for repositories that use NexKit, which use the plugin's skills.
 ---
 
 # Maintaining NexKit
@@ -23,5 +23,7 @@ Pick the task that the owner asked for and read its file:
 - [List what waits for the owner](waiting.md): issues with no label or milestone, issues that a hold
   stops, and runs that wait for a person.
 - [Make a hand-made change](hand-made.md) that NexKit's agents may not make.
+- [Change a rule or the process](rule.md), such as a lesson from an incident, by amending its home
+  before adding.
 - [Release a version](release.md).
 - [Move the pin](pin.md) of NexKit's own workflow to a release.

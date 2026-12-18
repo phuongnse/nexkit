@@ -1,5 +1,7 @@
+import ast
 import base64
 import json
+import pathlib
 import unittest
 from datetime import UTC, datetime, timedelta
 from unittest import mock
@@ -38,6 +40,9 @@ from tests.support import APP, BOT_LOGIN, FakeGitHub, make_config, profile_confi
 from tests.test_host import ACCEPT_ATTENTION, restate, round_stored
 from tests.test_item_state import CREATED
 from tests.test_item_state import step as engine_step
+from tests.test_shown import outside_code
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 def config_text():
@@ -2420,6 +2425,105 @@ class LimitedHandoverTests(unittest.TestCase):
             )
             self.assertEqual((found["action"], found["reply_to"]), ("none", 7))
             self.assertTrue(found["reason"].startswith(host.UNREAD_DO), found)
+
+
+class PersonStoppedTests(unittest.TestCase):
+    """A person's approval, confirmation or plan edit that a GitHub error stops in `route`
+    gets a reply where the person acted, with GitHub's answer and the step, and mentions
+    nobody."""
+
+    PLAN = "<!-- nexkit:plan -->\n## Plan\n\n### Acceptance criteria\n\n- [x] a\n- [ ] b"
+
+    def setUp(self):
+        self.gh = FakeGitHub()
+        self.cfg = make_config()
+        self.gh.add_issue(5)
+        self.gh.add_pull(9, 5)
+        self.gh.roles["olivia"] = "write"
+        self.gh.pr_reviews[9] = [
+            {"id": 77, "state": "APPROVED", "user": {"login": "olivia"}, "commit_id": "a" * 40}
+        ]
+        self.error = GitHubError(503, "Service Unavailable")
+
+    def step(self, note):
+        inputs = {"command": "step", "number": "5", "note": note, "auto": "false"}
+        return route(self.gh, "workflow_dispatch", {}, inputs, cfg=self.cfg)
+
+    def check(self, decision, place, *words):
+        self.assertEqual(decision["action"], "none")
+        self.assertEqual(decision["reply_to"], place)
+        for word in ("Service Unavailable", *words):
+            self.assertIn(word, decision["reason"])
+        self.assertNotIn("@", outside_code(decision["reason"]))
+
+    def test_an_approval_whose_review_cannot_be_read_replies_on_the_pull_request(self):
+        self.gh.reviews_errors[9] = self.error
+        decision = self.step("approval 9 77")
+        self.check(decision, 9, "the approval of #9", "Approve pull request #9 again")
+
+    def test_an_approval_whose_pull_request_cannot_be_read_replies_on_the_pull_request(self):
+        self.gh.pull_errors[9] = self.error
+        self.check(self.step("approval 9 77"), 9, "the approval of #9", "again")
+
+    def test_an_approval_whose_role_cannot_be_read_names_the_login_in_a_code_span(self):
+        with mock.patch.object(self.gh, "can_write", side_effect=self.error):
+            decision = self.step("approval 9 77")
+        self.check(decision, 9, "the role of `olivia`", "Approve pull request #9 again")
+
+    def test_a_confirmation_whose_pull_request_cannot_be_read_replies_on_the_pull_request(self):
+        self.gh.pull_errors[9] = self.error
+        note = route_module.CRITERIA.format(9, "a" * 40)
+        self.check(self.step(note), 9, "pull request #9", "Approve pull request #9 again")
+
+    def test_an_edit_whose_issue_cannot_be_read_replies_on_the_issue(self):
+        plan = self.gh.comment(5, self.PLAN)
+        self.gh.comments_errors[5] = self.error
+        event = {
+            "action": "edited",
+            "issue": {"number": 5},
+            "comment": plan,
+            "sender": {"login": "olivia", "type": "User"},
+        }
+        decision = route(self.gh, "issue_comment", event, cfg=self.cfg)
+        self.check(decision, 5, "#5 for the edit", "Approve the NexKit pull request of #5")
+
+    def test_every_github_error_exit_of_route_replies_or_goes_through_the_stop_helper(self):
+        tree = ast.parse((ROOT / "nexkit" / "route.py").read_text())
+        helper, replied = 0, 0
+
+        def names_github_error(handler):
+            node = handler.type
+            nodes = node.elts if isinstance(node, ast.Tuple) else [node]
+            return any(isinstance(n, ast.Name) and n.id == "GitHubError" for n in nodes)
+
+        def callee(call):
+            return call.func.id if isinstance(call.func, ast.Name) else None
+
+        def reply_of(call):
+            if len(call.args) > 1:
+                return call.args[1]
+            return next((k.value for k in call.keywords if k.arg == "reply_to"), None)
+
+        for handler in ast.walk(tree):
+            if not isinstance(handler, ast.ExceptHandler) or not names_github_error(handler):
+                continue
+            for node in ast.walk(handler):
+                if not isinstance(node, ast.Return) or not isinstance(node.value, ast.Call):
+                    continue
+                name = callee(node.value)
+                if name == "_person_stopped":
+                    helper += 1
+                elif name == "_none":
+                    reply = reply_of(node.value)
+                    self.assertIsNotNone(reply, f"line {node.lineno}: a GitHub error, no reply")
+                    self.assertFalse(
+                        isinstance(reply, ast.Constant) and reply.value is None,
+                        f"line {node.lineno}: a GitHub error replies to None",
+                    )
+                    replied += 1
+        # A walk that found nothing would pass for any code.
+        self.assertGreaterEqual(helper, 4)
+        self.assertGreaterEqual(replied, 1)
 
 
 if __name__ == "__main__":

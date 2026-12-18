@@ -391,6 +391,9 @@ class FakeGitHub:
         self.dispatch_errors = {}
         # Errors that reading an item's comments raises, by number.
         self.comments_errors = {}
+        # Errors that reading a pull request or its reviews raises, by number.
+        self.pull_errors = {}
+        self.reviews_errors = {}
         self.close_errors = {}
         # Issues that another request closes as NexKit tries to: GitHub closes them and
         # answers NexKit's close with its 422.
@@ -749,6 +752,8 @@ class FakeGitHub:
         self.reactions.append((comment_id, content))
 
     def pull(self, number):
+        if number in self.pull_errors:
+            raise self.pull_errors[number]
         return self.pulls[number]
 
     def open_pulls(self, branch):
@@ -1003,6 +1008,8 @@ class FakeGitHub:
         return pull
 
     def reviews(self, number):
+        if number in self.reviews_errors:
+            raise self.reviews_errors[number]
         return list(self.pr_reviews[number])
 
     def review_comments(self, number):

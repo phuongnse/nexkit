@@ -1045,6 +1045,7 @@ def _triggers(root, cfg, workflow):
     if cfg["autopilot"]["enabled"]:
         findings.append(_autopilot_triggers(cfg, workflow))
         findings += _ci_trigger(root, cfg, workflow)
+    findings.append(_pushed_trigger(workflow))
     findings += _paused_schedule(cfg, workflow)
     return findings
 
@@ -1129,6 +1130,29 @@ def _criteria_trigger(workflow):
             "waits on the issue; use the group 'nexkit init' writes",
         )
     return (True, "A writer's tick of the criteria the review could not verify can merge")
+
+
+def _pushed_trigger(workflow):
+    """A finding: a push to a pull request's branch stops the round that checks or reviews the
+    old head only when the workflow passes the `pull_request_target` event and gives it a
+    concurrency group of its own, so it never replaces a command that waits."""
+    pushed = trigger(workflow, "pull_request_target")
+    if pushed is None or ("types" in pushed and "synchronize" not in pushed):
+        return (
+            False,
+            f"{WORKFLOW_PATH} has no 'pull_request_target' trigger for 'synchronize', so a "
+            "push during a round's checks or review leaves the old round running; use the "
+            "trigger, the job's 'if' and the group as 'nexkit init' writes them",
+        )
+    if "pushed-" not in _uncommented(workflow):
+        return (
+            False,
+            f"the concurrency group in {WORKFLOW_PATH} does not give a push to a pull "
+            "request's branch a group of its own, so it can replace a command that waits and a "
+            "push during a round's checks or review leaves the old round running; use the "
+            "group 'nexkit init' writes",
+        )
+    return (True, "Pushes to pull request branches stop the round of the old head")
 
 
 def _autopilot_triggers(cfg, workflow):

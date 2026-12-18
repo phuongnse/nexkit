@@ -25,6 +25,9 @@ An issue holds one change, and its pull request carries it out.
   mechanism that handles every case of that kind, and a test walks every case. Its plan names the
   kind, and when no such mechanism exists, adds it or files the issue that does. See
   [D21](decisions/d21-a-fix-for-one-case-of-a-kind-goes-through-the-kinds-one-mechanism.md).
+- A failure seen while NexKit's own workflow runs its pinned version is filed as a NexKit bug only
+  once it is shown on `main`, since `main` may have fixed it already. The issue says where it was
+  shown: the run on the pinned version, and the test or the sandbox run on `main`.
 - A question for the owner is a comment on the issue it concerns, and work goes on with the issues
   that do not depend on it.
 - Code, commits, issues and pull requests are in English. Issues, pull requests and code comments
@@ -87,18 +90,18 @@ The labels of NexKit's issues and of the docs audit's issues are in the table ab
 ## NexKit on this repository
 
 NexKit works this repository's issues itself, so a session and NexKit never work the same issue,
-and NexKit runs only a release that has proven itself elsewhere. The reasons are in
-[D11](decisions/d11-nexkit-works-its-own-issues-on-a-release.md).
+and every release runs here as a prerelease before any other repository gets it. The reasons are in
+[D23](decisions/d23-a-release-ships-only-after-its-prerelease-ran-on-nexkits-own-repository.md).
 
-- NexKit works this repository's issues itself (`.nexkit/config.json`), pinned to a release, never
-  `main`. Autopilot takes every open issue but those labelled `on-hold` or `hand-made`, and merges
+- NexKit works this repository's issues itself (`.nexkit/config.json`), pinned to a release or a
+  prerelease, never `main`. Autopilot takes every open issue but those labelled `on-hold` or `hand-made`, and merges
   its own pull requests once their checks and review pass. An issue labelled `urgent` starts
   before the others, after those for a CI failure or a Dependabot advisory, at the next free place
   within `max_parallel`.
 - A session outside NexKit takes only `hand-made` issues, those that change `.github/` or
   `.nexkit/` among them. It never merges.
-- No agent pushes a tag or releases: the owner does, and moves the pin to a release only once it
-  runs well elsewhere.
+- No agent pushes a tag or releases: the owner does, and moves the pin to each prerelease and then
+  to its release, as [Releases](#releases) says.
 
 ## Changing a rule
 
@@ -129,7 +132,8 @@ over the version or the changelog.
   and adds a `## X.Y.Z` changelog entry, ending with `### Upgrade` steps when the configuration,
   caller workflow or permissions must change. Its description holds the output of
   `python3 scripts/release_notes.py X.Y.Z`.
-- Everything merged on `main` ships, since the tag goes on `main`'s merge commit. The description
+- Everything merged on `main` before the release pull request ships, since its tags go on that
+  pull request's merge commit. The description
   also holds the output of `python3 scripts/release_notes.py --missing X.Y.Z`. Each commit it lists
   joins the entry, or goes under *Left out* with its reason, such as a change to this repository's
   `.nexkit/config.json` alone. A change that must not ship is reverted on `main` before the release.
@@ -149,12 +153,28 @@ over the version or the changelog.
 - The release pull request of 7.0, and each later one that raises `protocol.MINOR`, also runs
   `python3 scripts/protocol_freeze.py` and commits `tests/golden/protocol/`, the copy of the
   protocol's schemas that a test compares with the tree ([versions](engine.md#versions)).
-- After the merge, the owner releases `vX.Y.Z` (titled `NexKit X.Y.Z`) on the merge commit with
-  those notes.
-- Publishing it runs `release.yml`, which builds `Dockerfile`, publishes the engine's image
-  `ghcr.io/phuongnse/nexkit-engine:X.Y.Z` and attaches the [conformance suite](engine.md#conformance)
-  that the image passed. It refuses a tag that is not `v` and the version in
-  `nexkit/__init__.py`, and a commit that is not on `main`.
+- After the merge, the owner publishes the prerelease `vX.Y.Z-rc.1` (titled `NexKit X.Y.Z-rc.1`)
+  on the merge commit with those notes, marked as a prerelease, and moves this repository's pin to
+  it. The sandbox runs the scenarios that the description names on the prerelease's tag.
+- A failure that the prerelease shows is fixed on `main`. A release pull request that changes only
+  the entry, with the commits merged since, then ships the next prerelease, `-rc.2` and on, on its
+  merge commit. The pin never moves back to an earlier version.
+- The owner publishes the release `vX.Y.Z` (titled `NexKit X.Y.Z`) on the commit of the last
+  prerelease once that prerelease meets three conditions:
+  1. Each item of the entry is proven on it: by a run of real work on this repository, which the
+     release pull request links, or by the sandbox scenario that its description names, run on
+     the prerelease's tag. An item that `unit` proves needs no run.
+  2. The pin has been on it for at least 24 hours, and at least one scheduled sweep has finished.
+  3. No open issue says that it was shown on this prerelease.
+
+  For a release that fixes a failure of a stable release, the owner may skip the 24 hours, and the
+  release pull request says why. Then the pin moves to the release.
+- Publishing a release or a prerelease runs `release.yml`, which builds `Dockerfile`, publishes the
+  engine's image `ghcr.io/phuongnse/nexkit-engine:X.Y.Z`, or `X.Y.Z-rc.N` for a prerelease, and
+  attaches the [conformance suite](engine.md#conformance) that the image passed. It refuses a tag
+  that is not `v` and the version in `nexkit/__init__.py`, with `-rc.<N>` or without, a
+  prerelease that GitHub does not mark as one, a release that it marks as one, and a commit that is
+  not on `main`.
 
   Every pull request builds and checks
   the image the same way, without publishing it. Its `publish` job pushes the image with

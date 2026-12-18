@@ -20,3 +20,7 @@ it is *blocked by*, and how to create the sub-issues and the *blocked by* relati
    `hand-made` in the create command (`gh issue create --label hand-made ...`), never afterwards,
    since autopilot may take it as it opens. A session takes it as
    [Make a hand-made change](hand-made.md) says.
+3. **File a failure seen on the pinned version only once it is shown on `main`.** NexKit's own
+   workflow runs a pinned version, which may lack fixes that `main` has. Show the failure on `main`
+   first, with a test or a sandbox run, and say in the issue where it was shown, as
+   [Issues and pull requests](../../../docs/delivery.md#issues-and-pull-requests) says.

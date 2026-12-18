@@ -31,7 +31,9 @@ FLAG = "--own-release"
 OWN = "NEXKIT_OWN_RELEASE"
 # The NexKit repository other than NexKit's own whose code the person lets run here.
 TRUST = "NEXKIT_KIT_REPOSITORY"
-RELEASE = re.compile(r"v\d+\.\d+\.\d+")
+# A release tag, or a prerelease's (`-rc.<N>`). A prerelease is fetched like a release, also
+# of this version: the code of each prerelease of a version may differ from this one's.
+RELEASE = re.compile(r"v\d+\.\d+\.\d+(?:-rc\.[1-9]\d*)?")
 # A branch name, fetched as refs/heads/<name>.
 BRANCH = re.compile(r"(?!refs/)[A-Za-z0-9_][A-Za-z0-9._/-]*")
 REPOSITORY = re.compile(r"[A-Za-z0-9-]+/[A-Za-z0-9._-]+")

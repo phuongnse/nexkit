@@ -384,6 +384,40 @@ MUTANTS = {
         )
 """,
     },
+    # A move that finds a conflict round still marked counts it, as a round that ran. The
+    # conformance suite sees it (a person's push or the host's stop while it waits to run again).
+    "moved-conflict-round-counts": {
+        "path": PLUMBING,
+        "old": """                if "conflictRound" in self.s["rounds"]:
+                    self.end_round(False)""",
+        "new": """                if "conflictRound" in self.s["rounds"]:
+                    self.end_round(True)""",
+    },
+    # A person's fix or review request counts the conflict round that waits to run again. The
+    # conformance suite sees it.
+    "request-counts-a-waiting-conflict-round": {
+        "path": EVENTS,
+        "old": """        waits = rounds.get("toCount") or rounds.get("conflictRound")""",
+        "new": """        waits = rounds.get("toCount")""",
+    },
+    # A go counts the conflict round that waits to run again, which it replaces. The
+    # conformance suite sees it.
+    "go-counts-a-waiting-conflict-round": {
+        "path": EVENTS,
+        "old": """            self.end_round(not again)
+            self.start_change()""",
+        "new": """            self.end_round(True)
+            self.start_change()""",
+    },
+    # A plan counts the conflict round that waits to run again, which it replaces. The
+    # conformance suite sees it.
+    "plan-counts-a-waiting-conflict-round": {
+        "path": EVENTS,
+        "old": """            self.end_round(not self.waits_to_run_again())
+            self.start_plan()""",
+        "new": """            self.end_round(True)
+            self.start_plan()""",
+    },
     # An automatic fix round that ends as `upToDate` gives its count back. The conformance suite
     # and the walker see it.
     "up-to-date-keeps-the-count": {

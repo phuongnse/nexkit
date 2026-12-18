@@ -16,7 +16,7 @@ The usual path runs through `new`, `planning`, `awaitingApproval`, `working`, `c
 | `new` | Waits to be started | `planning`, `working`, `checking`, and `fixing` for an item with a change, on a person's go or fix request; `split` when a part of a split that a writer stated ends |
 | `planning` | An agent writes a plan | `awaitingApproval`, `working` or `fixing`, `split`, `noChange`, `failed` |
 | `awaitingApproval` | Waits for approval, or for answers to questions | `planning`, `working` or `fixing`, `split`, `noChange`, `dropped` |
-| `working` | An agent makes the change | `checking`, `awaitingApproval`, `planning`, `noChange`, `failed` |
+| `working` | An agent makes the change | `checking`, `awaitingApproval`, `planning`, `noChange`, `failed`, and `fixing` on a person's go that takes over a conflict round that waits to run again after the change was made again |
 | `checking` | The host's checks run | `reviewing`, `fixing`, `ready`, `failed` |
 | `reviewing` | A second agent reviews the change | `ready`, `accepting`, `fixing`, `failed` |
 | `fixing` | An agent fixes failures and findings, or its round waits to start | `checking`, `awaitingApproval`, `planning`, `working`, `ready`, `accepting`, `failed` |

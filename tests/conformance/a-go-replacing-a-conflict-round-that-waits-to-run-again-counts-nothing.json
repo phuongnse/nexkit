@@ -1,0 +1,129 @@
+{
+  "policies": {
+    "conflicts": "redo",
+    "conflictRounds": 3
+  },
+  "steps": [
+    {
+      "event": {
+        "kind": "created"
+      },
+      "state": "new",
+      "changed": true
+    },
+    {
+      "event": {
+        "kind": "requested",
+        "what": "go"
+      },
+      "state": "working",
+      "changed": true,
+      "actions": [
+        "runAgent"
+      ]
+    },
+    {
+      "event": {
+        "kind": "actionFinished",
+        "action": "runAgent",
+        "result": "@agent:implement"
+      },
+      "state": "working",
+      "changed": true,
+      "actions": [
+        "publish"
+      ]
+    },
+    {
+      "event": {
+        "kind": "actionFinished",
+        "action": "publish",
+        "result": {
+          "change": {
+            "id": "308",
+            "version": "v1"
+          },
+          "refused": null,
+          "observed": {
+            "changeId": "308",
+            "version": "v1",
+            "conflicts": true,
+            "merged": false,
+            "empty": false
+          }
+        }
+      },
+      "state": "working",
+      "changed": true,
+      "actions": [
+        "replaceChange"
+      ],
+      "expect": {
+        "rounds.conflicts": 0,
+        "rounds.conflictRound": true
+      }
+    },
+    {
+      "event": {
+        "kind": "actionFinished",
+        "action": "replaceChange",
+        "result": {
+          "change": {
+            "id": "309",
+            "version": "v1"
+          },
+          "observed": {
+            "changeId": "309",
+            "version": "v1",
+            "conflicts": false,
+            "merged": false,
+            "empty": false
+          }
+        }
+      },
+      "state": "working",
+      "changed": true,
+      "actions": [
+        "runAgent"
+      ]
+    },
+    {
+      "event": {
+        "kind": "actionFinished",
+        "action": "runAgent",
+        "result": "@transient"
+      },
+      "state": "working",
+      "changed": true,
+      "actions": [
+        "wait"
+      ],
+      "expect": {
+        "rounds.conflicts": 0,
+        "rounds.conflictRound": true,
+        "again.transient": 1
+      },
+      "note": "The conflict round's implement run stopped on a transient error and waits to run again: nothing is counted."
+    },
+    {
+      "event": {
+        "kind": "requested",
+        "what": "go"
+      },
+      "state": "fixing",
+      "changed": true,
+      "actions": [
+        "cancel",
+        "runAgent"
+      ],
+      "expect": {
+        "rounds.conflicts": 0,
+        "waits": []
+      },
+      "absent": [
+        "rounds.conflictRound"
+      ],
+      "note": "A go replaces the conflict round that waited to run again, and it counts nothing."
+    }
+  ]
+}

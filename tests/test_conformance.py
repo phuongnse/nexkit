@@ -556,8 +556,9 @@ class ConformanceTest(unittest.TestCase):
                 "here",
             )
         # A transition the conflict policy does not lead to is not allowed.
-        self.assertNotIn(("working", "fixing"), allowed({"conflicts": "person"}, True))
-        self.assertIn(("working", "fixing"), allowed({"conflicts": "resolve"}, True))
+        self.assertNotIn(("working", "working"), allowed({"conflicts": "person"}, True))
+        self.assertIn(("working", "working"), allowed({"conflicts": "redo"}, True))
+        self.assertNotIn(("working", "working"), allowed({"conflicts": "resolve"}, True))
         # A conflict that finds no round left goes to a person, under `redo` as under `resolve`.
         self.assertIn(("working", "ready"), allowed({"conflicts": "redo"}, True))
         # The table names the failed checks that go to a person, which no conflict explains.

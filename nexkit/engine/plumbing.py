@@ -117,9 +117,11 @@ class Plumbing:
             if key in (("rounds", "automatic"), ("rounds", "toCount")):
                 self.end_round(True)
             elif key == ("rounds", "conflictRound"):
-                # Only when it is set: `end_round` ends the markers of both kinds of round.
+                # Still set: its agent gave no result (`finished_runAgent` counts that), so the
+                # round was taken over, lost or stopped, and counts nothing. Only when it is
+                # set: `end_round(False)` also ends the markers of a fix round.
                 if "conflictRound" in self.s["rounds"]:
-                    self.end_round(True)
+                    self.end_round(False)
             elif key[0] == "rounds":
                 self.s["rounds"].pop(key[1], None)
             elif key[0] == "asked":

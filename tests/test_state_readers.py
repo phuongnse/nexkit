@@ -245,6 +245,7 @@ READERS = {
     "report._updates_used": lambda gh, cfg: lambda: report._updates_used(gh, cfg, {"issue": 5}),
     "report._merged_again": merged_again,
     "report._requirements_guard": requirements_guard,
+    "status._issue_state": lambda gh, cfg: lambda: status._issue_state(gh.comments(5)),
     "status._stored_state": lambda gh, cfg: lambda: status._stored_state(gh, gh.pulls[6]),
 }
 

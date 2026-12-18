@@ -212,8 +212,9 @@ def impurities(module, source=None):
 
 
 def round_count_edits(source):
-    """Where `source` ends `rounds.automatic` or changes `rounds.counted`, as `(function, line,
-    what)`: a `pop` of "automatic", a `del` of its key, or an assignment to "counted"."""
+    """Where `source` ends `rounds.automatic` or `rounds.toCount` or changes `rounds.counted`, as
+    `(function, line, what)`: a `pop` of either marker, a `del` of its key, or an assignment to
+    "counted"."""
     found = []
 
     def key(node):
@@ -228,13 +229,13 @@ def round_count_edits(source):
             and node.func.attr == "pop"
             and node.args
             and isinstance(node.args[0], ast.Constant)
-            and node.args[0].value == "automatic"
+            and node.args[0].value in ("automatic", "toCount")
         ):
-            found.append((function, node.lineno, "pops automatic"))
+            found.append((function, node.lineno, f"pops {node.args[0].value}"))
         if isinstance(node, ast.Delete):
             for target in node.targets:
-                if key(target) == "automatic":
-                    found.append((function, node.lineno, "deletes automatic"))
+                if key(target) in ("automatic", "toCount"):
+                    found.append((function, node.lineno, f"deletes {key(target)}"))
         targets = (
             node.targets
             if isinstance(node, ast.Assign)
@@ -277,10 +278,15 @@ class RoundCountTest(unittest.TestCase):
                 '    rounds["counted"] -= 1',
                 "def d(self):",
                 '    rounds["counted"] = 0',
+                "def e(self):",
+                '    self.s["rounds"].pop("toCount", None)',
+                "def f(self):",
+                '    del rounds["toCount"]',
             ]
         )
         self.assertEqual(
-            [function for function, _, _ in round_count_edits(source)], ["a", "b", "c", "d"]
+            [function for function, _, _ in round_count_edits(source)],
+            ["a", "b", "c", "d", "e", "f"],
         )
 
 
@@ -370,12 +376,12 @@ class ProgramTest(unittest.TestCase):
         }
         stepped = engine.answer({**request(event=tick), "call": "step", "state": old})
         self.assertNotIn("error", stepped)
-        self.assertEqual(stepped["state"]["schemaVersion"], 6)
+        self.assertEqual(stepped["state"]["schemaVersion"], 7)
         self.assertEqual(old["schemaVersion"], 1)
         asked = json.loads((EXAMPLES / "calls" / "prompt.json").read_text())
         with mock.patch.object(engine.prompt, "answer", return_value={}) as answer:
             engine.answer({**asked, "state": old})
-        self.assertEqual(answer.call_args.args[0]["state"], {**old, "schemaVersion": 6})
+        self.assertEqual(answer.call_args.args[0]["state"], {**old, "schemaVersion": 7})
 
     def test_a_broken_state_of_version_1_is_refused_by_step_and_prompt(self):
         gold = Path(__file__).parent / "golden" / "state" / "v1"

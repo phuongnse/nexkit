@@ -28,6 +28,9 @@ This page is for people who change how a round counts, or who add a round. After
   wait, and one stopped at a usage limit with no reset. The engine ends every automatic round in
   one method, `end_round`: it keeps the count of a round that ran and gives back that of one that
   did not, and no other code lowers the count.
+
+  A round marked `rounds.toCount` holds no count yet: `end_round` counts it once when it ran, and
+  counts nothing when it did not.
 - **Diagnosis rounds.** The checks keep a digest of each failing check's name and failure signature, at most 300 of them. When a check after a fix round fails with the signature it had before, the fix round did not find its cause, so the next automatic fix round looks into that cause first: its `runAgent` names those checks in `diagnose`, the first ten of them.
   - Checks after no fix round, such as an implement round, a person's push or review request, keep only the checks that repeated and fail the same way again. A conflict round that resolves a conflict is a fix round, and its checks compare too. One that makes the change again has no earlier checks to compare.
   - Only an automatic fix round diagnoses, and so does the same round run again after a wait. A person's fix round, a conflict round and a round the engine's answers run again name no check.

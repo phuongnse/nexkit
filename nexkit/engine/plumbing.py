@@ -114,7 +114,7 @@ class Plumbing:
                 continue
             if stays is None and not (leaving == self.state != name):
                 continue
-            if key == ("rounds", "automatic"):
+            if key in (("rounds", "automatic"), ("rounds", "toCount")):
                 self.end_round(True)
             elif key[0] == "rounds":
                 self.s["rounds"].pop(key[1], None)
@@ -164,16 +164,21 @@ class Plumbing:
             self.end_round(False)
 
     def end_round(self, ran):
-        """End the automatic fix round under way, if there is one: drop `rounds.automatic`. A
-        round that did not run (`ran` false) gives back the count it holds, never below 0. It is
-        the only code that ends `automatic` or lowers `counted` (a test reads the source)."""
+        """End the automatic fix round under way, if there is one. A round marked `toCount`
+        holds no count yet: it counts once when it ran, and nothing when it did not. A round
+        marked `automatic` holds its count already: it gives it back when it did not run, never
+        below 0. It is the only code that ends either marker or lowers `counted` (a test reads
+        the source)."""
         rounds = self.s["rounds"]
+        if rounds.pop("toCount", None) and ran:
+            rounds["counted"] += 1
         if rounds.pop("automatic", None) and not ran:
             rounds["counted"] = max(rounds["counted"] - 1, 0)
 
     def automatic_round(self):
         """Whether an automatic fix round is under way."""
-        return bool(self.s["rounds"].get("automatic"))
+        rounds = self.s["rounds"]
+        return bool(rounds.get("toCount") or rounds.get("automatic"))
 
     def later(self, seconds):
         """The event's time `seconds` later, as the protocol writes a time."""

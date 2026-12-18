@@ -614,17 +614,23 @@ class GitHub:
         reads, memo = found.get("reads"), found.get("memo")
         if not isinstance(reads, dict) or not isinstance(memo, dict):
             return False
+        comments, issues = memo.get("comments") or {}, memo.get("issues") or {}
+        if not isinstance(comments, dict) or not isinstance(issues, dict):
+            return False
+        try:
+            kept_reads = [(u, self._valid_read(u, e)) for u, e in reads.items()]
+        except UnicodeEncodeError:
+            return False
+        kept_comments = [(k, _valid_comment_memo(k, e)) for k, e in comments.items()]
+        kept_issues = [(k, _valid_issue_memo(k, e)) for k, e in issues.items()]
         with self._lock:
-            for url, entry in reads.items():
-                kept = self._valid_read(url, entry)
+            for url, kept in kept_reads:
                 if kept:
                     self._etags.setdefault(url, kept)
-            for key, entry in (memo.get("comments") or {}).items():
-                kept = _valid_comment_memo(key, entry)
+            for key, kept in kept_comments:
                 if kept:
                     self._memo["comments"].setdefault(key, kept)
-            for key, entry in (memo.get("issues") or {}).items():
-                kept = _valid_issue_memo(key, entry)
+            for key, kept in kept_issues:
                 if kept:
                     self._memo["issues"].setdefault(key, kept)
         return True

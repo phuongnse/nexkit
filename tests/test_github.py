@@ -1319,6 +1319,17 @@ class SavedReadsTests(unittest.TestCase):
             "another repository": {**good, "repository": "acme/other"},
             "reads not an object": {**good, "reads": []},
             "memo not an object": {**good, "memo": []},
+            "comments memo a list": {**good, "memo": {"comments": ["x"], "issues": {}}},
+            "comments memo a string": {**good, "memo": {"comments": "x", "issues": {}}},
+            "issues memo a list": {**good, "memo": {"comments": {}, "issues": [1]}},
+            "issues memo a string": {**good, "memo": {"comments": {}, "issues": "x"}},
+            "a body with a lone surrogate": {
+                **good,
+                "reads": {
+                    **good["reads"],
+                    "https://api.github.com/repos/acme/app/issues/9": ['"e"', '"\ud800"'],
+                },
+            },
         }
         for name, content in cases.items():
             with self.subTest(name):

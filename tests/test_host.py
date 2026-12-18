@@ -2275,7 +2275,7 @@ class RefusedTest(HostCase):
     def test_an_unreadable_state_comment_leaves_its_item_to_a_person_and_holds_up_no_other(self):
         # A state document of a later schema, as an engine rolled back would find: it replaces
         # the stored one, and no second state comment is posted.
-        doc = {"schemaVersion": 8, "revision": 3, "item": "5", "newField": 1}
+        doc = {"schemaVersion": 9, "revision": 3, "item": "5", "newField": 1}
         data = base64.b64encode(json.dumps(doc).encode()).decode()
         stored, _ = item_state.read(self.gh, 5)
         self.gh.update_comment(stored["id"], f"### NexKit state\n\n{item_state.PREFIX}{data} -->")
@@ -7507,7 +7507,7 @@ class RoundStoredStateTest(RoundCase):
                 self.assertEqual(self.read()["revision"], before)
 
     def test_a_state_comment_the_schema_refuses_still_ends_the_report_for_a_person(self):
-        doc = {"schemaVersion": 8, "revision": 3, "item": "5", "newField": 1}
+        doc = {"schemaVersion": 9, "revision": 3, "item": "5", "newField": 1}
         data = base64.b64encode(json.dumps(doc).encode()).decode()
         [comment] = [c for c in self.gh.issue_comments[5] if item_state.PREFIX in c["body"]]
         comment["body"] = f"### NexKit state\n\n{item_state.PREFIX}{data} -->"

@@ -220,7 +220,7 @@ class EngineError(ValueError):
 def blank(item):
     """The state document of a work item before its `created` event."""
     return {
-        "schemaVersion": 7,
+        "schemaVersion": 8,
         "revision": 0,
         "item": item,
         "itemKind": "change",

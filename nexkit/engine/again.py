@@ -336,6 +336,21 @@ class Again:
         self.keep_person()
         self.do("wait", wait=wait["id"], until=until)
 
+    def finished_close(self, result, action):
+        """A close the host reports refused (`refused`, protocol 1.10) leaves the item final. The
+        engine asks for the same close again and stores attention `failed` with cause
+        `closeRefused`, with one notice: a refusal that comes while that attention stands asks
+        for the close again and sends no second one. A close result without `refused` clears that
+        attention and its notice. The item never leaves its final state (no `move`)."""
+        stands = (self.s["attention"] or {}).get("cause") == "closeRefused"
+        if result.get("refused"):
+            self.do("close", outcome=action["outcome"], finding=action["finding"])
+            if not stands:
+                self.need("failed", result["refused"], cause="closeRefused")
+        elif stands:
+            self.retract_notices()
+            self.s["attention"] = None
+
     def finished_cancel(self, result, action):
         # The cancelled action's late result changes nothing, so its spending comes here.
         self.spend(result)

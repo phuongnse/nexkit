@@ -4770,6 +4770,10 @@ def _blocked_words(attention, state, pull, base):
 
 
 def _failed_words(attention, state, pull, base):
+    if attention.get("cause") == "closeRefused":
+        # The engine ended the item, and GitHub refused NexKit's close: the step is the close.
+        do = report.ON_BASE_FAILED_NEED[0] if pull else report.NEEDS_PERSON["close_failed"][0]
+        return do, _engine_text("GitHub refused NexKit's close", attention)
     if pull:
         do = (
             f"read the last round's comment on #{pull} for why, then comment `/nexkit fix "

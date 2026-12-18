@@ -41,7 +41,7 @@ This section lists the actions the engine asks a host to carry out, and what eac
 | `accept` | Accepts the change: a merge, or an accept of a draft | `accepted`, or refused with a kind: `transient`, `waitingForChecks`, `checkFailed`, `behind`, `headMoved`, `conflict`, `notAccepted`, `needsPerson` or `untrusted`; for `checkFailed`, the item about a base failure, as `runChecks` gives it |
 | `createParts` | Makes the parts of a split, each blocked by the earlier parts it needs. A revision of a split (protocol 1.6) also names existing parts that a new part needs (`needsItems`), parts to rewrite (`change`) and open parts to close (`drop`). The engine sends a revision when `reviseSplits` is on: it always carries `change` and `drop`, even when both are empty, and a first split carries neither | The parts' ids, and for a revision the dropped parts that the host left open because they have an open change (`kept`) |
 | `withdrawChange` | Withdraws the change that a split replaces, such as closing it as superseded | Done |
-| `close` | Ends the work item with its outcome | Done |
+| `close` | Ends the work item with its outcome | Done, or the refusal the host met (`refused`, protocol 1.10) |
 | `cancel` | Stops an action that runs | Done |
 | `needPerson` | Tells the people who decide, once, with the reason and what they decide on (`ref`) | Done |
 | `show` | Shows, where people read the work, a plan (`plan`), a review (`review`) or the answers the engine gave to a plan's or a round's questions (`answers`). The protocol also allows `round`, `stop` and `notice`, which the engine never asks for | Done |

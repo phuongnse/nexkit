@@ -2263,5 +2263,148 @@ class SkipUnaffectedTests(unittest.TestCase):
         self.assertEqual(decision["setup"], setup_fingerprint([]))
 
 
+class LimitedHandoverTests(unittest.TestCase):
+    """A writer's comment command that GitHub's rate limit stops in `route`, with a reset that the
+    run waits for, is handed to the `maintain` job of the same run (`route.limited_handover`);
+    `_decide` re-raises the limit only for that comment."""
+
+    NOW = datetime(2026, 12, 18, 9, 0, tzinfo=UTC)
+
+    def setUp(self):
+        self.gh = FakeGitHub()
+        self.cfg = make_config()
+        self.gh.add_issue(5)
+        self.gh.add_issue(7)
+        self.gh.add_pull(6, 5)
+        reported(self.gh, self.cfg, 6, "a" * 40)
+        self.gh.add_pull(10, 8, branch="upgrade/nexkit")
+        self.gh.add_issue(8)
+
+    def limit(self, minutes=5, status=403):
+        reset = None if minutes is None else self.NOW + timedelta(minutes=minutes)
+        return GitHubError(status, "API rate limit exceeded for installation", reset)
+
+    def handover(self, event, error=None, cfg=None, name="issue_comment"):
+        error = self.limit() if error is None else error
+        cfg = self.cfg if cfg is None else cfg
+        return route_module.limited_handover(name, event, error, cfg, self.NOW)
+
+    def test_a_rate_limit_with_a_near_reset_is_a_stop_that_the_run_waits_for(self):
+        stop = route_module.limited_stop
+        self.assertTrue(stop(self.limit(5), self.cfg, self.NOW))
+        self.assertTrue(stop(self.limit(45), self.cfg, self.NOW))
+        self.assertTrue(stop(self.limit(5, status=429), self.cfg, self.NOW))
+        # A reset past the wait, or unknown, one that is not a rate limit, a refusal and a
+        # configuration that does not load or does not resume are not.
+        self.assertFalse(stop(self.limit(46), self.cfg, self.NOW))
+        self.assertFalse(stop(self.limit(None), self.cfg, self.NOW))
+        self.assertFalse(stop(GitHubError(502, "Bad gateway", self.NOW), self.cfg, self.NOW))
+        self.assertFalse(stop(GitHubError(403, "Resource not accessible"), self.cfg, self.NOW))
+        self.assertFalse(stop(self.limit(5), None, self.NOW))
+        off = make_config(usage_limit={"resume": False})
+        self.assertFalse(stop(self.limit(5), off, self.NOW))
+        self.assertFalse(stop(ValueError("limit"), self.cfg, self.NOW))
+
+    def test_a_writers_comment_command_is_handed_over_with_what_the_event_holds(self):
+        cases = (
+            (7, "/nexkit plan", False, "plan", ""),
+            (7, "/nexkit go with the cache", False, "go", "with the cache"),
+            (6, "/nexkit fix handle None", True, "fix", "handle None"),
+            (10, "/nexkit review", True, "review", ""),
+        )
+        for number, text, on_pull, command, note in cases:
+            with self.subTest(text):
+                event = comment_event(number, text, login="olivia", on_pull=on_pull, comment_id=31)
+                self.assertEqual(
+                    self.handover(event),
+                    {
+                        "action": "maintain",
+                        "task": "limited",
+                        "target": number,
+                        "on_pull": on_pull,
+                        "command": command,
+                        "note": note,
+                        "comment_id": 31,
+                        "actor": "olivia",
+                        "reset": "2026-12-18T09:05:00Z",
+                        "at": "2026-12-18T09:00:00Z",
+                    },
+                )
+
+    def test_nothing_else_is_handed_over(self):
+        ask = comment_event(7, "/nexkit plan")
+        self.assertIsNone(self.handover(ask, self.limit(46)))
+        self.assertIsNone(self.handover(ask, self.limit(None)))
+        self.assertIsNone(self.handover(ask, GitHubError(502, "Bad gateway")))
+        self.assertIsNone(self.handover(ask, cfg=make_config(usage_limit={"resume": False})))
+        self.assertIsNone(self.handover(comment_event(7, "Thanks, that looks right")))
+        self.assertIsNone(self.handover(comment_event(7, "/nexkit trust")))
+        self.assertIsNone(self.handover(comment_event(7, "/nexkit plan", user_type="Bot")))
+        # A command that the item's kind refuses gets that reply, not a restart.
+        self.assertIsNone(self.handover(comment_event(7, "/nexkit review")))
+        self.assertIsNone(self.handover(comment_event(6, "/nexkit plan", on_pull=True)))
+        edited = {**ask, "action": "edited"}
+        self.assertIsNone(self.handover(edited))
+        # A *Request changes* review and NexKit's own dispatch keep their handling.
+        review = {"action": "submitted", "review": {"state": "changes_requested"}}
+        self.assertIsNone(self.handover(review, name="pull_request_review"))
+        dispatch = {"inputs": {"command": "plan", "number": "7", "auto": "resume:githubLimit"}}
+        self.assertIsNone(self.handover(dispatch, name="workflow_dispatch"))
+
+    def test_the_hand_over_makes_no_call_to_github(self):
+        gh = mock.Mock(side_effect=AssertionError("a GitHub call"))
+        with mock.patch.object(route_module, "GitHubError", GitHubError):
+            self.assertIsNotNone(self.handover(comment_event(7, "/nexkit go")))
+        gh.assert_not_called()
+        # The function takes no client at all.
+        self.assertNotIn("gh", route_module.limited_handover.__code__.co_varnames)
+
+    def test_a_decision_re_raises_the_limit_only_for_a_comment_whose_reset_it_waits_for(self):
+        near = datetime.now(UTC) + timedelta(minutes=5)
+        near = GitHubError(403, "API rate limit exceeded for installation", near)
+        self.gh.comments_errors[7] = near
+        for command in ("plan", "go"):
+            with self.subTest(command), self.assertRaises(GitHubError) as raised:
+                route(
+                    self.gh, "issue_comment", comment_event(7, f"/nexkit {command}"), cfg=self.cfg
+                )
+            self.assertIs(raised.exception, near)
+        self.gh.comments_errors[10] = near
+        with self.assertRaises(GitHubError):
+            route(
+                self.gh,
+                "issue_comment",
+                comment_event(10, "/nexkit review", on_pull=True),
+                cfg=self.cfg,
+            )
+        for name, error in (
+            (
+                "far",
+                GitHubError(403, "API rate limit exceeded", datetime.now(UTC) + timedelta(hours=2)),
+            ),
+            ("unknown", GitHubError(403, "API rate limit exceeded for installation")),
+            ("server", GitHubError(502, "Bad gateway")),
+        ):
+            self.gh.comments_errors[7] = error
+            with self.subTest(name):
+                found = route(
+                    self.gh, "issue_comment", comment_event(7, "/nexkit plan"), cfg=self.cfg
+                )
+                self.assertEqual((found["action"], found["reply_to"]), ("none", 7))
+                self.assertTrue(found["reason"].startswith(host.UNREAD_DO), found)
+        self.gh.comments_errors[7] = near
+        with self.subTest("resume off"):
+            off = make_config(usage_limit={"resume": False})
+            found = route(self.gh, "issue_comment", comment_event(7, "/nexkit plan"), cfg=off)
+            self.assertTrue(found["reason"].startswith(host.UNREAD_DO), found)
+        with self.subTest("a dispatch"):
+            inputs = {"command": "plan", "number": "7", "note": "", "auto": "resume:githubLimit"}
+            found = route(
+                self.gh, "workflow_dispatch", {"sender": {"login": "bot"}}, inputs, cfg=self.cfg
+            )
+            self.assertEqual((found["action"], found["reply_to"]), ("none", 7))
+            self.assertTrue(found["reason"].startswith(host.UNREAD_DO), found)
+
+
 if __name__ == "__main__":
     unittest.main()

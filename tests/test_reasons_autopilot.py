@@ -113,6 +113,9 @@ CASES = {
     ("autopilot", "_handed_on", "do", 2): [
         ("next_without_command", ("post the command",)),
     ],
+    ("autopilot", "_handed_on", "<expr>", 1): [
+        ("limited_in_route", ("post the command",)),
+    ],
     ("host", "_lost_attention", "autopilot.LOST_DO", 1): [
         ("persons_command_lost", ("post the command",)),
     ],
@@ -656,6 +659,20 @@ class WaitCases(test_autopilot.AnswerAndSplitCase):
         # The step deletes the state comment, which holds the run as not started.
         self.delete_state(pipe.gh)
         return step["reason"], autopilot.UNSTARTED_DO, self.posted("plan")
+
+    def limited_in_route(self, option):
+        """A writer's `/nexkit plan` that GitHub's rate limit stopped in `route`: NexKit started it
+        once more (`maintain.limited_command`), and that start never ran. It starts no third time,
+        and the writer is told to comment the command again."""
+        self.fresh()
+        self.issue(5)
+        resume = {"command": "plan", "number": "5", "auto": "resume:githubLimit", "note": ""}
+        run = {"outcome": "paused", "next": resume, "limited": autopilot.LIMITED_IN_ROUTE}
+        comment = self.run_comment(5, "plan", status="continued", **run)
+        comment["updated_at"] = "2026-01-01T00:00:00Z"
+        step = self.assessed_at(5, datetime(2026, 1, 1, 7, tzinfo=UTC))
+        self.assertEqual(step["state"], "waits")
+        return step["reason"], host.UNREAD_DO, self.posted("plan")
 
     def next_without_command(self, option):
         pipe = self.started_once_more("review")

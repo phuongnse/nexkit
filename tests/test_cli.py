@@ -43,6 +43,7 @@ from nexkit.state import (
     setup_fingerprint,
     with_run,
 )
+from tests import support
 from tests.support import (
     APP,
     BOT_LOGIN,
@@ -1436,6 +1437,98 @@ class PipelineCommandTests(unittest.TestCase):
         """A plan of issue 5, and a writer's edit of the issue after it."""
         self.planned()
         self.gh.edit_issue(5, "Please add it, with a cache.", at="2099-01-01T00:00:00Z")
+
+    def limit(self, minutes=5):
+        """GitHub's rate limit, which resets `minutes` from now (never, for None)."""
+        reset = None if minutes is None else datetime.now(UTC) + timedelta(minutes=minutes)
+        return GitHubError(403, "API rate limit exceeded for installation", reset)
+
+    def writer_comment(self, body="/nexkit plan", number=5):
+        return {
+            "action": "created",
+            "issue": {"number": number},
+            "comment": {"id": 3, "body": body, "user": {"login": "alice", "type": "User"}},
+        }
+
+    def test_a_writers_command_that_the_rate_limit_stops_goes_to_the_maintain_job(self):
+        self.gh.comments_errors[5] = self.limit(5)
+        out = self.run_route("issue_comment", self.writer_comment())
+        decision = json.loads(out["decision"])
+        self.assertEqual(out["action"], "maintain")
+        self.assertEqual(
+            (decision["task"], decision["command"], decision["target"], decision["actor"]),
+            ("limited", "plan", 5, "alice"),
+        )
+        # The job sleeps until the reset, which is up to five minutes away, and a minute more.
+        wait = cli.limited_minutes(decision)
+        self.assertIn(wait, (4, 5))
+        self.assertEqual(out["maintain_timeout"], str(cli.MAINTAIN_MINUTES + wait + 1))
+        self.assertEqual(json.loads(out["config"])["checks"][0]["name"], "test")
+        # `route` wrote nothing: no reply, no reaction, no run comment, no state.
+        self.assertEqual((self.gh.reactions, self.gh.issue_comments[5]), ([], []))
+        self.assertEqual(self.gh.dispatches, [])
+
+    def test_a_stop_of_every_call_ends_the_route_job_without_an_error_and_writes_nothing(self):
+        refusing = support.Stopping(self.gh, error=self.limit(5), everything=True)
+        before = {number: list(found) for number, found in self.gh.issue_comments.items()}
+        with mock.patch.object(cli, "_gh", return_value=refusing):
+            out = self.run_route("issue_comment", self.writer_comment("/nexkit go with port 80"))
+        decision = json.loads(out["decision"])
+        self.assertEqual(
+            (out["action"], decision["task"], decision["note"]),
+            ("maintain", "limited", "with port 80"),
+        )
+        self.assertEqual(self.gh.issue_comments, before)
+        self.assertEqual((self.gh.reactions, self.gh.dispatches), ([], []))
+
+    def test_a_rate_limit_that_the_run_does_not_wait_for_keeps_the_reply_to_comment_again(self):
+        for name, error in (("far", self.limit(120)), ("unknown", self.limit(None))):
+            with self.subTest(name):
+                self.gh.issue_comments[5] = []
+                self.gh.comments_errors[5] = error
+                out = self.run_route("issue_comment", self.writer_comment())
+                self.assertEqual(out["action"], "none")
+                [reply] = [c for c in self.gh.issue_comments[5] if c["user"]["login"] == BOT_LOGIN]
+                self.assertTrue(reply["body"].startswith(host.UNREAD_DO), reply["body"])
+
+    def test_a_rate_limit_stops_a_command_that_is_not_a_comment_as_it_did_before(self):
+        self.gh.comments_errors[5] = self.limit(5)
+        inputs = {"command": "plan", "number": "5", "note": "", "auto": "resume:githubLimit"}
+        out = self.run_route("workflow_dispatch", {"inputs": inputs})
+        self.assertEqual(out["action"], "none")
+        self.assertTrue(self.gh.issue_comments[5][-1]["body"].startswith(host.UNREAD_DO))
+
+    def test_take_raises_only_the_rate_limit_that_the_run_waits_for(self):
+        cfg = self.config()
+        comment = self.writer_comment()
+        for name, error, event_name, event, raises in (
+            ("near", self.limit(5), "issue_comment", comment, True),
+            ("far", self.limit(120), "issue_comment", comment, False),
+            ("unknown", self.limit(None), "issue_comment", comment, False),
+            ("a server error", GitHubError(502, "Bad Gateway"), "issue_comment", comment, False),
+            ("not a command", self.limit(5), "issue_comment", self.writer_comment("Thanks"), False),
+            (
+                "a dispatch",
+                self.limit(5),
+                "workflow_dispatch",
+                {"inputs": {"command": "plan", "number": "5"}},
+                False,
+            ),
+        ):
+            for place in ("store_created", "take"):
+                with (
+                    self.subTest(name, place=place),
+                    mock.patch.object(host, "store_created", return_value=False),
+                    mock.patch.object(host, "take", return_value=[]),
+                    mock.patch.object(host, place, side_effect=error),
+                    contextlib.redirect_stdout(io.StringIO()) as printed,
+                ):
+                    if raises:
+                        with self.assertRaises(GitHubError):
+                            cli._take(self.gh, cfg, event_name, event)
+                    else:
+                        self.assertIsNone(cli._take(self.gh, cfg, event_name, event))
+                        self.assertIn("::warning::Could not take the events", printed.getvalue())
 
     def test_a_go_after_an_edit_says_in_its_run_comment_that_the_issue_changed_since_its_plan(self):
         self.plan_then_edit()

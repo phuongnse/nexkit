@@ -2747,6 +2747,34 @@ def _first_plan(gh, cfg, issue, record, start, write=False):
         return _step(issue, "waits", refused_reason(error))
 
 
+# The outcomes of a plan run that stopped. `report` sent each to the engine as a failure of the
+# plan (`host.stage_stopped`), which waits for a person, so none starts a plan by itself (D15).
+STOPPED_PLAN = ("agent_blocked", "agent_error", "retry_failed")
+
+
+def _plan_answered(gh, cfg, issue, last, start, comments, write=False):
+    """The step that answers the questions of a plan run `last` that stopped as blocked, when
+    autopilot may (`carries_on`): its answers and one new plan, as the engine decides it
+    (`host.plan_answered`), unless it answered the plan's questions just before (`asked_again`).
+    None for a plan that stopped on an error or with questions that a person decides, which waits
+    for that person. An issue whose start the engine refuses waits for a person, alone."""
+    from .host import Refused, plan_answered, refused_reason
+
+    found = answers(cfg, last.get("questions"))
+    if (
+        last.get("outcome") != "agent_blocked"
+        or found is None
+        or replans(last)
+        or protected_of(last)
+        or asked_again(comments)
+    ):
+        return None
+    try:
+        return plan_answered(gh, cfg, issue, found, start, write)
+    except Refused as error:
+        return _step(issue, "waits", refused_reason(error))
+
+
 def _after_plan(gh, cfg, issue, plan, last, record, start, comments, pull=None, write=False):
     """The step after the latest plan, which the engine decides (`host.after_plan`). An
     issue whose next step the engine refuses to decide waits for a person, alone."""
@@ -3210,7 +3238,13 @@ def _issue_outcome(gh, cfg, issue, where, found, last, plan, record, start, comm
         if _vouched_again(gh, issue, found[-1][0]):
             return _vouched(gh, cfg, issue, *found[-1], record, start, write=write)
         return _step(issue, "waits", last.get("attention") or UNTRUSTED_REASON)
-    if last is None or (plan is None and last["command"] != "go"):
+    if last and last["command"] == "plan" and last.get("outcome") in STOPPED_PLAN:
+        # The engine holds the stopped plan as failed. It starts no plan by itself (D15): a
+        # person decides, unless autopilot answers the plan's questions, which starts one new plan.
+        answered = _plan_answered(gh, cfg, issue, last, start, comments, write)
+        if answered:
+            return answered
+    elif last is None or (plan is None and last["command"] != "go"):
         return _first_plan(gh, cfg, issue, record, start, write)
     if last["command"] == "go":
         if last.get("outcome") == "issue_closed":
@@ -3271,7 +3305,8 @@ def carries_on(gh, cfg, decision, outcome, agent, ran=None, planned=None):
         return _stop_carried_on(gh, cfg, decision, agent, ran)
     if outcome != "agent_blocked":
         return False
-    # The blocked round of another stage, which no engine decision follows.
+    # The blocked plan, which the engine holds as failed. Autopilot answers it as the sweep does
+    # (`_stopped_plan`), with one new plan.
     found = {"questions": round_questions(agent)}
     if answers(cfg, found["questions"]) is None or replans(found):
         return False

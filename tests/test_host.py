@@ -36,7 +36,7 @@ from nexkit import (
 from nexkit import config as configuration
 from nexkit import report as reports
 from nexkit.github import GitHubError
-from nexkit.protocol.size import MOST
+from nexkit.protocol.size import LONGEST, MOST
 from nexkit.report import NO_CHANGE_PLAN, TOO_LARGE, report
 from nexkit.route import route
 from nexkit.state import (
@@ -89,6 +89,7 @@ from tests.test_report import (
 
 # The engine's own answer, which a test that stands in for it calls.
 ANSWER = program.call
+STOP = {"action": "implement", "issue": 5}
 ASKED = {
     "question": "Keep the cache?",
     "options": ["Keep it", "Drop it", "Close the issue"],
@@ -3116,12 +3117,23 @@ class FirstPlanTest(HostCase):
         self.sweep()
         self.assertEqual(self.started(), [("plan", 5)])
 
-    def test_a_failed_plan_without_a_plan_starts_through_the_engine_too(self):
+    def test_a_plan_that_stopped_on_an_error_waits_for_a_person_and_the_engine_hears_nothing(self):
         self.issue(5)
-        self.run_comment(5, "plan", status="failure", outcome="agent_error")
-        [request] = self.requests(5)
-        self.assertEqual(request["event"]["what"], "start")
-        self.assertEqual(self.step(5)["state"], "start")
+        self.run_comment(5, "plan", status="failure", outcome="agent_error", attention="Crashed.")
+        self.assertEqual(self.requests(5), [])
+        step = self.step(5)
+        self.assertEqual((step["state"], step["reason"]), ("waits", "Crashed."))
+
+    def test_a_plan_run_that_started_is_never_started_again(self):
+        self.issue(5)
+        self.run_comment(5, "plan", status="failure", outcome="publish_failed")
+        run = plan_running(self.gh, self.cfg, 5)["pending"]
+        # A plan run that has not started is the engine's own answer, which starts.
+        step = host.first_plan(self.gh, self.cfg, self.gh.issues[5], {}, {})
+        self.assertEqual((step["state"], step["command"]), ("start", "plan"))
+        restate(self.gh, 5, pending=[{**action, "started": True} for action in run])
+        with self.assertRaises(host.Unfit):
+            host.first_plan(self.gh, self.cfg, self.gh.issues[5], {}, {})
 
     def test_an_engine_that_refuses_or_starts_no_plan_leaves_the_issue_to_a_person(self):
         self.issue(5)
@@ -3973,15 +3985,17 @@ class AfterGoTest(HostCase):
         self.assertEqual((step["state"], step["command"]), ("start", "plan"))
         self.assertIn("collaborators commented after the stopped", step["reason"])
 
-    def go_stopped(self, number, agent, ran=None):
-        """`host.go_stopped` for the round of run `self.runs` that stopped with `agent`, storing
-        its answer, as `report` does. Gives what the engine sent and the actions it answered."""
+    def go_stopped(self, number, agent, ran=None, stage="implement"):
+        """`host.stage_stopped` for the `stage` run of run `self.runs` that stopped with `agent`,
+        storing its answer, as `report` does. Gives what the engine sent and the actions it
+        answered."""
         sent, spy = self.spy()
         with (
             mock.patch.dict(os.environ, {"GITHUB_RUN_ID": str(self.runs)}),
             mock.patch.object(host, "step", spy),
         ):
-            actions = host.go_stopped(self.gh, self.cfg, number, agent, ran, write=True)
+            decision = {"action": stage, "issue": number}
+            actions = host.stage_stopped(self.gh, self.cfg, decision, agent, ran, write=True)
         return sent, actions
 
     def test_a_blocked_round_s_result_is_stored_once_for_an_issue_with_no_plan(self):
@@ -4023,13 +4037,40 @@ class AfterGoTest(HostCase):
         self.assertEqual((sent, [(a["kind"], a["reason"]) for a in again]), ([], reason))
         self.assertEqual(item_state.read(self.gh, 5)[1], stored)
 
+    def test_a_blocked_plan_goes_to_the_engine_as_a_failure_with_its_blocker(self):
+        self.issue(5)
+        seed(self.gh, self.cfg, 5)
+        restate(self.gh, 5, state="planning", pending=[engine_run("plan", None)])
+        self.runs += 1
+        agent = {"status": "blocked", "stage": "plan", "output": {"blocker": "Which port?"}}
+        sent, actions = self.go_stopped(5, agent, stage="plan")
+        self.assertEqual(sent, ["actionFinished"])
+        stored = item_state.read(self.gh, 5)[1]
+        self.assertEqual(stored["state"], "failed")
+        self.assertEqual(stored["attention"]["reason"], "failed")
+        self.assertEqual([action["kind"] for action in actions], ["needPerson"])
+        # The text is the blocker's, and a second store sends nothing.
+        self.assertEqual(self.events[-1]["result"]["error"], "Which port?")
+        sent, _ = self.go_stopped(5, agent, stage="plan")
+        self.assertEqual(sent, [])
+
+    def test_a_plan_that_stopped_with_no_text_says_so_and_the_text_is_clipped(self):
+        cases = ((5, "", "The plan stopped."), (6, "x" * 5000, "x" * LONGEST["reason"]))
+        for number, text, wanted in cases:
+            self.issue(number)
+            seed(self.gh, self.cfg, number)
+            restate(self.gh, number, state="planning", pending=[engine_run("plan", None)])
+            self.runs += 1
+            self.go_stopped(number, {"status": "error", "error": text}, stage="plan")
+            self.assertEqual(self.events[-1]["result"]["error"], wanted)
+
     def test_a_stopped_round_with_no_state_or_configuration_is_refused(self):
         self.failed(5)
         with self.assertRaises(host.Refused):
-            host.go_stopped(self.gh, None, 5, {"status": "error"}, write=True)
+            host.stage_stopped(self.gh, None, STOP, {"status": "error"}, write=True)
         with mock.patch.object(host, "stored", return_value=(None, None)):
             with self.assertRaises(host.Refused):
-                host.go_stopped(self.gh, self.cfg, 5, {"status": "error"}, write=True)
+                host.stage_stopped(self.gh, self.cfg, STOP, {"status": "error"}, write=True)
 
     def test_a_writer_s_closing_comment_is_an_answer_and_a_reader_s_a_comment(self):
         cfg = pilot(answer="recommended")

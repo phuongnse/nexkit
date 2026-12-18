@@ -1633,11 +1633,23 @@ class TakenCommandTests(unittest.TestCase):
     def test_a_command_that_this_run_took_starts_the_stage_its_answer_names(self):
         planning, actions, _ = engine_step(self.first, self.asked)
         self.store(planning)
-        with mock.patch("nexkit.host.step", side_effect=AssertionError("sent a second time")):
+        real, sent = host.step, []
+
+        def only_began(state, event, found_policies):
+            # The command is not sent again: only the plan run's start is marked.
+            sent.append(event["kind"])
+            self.assertEqual(event["kind"], "actionStarted")
+            return real(state, event, found_policies)
+
+        with mock.patch("nexkit.host.step", only_began):
             found = self.route([(self.asked, actions)])
         self.assertEqual((found["action"], found["issue"]), ("plan", 7))
         self.assertEqual(found["comment_id"], 7)
-        self.assertEqual(item_state.read(self.gh, 7)[1], planning)
+        self.assertEqual(sent, ["actionStarted"])
+        stored = item_state.read(self.gh, 7)[1]
+        runs = [a for a in stored["pending"] if a["kind"] == "runAgent"]
+        self.assertEqual([(a["stage"], a["started"]) for a in runs], [("plan", True)])
+        self.assertEqual(stored["state"], planning["state"])
 
     def test_a_command_on_a_closed_issue_is_answered_closed_whatever_was_stored(self):
         waiting = {**self.first, "state": "awaitingApproval"}

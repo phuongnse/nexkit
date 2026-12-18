@@ -6564,6 +6564,115 @@ class ScenarioTests(unittest.TestCase):
         pipe.issue(5)
         self.assertEqual(pipe.play(), [("plan", 5), ("plan", 5)])
 
+    def writer_command(self, pipe, text):
+        """A writer's comment `text` on the issue, a little later than the one before, routed and
+        carried out as `route` and its run do. Returns the decision."""
+        pipe.minutes = getattr(pipe, "minutes", 0) + 5
+        at = (datetime.now(UTC) + timedelta(minutes=pipe.minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        asked = pipe.gh.human_comment(5, text, login="olivia", at=at)
+        event = {"action": "created", "issue": {"number": 5}, "comment": asked}
+        decision, _ = routed(pipe.gh, pipe.cfg, event)
+        if decision["action"] != "none":
+            pipe.carry_out(decision)
+        return decision
+
+    def test_autopilot_answers_a_plan_that_blocks_again_and_a_writers_plan_with_answers_starts(
+        self,
+    ):
+        # Walk 29 of the host walks: the plan's questions are answered, the plan that follows
+        # blocks, and the item waits for a person, whose `/nexkit plan <answers>` starts at once.
+        question = {"question": "Which port?", "options": ["8080", "9090"], "recommended": 1}
+        plans = itertools.count()
+
+        def script(pipe, inputs):
+            found = next(plans)
+            if found == 0:
+                return plan(questions=[question])
+            return blocked() if found == 1 else plan()
+
+        pipe = Pipeline(self, config(), script)
+        pipe.issue(5)
+        self.assertEqual(pipe.play(), [("plan", 5), ("plan", 5)])
+        self.assertEqual(len(pipe.gh.comments_matching(5, "answers for the owner")), 1)
+        self.assertEqual(len(pipe.gh.comments_matching(5, "@olivia a person is needed")), 1)
+        self.assertEqual(item_state.read(pipe.gh, 5)[1]["state"], "failed")
+        decision = self.writer_command(pipe, "/nexkit plan Use 8080")
+        self.assertEqual(decision["action"], "plan")
+        self.assertEqual([(c, n) for c, n, _ in pipe.played], [("plan", 5)] * 3)
+        # The plan that the writer's answers started was clean, so autopilot approves it.
+        self.assertEqual(item_state.read(pipe.gh, 5)[1]["state"], "working")
+        self.assertFalse(pipe.gh.comments_matching(5, "has not started"))
+
+    def test_a_writers_plan_that_stops_leaves_no_run_pending_and_the_next_plan_starts_at_once(self):
+        stops = {"agent_blocked": blocked(recommended=0), "agent_error": error()}
+        for name, stop in stops.items():
+            for pilot in (True, False):
+                with self.subTest(outcome=name, autopilot=pilot):
+                    runs = itertools.count()
+
+                    def script(pipe, inputs, stop=stop, runs=runs):
+                        return stop if next(runs) == 0 else plan()
+
+                    cfg = config() if pilot else config(autopilot={"enabled": False})
+                    pipe = Pipeline(self, cfg, script)
+                    pipe.issue(5)
+                    pipe.take_run(5)
+                    self.assertEqual(self.writer_command(pipe, "/nexkit plan")["action"], "plan")
+                    state = item_state.read(pipe.gh, 5)[1]
+                    self.assertEqual(state["state"], "failed")
+                    self.assertEqual([a for a in state["pending"] if a["kind"] == "runAgent"], [])
+                    again = self.writer_command(pipe, "/nexkit plan")
+                    self.assertEqual(again["action"], "plan")
+                    self.assertEqual([(c, n) for c, n, _ in pipe.played], [("plan", 5)] * 2)
+                    state = item_state.read(pipe.gh, 5)[1]
+                    self.assertEqual(state["state"], "working" if pilot else "awaitingApproval")
+                    # Nobody is told to wait for a sweep or to report a NexKit issue.
+                    for words in ("has not started", "report a NexKit issue", "wait for"):
+                        self.assertFalse(pipe.gh.comments_matching(5, words), words)
+
+    def test_autopilots_first_plan_that_errors_waits_for_a_person_and_starts_no_plan(self):
+        plans = itertools.count()
+
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                return error() if next(plans) == 0 else plan()
+            return done()
+
+        pipe = Pipeline(self, config(), script)
+        pipe.issue(5)
+        self.assertEqual(pipe.play(), [("plan", 5)])
+        self.assertEqual(len(pipe.gh.comments_matching(5, "@olivia a person is needed")), 1)
+        self.assertEqual(item_state.read(pipe.gh, 5)[1]["state"], "failed")
+        # Later sweeps start nothing and mention nobody again.
+        self.assertEqual(pipe.play(), [("plan", 5)])
+        self.assertEqual(len(pipe.gh.comments_matching(5, "@olivia a person is needed")), 1)
+        self.assertEqual(self.writer_command(pipe, "/nexkit plan")["action"], "plan")
+        self.assertEqual([(c, n) for c, n, _ in pipe.played], [("plan", 5)] * 2)
+
+    def test_a_plan_that_blocks_with_questions_autopilot_answers_gets_one_answer_and_one_new_plan(
+        self,
+    ):
+        plans = itertools.count()
+
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                return blocked() if next(plans) == 0 else plan()
+            return done()
+
+        pipe = Pipeline(self, config(), script)
+        pipe.issue(5)
+        self.assertEqual(pipe.play(), [("plan", 5), ("plan", 5), ("go", 5)])
+        [answered] = pipe.gh.comments_matching(5, "answers for the owner")
+        self.assertIn("Someone with gh downloads them", answered["body"])
+        self.assertFalse(pipe.gh.comments_matching(5, "@olivia a person is needed"))
+
+    def test_a_plan_that_blocks_again_after_autopilots_answers_waits_for_a_person(self):
+        pipe = Pipeline(self, config(), lambda pipe, inputs: blocked())
+        pipe.issue(5)
+        self.assertEqual(pipe.play(), [("plan", 5), ("plan", 5)])
+        self.assertEqual(len(pipe.gh.comments_matching(5, "answers for the owner")), 1)
+        self.assertEqual(len(pipe.gh.comments_matching(5, "@olivia a person is needed")), 1)
+
     def test_parts_of_a_split_plan_are_each_carried_through(self):
         parts = [
             {"title": "First part", "body": "A.", "depends_on": []},
@@ -7993,10 +8102,12 @@ class ScenarioTests(unittest.TestCase):
                 found = (decision["action"], decision["comment_id"])
                 self.assertEqual(found, ("plan", asked["id"]))
                 # The engine answered it once, when `take` stored its answer, and the state
-                # comment moved by that one revision.
+                # comment moved by that revision and by the one that marks the plan run as started.
                 self.assertEqual(group.answered.count(name), 1)
                 state = group.state()
-                self.assertEqual(state["revision"], before + 1)
+                self.assertEqual(state["revision"], before + 2)
+                [run] = [a for a in state["pending"] if a["kind"] == "runAgent"]
+                self.assertTrue(run["started"])
                 self.assertEqual(state["recentEvents"].count(name), 1)
                 self.assertEqual(state["state"], "planning")
                 # A remark's run, and a run again of the command, which an earlier run took,

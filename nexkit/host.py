@@ -30,7 +30,7 @@ close of an issue that blocks it (`afterFailure`). So does one that failed on an
 pull request, and not on time: the host sends it as an agent error, and the engine plans it again
 after a collaborator's comment or the same close. These decisions (`after_go`, `round_carried_on`)
 read the item's stored state alone. `report` sends the round's result on the stored `working`
-state, for every issue whether or not autopilot takes it (`go_stopped`), and an issue that
+state, for every issue whether or not autopilot takes it (`stage_stopped`), and an issue that
 autopilot does not take gets the policies without autopilot (`item_taken`). The sweep and the
 `step` run send it only while the stored state still waits for the implement run and does not
 hold the result's event yet, so no second result reaches the engine. A
@@ -999,7 +999,7 @@ def _ran_here(doc):
     in the same run after it stored a stop: None when they hold none, True when the newest is this
     run's, False when a later event came after it, such as a resume or a person's command. The
     one check of every function that sends a result once per run (`stage_transient`,
-    `stage_limited`, `setup_updated`, `go_stopped`, `stop_carried_on`)."""
+    `stage_limited`, `setup_updated`, `stage_stopped`, `stop_carried_on`)."""
     events = (doc or {}).get("recentEvents") or []
     if not any(_mine(name) for name in events):
         return None
@@ -2947,21 +2947,27 @@ def first_plan(gh, cfg, issue, record, start, write=False):
     """The step that starts the first plan of `issue`, which has none yet, as the engine decides
     it on the item's stored state alone (`stored`, `decide`): autopilot's `requested` start of
     the plan, with no person behind it, named `start-<n>-<revision>` after the stored revision,
-    so that a later start is never taken for a duplicate. When the stored state still holds the
-    plan run (its report never reached the engine, as after a plan that failed), the plan starts
-    again, and the engine is not asked. Otherwise the host first sends `blockerClosed` for each
-    blocker wait of the stored state whose blocker no longer blocks the issue (`_lifted_blockers`),
-    since GitHub gives the issue no event when its blocker closes, and then the start, all stored
-    as one revision. The plan runs only when the engine answers with a plan run; `start` is the
-    step's fields. `record` is
-    autopilot's record, which this decision no longer reads. With `write`, the engine's answer
-    is stored (`decide`). Raises `Refused`, with no configuration or no state to decide on."""
+    so that a later start is never taken for a duplicate. When the stored state still holds a
+    plan run that never started (the sweep's `_unrun` lets such a run go), that run is the
+    engine's own answer and the plan starts, and the engine is not asked. A plan run that started
+    is never started again here: a plan that stopped reaches the engine as a failure
+    (`stage_stopped`), so a run still stored as started is running or lost, which the sweep
+    handles, and the step raises `Unfit` (D15). Otherwise the host first sends `blockerClosed` for
+    each blocker wait of the stored state whose blocker no longer blocks the issue
+    (`_lifted_blockers`), since GitHub gives the issue no event when its blocker closes, and then
+    the start, all stored as one revision. The plan runs only when the engine answers with a plan
+    run; `start` is the step's fields. `record` is autopilot's record, which this decision no
+    longer reads. With `write`, the engine's answer is stored (`decide`). Raises `Refused`, with
+    no configuration or no state to decide on."""
     number = issue["number"]
     doc = stored(gh, cfg, number)[1] if cfg is not None else None
     if doc is None:
         raise Unfit("The item has no state to decide on.")
     view = _PlanView(issue, {}, {}, {}, start, None, None, [])
-    if any(a["kind"] == "runAgent" and a.get("stage") == "plan" for a in doc["pending"]):
+    held = [a for a in doc["pending"] if a["kind"] == "runAgent" and a.get("stage") == "plan"]
+    if held and held[0].get("started"):
+        raise Unfit("The item holds a plan run that started, which NexKit does not start again.")
+    if held:
         # The plan run is the engine's own answer, which the stored state still holds.
         return view.step("start", "no plan yet", command="plan", **start)
 
@@ -2982,6 +2988,30 @@ def first_plan(gh, cfg, issue, record, start, write=False):
     if any(a["kind"] == "runAgent" and a["stage"] == "plan" for _, acts in answers for a in acts):
         return view.step("start", "no plan yet", command="plan", **start)
     raise Unfit("The engine starts no plan for a new issue.")
+
+
+def plan_answered(gh, cfg, issue, found, start, write=False):
+    """The step that starts a new plan of `issue` after a plan stopped as blocked with questions
+    that autopilot answers with `found`, as the engine decides it on the item's stored state
+    alone: autopilot's `requested` plan, with no person behind it, named `start-<n>-<revision>`
+    as `first_plan` names its start. The stored state holds the stopped plan as `failed`
+    (`stage_stopped`), which a retry of the run could not take. The answers are posted, and the
+    plan starts, only when the engine answers with a plan run; `start` is the step's fields. With
+    `write`, the engine's answer is stored (`decide`). Raises `Refused`, with no configuration or
+    no state to decide on, and `Unfit` when the engine starts no plan."""
+    number = issue["number"]
+    doc = stored(gh, cfg, number)[1] if cfg is not None else None
+    if doc is None:
+        raise Unfit("The item has no state to decide on.")
+    name = f"start-{number}-{doc['revision']}"
+    fields = {"what": "plan", "by": None, "note": "", "plan": None}
+    event = _event("requested", number, None, name, **fields)
+    _, actions = decide(gh, cfg, number, event, write=write)
+    if not any(a["kind"] == "runAgent" and a["stage"] == "plan" for a in actions):
+        raise Unfit("The engine starts no plan after autopilot's answers.")
+    fields = {**start, "target": number, "note": autopilot.answer_note(found)}
+    reason = "autopilot answers the questions of the blocked plan"
+    return autopilot._step(issue, "start", reason, command="plan", answers=found, **fields)
 
 
 VOUCHED = "a writer vouched for it again"
@@ -3426,26 +3456,40 @@ def _carries_on(actions):
     return any(action["kind"] in ("runAgent", "close") for action in actions)
 
 
-def go_stopped(gh, cfg, number, agent, ran=None, write=False):
-    """The engine's actions after the `/nexkit go` of issue `number` stopped with the agent's
-    result `agent`, which the item's stored state, waiting for the implement run, takes: a
-    blocked round's result, with its questions and the protected paths its change needs, and for
-    any other failure an agent error, worded from the clipped text of `agent`. Time-outs and
-    transient stops are not sent here. Nothing is sent when the stored state holds no implement
-    run to answer, or already holds the event of this run (`report` stored it, or the sweep's
-    `after_go` did): the actions are then what the state holds (`_held`). With `write`, which the
-    `report` of the item's group passes, the answer is stored (`decide`). Raises `Refused`, with
-    no configuration or no state to decide on."""
+def stage_stopped(gh, cfg, decision, agent, ran=None, write=False):
+    """The engine's actions after the plan or the `/nexkit go` of `decision` stopped with the
+    agent's result `agent`, which the item's stored state, waiting for that stage's run, takes.
+    An implement run that stopped as blocked sends the round's result, with its questions and the
+    protected paths its change needs, and any other failure an agent error, worded from the
+    clipped text of `agent`. A plan run has no blocked status in its result, so it always goes as
+    an agent error, with the blocker's text of a blocked plan or the agent's error, clipped the
+    same way: the engine moves the item to `failed` with that text as its attention, and a
+    writer's next command starts at once. Transient stops are not sent here, nor are time-outs
+    of an implement run (`stop_carried_on`); a plan that ran out of time is. Nothing is sent when
+    the stored state holds no run of that stage to answer, or already holds the event of this run
+    (`report` stored it, or the sweep's `after_go` did): the actions are then what the state holds
+    (`_held`). With `write`, which the `report` of the item's group passes, the answer is stored
+    (`decide`). Raises `Refused`, with no configuration or no state to decide on."""
     from .report import _autopilot_fields
 
     agent = agent or {}
+    stage, number = decision["action"], decision["issue"]
+    if stage not in ("plan", "implement"):
+        raise Unfit(f"No stopped {stage} run is sent as a stage's stop.")
     doc = stored(gh, cfg, number)[1] if cfg is not None else None
     if doc is None:
         raise Unfit("The item has no state to decide on.")
-    waiting = any(a["kind"] == "runAgent" and a.get("stage") == "implement" for a in doc["pending"])
+    waiting = any(a["kind"] == "runAgent" and a.get("stage") == stage for a in doc["pending"])
     if not waiting or _ran_here(doc) is not None:
         return _held(doc)
-    if agent.get("status") == "blocked":
+    version = None
+    if stage == "plan":
+        output = agent.get("output") or {}
+        text = str(agent.get("error") or output.get("blocker") or "")
+        text = (text or "The plan stopped.")[: LONGEST["reason"]]
+        version = _plan_version(gh, cfg, number)
+        result = {**spent(ran), "changeVersion": version, "error": text, "output": None}
+    elif agent.get("status") == "blocked":
         found = _autopilot_fields(agent)
         run = {**found, "protected_paths": protected_of(agent.get("output"))}
         result = {**spent(ran), "output": round_output(run)}
@@ -3453,9 +3497,9 @@ def go_stopped(gh, cfg, number, agent, ran=None, write=False):
         text = str(agent.get("error") or "The round failed.")[: LONGEST["reason"]]
         result = {**spent(ran), "error": text, "output": None}
     event = _event(
-        "actionFinished", number, None, _run_event_id(), changeVersion=None, result=result
+        "actionFinished", number, None, _run_event_id(), changeVersion=version, result=result
     )
-    _, actions = decide(gh, cfg, number, event, action=("runAgent", "implement"), write=write)
+    _, actions = decide(gh, cfg, number, event, action=("runAgent", stage), write=write)
     return actions
 
 
@@ -3465,9 +3509,10 @@ def round_carried_on(gh, cfg, issue, decision, agent, ran=None, write=False):
     follows it on the item's stored state, which waits for the implement run, so that `report`
     mentions nobody. A wait for a person, the closing answer included, makes `report` mention
     them. With `write`, which the `report` of the item's group passes, the answer is stored
-    (`go_stopped`), unless `report` stored it before, and the sweep's `after_go` then does not
+    (`stage_stopped`), unless `report` stored it before, and the sweep's `after_go` then does not
     send the result again. Raises `Refused`."""
-    return _carries_on(go_stopped(gh, cfg, issue["number"], agent, ran, write))
+    stopped = {"action": "implement", "issue": issue["number"]}
+    return _carries_on(stage_stopped(gh, cfg, stopped, agent, ran, write))
 
 
 # -- a fix round that stopped, and a round that ran out of time --------------------------
@@ -3914,14 +3959,16 @@ def command(
 
 
 def _began_round(gh, cfg, item, pull, name, actions):
-    """Store `actionStarted` for the implement or fix round that the actions of the person's
+    """Store `actionStarted` for the plan, implement or fix run that the actions of the person's
     request `name` issued, as the run that carries it out begins. A dispatch reports its own start
     (`command`), but a person's comment or review gives the run no dispatch, so without this the
-    engine would take the round as not begun until it ends, and a writer's change made while it
-    runs would count as one that the round's note shows (`Events.requirements_changed`). It
-    changes nothing when a later event already replaced or ended the round."""
+    engine would take the run as not begun until it ends, a writer's change made while it runs
+    would count as one that the round's note shows (`Events.requirements_changed`), and a plan
+    that stopped would look unstarted, which the sweep lets go only after 30 minutes
+    (`command_refusal`). It changes nothing when a later event already replaced or ended the
+    run."""
     for action in actions:
-        if action["kind"] == "runAgent" and action["stage"] in ("implement", "fix"):
+        if action["kind"] == "runAgent" and action["stage"] in ("plan", "implement", "fix"):
             began = _event("actionStarted", item, None, f"{name}-started", action=action["id"])
             decide(gh, cfg, item, began, pull=pull, write=True)
             return

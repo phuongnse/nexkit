@@ -153,6 +153,12 @@ GO_STOPPED = {
     "publish_failed": f"read the publish job's log, remove the cause, then {PLAN_AGAIN} {LET_GO}",
     "retry_failed": f"once the cause has passed, {PLAN_AGAIN}",
 }
+# What to do after a plan that stopped as blocked with questions: the engine holds the item as
+# `failed`, where only `/nexkit plan` starts work, so `/nexkit go` is not offered.
+PLAN_ERROR = (
+    "read the error in the run's comment and log, remove its cause, then post the command again"
+)
+PLAN_BLOCKED = "answer the questions in the run's comment with `/nexkit plan <answers>`"
 NEEDS_PERSON = {
     "agent_blocked": (
         "answer the questions in the run's comment with `/nexkit plan <answers>`, or "
@@ -1272,6 +1278,9 @@ def needs_person(
     do, why = NEEDS_PERSON[outcome]
     if found.get("go"):
         do = GO_STOPPED.get(outcome, do)
+    elif found.get("plan") and outcome == "agent_error":
+        # The plan's stop reached the engine, so the command starts at once, with no sweep.
+        do = PLAN_ERROR
     if LET_GO in do and not found.get("taken", True):
         do = _without_sweep(do, bool(found.get("pull")))
     if outcome == "retry_failed" and found.get("stops") == 1:
@@ -1288,6 +1297,9 @@ def needs_person(
         do, why = BLOCKED_NOTHING
         if found.get("pull"):
             do = BLOCKED_NOTHING_PULL_DO
+    elif outcome == "agent_blocked" and found.get("plan"):
+        # A plan that stopped leaves the item `failed`, which only a new plan starts from.
+        do = PLAN_BLOCKED
     elif outcome == "agent_blocked" and found.get("pull") and autopilot.replans(found):
         do = autopilot.REPLAN_IN_PULL_DO
     elif outcome == "agent_blocked" and found.get("pull"):
@@ -3764,6 +3776,7 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
             found = {
                 "pull": bool(decision.get("pr")),
                 "go": action == "implement" and not decision.get("pr"),
+                "plan": action == "plan",
                 "taken": _taken(gh, cfg, decision["issue"]),
                 "questions": round_questions(agent),
                 "timed_out": bool((agent or {}).get("timed_out")),
@@ -3785,19 +3798,21 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
             if outcome == autopilot.UNTRUSTED_ROUND and action in ("implement", "fix"):
                 _untrusted_stop(gh, cfg, decision, reason)
             if (
-                action == "implement"
+                action in ("plan", "implement")
                 and not decision.get("pr")
                 and agent
                 and not error
-                and not agent.get("timed_out")
+                # A time-out of a `/nexkit go` goes through `_stop_carried_on`; a plan's has no
+                # other path to the engine, so it is sent here as an agent error.
+                and (action == "plan" or not agent.get("timed_out"))
                 and outcome in ("agent_blocked", "agent_error")
             ):
-                # The result of a stopped `/nexkit go` reaches the item's state for every issue,
-                # so that a writer's answers start the round again and the sweep decides on it.
+                # The result of a stopped plan or `/nexkit go` reaches the item's state for every
+                # issue, so that a writer's next command starts at once and the sweep decides on it.
                 from . import host
 
                 try:
-                    host.go_stopped(gh, cfg, decision["issue"], agent, agent_ran, write=True)
+                    host.stage_stopped(gh, cfg, decision, agent, agent_ran, write=True)
                 except (host.Refused, GitHubError) as exc:
                     print(f"::warning::{autopilot.logged(host.refused_reason(exc))}")
             if reason and autopilot.carries_on(gh, cfg, decision, outcome, agent, ran=agent_ran):

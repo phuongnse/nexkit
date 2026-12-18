@@ -76,9 +76,13 @@ GitHub gives an issue no event when its blocker closes, so a state stored while 
 keeps waiting for it. The first plan of an issue therefore sends the close of each stored blocker
 that no longer blocks it, named `blocker-<n>`, before its start, and stores both as one answer.
 
-### Store a stopped `/nexkit go`'s result
+### Store a stopped plan's or `/nexkit go`'s result
 
-The `report` of a `/nexkit go` with no pull request that stopped as blocked, or failed on an error that was neither transient nor a time-out, stores its result for every issue, whether or not autopilot takes it and whether or not it has a plan (`host.go_stopped`). A blocked round then waits for answers from `/nexkit go <answers>` or `/nexkit plan <answers>`. A failed round waits in `failed` for `/nexkit plan`. A later sweep decides on that result (`after_go`) and sends nothing again.
+The `report` of a plan, or of a `/nexkit go` with no pull request, that stopped as blocked, or failed on an error that was not transient, stores its result for every issue, whether or not autopilot takes it (`host.stage_stopped`). A `/nexkit go` that ran out of time is stored by its own path. A plan that ran out of time is stored here. A blocked round waits for answers from `/nexkit go <answers>` or `/nexkit plan <answers>`. A failed round waits in `failed` for `/nexkit plan`.
+
+The plan result has no blocked status, so a stopped plan goes to the engine as an agent error, with its blocker or its error as the text. The item is then `failed`, and a writer's `/nexkit plan` starts at once. A writer's own `/nexkit plan` is stored as started, as a `/nexkit go` or `/nexkit fix` is (`host._began_round`).
+
+A later sweep decides on that result (`after_go`, or for a plan the sweep's answer to a blocked plan) and sends nothing again. For a plan that blocked with questions that autopilot may answer, the sweep posts the answers and starts one new plan, which it asks the engine for as `requested` (`host.plan_answered`). A stopped plan never starts again by itself (`host.first_plan`).
 
 A round keeps the policies it started with. `take` and a person's command start the round of an issue that autopilot does not take under the policies without autopilot, so the engine never answers its questions, plans again or splits for nobody to carry it out.
 

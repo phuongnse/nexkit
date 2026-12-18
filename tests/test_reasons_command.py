@@ -31,7 +31,7 @@ from tests import reasons
 from tests.support import plan_running, store_fields
 from tests.test_host import engine_run, round_stored
 from tests.test_reasons_outcomes import OutcomeCase, config, config_off
-from tests.test_report import HEAD, decision
+from tests.test_report import HEAD
 from tests.test_route import ready_round, stored_plan
 
 PULL = 6
@@ -117,9 +117,16 @@ class CommandCase(OutcomeCase):
 
     # A run that has not started.
 
+    def unstarted_plan(self, cfg):
+        """The plan run that the engine left pending and that no job started, as when GitHub never
+        ran its dispatch. A plan that stops is sent to the engine and leaves no run pending."""
+        self.without_pull()
+        plan_running(self.gh, cfg, 5)
+
     def unstarted_taken(self):
-        stop = self.agent_error_in(decision("plan"), config())
-        return self.asked(stop.cfg, "plan", again="plan")
+        cfg = config()
+        self.unstarted_plan(cfg)
+        return self.asked(cfg, "plan", again="plan")
 
     def unstarted_fix(self, cfg):
         """A fix round whose report ended its run, stored again as the dispatch of a round that
@@ -138,8 +145,9 @@ class CommandCase(OutcomeCase):
         return self.asked(stop.cfg, "review", PULL)
 
     def unstarted_off(self):
-        stop = self.agent_error_off()
-        return self.asked(stop.cfg, "plan")
+        cfg = config_off()
+        self.unstarted_plan(cfg)
+        return self.asked(cfg, "plan")
 
     # A pull request with no run pending.
 

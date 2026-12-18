@@ -24,6 +24,7 @@ from nexkit.report import (
     criterion_status,
     linked_line,
     merge_pull,
+    merge_waiting,
     needs_person,
     place,
     post_review,
@@ -637,11 +638,49 @@ class SplitGuardTests(ReportCase):
                 kinds = [a["kind"] for a in item_state.read(self.gh, 5)[1]["pending"]]
                 self.assertEqual(kinds, ["accept"])
 
-    def test_a_transient_stop_on_a_later_merge_try_still_stops_it_for_a_person(self):
+    def test_a_transient_stop_on_a_later_merge_try_waits_as_split_waiting(self):
         """A merge that a sweep or an approval tries again (`merge_waiting`) is not raised, since
-        nothing runs it again. A later change may handle it."""
+        nothing runs it again. It waits as `split_waiting`, and the sweep tries it once more."""
         self.target["tried_again"] = True
-        error = GitHubError(403, "API rate limit exceeded for installation ID 1")
+        reset = datetime(2026, 12, 18, 1, 1, tzinfo=UTC)
+        for error in (
+            GitHubError(403, "API rate limit exceeded for installation ID 1", reset),
+            GitHubError(502, "Bad Gateway"),
+        ):
+            with self.subTest(error=str(error)):
+                with mock.patch.object(autopilot, "split_above", side_effect=error):
+                    outcome, text = self.merge()
+                self.assertEqual((outcome, self.gh.merged), (autopilot.SPLIT_WAITING, []))
+                self.assertIsNone(needs_person(outcome, self.cfg, found={"pull": True}))
+                kinds = [a["kind"] for a in item_state.read(self.gh, 5)[1]["pending"]]
+                self.assertEqual(kinds, ["accept"])
+                self.assertIn(str(error), text)
+                self.assertIn("next sweep", text)
+                self.assertEqual(f"{reset:%H:%M} UTC" in text, error.status == 403)
+
+    def test_a_transient_stop_on_a_later_try_leaves_a_round_waiting_with_no_mention(self):
+        for error in (
+            GitHubError(403, "API rate limit exceeded for installation ID 1"),
+            GitHubError(502, "Bad Gateway"),
+        ):
+            with self.subTest(error=str(error)):
+                self.gh.issue_comments[6].clear()
+                comment = self.gh.round_comment(
+                    6, 1, HEAD, "passed", outcome="merge_refused", attention="a person is needed"
+                )
+                step = {"pull": 6, "number": 5, "round_comment": comment["id"], "base": "main"}
+                with mock.patch.object(autopilot, "split_above", side_effect=error):
+                    merge_waiting(self.gh, self.cfg, step, WORKFLOW, "main")
+                run = self.gh.run_comments(6)[-1]["run"]
+                self.assertEqual(run["outcome"], autopilot.SPLIT_WAITING)
+                self.assertNotIn("attention", run)
+                self.assertEqual(self.gh.merged, [])
+                for number in (5, 6):
+                    self.assertEqual(self.gh.comments_matching(number, "@"), [])
+
+    def test_an_error_that_does_not_end_by_itself_on_a_later_try_stops_the_merge_for_a_person(self):
+        self.target["tried_again"] = True
+        error = GitHubError(403, "Resource not accessible by integration")
         with mock.patch.object(autopilot, "split_above", side_effect=error):
             outcome, _ = self.merge()
         self.assertEqual((outcome, self.gh.merged), ("merge_refused", []))

@@ -1470,6 +1470,29 @@ class PipelineCommandTests(unittest.TestCase):
         self.assertEqual((self.gh.reactions, self.gh.issue_comments[5]), ([], []))
         self.assertEqual(self.gh.dispatches, [])
 
+    def test_a_held_approval_gets_a_maintain_timeout_that_covers_its_sleep(self):
+        self.gh.add_pull(9, 5)
+        event = {
+            "inputs": {"command": "step", "number": "5", "note": "approval 9 77", "auto": "false"}
+        }
+        cases = (
+            ("a reset in 5 minutes", self.limit(5), (4, 5)),
+            ("an unknown reset", self.limit(None), (5,)),
+            ("a server error", GitHubError(503, "Service Unavailable"), (5,)),
+        )
+        for name, error, minutes in cases:
+            with self.subTest(name):
+                self.gh.reviews_errors[9] = error
+                out = self.run_route("workflow_dispatch", event)
+                decision = json.loads(out["decision"])
+                self.assertEqual((out["action"], decision["task"]), ("maintain", "held"))
+                wait = cli.held_minutes(decision)
+                self.assertIn(wait, minutes)
+                # The job sleeps for `wait` minutes, and a minute more is its margin.
+                self.assertEqual(out["maintain_timeout"], str(cli.MAINTAIN_MINUTES + wait + 1))
+                # `route` wrote nothing: the waiting line is the `maintain` job's.
+                self.assertEqual(self.gh.issue_comments.get(9, []), [])
+
     def test_a_stop_of_every_call_ends_the_route_job_without_an_error_and_writes_nothing(self):
         refusing = support.Stopping(self.gh, error=self.limit(5), everything=True)
         before = {number: list(found) for number, found in self.gh.issue_comments.items()}

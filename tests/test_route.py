@@ -35,6 +35,7 @@ from nexkit.state import (
     render_state,
     setup_fingerprint,
 )
+from nexkit.usage import iso, parse_iso
 from tests import support
 from tests.support import APP, BOT_LOGIN, FakeGitHub, make_config, profile_config, with_claude
 from tests.test_host import ACCEPT_ATTENTION, engine_run, restate, round_stored
@@ -2457,7 +2458,8 @@ class PersonStoppedTests(unittest.TestCase):
         self.gh.pr_reviews[9] = [
             {"id": 77, "state": "APPROVED", "user": {"login": "olivia"}, "commit_id": "a" * 40}
         ]
-        self.error = GitHubError(503, "Service Unavailable")
+        # A 404 does not end by itself, so it gets the reply at once.
+        self.error = GitHubError(404, "Not Found")
 
     def step(self, note):
         inputs = {"command": "step", "number": "5", "note": note, "auto": "false"}
@@ -2466,7 +2468,7 @@ class PersonStoppedTests(unittest.TestCase):
     def check(self, decision, place, *words):
         self.assertEqual(decision["action"], "none")
         self.assertEqual(decision["reply_to"], place)
-        for word in ("Service Unavailable", *words):
+        for word in ("Not Found", *words):
             self.assertIn(word, decision["reason"])
         self.assertNotIn("@", outside_code(decision["reason"]))
 
@@ -2500,6 +2502,118 @@ class PersonStoppedTests(unittest.TestCase):
         }
         decision = route(self.gh, "issue_comment", event, cfg=self.cfg)
         self.check(decision, 5, "#5 for the edit", "Approve the NexKit pull request of #5")
+
+    def stops(self, error):
+        """The decision of each of the four exits when `error` stops its first read, by kind."""
+        found = {}
+        edit = {
+            "action": "edited",
+            "issue": {"number": 5},
+            "comment": self.gh.comment(5, self.PLAN),
+            "sender": {"login": "olivia", "type": "User"},
+        }
+        self.gh.reviews_errors[9] = error
+        found["approval"] = self.step("approval 9 77")
+        del self.gh.reviews_errors[9]
+        with mock.patch.object(self.gh, "can_write", side_effect=error):
+            found["role"] = self.step("approval 9 77")
+        self.gh.pull_errors[9] = error
+        found["confirmation"] = self.step(route_module.CRITERIA.format(9, "a" * 40))
+        del self.gh.pull_errors[9]
+        self.gh.comments_errors[5] = error
+        found["edit"] = route(self.gh, "issue_comment", edit, cfg=self.cfg)
+        del self.gh.comments_errors[5]
+        return found
+
+    def test_a_rate_limit_hands_each_exit_to_the_maintain_job(self):
+        reset = datetime.now(UTC) + timedelta(minutes=5)
+        error = GitHubError(403, "API rate limit exceeded for installation", reset)
+        places = {"approval": 9, "role": 9, "confirmation": 9, "edit": 5}
+        retries = {
+            "approval": {"issue": 5, "pr": 9, "review": 77},
+            "role": {"issue": 5, "pr": 9, "review": 77},
+            "confirmation": {"issue": 5, "pr": 9, "head": "a" * 40},
+        }
+        for kind, decision in self.stops(error).items():
+            with self.subTest(kind):
+                self.assertEqual((decision["action"], decision["task"]), ("maintain", "held"))
+                self.assertEqual((decision["kind"], decision["place"]), (kind, places[kind]))
+                self.assertTrue(decision["rate_limited"])
+                self.assertEqual(parse_iso(decision["reset"]), parse_iso(iso(reset)))
+                if kind in retries:
+                    self.assertEqual(decision["retry"], retries[kind])
+                else:
+                    self.assertEqual(decision["retry"]["issue"], 5)
+                    self.assertEqual(decision["retry"]["actor"], "olivia")
+                json.dumps(decision)
+
+    def test_a_server_error_or_a_rate_limit_with_no_reset_hands_over_with_no_reset(self):
+        for error in (GitHubError(503, "Service Unavailable"), GitHubError(0, "no connection")):
+            for kind, decision in self.stops(error).items():
+                with self.subTest(kind, error=str(error)):
+                    self.assertEqual(decision["task"], "held")
+                    self.assertIsNone(decision["reset"])
+                    self.assertFalse(decision["rate_limited"])
+        unknown = GitHubError(429, "Too Many Requests")
+        for kind, decision in self.stops(unknown).items():
+            with self.subTest(kind, error="no reset"):
+                self.assertEqual(decision["task"], "held")
+                self.assertIsNone(decision["reset"])
+                self.assertTrue(decision["rate_limited"])
+
+    def test_a_reset_more_than_45_minutes_away_gets_the_reply_naming_it(self):
+        reset = datetime.now(UTC) + timedelta(minutes=60)
+        error = GitHubError(403, "API rate limit exceeded for installation", reset)
+        for kind, decision in self.stops(error).items():
+            with self.subTest(kind):
+                self.assertEqual(decision["action"], "none")
+                self.assertIn(f"resets at {reset:%H:%M} UTC", decision["reason"])
+                self.assertNotIn("@", outside_code(decision["reason"]))
+
+    def test_a_second_stop_always_gets_the_reply(self):
+        near = datetime.now(UTC) + timedelta(minutes=5)
+        error = GitHubError(403, "API rate limit exceeded for installation", near)
+        for kind, decision in self.stops(error).items():
+            with self.subTest(kind):
+                hand = decision
+                self.gh.reviews_errors[9] = error
+                self.gh.pull_errors[9] = error
+                self.gh.comments_errors[5] = error
+                with mock.patch.object(self.gh, "can_write", side_effect=error):
+                    again = route_module.held_again(self.gh, hand)
+                self.gh.reviews_errors.clear()
+                self.gh.pull_errors.clear()
+                self.gh.comments_errors.clear()
+                self.assertEqual(again["action"], "none")
+                self.assertEqual(again["reply_to"], hand["place"])
+                self.assertIn(f"resets at {near:%H:%M} UTC", again["reason"])
+                self.assertNotIn("@", outside_code(again["reason"]))
+
+    def test_the_waiting_line_says_what_waits_why_and_when_and_mentions_nobody(self):
+        reset = datetime.now(UTC) + timedelta(minutes=5)
+        self.gh.reviews_errors[9] = GitHubError(403, "API rate limit exceeded", reset)
+        decision = self.step("approval 9 77")
+        self.assertEqual(
+            route_module.held_line(decision),
+            "An approval of pull request #9 waits for GitHub's API rate limit, which resets at "
+            f"{reset:%H:%M} UTC. NexKit carries it on then. Nothing to do.",
+        )
+        stopped = datetime(2026, 12, 18, 0, 56, tzinfo=UTC)
+        decision.update(reset=None, rate_limited=False, at=iso(stopped))
+        decision["error"] = "GitHub API 503: <b>@olivia</b>"
+        line = route_module.held_line(decision)
+        self.assertIn("waits for GitHub, which answered:", line)
+        self.assertIn("NexKit tries it again at 01:01 UTC. Nothing to do.", line)
+        self.assertNotIn("@", outside_code(line))
+
+    def test_the_hand_over_is_the_action_routed_again(self):
+        near = datetime.now(UTC) + timedelta(minutes=5)
+        error = GitHubError(403, "API rate limit exceeded for installation", near)
+        self.gh.pull_errors[9] = error
+        decision = self.step(route_module.CRITERIA.format(9, "a" * 40))
+        del self.gh.pull_errors[9]
+        found = route_module.held_again(self.gh, decision)
+        self.assertEqual((found["action"], found["task"]), ("maintain", "confirmed"))
 
     def test_every_github_error_exit_of_route_replies_or_goes_through_the_stop_helper(self):
         tree = ast.parse((ROOT / "nexkit" / "route.py").read_text())

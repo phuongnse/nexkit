@@ -348,6 +348,16 @@ def limited_minutes(decision):
     return max(0, int((reset - at).total_seconds() // 60))
 
 
+def held_minutes(decision):
+    """The whole minutes that the `maintain` job sleeps for a hand-over of `route.HELD`: those to
+    GitHub's rate limit reset (`limited_minutes`), or `route.HELD_WAIT` when GitHub gave none."""
+    from .route import HELD_WAIT
+
+    if decision["rate_limited"] and decision["reset"]:
+        return limited_minutes(decision)
+    return int(HELD_WAIT.total_seconds() // 60)
+
+
 def route_event(gh, loaded, problem, event_name, event):
     """(decision, configuration) for the run's own event: it takes the item's events
     (`_take`), routes the event and applies the profile and the skipped checks, which
@@ -396,7 +406,7 @@ def cmd_route(args):
     from .checks import all_skipped, check_jobs, check_matrix, sharded
     from .github import GitHubError
     from .maintain import TASKS, enabled, longest_reach
-    from .route import LIMITED, parse_command
+    from .route import HELD, LIMITED, parse_command
 
     gh = _gh()
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
@@ -463,6 +473,9 @@ def cmd_route(args):
         if decision["task"] == LIMITED:
             # The job sleeps until a near reset (`maintain.limited_command`), and a minute more.
             minutes = MAINTAIN_MINUTES + limited_minutes(decision) + 1
+        elif decision["task"] == HELD:
+            # The job sleeps until the reset or `HELD_WAIT` (`held_action`), and a minute more.
+            minutes = MAINTAIN_MINUTES + held_minutes(decision) + 1
         _output(action="maintain", decision=decision, config=cfg, maintain_timeout=str(minutes))
         return 0
     if decision["action"] == "none":

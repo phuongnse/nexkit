@@ -195,6 +195,8 @@ MAINTAIN_RUNS_FOR = {
     "a command on a pull request whose base branch already holds its change": ("on_base",),
     "a command NexKit started that `route` refused": ("lost",),
     "a writer's comment command that GitHub's rate limit stopped in `route`": (route.LIMITED,),
+    "an approval, a confirmation of criteria or a plan edit that a transient GitHub error stopped "
+    "in `route`": (route.HELD,),
 }
 REPORT_ARTIFACTS_HEADER = "| Command | Artifacts `report` reads |"
 # An `if:` that tests the action, as a list of actions or as one action.

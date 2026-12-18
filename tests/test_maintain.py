@@ -22,6 +22,7 @@ from nexkit.maintain import (
     close_parents_safely,
     delete_stale_branches,
     enabled,
+    held_action,
     holding_commit,
     limited_command,
     maintain,
@@ -1054,6 +1055,115 @@ class ConfirmationTests(unittest.TestCase):
         for task in ("criteria", "confirmed"):
             self.assertTrue(enabled(task, make_config(merge={"auto": True})))
             self.assertFalse(enabled(task, make_config(merge={"auto": False})))
+
+
+class HeldActionTests(unittest.TestCase):
+    """A person's action that a transient GitHub error stopped in `route` (`held_action`)."""
+
+    NOW = datetime(2026, 12, 18, 9, 0, tzinfo=UTC)
+
+    def setUp(self):
+        self.gh = FakeGitHub()
+        self.cfg = make_config(merge={"auto": True})
+        self.gh.add_issue(5)
+        self.gh.add_pull(9, 5)
+        self.slept = []
+
+    def decision(self, reset_in=5, rate_limited=True, kind="approval", **fields):
+        reset = None if reset_in is None else self.NOW + timedelta(minutes=reset_in)
+        return {
+            "action": "maintain",
+            "task": "held",
+            "kind": kind,
+            "place": 9,
+            "retry": {"issue": 5, "pr": 9, "review": 77},
+            "names": {"pr": 9},
+            "reset": reset and autopilot.iso(reset),
+            "rate_limited": rate_limited,
+            "at": autopilot.iso(self.NOW),
+            "error": "GitHub API 503: Service Unavailable",
+            **fields,
+        }
+
+    def run_job(self, decision=None, cfg=None, again=None, sleep=None):
+        again = again or {"action": "none", "reason": "nothing", "reply_to": None}
+        with (
+            mock.patch("sys.stderr", io.StringIO()) as err,
+            mock.patch.object(maintain_module.route, "held_again", return_value=again) as route,
+        ):
+            lines = held_action(
+                self.gh,
+                cfg or self.cfg,
+                decision or self.decision(),
+                "nexkit.yml",
+                "main",
+                now=lambda tz=None: self.NOW,
+                sleep=sleep or self.slept.append,
+            )
+        return lines, err.getvalue(), route
+
+    def test_it_posts_the_waiting_line_before_it_sleeps_and_routes_the_action_again(self):
+        seen = []
+
+        def sleep(seconds):
+            seen.append((seconds, [c["body"] for c in self.gh.comments(9)]))
+
+        _, _, route = self.run_job(sleep=sleep)
+        [(seconds, bodies)] = seen
+        self.assertEqual(seconds, 301.0)
+        self.assertEqual(len(bodies), 1)
+        self.assertIn("An approval of pull request #9 waits for GitHub's API rate limit", bodies[0])
+        self.assertNotIn("@", bodies[0])
+        route.assert_called_once()
+
+    def test_a_waiting_line_that_github_refuses_is_logged_and_the_action_still_runs_again(self):
+        with mock.patch.object(self.gh, "comment", side_effect=GitHubError(403, "rate limit")):
+            _, err, route = self.run_job()
+        self.assertIn("Could not post the waiting line", err)
+        self.assertEqual(self.slept, [301.0])
+        route.assert_called_once()
+
+    def test_it_sleeps_until_the_reset_or_five_minutes_after_the_stop(self):
+        cases = (
+            ("a reset in 2 minutes", self.decision(reset_in=2), 121.0),
+            ("a reset that has passed", self.decision(reset_in=-3), 0.0),
+            ("a reset it does not know", self.decision(reset_in=None), 301.0),
+            ("a server error", self.decision(reset_in=None, rate_limited=False), 301.0),
+        )
+        for name, decision, seconds in cases:
+            with self.subTest(name):
+                self.slept.clear()
+                self.run_job(decision=decision)
+                self.assertEqual(self.slept, [seconds])
+
+    def test_a_second_stop_posts_its_reply_and_a_decision_to_maintain_runs(self):
+        again = {"action": "none", "reason": "NexKit could not read it", "reply_to": 9}
+        lines, _, _ = self.run_job(again=again)
+        self.assertEqual(self.gh.comments(9)[-1]["body"], "NexKit could not read it")
+        self.assertIn("NexKit could not read it", lines[0])
+        found = {"action": "maintain", "task": "approved", "pr": 9}
+        with mock.patch.object(maintain_module, "maintain", return_value=["merged"]) as ran:
+            lines, _, _ = self.run_job(again=found)
+        self.assertEqual(lines, ["merged"])
+        ran.assert_called_once()
+
+    def test_it_posts_and_sleeps_nothing_when_the_setting_of_its_action_is_off(self):
+        off = make_config(merge={"auto": False})
+        for kind in ("approval", "role", "confirmation", "edit"):
+            with self.subTest(kind):
+                lines, _, route = self.run_job(decision=self.decision(kind=kind), cfg=off)
+                self.assertEqual((self.slept, self.gh.comments(9)), ([], []))
+                route.assert_not_called()
+                self.assertTrue(lines[0].startswith("Nothing to carry on"))
+
+    def test_the_task_has_no_setting_and_the_maintain_job_runs_it(self):
+        self.assertEqual(TASKS["held"], ())
+        decision = self.decision()
+        with mock.patch.object(maintain_module, "held_action", return_value=["ran"]) as ran:
+            self.assertEqual(
+                maintain(self.gh, decision, self.cfg, workflow="w", ref="main"), ["ran"]
+            )
+        ran.assert_called_once_with(self.gh, self.cfg, decision, "w", "main")
 
 
 class LimitedCommandTests(unittest.TestCase):

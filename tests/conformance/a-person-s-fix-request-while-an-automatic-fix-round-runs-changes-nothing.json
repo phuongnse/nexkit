@@ -93,7 +93,7 @@
         "runAgent"
       ],
       "expect": {
-        "rounds.counted": 1,
+        "rounds.counted": 0,
         "pending.-1.stage": "fix"
       }
     },
@@ -106,7 +106,7 @@
       "changed": false,
       "actions": [],
       "expect": {
-        "rounds.counted": 1,
+        "rounds.counted": 0,
         "pending.-1.stage": "fix"
       },
       "reason": "notStarted"

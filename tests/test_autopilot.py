@@ -40,6 +40,7 @@ from tests.support import (
     play_sweep,
     prompt_texts,
     store_steps,
+    under_way,
 )
 
 WORKFLOW = "acme/app/.github/workflows/nexkit.yml@refs/heads/main"
@@ -5497,7 +5498,7 @@ class CIWaitTests(AutopilotCase):
         )
         for issue, pull in pulls.items():
             state = self.state(pull)
-            self.assertEqual(counted(self.gh, issue), 1)
+            self.assertEqual((counted(self.gh, issue), under_way(self.gh, issue)), (0, True))
             self.assertNotIn("ci_wait", state)
             # The round is an automatic round after failing checks, so it merges `main`.
             inputs = {"command": "fix", "number": str(pull), "note": "", "auto": "true"}
@@ -5528,14 +5529,14 @@ class CIWaitTests(AutopilotCase):
         lines = self.sweep(self.cfg)
         self.assertTrue(any("Could not start /nexkit fix on #10" in line for line in lines))
         state = self.state(pull)
-        # The engine counted the round that it issued, and the pull request's wait stands until
-        # the round starts.
-        self.assertEqual((counted(self.gh, 5), state["ci_wait"]["bug"]), (1, self.bug))
-        # The next sweep starts it, and the round stays counted once.
+        # The engine issued the round and counts it when it ends, and the pull request's wait
+        # stands until the round starts.
+        self.assertEqual((counted(self.gh, 5), state["ci_wait"]["bug"]), (0, self.bug))
+        # The next sweep starts it, and the round is not counted before it ends.
         self.gh.dispatch = dispatch
         self.sweep(self.cfg)
         self.assertEqual([f["number"] for f in self.fixes()], ["10"])
-        self.assertEqual(counted(self.gh, 5), 1)
+        self.assertEqual((counted(self.gh, 5), under_way(self.gh, 5)), (0, True))
         # An end of the wait that fails starts nothing, so the next sweep cannot start it twice.
         self.gh.dispatches.clear()
         other = self.open_pull(7, 11)
@@ -5659,7 +5660,7 @@ class CIWaitTests(AutopilotCase):
         pull = self.open_pull(5, 10)
         outcome = self.report_round(5, pull, failing=("make test", "make lint"))
         self.assertEqual(outcome["outcome"], "auto_fix")
-        self.assertEqual(counted(self.gh, 5), 1)
+        self.assertEqual((counted(self.gh, 5), under_way(self.gh, 5)), (0, True))
         # The bug issue's own pull request, which fixes the failure, does not wait.
         own = self.open_pull(self.bug, 11)
         self.assertEqual(self.report_round(self.bug, own)["outcome"], "auto_fix")
@@ -5693,7 +5694,7 @@ class CIWaitTests(AutopilotCase):
         pull = self.open_pull(5, 10)
         tests = ["cart.test.ts::empties the cart"]
         self.assertEqual(self.report_round(5, pull, tests=tests)["outcome"], "auto_fix")
-        self.assertEqual(counted(self.gh, 5), 1)
+        self.assertEqual((counted(self.gh, 5), under_way(self.gh, 5)), (0, True))
         # The same title in another file is another test.
         other = self.open_pull(7, 11)
         tests = ["cart.test.ts::adds tax"]
@@ -5753,7 +5754,7 @@ class CIWaitTests(AutopilotCase):
         self.assertEqual(
             self.fixes(), [{"command": "fix", "number": "11", "note": "", "auto": "true"}]
         )
-        self.assertEqual(counted(self.gh, 7), 1)
+        self.assertEqual((counted(self.gh, 7), under_way(self.gh, 7)), (0, True))
         # `#10` waits for the bug issue, using no round, and nobody is needed.
         state = self.state(10)
         self.assertEqual((counted(self.gh, 5), state["ci_wait"]["bug"]), (0, self.bug))
@@ -5770,7 +5771,7 @@ class CIWaitTests(AutopilotCase):
         self.assertEqual(
             self.fixes()[1:], [{"command": "fix", "number": "10", "note": "", "auto": "true"}]
         )
-        self.assertEqual(counted(self.gh, 5), 1)
+        self.assertEqual((counted(self.gh, 5), under_way(self.gh, 5)), (0, True))
         inputs = self.fixes()[1]
         decision = route(
             self.gh, "workflow_dispatch", {"sender": {"login": BOT_LOGIN}}, inputs, cfg=self.cfg

@@ -5401,6 +5401,56 @@ class CountTest(RoundCase):
         stored()
         self.assertEqual(counts(self.gh, cfg, 5, 6, head, False), 2)
 
+    def test_a_round_nexkit_stopped_before_it_was_counted_ends_without_a_count(self):
+        cfg = make_config()
+        first = seed(self.gh, cfg, 5)[1]
+
+        def stored(head, **rounds):
+            """Store a round on its way on `head`, which names its stop event."""
+            rounds = {**first["rounds"], "counted": 0, **rounds}
+            return restate(
+                self.gh,
+                5,
+                state="fixing",
+                change={"id": "6", "version": head},
+                pending=[engine_run("fix", head)],
+                rounds=rounds,
+            )
+
+        # The first automatic round under way is marked to count, and nothing is counted yet. The
+        # host's stop ends the marker with the count at 0.
+        stored("c" * 40, toCount=True)
+        self.assertEqual(host.stopped_counts(self.gh, cfg, 5, 6, "c" * 40, True, write=True), 0)
+        doc = item_state.read(self.gh, 5)[1]
+        self.assertEqual(doc["state"], "failed")
+        self.assertEqual(doc["rounds"]["counted"], 0)
+        self.assertNotIn("toCount", doc["rounds"])
+        self.assertIn("needPerson", [a["kind"] for a in doc["pending"]])
+        # The same with a round counted before it: the stop leaves that count as it was.
+        stored("d" * 40, toCount=True, counted=1)
+        self.assertEqual(host.stopped_counts(self.gh, cfg, 5, 6, "d" * 40, True, write=True), 1)
+        self.assertNotIn("toCount", item_state.read(self.gh, 5)[1]["rounds"])
+        # An agent that stopped by itself is counted, as the round ran.
+        stored("e" * 40, toCount=True, counted=1)
+        self.assertEqual(host.stopped_counts(self.gh, cfg, 5, 6, "e" * 40, False, write=True), 2)
+
+    def test_a_pending_fix_run_is_what_a_stop_is_reported_for(self):
+        cfg = make_config()
+        first = seed(self.gh, cfg, 5)[1]
+        self.assertFalse(host.fix_run_pending(self.gh, cfg, 5))
+        change = {"id": "6", "version": "c" * 40}
+        restate(
+            self.gh,
+            5,
+            state="fixing",
+            change=change,
+            pending=[engine_run("fix", "c" * 40)],
+            rounds={**first["rounds"], "counted": 0, "toCount": True},
+        )
+        self.assertTrue(host.fix_run_pending(self.gh, cfg, 5))
+        with mock.patch.object(host, "stored", side_effect=host.Refused("edited")):
+            self.assertFalse(host.fix_run_pending(self.gh, cfg, 5))
+
 
 class AcceptAnswerTest(RoundCase):
     """The answer of GitHub's merge is the engine's: `accept_answer` carries out what it
@@ -6299,8 +6349,10 @@ class RoundEndTest(RoundCase):
         self.candidate(checks_pass=False)
         review = decision("review", pr=6, target=6, head=HEAD)
         self.run_report(d=review, start=True)
-        # The review round's end was decided: the failing checks started the next automatic fix.
-        self.assertEqual(item_state.read(self.gh, 5)[1]["rounds"]["counted"], 2)
+        # The review round's end was decided: the failing checks started the next automatic fix,
+        # which is counted when it ends.
+        rounds = item_state.read(self.gh, 5)[1]["rounds"]
+        self.assertEqual((rounds["counted"], rounds.get("toCount")), (1, True))
         _, found = read_state(self.gh.comments(6))
         self.assertEqual(found["feedback"]["repeated"], ["test"])
 
@@ -6941,7 +6993,7 @@ class DispatchedTest(HostCase):
                 if auto == "conflicts":
                     self.assertEqual(rounds["conflicts"], stored["conflicts"] + 1)
 
-    def test_an_automatic_dispatch_is_counted_and_marked_automatic(self):
+    def test_an_automatic_dispatch_is_marked_to_count_and_counted_when_it_ends(self):
         stored = item_state.read(self.gh, 5)[1]
         self.assertEqual((stored["state"], stored["pending"]), ("ready", []))
         with mock.patch.object(host, "step", wraps=host.step) as asked:
@@ -6952,8 +7004,9 @@ class DispatchedTest(HostCase):
         self.assertTrue(request["automatic"])
         self.assertIsNone(request["by"])
         rounds = item_state.read(self.gh, 5)[1]["rounds"]
-        self.assertTrue(rounds["automatic"])
-        self.assertEqual(rounds["counted"], stored["rounds"]["counted"] + 1)
+        self.assertTrue(rounds["toCount"])
+        self.assertNotIn("automatic", rounds)
+        self.assertEqual(rounds["counted"], stored["rounds"]["counted"])
 
     def test_an_automatic_dispatch_with_no_round_left_starts_nothing(self):
         used = restate(self.gh, 5)["rounds"]["counted"]
@@ -7521,7 +7574,9 @@ class RoundDecideTest(RoundCase):
         self.store(counted=1)
         self.assertEqual(host.released(self.gh, self.cfg, 5, 6, run, HEAD, write=True), "fix")
         _, doc = self.read()
-        self.assertEqual((doc["revision"], doc["rounds"]["counted"]), (3, 2))
+        # The round is under way: it is counted when it ends.
+        self.assertEqual((doc["revision"], doc["rounds"]["counted"]), (3, 1))
+        self.assertTrue(doc["rounds"]["toCount"])
         self.assertEqual(doc["recentEvents"][-1], f"released-6-{HEAD}")
         # A head pushed meanwhile is a second event.
         self.waiting(outcome="held", held_back="fix")
@@ -7548,7 +7603,8 @@ class RoundDecideTest(RoundCase):
         self.store(counted=1)
         self.assertEqual(host.base_passes(*args, write=True), "fix")
         _, doc = self.read()
-        self.assertEqual((doc["revision"], doc["rounds"]["counted"]), (3, 2))
+        self.assertEqual((doc["revision"], doc["rounds"]["counted"]), (3, 1))
+        self.assertTrue(doc["rounds"]["toCount"])
         self.waiting(outcome="ci_waiting", ci_wait=wait)
         self.store(counted=3)
         self.assertEqual(host.base_passes(*args), "used_up")

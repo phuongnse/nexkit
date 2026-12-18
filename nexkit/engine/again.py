@@ -125,7 +125,7 @@ class Again:
         elif self.restarts(action, event):
             self.lost(action, event)
         else:
-            # Lost for good, so never judged: it gives its count back.
+            # Lost for good, so never judged: it is not counted.
             self.give_back(action)
             self.move("failed")
             self.need("outage", "An action the host started never reported.")
@@ -232,8 +232,8 @@ class Again:
             return
         if result.get("untrusted"):
             # The host stopped the run before its agent started, because someone without write
-            # access edited what it reads. An automatic fix round gives its count back, which
-            # `move` would not: it ends `automatic` with the count kept.
+            # access edited what it reads. An automatic fix round is not counted, which
+            # `move` would not: it counts a round that ended.
             self.give_back(action)
             self.move("failed")
             self.need("untrusted", result["error"] or UNTRUSTED)
@@ -286,8 +286,8 @@ class Again:
         """The agent stopped at a usage limit: the item waits for its reset, and then the same
         stage runs again at its tick, counting nothing again and even under a hold (`on_tick`).
         A limit whose reset the host does not give, as when it does not resume such runs, waits
-        for a person, and an automatic fix round's fix or review gives its count back first:
-        nothing judged it."""
+        for a person, and an automatic fix round's fix or review ends uncounted first: nothing
+        judged it."""
         if limit["reset"] is None:
             if stage in ("fix", "review"):
                 self.end_round(False)
@@ -301,7 +301,7 @@ class Again:
     def transient(self, stage):
         """The agent stopped on a transient error: after each wait of `retryWaits` in turn the
         same stage runs again, counting nothing again, and after the last a person decides. An
-        automatic fix round's fix or review gives its count back first: nothing judged it.
+        automatic fix round's fix or review ends uncounted first: nothing judged it.
         A wait of 0 runs it again at once. A fix run's `setup` stop on a branch behind its base
         is the exception (`setup_update`)."""
         waits = self.p["retryWaits"]

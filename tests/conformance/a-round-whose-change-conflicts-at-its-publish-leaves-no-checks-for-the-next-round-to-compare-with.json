@@ -94,7 +94,7 @@
         "runAgent"
       ],
       "expect": {
-        "rounds.counted": 1,
+        "rounds.counted": 0,
         "rounds.failing": [
           "9e6d8cb93a58"
         ]
@@ -218,7 +218,7 @@
         "runAgent"
       ],
       "expect": {
-        "rounds.counted": 2,
+        "rounds.counted": 1,
         "pending.-1.diagnose": []
       }
     }

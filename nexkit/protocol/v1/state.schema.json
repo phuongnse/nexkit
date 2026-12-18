@@ -549,7 +549,7 @@
           "$ref": "common.schema.json#/$defs/id"
         },
         "due": {
-          "$comment": "An automatic fix round was decided and waits to be issued, for a hold or a failure the base branch has: it is counted when its run is issued, while `fixRounds` has one left by the policies given then.",
+          "$comment": "An automatic fix round was decided and waits to be issued, for a hold or a failure the base branch has: it is issued, marked `toCount`, while `fixRounds` has one left by the policies given then, and counted when it ends.",
           "const": true
         },
         "automatic": {

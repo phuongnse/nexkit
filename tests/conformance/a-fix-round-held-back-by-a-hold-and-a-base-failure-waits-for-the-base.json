@@ -138,7 +138,7 @@
       ],
       "expect": {
         "pending.-1.stage": "fix",
-        "rounds.counted": 1,
+        "rounds.counted": 0,
         "rounds.started": 2
       }
     }

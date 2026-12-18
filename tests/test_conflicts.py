@@ -50,6 +50,7 @@ from tests.support import (
     play_sweep,
     store_fields,
     store_pending,
+    under_way,
 )
 from tests.test_host import ACCEPT_ATTENTION, RoundCase, engine_run, restate, round_stored
 from tests.test_report import HEAD, decision
@@ -1770,9 +1771,10 @@ class MergeRefusalTests(RoundCase):
         self.assertEqual(
             fix["inputs"], {"command": "fix", "number": "6", "note": "", "auto": "true"}
         )
-        # The round counts toward `fix.max_auto_rounds`, and its feedback names the check.
+        # The round counts toward `fix.max_auto_rounds` when it ends, and its feedback names the
+        # check.
         state = read_state(self.gh.comments(6))[1]
-        self.assertEqual(counted(self.gh, 5), 1)
+        self.assertEqual((counted(self.gh, 5), under_way(self.gh, 5)), (0, True))
         required = {
             "name": "e2e",
             "url": "https://job/77",
@@ -1810,7 +1812,7 @@ class MergeRefusalTests(RoundCase):
             fix["inputs"], {"command": "fix", "number": "6", "note": "", "auto": "true"}
         )
         state = read_state(self.gh.comments(6))[1]
-        self.assertEqual(counted(self.gh, 5), 1)
+        self.assertEqual((counted(self.gh, 5), under_way(self.gh, 5)), (0, True))
         self.assertEqual([item["name"] for item in state["feedback"]["required"]], ["e2e"])
         decision = {"pr": 6, "head": HEAD, "auto": True}
         self.assertTrue(_after_failed_checks(decision, self.gh.comments(6)))

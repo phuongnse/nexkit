@@ -157,8 +157,9 @@ class ProgressTests(unittest.TestCase):
         """The state of the round of `action` on its way, as its run stores it before it reports:
         a plan's `planning` (`support.plan_running`), or the state of the round's stage with its
         agent run pending, on the pull request's `head`. The counts in `rounds` replace the ones the
-        round starts with, and `auto` marks an automatic round. Nothing is stored when the item has
-        a state already. `RoundCase.store_round` in tests/test_host.py stores the same states."""
+        round starts with, and `auto` marks an automatic round under way (`toCount`). Nothing is
+        stored when the item has a state already. `RoundCase.store_round` in tests/test_host.py
+        stores the same states."""
         if item_state.read(self.gh, 5)[1] is not None:
             return
         cfg = make_config()
@@ -169,7 +170,7 @@ class ProgressTests(unittest.TestCase):
         doc = host.created_state(self.gh, cfg, 5)
         counts = {**doc["rounds"], "started": 1, **rounds}
         if auto:
-            counts["automatic"] = True
+            counts["toCount"] = True
         doc = {
             **doc,
             "state": state,
@@ -457,9 +458,8 @@ class ProgressTests(unittest.TestCase):
         self.gh.comment(6, old_body)
         d = decision("fix", comment_id=None, auto=True)
         progress.start(self.gh, d)
-        # The round on its way is the third. The automatic round before it is counted, in the
-        # item's stored state.
-        self.store_round("fix", auto=True, started=3, counted=1)
+        # The round on its way is the third, and it is counted when it ends.
+        self.store_round("fix", auto=True, started=3, counted=0)
         self.assertIn("### NexKit round 3: fix (auto)", self.gh.comments(6)[-1]["body"])
         self.candidate("request_changes", output=FIX_OUTPUT)
         self.assertEqual(
@@ -472,7 +472,8 @@ class ProgressTests(unittest.TestCase):
         # rounds counted.
         self.assertEqual(state["version"], 2)
         self.assertNotIn("auto_fixes", state)
-        self.assertEqual(item_state.read(self.gh, 5)[1]["rounds"]["counted"], 2)
+        rounds = item_state.read(self.gh, 5)[1]["rounds"]
+        self.assertEqual((rounds["counted"], rounds.get("toCount")), (1, True))
         self.assertEqual(state["feedback"]["head"], NEW_HEAD)
         self.assertEqual(state["fixes"][0]["round"], 3)
 

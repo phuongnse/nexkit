@@ -63,8 +63,10 @@ from nexkit.route import (
 )
 from nexkit.state import (
     ACTIONS_BOT,
+    FAILURE,
     PLAN_MARKER,
     STATE_PREFIX,
+    SUCCESS,
     UNCOUNTED,
     check_fingerprint,
     latest_plan,
@@ -1062,9 +1064,11 @@ class Pipeline:
             self.budget(pull["number"])
 
     def budget(self, pull):
-        """The item's stored `rounds.counted` counts the automatic fix rounds that ran, none
-        that stopped outside the agent's work or were the one more try, and a round that paused
-        at the usage limit once with its resumed run, and stays within the limit."""
+        """The item's stored `rounds.counted` counts the automatic fix rounds that ran to their
+        end, each once when it ends: none that is still running, paused, waiting to run again,
+        lost, never run by GitHub or stopped outside the agent's work, and not the one more try
+        of a retried or resumed run, which counts in place of the run it carries on. It stays
+        within the limit."""
         comments = self.gh.comments(pull)
         _, state = read_state(comments)
         if not state or state.get("person"):
@@ -1080,30 +1084,36 @@ class Pipeline:
         doc = item_state.read(self.gh, issue)[1]
         if doc is None or latest != pull:
             return
-        rounds = [run for _, run in run_comments(comments) if "round" in run]
-        ran = [
-            run
-            for run in rounds
-            if run["trigger"].startswith("fix (")
-            and "auto" in run["trigger"][5:-1].split(", ")
-            and not run.get("conflicts")
-            and not run.get("retry")
-            and not run.get("resumed")
-            and run.get("outcome") not in UNCOUNTED
-        ]
-        waiting = sum(
-            1
-            for d in self.gh.dispatches[self.handled :]
-            if d["inputs"].get("command") == "fix"
-            and d["inputs"]["auto"] == "true"
-            and d["inputs"]["number"] == str(pull)
-        )
+        rows = [run for _, run in run_comments(comments) if "round" in run]
+        # A round's runs: a resumed or retried run carries on the run before it, and counts in
+        # its place.
+        last = []
+        for before, run in zip([None, *rows], rows, strict=False):
+            if (run.get("retry") or run.get("resumed")) and last and before is last[-1]:
+                last[-1] = run
+            elif (
+                run["trigger"].startswith("fix (")
+                and "auto" in run["trigger"][5:-1].split(", ")
+                and not run.get("conflicts")
+            ):
+                last.append(run)
+        ran = []
+        for run in last:
+            ended = run.get("status") in (SUCCESS, FAILURE)
+            # A run whose report was lost counts nothing: the run that carries it on does.
+            ended = ended and run.get("outcome") not in {
+                *UNCOUNTED,
+                autopilot.RETRY_WAITING,
+                "lost",
+            }
+            if ended:
+                ran.append(run)
         limit = self.cfg["fix"]["max_auto_rounds"]
         counted = doc["rounds"]["counted"]
         self.test.assertLessEqual(
             counted, limit, f"budget: #{pull} counts more rounds than {limit}"
         )
-        self.test.assertEqual(counted, len(ran) + waiting, f"budget: #{pull}: {self.played}")
+        self.test.assertEqual(counted, len(ran), f"budget: #{pull}: {self.played}")
 
 
 def routed(gh, cfg, event):
@@ -4376,7 +4386,7 @@ class ScenarioTests(unittest.TestCase):
         self.assertNotIn("fix", [c for c, _, _ in pipe.played])
         stored = item_state.read(pipe.gh, 5)[1]
         self.assertEqual(stored["state"], "fixing")
-        self.assertEqual(stored["rounds"]["counted"], 1)
+        self.assertEqual((stored["rounds"]["counted"], stored["rounds"].get("toCount")), (0, True))
         # What the fix round works on is the resumed run's failure, not the paused round's.
         self.assertEqual(len(stored["rounds"]["signatures"]), 1)
         self.assertNotEqual(stored["rounds"]["signatures"], before)
@@ -4409,8 +4419,9 @@ class ScenarioTests(unittest.TestCase):
         autopilot.request(pipe.gh, "nexkit.yml", "main")
         while pipe.gh.dispatches[pipe.handled]["inputs"]["command"] != "resume":
             pipe.drain_one()
-        # The round that paused counts once, and its pause counts no second round.
-        self.assertEqual(item_state.read(pipe.gh, 5)[1]["rounds"]["counted"], 1)
+        # The round that paused is not counted while it waits, and its pause counts no round.
+        rounds = item_state.read(pipe.gh, 5)[1]["rounds"]
+        self.assertEqual((rounds["counted"], rounds.get("toCount")), (0, True))
         waiting = pipe.gh.dispatches[pipe.handled]
         pipe.handled += 1
         pipe.later(timedelta(minutes=31))
@@ -4538,6 +4549,39 @@ class ScenarioTests(unittest.TestCase):
                 ("go", 5, "merged"),
             ],
         )
+        self.assertEqual(pipe.gh.issues[5]["state"], "closed")
+        pipe.check(quiet=True)
+
+    def test_an_automatic_fix_round_that_github_never_runs_counts_once_it_runs_and_ends(self):
+        # Walk 1 of seed 1657 of tests/host_walk.py: the go's review requests changes, the first
+        # fix round's checks fail, and GitHub never runs the next fix round. That round is not
+        # counted while it waits, so it leaves a round of `fix.max_auto_rounds` for the one that
+        # runs.
+        fixes = itertools.count()
+
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                return plan()
+            if inputs["command"] == "go":
+                return done(verdict="request_changes")
+            number = next(fixes)
+            if number == 0:
+                return done(checks=False)
+            return "lost" if number == 1 else done()
+
+        pipe = Pipeline(self, config(fix={"max_auto_rounds": 3}), script)
+        pipe.issue(5)
+        autopilot.request(pipe.gh, "nexkit.yml", "main")
+        while not any(outcome == "lost" for *_, outcome in pipe.played):
+            pipe.drain_one()
+        # The first fix round is counted, and the one that never ran is not.
+        rounds = item_state.read(pipe.gh, 5)[1]["rounds"]
+        self.assertEqual((rounds["counted"], rounds.get("toCount")), (1, True))
+        pipe.later(timedelta(minutes=31))
+        autopilot.request(pipe.gh, "nexkit.yml", "main")
+        pipe.drain()
+        self.assertEqual([c for c, _, _ in pipe.played].count("fix"), 3, pipe.played)
+        self.assertEqual(item_state.read(pipe.gh, 5)[1]["rounds"]["counted"], 2)
         self.assertEqual(pipe.gh.issues[5]["state"], "closed")
         pipe.check(quiet=True)
 
@@ -8336,7 +8380,10 @@ class DispatchedFixRoundsTest(unittest.TestCase):
             self.publish_the_fix(run)
         # Each round has its own pending action, which its dispatch carried out.
         self.assertEqual(len(set(ids)), 2, ids)
-        self.assertEqual(self.read()[1]["rounds"]["counted"], 2)
+        # The second round is under way, and counted when it ends: the first was counted when its
+        # checks judged it.
+        rounds = self.read()[1]["rounds"]
+        self.assertEqual((rounds["counted"], rounds.get("toCount")), (1, True))
 
 
 class ConflictRoundsStoredTest(unittest.TestCase):
@@ -8430,9 +8477,9 @@ class ConflictRoundsStoredTest(unittest.TestCase):
 
 
 class UpdatesStoredTest(unittest.TestCase):
-    """The push run stops the checks of a counted automatic fix round on a branch that is behind
-    its base, updates the branch and gives the count back, and stores nothing. The review it
-    dispatches stores the update and the give-back in the item's state."""
+    """The push run stops the checks of an automatic fix round under way on a branch that is
+    behind its base, and updates the branch and stores nothing. The review it dispatches stores
+    the update in the item's state, and the round ends with no count."""
 
     HEAD = "c" * 40
     TIP = "f" * 40
@@ -8449,7 +8496,8 @@ class UpdatesStoredTest(unittest.TestCase):
             fix={"max_auto_rounds": 3}, conflicts={"auto_resolve": True, "max_rounds": 2}
         )
         round_stored(self.gh, self.cfg, 5, 6)
-        # The round's checks fail: an automatic fix round is stored and counts, as `report` does.
+        # The round's checks fail: an automatic fix round is stored, to be counted when it ends,
+        # as `report` does.
         found = {"action": "fix", "issue": 5, "pr": 6, "target": 6, "head": self.HEAD}
         args = (self.gh, self.cfg, found, 6, self.HEAD, self.RED, self.REVIEW)
         with mock.patch.dict(os.environ, {"GITHUB_RUN_ID": "49"}):
@@ -8467,8 +8515,8 @@ class UpdatesStoredTest(unittest.TestCase):
             self.assertTrue(store_round(self.gh, self.cfg, decision, agent, published, tmp))
         stored = item_state.read(self.gh, 5)[1]
         self.assertEqual([a["kind"] for a in stored["pending"]], ["runChecks"])
-        self.assertEqual(stored["rounds"]["counted"], 1)
-        self.assertTrue(stored["rounds"]["automatic"])
+        self.assertEqual(stored["rounds"]["counted"], 0)
+        self.assertTrue(stored["rounds"]["toCount"])
         self.gh.round_comment(6, 1, self.HEAD, "failed", outcome="auto_fix")
         row = {
             "round": 2,
@@ -8516,12 +8564,13 @@ class UpdatesStoredTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"GITHUB_RUN_ID": str(run)}):
             return route(self.gh, "workflow_dispatch", event, inputs, cfg=self.cfg)
 
-    def test_the_review_after_the_push_run_s_update_stores_it_and_gives_the_count_back(self):
+    def test_the_review_after_the_push_run_s_update_stores_it_and_counts_no_round(self):
         [inputs] = self.push()
         self.assertEqual(inputs["auto"], "true,carry")
         self.assertEqual(self.gh.updated, [(6, self.HEAD)])
         before = self.read()[1]
-        self.assertEqual(before["rounds"]["counted"], 1)
+        self.assertEqual(before["rounds"]["counted"], 0)
+        self.assertTrue(before["rounds"]["toCount"])
         self.assertEqual(before["rounds"].get("updates", 0), 0)
         self.assertTrue(before["rounds"]["fixes"])
         self.assertEqual(self.dispatch(inputs)["action"], "review")
@@ -8529,19 +8578,21 @@ class UpdatesStoredTest(unittest.TestCase):
         self.assertEqual(after["rounds"]["fixes"], before["rounds"]["fixes"])
         self.assertEqual(after["rounds"]["updates"], 1)
         self.assertEqual(after["rounds"]["counted"], 0)
+        self.assertNotIn("toCount", after["rounds"])
         self.assertEqual(after["change"]["version"], self.NEW)
         # The old checks are cancelled, and the new head's checks are pending.
         pending = {a["kind"]: a for a in after["pending"]}
         self.assertEqual(sorted(pending), ["cancel", "runChecks"])
         self.assertEqual(pending["runChecks"]["changeVersion"], self.NEW)
 
-    def test_the_conflict_round_after_the_push_run_s_stop_gives_the_count_back(self):
+    def test_the_conflict_round_after_the_push_run_s_stop_counts_no_fix_round(self):
         [inputs] = self.push(conflicting=True)
         self.assertEqual(inputs["auto"], "conflicts")
-        self.assertEqual(self.read()[1]["rounds"]["counted"], 1)
+        self.assertEqual(self.read()[1]["rounds"]["counted"], 0)
         self.assertEqual(self.dispatch(inputs)["action"], "fix")
         rounds = self.read()[1]["rounds"]
         self.assertEqual((rounds["conflicts"], rounds["counted"]), (1, 0))
+        self.assertNotIn("toCount", rounds)
 
     def test_a_resumed_review_after_an_update_is_not_counted(self):
         [inputs] = self.push()

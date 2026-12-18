@@ -119,7 +119,7 @@
         "runAgent"
       ],
       "expect": {
-        "rounds.counted": 1,
+        "rounds.counted": 0,
         "waits": []
       },
       "note": "The host's next sweep finds the base passing again, or the item closed, while the wait stands, and sends it again as a new event."

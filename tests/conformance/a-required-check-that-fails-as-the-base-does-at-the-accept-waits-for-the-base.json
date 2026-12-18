@@ -126,7 +126,7 @@
         "runAgent"
       ],
       "expect": {
-        "rounds.counted": 1
+        "rounds.counted": 0
       }
     }
   ]

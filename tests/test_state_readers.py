@@ -222,6 +222,7 @@ READERS = {
     "host.stored": lambda gh, cfg: lambda: host.stored(gh, cfg, 5),
     "host.stored_or_unread": lambda gh, cfg: lambda: host.stored_or_unread(gh, cfg, 5),
     "host.rounds_used": lambda gh, cfg: lambda: host.rounds_used(gh, cfg, 5),
+    "host.fix_run_pending": lambda gh, cfg: lambda: host.fix_run_pending(gh, cfg, 5),
     "host.decide_all": lambda gh, cfg: lambda: host.decide_all(gh, cfg, 5, []),
     "host.requirements_round": lambda gh, cfg: lambda: host.requirements_round(
         gh, cfg, 5, comments(gh)

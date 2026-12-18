@@ -129,7 +129,9 @@ After the update of a branch that follows a `setup` failure, a `report` run agai
 
 A `report` run again in the same run posts the round's review on the pull request once. Each review of NexKit's App starts with a hidden line that names its workflow run (`nexkit:review-run`). Before it posts, `report` reads the pull request's reviews and posts nothing when the App already posted one on the same head with this run's line and exactly the same text. A review by anyone else, one of another run and one that someone edited do not count. When GitHub stops that read, `report` fails like at any other GitHub call, and its second try reads again.
 
-The automatic fix rounds used, a transient review's runs again and the conflict rounds used are the stored counts. The pull request's state comment keeps none. The round's comment shows "Starting automatic fix round X of `fix.max_auto_rounds`", with X the stored `rounds.counted` after the engine's answer. A round that the host stopped gives its count back.
+The automatic fix rounds used, a transient review's runs again and the conflict rounds used are the stored counts. The pull request's state comment keeps none. The round's comment shows "Starting automatic fix round X of `fix.max_auto_rounds`", with X the stored `rounds.counted` after the engine's answer, and one more while a round is under way (`rounds.toCount`), since the engine counts an automatic fix round only when it ends. The host decides nothing from that number.
+
+A stop of a pull request round is sent to the engine whenever the stored state holds a pending fix run, whatever the count. The engine ends a round that the host stopped without counting it, and counts one whose agent stopped by itself.
 
 A `report` run again in the same run shows the same X and starts the round once, because it dispatches the round after every other write that can stop it.
 
@@ -151,7 +153,7 @@ The engine takes the stored plan again. The report posts no plan and starts noth
 
 The engine drops the change of requirements that the round carried, keeps a later one, and counts no round. The host carries out the answer: the merge for `merge`, `/nexkit review` on the same head for `review`, the conflict round for `round`, and for `carry`, `ready` and `waits` only a line that says what waits, since the next autopilot sweep starts the round that carries a later change. The round's marker holds the outcome `no_change_asked`, which `state.UNCOUNTED` and `state.NOTHING_DONE` list.
 
-The review that follows a branch update is stored the same way: it sends the update's result for the pending update, after the observation that the old head was behind when the push run made the update, so that the update is counted and the checks of the new head follow. When the push run stopped the checks of a counted automatic fix round, the run that it started (the conflict round or that review) gives the round's count back in the stored state.
+The review that follows a branch update is stored the same way: it sends the update's result for the pending update, after the observation that the old head was behind when the push run made the update, so that the update is counted and the checks of the new head follow. When the push run stopped the checks of an automatic fix round under way, the run that it started (the conflict round or that review) ends the round in the stored state, with no count.
 
 ### Let go of an agent run that never started
 

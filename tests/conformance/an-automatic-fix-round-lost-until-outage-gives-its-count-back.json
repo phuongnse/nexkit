@@ -49,8 +49,8 @@
         "runAgent"
       ],
       "expect": {
-        "rounds.counted": 2,
-        "rounds.automatic": true
+        "rounds.counted": 1,
+        "rounds.toCount": true
       }
     },
     {
@@ -64,8 +64,8 @@
         "runAgent"
       ],
       "expect": {
-        "rounds.counted": 2,
-        "rounds.automatic": true,
+        "rounds.counted": 1,
+        "rounds.toCount": true,
         "again.lost": 1
       }
     },
@@ -84,9 +84,10 @@
         "attention.reason": "outage"
       },
       "absent": [
-        "rounds.automatic"
+        "rounds.automatic",
+        "rounds.toCount"
       ],
-      "note": "An automatic fix round lost until a person decides was never judged, so it gives its count back."
+      "note": "An automatic fix round lost until a person decides was never judged, so it is never counted."
     }
   ]
 }

@@ -26,8 +26,8 @@
         "runAgent"
       ],
       "expect": {
-        "rounds.counted": 1,
-        "rounds.automatic": true
+        "rounds.counted": 0,
+        "rounds.toCount": true
       }
     }
   ]

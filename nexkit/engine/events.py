@@ -602,13 +602,14 @@ class Events:
                 self.why = None if change else "changeMissing"
                 return False
             # A round of its own, with the policies given now. An automatic round before it
-            # was judged already, or it is a round that waits, whose count stands too.
-            self.end_round(True)
+            # was judged already, and a legacy round that waits keeps its count. A round that
+            # waits to run, marked `toCount`, never ran to its end: it counts nothing.
+            self.end_taken_round()
             self.s["policies"], self.p = {}, self.given
             self.move("fixing")
             if event.get("automatic"):
-                # NexKit's own automatic fix round, dispatched with nothing pending: counted
-                # and marked as the engine's due round.
+                # NexKit's own automatic fix round, dispatched with nothing pending: marked
+                # `toCount`, counted when it ends.
                 self.issue_fix()
             else:
                 self.s["used"]["since"] = self.at
@@ -617,7 +618,7 @@ class Events:
             if not change or not self.takes_request(("new", "ready", "failed")):
                 self.why = None if change else "changeMissing"
                 return False
-            self.end_round(True)
+            self.end_taken_round()
             # Its checks, and a conflict found before them, follow the policies given now. It
             # leaves `ready` and its attention even when a hold keeps the conflict policy back.
             self.s["policies"], self.p = {}, self.given
@@ -643,8 +644,9 @@ class Events:
     def vouched(self, event):
         """A writer's `/nexkit trust` after an untrusted edit stopped the item
         starts the work that a person's next command would start. A plan on
-        an item with no change; on one with a change, an automatic fix round, counted, or a
-        person when none is left; the checks and review of an accept that stopped, in `ready`.
+        an item with no change; on one with a change, an automatic fix round, counted when it
+        ends, or a person when none is left; the checks and review of an accept that stopped,
+        in `ready`.
         A request from anyone else, or on any other stop, changes nothing."""
         by = event["by"]
         if (
@@ -657,8 +659,8 @@ class Events:
         if self.state == "failed" and not self.s["change"]:
             self.start_plan()
         elif self.state == "failed":
-            # The round that stopped gave its count back; the vouched one counts when it starts,
-            # unless a hold keeps it back.
+            # The round that stopped was not counted; the vouched one is issued now and counted
+            # when it ends, unless a hold keeps it back.
             self.s["policies"], self.p = {}, self.given
             self.move("fixing")
             self.s["rounds"]["due"] = True
@@ -682,6 +684,13 @@ class Events:
             return True
         busy = ("runAgent", "publish", "replaceChange")
         return self.state == "fixing" and not any(a["kind"] in busy for a in self.s["pending"])
+
+    def end_taken_round(self):
+        """End the automatic round that a person's or NexKit's own request takes over. One
+        that waits in `fixing` to run, marked `toCount`, never ran to its end and counts
+        nothing. Any other counts, as it was judged or published."""
+        waits = self.state == "fixing" and bool(self.s["rounds"].get("toCount"))
+        self.end_round(not waits)
 
     def failure_reason(self):
         """`roundFailed` for an implement round on an item with no change, else `failed`. Call

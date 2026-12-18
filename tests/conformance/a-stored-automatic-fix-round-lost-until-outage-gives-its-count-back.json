@@ -1,0 +1,66 @@
+{
+  "policies": {
+    "fixRounds": 3,
+    "lostWaits": [
+      0
+    ]
+  },
+  "state": {
+    "example": "fixing",
+    "set": {
+      "rounds": {
+        "started": 2,
+        "counted": 2,
+        "conflicts": 0,
+        "signatures": [
+          "FAIL A"
+        ],
+        "findings": [],
+        "criteria": [],
+        "checklist": [],
+        "repeated": [
+          "test"
+        ],
+        "automatic": true
+      }
+    }
+  },
+  "steps": [
+    {
+      "event": {
+        "kind": "actionLost",
+        "action": "runAgent"
+      },
+      "state": "fixing",
+      "changed": true,
+      "actions": [
+        "runAgent"
+      ],
+      "expect": {
+        "rounds.counted": 2,
+        "rounds.automatic": true,
+        "again.lost": 1
+      }
+    },
+    {
+      "event": {
+        "kind": "actionLost",
+        "action": "runAgent"
+      },
+      "state": "failed",
+      "changed": true,
+      "actions": [
+        "needPerson"
+      ],
+      "expect": {
+        "rounds.counted": 1,
+        "attention.reason": "outage"
+      },
+      "absent": [
+        "rounds.automatic",
+        "rounds.toCount"
+      ],
+      "note": "A round stored before state schema 7, counted when it started and lost until a person decides, was never judged, so it gives its count back."
+    }
+  ]
+}

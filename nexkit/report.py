@@ -1729,8 +1729,8 @@ def _untrusted_stop(gh, cfg, decision, reason):
 def _stop_round(gh, cfg, decision, agent, outcome, message, reason=None, **fields):
     """Show a pull request round that published nothing, with the reason. An automatic
     fix round that NexKit stopped, for a reason outside the agent's work, gives its round
-    back, as the engine decides (`host.stopped_counts`), when the item's stored
-    `rounds.counted` is above 0. A round that found the base branch
+    back, or never counts it, as the engine decides (`host.stopped_counts`), whenever the item's
+    stored state holds its pending fix run. A round that found the base branch
     merges cleanly (`up_to_date`) reports its end through `host.conflict_up_to_date` and keeps
     the count as it is, whatever its outcome became. It counts no conflict round either: the
     engine gives it back, and its row's `up_to_date` field stays when a merge attempt changed
@@ -1743,11 +1743,13 @@ def _stop_round(gh, cfg, decision, agent, outcome, message, reason=None, **field
     waiting = outcome in (autopilot.RETRY_WAITING, "retry")
     found_base = (agent or {}).get("status") in ("up_to_date", "no_change_asked")
     if not waiting and not found_base:
-        from .host import Refused, rounds_used, stopped_counts
+        from .host import Refused, fix_run_pending, stopped_counts
 
-        # With no round counted, a stop has nothing to give back, and sending it would move the
-        # item to `failed`.
-        if rounds_used(gh, cfg, decision["issue"]) > 0:
+        # The stop is sent whenever the stored state holds the fix run it ends: a round under
+        # way is not counted yet, and the engine ends its marker without counting it. With no
+        # fix run pending, there is nothing to stop, and sending it would move the item to
+        # `failed`.
+        if fix_run_pending(gh, cfg, decision["issue"]):
             try:
                 stopped_counts(
                     gh,
@@ -1871,7 +1873,7 @@ def _no_change_asked(gh, cfg, decision, agent, ran, workflow_ref, default_branch
     where the sweep starts the round that carries a later change, `ready` and `waits`. The
     message says that the comment asked for no change and quotes the check's reason or the fix
     agent's summary, which is redacted agent text. When the engine refuses, a person is needed.
-    The round counts no automatic fix round: the engine gives it back (`_stop_round`)."""
+    The round counts no automatic fix round: the engine ends it without a count (`_stop_round`)."""
     from . import host
 
     pr = decision["pr"]

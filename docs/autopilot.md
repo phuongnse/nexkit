@@ -133,6 +133,10 @@ With `usage_limit.resume` on and the reset at most `usage_limit.wait_minutes` aw
 
 With `usage_limit.resume` off, or a reset further away than `usage_limit.wait_minutes`, the first sweep after the reset starts the command, which is usually the hourly `schedule`. A person's command, a resumed run and the rounds that a run starts itself are not checked. `nexkit status` reads the calls left of the token it runs with, so it shows this wait only when that token is short, such as the App's.
 
+### What a sweep reads and what it costs
+
+A sweep reads the issues in scope with their comments and events, NexKit's pull requests and their checks, workflow runs, and the CI of watched workflows. When an earlier sweep saved its reads, it loads them first. It then costs a few fixed calls, plus the calls of what changed, since GitHub answers an unchanged read with a free `304`. Otherwise it costs one call for each read. Each job's log lists its charged calls by kind.
+
 ### Let autopilot answer questions
 
 `answer` decides whether autopilot answers questions itself. The default, `never`, leaves every question to a person.

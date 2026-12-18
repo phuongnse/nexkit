@@ -32,6 +32,7 @@ files in its `bin/` folder.
 | `item_state.py` | Work items' state documents, in App comments, with the cursor of what the host took |
 | `host.py`, `program.py` | The GitHub host's calls of the engine's `step` and `sweep`, and its taking of an item's events from their sources; the client that runs the engine program for them and for the agent step's `prompt` |
 | `maintain.py`, `usage.py`, `autopilot.py` | Work after other events; runs paused at a usage limit; autopilot sweeps |
+| `sweepreads.py` | The `maintain` sweep's saved reads: it finds the newest `nexkit-sweep-reads` artifact, loads it only when its run ran no repository code, and saves the sweep's reads |
 | `dispatches.py` | The one sender of every dispatch of NexKit's own workflow: its table of kinds, the record of the runs it sent, and the dispatches of other workflows left outside it. Its `watch` checks the sweeps, `step` runs and waiting runs that a job sent, and sends a run that GitHub never started once more. `SECOND_LOSS` says what follows a second loss |
 | `pauses.py` | The table of limit waits, keyed by a wait's `for`, and the texts that show them |
 | `config.py`, `globs.py`, `scaffold.py`, `app.py` | Config schema and path globs; `nexkit init` and `doctor`; the GitHub App |
@@ -62,7 +63,10 @@ made, so closed items drop out.
 The file leaves out collaborator roles, branch protection, rulesets, Dependabot alerts and the
 installation, and `load_reads` drops them from a file too. A file that is missing, broken, of
 another version, repository or API host loads nothing. Loading trusts the file: the caller checks
-where it came from. No job saves or loads one yet.
+where it came from. In the `maintain` job, a sweep loads the file that the previous sweep saved,
+when that sweep's run passes the check in [Repository code and
+CI](security.md#repository-code-and-ci), and saves its own to the path in `NEXKIT_SWEEP_READS`,
+also when it fails. No other job does either, and the alerts client never saves.
 
 A second line lists the calls that GitHub charged by kind of request, and leaves out the `304`
 answers. A kind is the method and the path, with numbers, shas, refs, the workflow file, file

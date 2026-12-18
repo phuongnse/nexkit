@@ -995,6 +995,8 @@ def cmd_maintain(args):
     from .github import GitHub
     from .maintain import calls_reset, maintain, wait_for_paused
     from .report import workflow_file
+    from .runlog import stopped
+    from .sweepreads import load, save
 
     gh = _gh()
     if args.wait:
@@ -1008,17 +1010,29 @@ def cmd_maintain(args):
         return 0
     # Apart from the job's token: an App without the permission gets no such token.
     token = os.environ.get("NEXKIT_ALERTS_TOKEN")
-    lines = maintain(
-        gh,
-        _decision(),
-        _config(),
-        workflow=workflow_file(os.environ.get("GITHUB_WORKFLOW_REF", "")),
-        ref=os.environ.get("NEXKIT_DEFAULT_BRANCH") or gh.default_branch(),
-        alerts=GitHub(token=token) if token else None,
-    )
-    for line in lines:
-        print(line)
-    _watch(gh)
+    decision = _decision()
+    workflow = workflow_file(os.environ.get("GITHUB_WORKFLOW_REF", ""))
+    ref = os.environ.get("NEXKIT_DEFAULT_BRANCH") or gh.default_branch()
+    # Only a sweep keeps its reads from one job to the next, and never the alerts client's.
+    sweep = decision.get("task") == "sweep"
+    path = os.environ.get("NEXKIT_SWEEP_READS") if sweep else None
+    if sweep:
+        print(stopped(load(gh, workflow, ref)), flush=True)
+    try:
+        lines = maintain(
+            gh,
+            decision,
+            _config(),
+            workflow=workflow,
+            ref=ref,
+            alerts=GitHub(token=token) if token else None,
+        )
+        for line in lines:
+            print(line)
+        _watch(gh)
+    finally:
+        if path:
+            print(stopped(save(gh, path)), flush=True)
     return 0
 
 

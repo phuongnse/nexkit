@@ -375,6 +375,8 @@ class FakeGitHub:
         self.log_limit = DOWNLOAD_LIMIT  # what a job's log keeps of its end, as GitHub's does
         self.run_artifact_list = {}  # run id -> its artifacts
         self.zips = {}  # artifact id -> its zip, as bytes
+        self.named_artifacts = {}  # artifact name -> its artifacts of the repository, newest first
+        self.loaded_reads = []  # what each `load_reads` read, as JSON
         self.calls = []  # ("attempt" or "jobs", run id, attempt) for each attempt read
         # (calls left, reset) of the App's core rate limit; None: plenty, as nothing set it
         self.rate = None
@@ -847,6 +849,17 @@ class FakeGitHub:
 
     def run_artifacts(self, run_id):
         return list(self.run_artifact_list.get(run_id, []))
+
+    def artifacts(self, name, limit=10):
+        return list(self.named_artifacts.get(name, []))[:limit]
+
+    def load_reads(self, path):
+        self.loaded_reads.append(json.loads(Path(path).read_text()))
+        return True
+
+    def save_reads(self, path):
+        Path(path).write_text("{}")
+        return True
 
     def artifact_zip(self, artifact_id, limit=64_000_000):
         self.calls.append(("artifact", artifact_id))

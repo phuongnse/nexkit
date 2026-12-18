@@ -37,7 +37,7 @@ This section maps the engine's words onto GitHub.
 | State for `prompt` | Built from the pull request's state comment |
 | Stopped | Stops a run for an agent it may not run, a change already on the base branch, or checks that the base branch's move stopped |
 | Session limit | `stages.*.timeout_minutes`, the seconds one session may run |
-| Runner | The agent job runs `agent.run_action` on the action that `agent.action_for` builds from the configuration, as [GitHub's runner](github-host-runner.md#githubs-runner) says |
+| Runner | `nexkit agent`, in the agent job and the review job, runs `agent.run_action` on the action that `agent.action_for` builds from the configuration, as [GitHub's runner](github-host-runner.md#githubs-runner) says |
 | One event at a time | One concurrency group for each issue, which takes each event of the item in turn, as [Take and store events one at a time](github-host.md#take-and-store-events-one-at-a-time) says |
 | One writer of the state | The item's concurrency group is the state comment's only writer, which stands for the compare-and-set, as [Take and store events one at a time](github-host.md#take-and-store-events-one-at-a-time) says |
 

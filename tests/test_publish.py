@@ -23,6 +23,7 @@ from nexkit.publish import (
     render_profile,
     repost_plan,
     revise_criteria,
+    run_job,
     store_round,
 )
 from nexkit.state import (
@@ -37,6 +38,7 @@ from nexkit.state import (
     revised_criteria,
 )
 from nexkit.textutil import TEXT_LIMIT
+from tests import support
 from tests.support import (
     BOT_LOGIN,
     CALC,
@@ -1647,6 +1649,164 @@ class StoreRoundTests(unittest.TestCase):
             cli.main(["publish", "--repo", self.tmp.name, "--artifacts", self.tmp.name])
         stored.assert_not_called()
         self.assertEqual(self.read(), before)
+
+
+def not_filed(*causes):
+    return "not filed yet: " + "; and ".join(causes)
+
+
+# The positions where a stopped publish ends neither published nor as a transient stop, as
+# (scenario, status, method, n), each with the reason `not_filed` gives.
+KNOWN = {}
+
+
+class PublishStoppedTest(unittest.TestCase):
+    """`publish.run_job` stopped at any of its GitHub calls ends published, when the call only
+    warns, or as a transient stop that `report` turns into a run again after a wait. The fake fails
+    a call before it has any effect, and no stop ends as a failure that asks a person."""
+
+    RED = [{"name": "test", "passed": False, "output": "AssertionError"}]
+    REVIEW = ("done", {"verdict": "approve", "criteria": [], "findings": []})
+    SCENARIOS = ("plan", "implement", "fix")
+    ERRORS = {
+        403: lambda: GitHubError(403, "API rate limit exceeded for installation ID 1"),
+        502: lambda: GitHubError(502, "Bad Gateway"),
+    }
+    swept = None
+
+    @classmethod
+    def setUpClass(cls):
+        cls.repos = {}
+        cls.patches = {}
+        cls.starts = {}
+        cls.swept = None
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.tmp.cleanup)
+        for scenario in ("implement", "fix"):
+            repos = GitRepos()
+            cls.addClassCleanup(repos.cleanup)
+            cls.repos[scenario] = repos
+            ref = "main"
+            if scenario == "fix":
+                ref = "nexkit/issue-5"
+                repos.push_commit("dev", ref, {"calc.py": CALC + SUB}, "Add sub")
+            work = repos.clone("agent")
+            git(work, "checkout", "-q", ref)
+            cls.starts[scenario] = git(work, "rev-parse", "HEAD")
+            (work / "calc.py").write_text("v2\n")
+            git(work, "add", "-A")
+            patch = subprocess.run(
+                ["git", "diff", "--cached", "--binary", "HEAD"], cwd=work, capture_output=True
+            ).stdout
+            cls.patches[scenario] = patch
+
+    def build(self, scenario, index):
+        """The fake, the job's arguments and its out directory for one replay of `scenario`."""
+        gh = FakeGitHub()
+        gh.add_issue(5)
+        out = Path(tempfile.mkdtemp(dir=self.tmp.name))
+        if scenario == "plan":
+            cfg = make_config()
+            args = (decision("plan"), {"status": "done", "output": PLAN}, CONTEXT, cfg)
+            return gh, args, out, out
+        repos, start = self.repos[scenario], self.starts[scenario]
+        (out / "changes.patch").write_bytes(self.patches[scenario])
+        repo = repos.clone(f"p{index}")
+        result = {"status": "done", "summary": "Fixed add.", "start_head": start}
+        if scenario == "implement":
+            git(repos.origin, "update-ref", "-d", "refs/heads/nexkit/issue-5")
+            args = (decision("implement"), result, CONTEXT, make_config())
+            return gh, args, repo, out
+        git(repos.origin, "update-ref", "refs/heads/nexkit/issue-5", start)
+        cfg = make_config(fix={"max_auto_rounds": 3})
+        gh.add_pull(6, 5, head_sha=start)
+        round_stored(gh, cfg, 5, 6, start)
+        found = decision("fix", pr=6, target=6, head=start)
+        ended = host.round_ended(gh, cfg, found, 6, start, self.RED, self.REVIEW, write=True)
+        assert ended[0] == "auto_fix", ended
+        result = {
+            **result,
+            "stage": "fix",
+            "output": {"status": "done", "summary": "Fixed.", "checks_run": []},
+        }
+        return gh, (found, result, CONTEXT, cfg), repo, out
+
+    def play(self, scenario, index, at=None, error=None):
+        """`run_job` of `scenario` on a new fake, stopped at call `at` (a method and the n-th
+        call of it) by `error`. An exception that escapes it is the outcome, as text."""
+        gh, args, repo, out = self.build(scenario, index)
+        stopping = support.Stopping(gh, at, error)
+        try:
+            with (
+                mock.patch.dict(os.environ, {"GITHUB_RUN_ID": "4242"}),
+                redirect_stdout(io.StringIO()),
+                redirect_stderr(io.StringIO()),
+            ):
+                outcome = run_job(stopping, *args, str(repo), out)
+        except Exception as e:  # One position that breaks does not stop the sweep.
+            outcome = f"{type(e).__name__}: {e}"
+        state = item_state.read(gh, 5)[1]
+        return {"outcome": outcome, "calls": stopping.calls, "state": state}
+
+    @staticmethod
+    def passes(outcome):
+        return isinstance(outcome, dict) and (
+            outcome.get("published") is True
+            or (outcome.get("published") is False and outcome.get("transient") is True)
+        )
+
+    def sweep(self):
+        """Every replay, by (scenario, status, method, n), played once for the class."""
+        if type(self).swept is None:
+            found, index = {}, 0
+            for scenario in self.SCENARIOS:
+                index += 1
+                clean = self.play(scenario, index)
+                self.assertIs(
+                    clean["outcome"].get("published") if isinstance(clean["outcome"], dict) else 0,
+                    True,
+                    f"{scenario}: {clean['outcome']}",
+                )
+                if scenario == "fix":
+                    self.assertEqual(clean["state"]["state"], "checking")
+                for at_index, method in enumerate(clean["calls"]):
+                    at = (method, clean["calls"][:at_index].count(method))
+                    for status, make in self.ERRORS.items():
+                        index += 1
+                        replay = self.play(scenario, index, at, make())
+                        found[(scenario, status, *at)] = {
+                            "fails": not self.passes(replay["outcome"]),
+                            "outcome": replay["outcome"],
+                        }
+            type(self).swept = found
+        return type(self).swept
+
+    def test_each_scenario_publishes_when_nothing_stops_it(self):
+        for index, scenario in enumerate(self.SCENARIOS):
+            with self.subTest(scenario=scenario):
+                clean = self.play(scenario, 100 + index)
+                self.assertTrue(clean["outcome"]["published"], clean["outcome"])
+                self.assertTrue(clean["calls"])
+        self.assertEqual(
+            self.play("fix", 110)["state"]["state"], "checking", "the round was not stored"
+        )
+
+    def test_a_publish_stopped_at_any_call_publishes_or_stops_as_transient(self):
+        for key, found in self.sweep().items():
+            if key in KNOWN:
+                continue
+            with self.subTest(key=key):
+                self.assertFalse(
+                    found["fails"], f"neither published nor transient: {found['outcome']}"
+                )
+
+    def test_each_listed_position_is_recorded_and_still_fails(self):
+        swept = self.sweep()
+        for key, reason in KNOWN.items():
+            with self.subTest(key=key):
+                self.assertTrue(reason.startswith("not filed yet:"))
+                self.assertTrue(key in swept, "the round no longer makes this call")
+                self.assertTrue(swept[key]["fails"], "this position passes now")
 
 
 class RepostPlanTests(unittest.TestCase):

@@ -294,11 +294,11 @@ adapter's tests and the answers as what its adapter carries out.
   `tests/golden/state/v<N>/` holds a stored document for every state of each schema version, and a
   test steps each one with a `tick`: the engine must read it and answer at the current version.
 
-  The copy of the last released minor version in `tests/golden/protocol/` holds `state.schema.json`
-  at an older state schema version. The freeze check (next bullets) compares `state.schema.json`
-  only when its state schema version did not go up, so it skips the state schema until the next
-  release replaces the copy. Until then, the golden documents' test holds the rule, and a change
-  that keeps the state schema version but breaks no golden is the review's to catch.
+  The freeze check (next bullets) compares `state.schema.json` with the copy in
+  `tests/golden/protocol/` only when its state schema version has not gone up since that copy. A
+  change that raises the version leaves the state schema out of the check until a release writes
+  the copy again. The golden documents' test holds the rule in the meantime, and a change that
+  keeps the state schema version but breaks no golden is the review's to catch.
 - **Major and minor.** Every message carries the protocol's major version, `"protocol": 1`.
   The release of NexKit 7.0 freezes it as 1.0. From 1.0 on, each additive change raises the
   minor version, and every field it adds carries `"x-since": "1.<minor>"` in its schema; a new

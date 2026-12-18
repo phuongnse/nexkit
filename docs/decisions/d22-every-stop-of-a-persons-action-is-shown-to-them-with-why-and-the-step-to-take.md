@@ -1,6 +1,6 @@
 # D22. Every stop of a person's action is shown to them, with why and the step to take
 
-Status: **Proposed**
+Status: **Agreed**
 
 ## Context
 

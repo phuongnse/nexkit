@@ -24,7 +24,7 @@ import unittest
 from datetime import UTC, datetime, timedelta
 from unittest import mock
 
-from nexkit import report, status
+from nexkit import item_state, report, status
 from nexkit.github import GitHubError
 from tests import reasons
 from tests.support import store_fields
@@ -118,7 +118,11 @@ class MergeWaitCase(OutcomeCase):
             self.gh.contexts[PULL] = [{"name": "ci", "sha": HEAD, "state": "success"}]
             self.gh.merge_error = None
 
-        return self.waited(config_off(merge={"auto": True}), clear)
+        stop = self.waited(config_off(merge={"auto": True}), clear)
+        # The engine stores the wait: only a person clears it, since no sweep looks at the issue.
+        stored = item_state.find(self.gh.comments(5))[1]
+        self.assertEqual(stored["attention"]["reason"], "acceptRefused")
+        return stop
 
     def conflict_off(self):
         """A conflict, with `conflicts.auto_resolve` off."""

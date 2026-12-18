@@ -50,7 +50,7 @@ Every mention, and every reason under *Needs a person*, says what to do, why Nex
 | `paused`, not resumed | post the command again once the usage limit has reset. The agent hit its usage limit, and NexKit does not resume this run | |
 | `retry_waiting`, long past its time | post the command again, and check that NexKit's workflow has its `schedule` trigger. It was to run again after a transient error, and no run started it | the time it was to run |
 
-`nexkit status` lists none of these stops: `close_failed`, `on_base_failed`, a refused close of a pull request, and a merge that waits for required checks on an issue that autopilot does not look at. The engine stores no reason for them, since it has already decided the end or the accept, and only the mention names the step.
+`nexkit status` lists none of these stops: `close_failed`, `on_base_failed` and a refused close of a pull request. The engine stores no reason for them, since it has already decided the end, and only the mention names the step.
 
 Without autopilot, the `agent_error`, `agent_failed` and `publish_failed` rows say to delete the `### NexKit state` comment, or to push a commit to a pull request and comment `/nexkit review`.
 

@@ -772,8 +772,6 @@ NO_REASON = {
     "refused is a pending `close` action",
     "close of a pull request refused": "NexKit closes the pull request without asking the "
     "engine, so the issue has no state comment",
-    "required checks wait on an issue the sweeps do not look at": "the engine accepts the "
-    "change, and the required checks that wait are a wait, not a reason",
 }
 # The cases whose mention asks for every one of its steps, not for any one of them.
 TOGETHER = {

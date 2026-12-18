@@ -22,7 +22,7 @@ from unittest import mock
 from nexkit import host
 from nexkit.github import GitHubError
 from tests import reasons
-from tests.test_reasons_outcomes import MERGE_PATHS, OutcomeCase, Stop, config
+from tests.test_reasons_outcomes import MERGE_PATHS, OutcomeCase, Stop, config, config_off
 from tests.test_report import HEAD, decision
 
 # The number of the pull request, which is open when the engine refuses.
@@ -154,6 +154,15 @@ class EngineMergeCase(OutcomeCase):
         self.gh.add_milestone(1)
         self.gh.issues[5]["milestone"] = {"number": 1}
         return self.refused(config(merge={"auto": True}), self.accept_refusing("waitingForChecks"))
+
+    def checks_unswept(self):
+        """Required checks that have not passed yet, on an issue that no autopilot sweep looks
+        at. It reaches `_engine_refused` as `refused_by_github` does."""
+        self.candidate()
+        self.gh.required = {"ci"}
+        self.gh.contexts[PULL] = [{"name": "ci", "sha": HEAD, "state": "pending"}]
+        self.gh.merge_error = GitHubError(405, "Required status check is expected")
+        return self.refused(config_off(merge={"auto": True}), self.accept_refusing("needsPerson"))
 
 
 # The cases, by name: the method that sets each up, and the `refused_parts` call of report.py that
@@ -302,6 +311,10 @@ class EngineMergeTests(EngineMergeCase):
     def test_the_merge_that_waits_for_checks_names_the_same_step_as_any_other_merge(self):
         stop = self.waiting_for_checks()
         self.assertTrue(stop.reply.startswith(host.DECLINED_MERGE_DO.format(pull=PULL)))
+
+    def test_the_merge_that_waits_for_checks_no_sweep_looks_at_names_the_step_of_a_refusal(self):
+        stop = self.checks_unswept()
+        self.assertTrue(stop.reply.startswith(host.DECLINED_MERGE_DO.format(pull=PULL)), stop.reply)
 
     def test_the_step_at_a_merge_differs_from_the_step_of_its_cause_only_for_a_declined_one(self):
         self.assertEqual(

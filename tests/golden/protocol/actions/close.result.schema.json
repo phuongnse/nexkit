@@ -1,8 +1,15 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/phuongnse/nexkit/protocol/v1/actions/close.result.schema.json",
-  "$comment": "The result of close, in actionFinished.",
+  "$comment": "The result of close, in actionFinished: empty when the item is closed, or `refused` when GitHub, or the host, refused the close.",
   "type": "object",
-  "properties": {},
+  "properties": {
+    "refused": {
+      "$comment": "Why GitHub, or the host, refused the close: the item stays ended, and the engine asks a person and for the close again.",
+      "x-since": "1.10",
+      "type": "string",
+      "minLength": 1
+    }
+  },
   "required": []
 }

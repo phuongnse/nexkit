@@ -5,7 +5,7 @@
   "type": "object",
   "properties": {
     "schemaVersion": {
-      "const": 4
+      "const": 8
     },
     "revision": {
       "type": "integer"
@@ -101,6 +101,14 @@
                 "string",
                 "null"
               ]
+            },
+            "cause": {
+              "$comment": "Why a person decides, beside the reason: `requirementsUncarried` with reason `accept`, a change of requirements that no fix round carries, which only a person's fix request or a review that requests changes carries on; `closeRefused` with reason `failed`, a close of an ended item that the host reports refused, which a person closes. Left out otherwise.",
+              "x-since": "1.10",
+              "enum": [
+                "requirementsUncarried",
+                "closeRefused"
+              ]
             }
           },
           "required": [
@@ -176,7 +184,7 @@
     "waits": {
       "type": "array",
       "items": {
-        "$comment": "Each wait's id is new each time; a tick ends only a wait for a time (`time`, `usageLimit`, `requiredChecks`).",
+        "$comment": "Each wait's id is new each time; a tick ends only a wait for a time (`time`, `usageLimit`, `githubLimit`, `requiredChecks`).",
         "type": "object",
         "properties": {
           "id": {
@@ -187,6 +195,7 @@
               "start",
               "time",
               "usageLimit",
+              "githubLimit",
               "blocker",
               "parts",
               "baseFailure",
@@ -541,11 +550,21 @@
           "$ref": "common.schema.json#/$defs/id"
         },
         "due": {
-          "$comment": "An automatic fix round was decided and waits to be issued, for a hold or a failure the base branch has: it is counted when its run is issued, while `fixRounds` has one left by the policies given then.",
+          "$comment": "An automatic fix round was decided and waits to be issued, for a hold or a failure the base branch has: it is issued, marked `toCount`, while `fixRounds` has one left by the policies given then, and counted when it ends.",
           "const": true
         },
         "automatic": {
-          "$comment": "The fix round under way is an automatic one that `counted` holds, until its review ends: one that the engine stops before then gives its count back, such as when a conflict round takes over or a person makes a new version while its agent runs. A person's new version after the round published keeps the count.",
+          "$comment": "The fix round under way is an automatic one that `counted` already holds, counted when it started, as stored before version 7, until its review ends: one that the engine stops before then gives its count back, such as when a conflict round takes over or a person makes a new version while its agent runs. A person's new version after the round published keeps the count.",
+          "const": true
+        },
+        "toCount": {
+          "$comment": "The fix round under way is an automatic one that `counted` does not hold yet, until it ends: `end_round` counts it once it ran, and counts nothing for one that never ran, such as one lost, cancelled or stopped before it ran to its end.",
+          "x-since": "1.10",
+          "const": true
+        },
+        "conflictRound": {
+          "$comment": "A conflict round is under way that `conflicts` does not hold yet: `end_round` counts it once its agent gives a result, and counts nothing for one that never ran.",
+          "x-since": "1.10",
           "const": true
         },
         "failing": {

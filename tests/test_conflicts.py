@@ -84,7 +84,8 @@ class SweepTests(unittest.TestCase):
         )
 
     def sweep(self, **kw):
-        return resolve_conflicts(self.gh, "main", "nexkit.yml", "main", 3, delay=0, **kw)
+        cfg = make_config(conflicts={"auto_resolve": True, "max_rounds": 3})
+        return resolve_conflicts(self.gh, "main", "nexkit.yml", "main", 3, delay=0, cfg=cfg, **kw)
 
     def round(self, number, n, **run):
         row = {"round": n, "trigger": "fix", "url": f"https://x/{number}/{n}", "status": "success"}
@@ -159,7 +160,8 @@ class SweepTests(unittest.TestCase):
     def test_the_round_limit_is_configured(self):
         self.round(6, 1, conflicts=True, base_sha="1" * 40)
         restate(self.gh, 5, rounds={**item_state.read(self.gh, 5)[1]["rounds"], "conflicts": 1})
-        [line] = resolve_conflicts(self.gh, "main", "nexkit.yml", "main", 1, delay=0)
+        cfg = make_config(conflicts={"auto_resolve": True, "max_rounds": 1})
+        [line] = resolve_conflicts(self.gh, "main", "nexkit.yml", "main", 1, delay=0, cfg=cfg)
         self.assertIn("its 1 automatic conflict rounds are used up", line)
 
     def test_a_paused_or_running_round_is_not_replaced(self):
@@ -409,7 +411,10 @@ class SupersededTests(unittest.TestCase):
 
     def sweep(self, max_rounds=3):
         with mock.patch("nexkit.maintain.time.sleep"):
-            return resolve_conflicts(self.gh, "main", "nexkit.yml", "main", max_rounds, delay=0)
+            cfg = make_config(conflicts={"auto_resolve": True, "max_rounds": max_rounds})
+            return resolve_conflicts(
+                self.gh, "main", "nexkit.yml", "main", max_rounds, delay=0, cfg=cfg
+            )
 
     def latest(self, number=6):
         return self.gh.run_comments(number)[-1]
@@ -921,7 +926,10 @@ class StoredConflictCountTest(unittest.TestCase):
         return rounds_started(self.gh)
 
     def sweep(self):
-        return resolve_conflicts(self.gh, "main", "nexkit.yml", "main", self.LIMIT, delay=0)
+        cfg = make_config(conflicts={"auto_resolve": True, "max_rounds": self.LIMIT})
+        return resolve_conflicts(
+            self.gh, "main", "nexkit.yml", "main", self.LIMIT, delay=0, cfg=cfg
+        )
 
     def test_one_round_left_by_the_stored_count_is_left_for_every_reader(self):
         self.store(self.LIMIT - 1)
@@ -1038,7 +1046,7 @@ class RouteTests(unittest.TestCase):
         self.gh = FakeGitHub()
         self.gh.add_issue(5)
         self.gh.add_pull(6, 5)
-        self.cfg = make_config()
+        self.cfg = make_config(conflicts={"auto_resolve": True, "max_rounds": 3})
 
     def test_pushes_to_the_default_branch(self):
         event = {"ref": "refs/heads/main", "repository": {"default_branch": "main"}}
@@ -1154,7 +1162,7 @@ class ConcurrentStartTests(unittest.TestCase):
         self.gh.add_issue(5)
         self.gh.add_pull(6, 5)
         self.gh.pulls[6]["mergeable"] = False
-        self.cfg = make_config()
+        self.cfg = make_config(conflicts={"auto_resolve": True, "max_rounds": 3})
         row = {"round": 1, "trigger": "fix", "url": "https://x/6/1", "status": "success"}
         self.gh.comment(6, render_run(row))
         round_stored(self.gh, self.cfg, 5, 6, state="ready", pending=[], attention=ACCEPT_ATTENTION)
@@ -1168,7 +1176,7 @@ class ConcurrentStartTests(unittest.TestCase):
 
         with mock.patch.object(self.gh, "comments", side_effect=stale):
             for _ in range(2):
-                resolve_conflicts(self.gh, "main", "nexkit.yml", "main", 3, delay=0)
+                resolve_conflicts(self.gh, "main", "nexkit.yml", "main", 3, delay=0, cfg=self.cfg)
         started = [d["inputs"] for d in rounds_started(self.gh)]
         self.assertEqual(len(started), 2)
         # The first runs and ends on this base commit.

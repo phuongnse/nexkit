@@ -1805,6 +1805,7 @@ class EngineStartsTests(unittest.TestCase):
         return mock.patch("nexkit.host.step", side_effect=step)
 
     def test_each_command_starts_the_stage_the_engine_names(self):
+        self.cfg = make_config(conflicts={"auto_resolve": True, "max_rounds": 3})
         for name, ask, action in self.every_start():
             with self.subTest(name):
                 ready_round(self.gh, self.cfg)

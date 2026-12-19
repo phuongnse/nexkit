@@ -7242,6 +7242,9 @@ class DispatchedTest(HostCase):
     def test_a_dispatch_with_nothing_pending_keeps_the_stored_round_history(self):
         # A conflict round and a person's fix are new requests decided on the stored state: the
         # history of the rounds stays what it holds.
+        self.cfg = make_config(
+            fix={"max_auto_rounds": 3}, conflicts={"auto_resolve": True, "max_rounds": 3}
+        )
         for auto, run in (("false", "1001"), ("conflicts", "1002")):
             with self.subTest(auto=auto):
                 if auto == "conflicts":
@@ -7378,6 +7381,62 @@ class DispatchedTest(HostCase):
         self.assertNotRegex(Path(host.__file__).read_text(), r'f"command-\{')
 
 
+class PushRunUpdateTest(HostCase):
+    """`host._branch_updated` after the push run's branch update decides under the
+    configuration's `conflicts` policy: with `auto_resolve` off, no update is counted."""
+
+    OLD, NEW = "c" * 40, "d" * 40
+
+    def stored(self, auto_resolve):
+        cfg = make_config(conflicts={"auto_resolve": auto_resolve, "max_rounds": 2})
+        self.gh = gh = FakeGitHub()
+        gh.add_issue(5)
+        gh.add_pull(6, 5, head_sha=self.OLD)
+        opened(gh, 6, self.OLD)
+        round_stored(gh, cfg, 5, 6, head=self.OLD)
+        gh.comment(
+            6,
+            render_run(
+                {
+                    "round": 1,
+                    "trigger": "review",
+                    "status": "success",
+                    "url": "https://x/runs/1",
+                    "updated_branch": True,
+                    "head": self.OLD,
+                }
+            ),
+        )
+        gh.pulls[6]["head"]["sha"] = self.NEW
+        return cfg
+
+    def update(self, cfg):
+        found = item_state.read(self.gh, 5)[1]
+        why = []
+        with mock.patch.dict(os.environ, {"GITHUB_RUN_ID": "2001"}):
+            answer = host._branch_updated(
+                self.gh, cfg, 5, {"id": "6", "version": self.NEW}, found, why=why
+            )
+        return answer, item_state.read(self.gh, 5)[1]
+
+    def test_with_auto_resolve_off_no_update_is_counted_and_no_fix_round_starts(self):
+        cfg = self.stored(False)
+        before = item_state.read(self.gh, 5)[1]["rounds"].get("updates", 0)
+        answer, doc = self.update(cfg)
+        self.assertEqual(doc["rounds"].get("updates", 0), before)
+        self.assertEqual(
+            [a for a in doc["pending"] if a["kind"] == "runAgent" and a["stage"] == "fix"], []
+        )
+        self.assertEqual(answer, "review")
+
+    def test_with_auto_resolve_on_the_update_is_counted(self):
+        cfg = self.stored(True)
+        before = item_state.read(self.gh, 5)[1]["rounds"].get("updates", 0)
+        answer, doc = self.update(cfg)
+        self.assertEqual(answer, "review")
+        self.assertEqual(doc["rounds"].get("updates", 0), before + 1)
+
+
 class RefusalReasonTest(HostCase):
     """`host.command` gives the engine's reason for a refusal, `{reason, waitFor?}`, in the list
     `why` that the caller passes, and `route._decide` passes it as the last argument of the
@@ -7472,6 +7531,43 @@ class RefusalReasonTest(HostCase):
             )
         self.assertEqual(answer, "refused")
         self.assertEqual([reason["reason"] for reason in why], ["conflictRoundsUsed"])
+
+    def dispatch_conflict(self, cfg, why=None):
+        """A conflict round dispatched on pull request 6, which conflicts with its base."""
+        self.gh.pulls[6]["mergeable"] = False
+        with mock.patch.dict(os.environ, {"GITHUB_RUN_ID": "1001"}):
+            return host.command(
+                cfg,
+                5,
+                "fix",
+                gh=self.gh,
+                dispatched=True,
+                observe_conflict=True,
+                change=self.change,
+                why=why,
+            )
+
+    def test_a_conflict_dispatch_with_auto_resolve_off_is_left_to_a_person(self):
+        cfg = make_config(
+            fix={"max_auto_rounds": 3}, conflicts={"auto_resolve": False, "max_rounds": 2}
+        )
+        before = item_state.read(self.gh, 5)[1]["rounds"]["conflicts"]
+        why = []
+        answer = self.dispatch_conflict(cfg, why)
+        self.assertEqual(answer, "refused")
+        self.assertEqual([reason["reason"] for reason in why], ["conflictsToPerson"])
+        self.assertEqual(
+            [a for a in self.pending() if a["kind"] == "runAgent" and a["stage"] == "fix"], []
+        )
+        self.assertEqual(item_state.read(self.gh, 5)[1]["rounds"]["conflicts"], before)
+
+    def test_a_conflict_dispatch_with_auto_resolve_on_starts_the_round(self):
+        why = []
+        answer = self.dispatch_conflict(self.cfg, why)
+        self.assertEqual((answer, why), ("fix", []))
+        doc = item_state.read(self.gh, 5)[1]
+        self.assertTrue(doc["rounds"]["conflictRound"])
+        self.assertEqual([a["stage"] for a in doc["pending"] if a["kind"] == "runAgent"], ["fix"])
 
     def test_a_plan_on_an_issue_with_an_open_pull_request_is_refused_as_an_open_change(self):
         why = []

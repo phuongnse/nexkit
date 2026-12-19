@@ -19,7 +19,7 @@ from datetime import UTC, datetime, timedelta
 
 from . import autopilot, dispatches, pauses, progress, route
 from .autopilot import in_repository
-from .config import DEFAULTS, setting
+from .config import setting
 from .github import GitHubError
 from .route import (
     APPROVAL,
@@ -44,7 +44,6 @@ from .route import (
     resume_kind,
     resume_of,
 )
-from .runtimes import DEFAULT_AGENT
 from .state import (
     CONTINUED,
     FAILURE,
@@ -1575,25 +1574,16 @@ def stop_for_push(gh, cfg, pull, stoppable, workflow, ref, own):
     return run, text
 
 
-def resolve_conflicts(
-    gh, base, workflow, ref, max_rounds, skip=(), delay=5, settle=False, cfg=None
-):
+def resolve_conflicts(gh, base, workflow, ref, max_rounds, skip=(), delay=5, settle=False, *, cfg):
     """Start a conflict round for each open NexKit pull request into `base` that conflicts
-    with it, unless a label holds its issue (see `autopilot.held`; `cfg` is the
-    configuration). A round that runs only its checks or its review on a head that can no
-    longer merge stops first (see `stop_superseded`). With `settle`, a latest round whose run
+    with it, unless a label holds its issue (see `autopilot.held`). The engine decides under
+    the policies of `cfg`, the configuration. A round that runs only its checks or its review on
+    a head that can no longer merge stops first (see `stop_superseded`). With `settle`, a latest
+    round whose run
     ended without a report is shown as ended first and then counts as failed, so no conflict round
     follows and a person decides (see `start_conflict_round`). Returns lines for a log
     or comment."""
     lines, rules = [], []
-
-    # What the engine is asked, whatever the caller read: the round it starts is automatic
-    # and within `max_rounds`, so it decides with those policies. The defaults declare no agent,
-    # and the engine's budgets read each stage's agent.
-    asked = {
-        **(cfg or {**DEFAULTS, "agents": {"claude": DEFAULT_AGENT}}),
-        "conflicts": {"auto_resolve": True, "max_rounds": max_rounds},
-    }
 
     def strict():
         # The rule of `base`, read once, and only for a round in its checks or review.
@@ -1611,20 +1601,20 @@ def resolve_conflicts(
         if number in skip or issue is None or pull["head"]["repo"]["full_name"] != gh.repository:
             continue
         try:
-            label = cfg and autopilot.held(gh, cfg, issue)
+            label = autopilot.held(gh, cfg, issue)
             if label:
                 lines.append(f"#{number}: #{issue} is on hold (`{label}`); no conflict round.")
                 continue
             conflicting = is_conflicting(gh, number, delay=delay)
             stopped = stop_superseded(
-                gh, pull, base, conflicting, strict, workflow, ref, max_rounds, asked
+                gh, pull, base, conflicting, strict, workflow, ref, max_rounds, cfg
             )
             if stopped:
                 lines.append(stopped)
             elif conflicting is None:
                 lines.append(f"GitHub has not worked out yet whether #{number} conflicts.")
             elif conflicting:
-                lines.append(moved_round(gh, asked, pull, base, workflow, ref, max_rounds, settle))
+                lines.append(moved_round(gh, cfg, pull, base, workflow, ref, max_rounds, settle))
         except GitHubError as exc:
             lines.append(f"Could not check #{number} for conflicts with `{base}`: {exc}")
     return [line for line in lines if line]

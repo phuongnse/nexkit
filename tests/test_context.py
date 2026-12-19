@@ -828,6 +828,30 @@ class ContextTests(unittest.TestCase):
         implement = prompt_texts(self.gh, {**decision, "pr": ""})
         self.assertNotIn("/nexkit go", implement["discussion"])
 
+    def test_review_gets_the_head_only_of_an_open_pull_request_of_the_repository(self):
+        decision = {"action": "implement", "issue": 5, "pr": 6, "head": HEAD, "note": ""}
+        for name, pull, found in (
+            ("open", {}, HEAD),
+            ("closed", {"state": "closed"}, None),
+            ("a fork", {"repo": "mallory/nexkit"}, None),
+        ):
+            with self.subTest(name):
+                self.gh.add_pull(6, 5, head_sha=HEAD, **pull)
+                self.assertEqual(gather(self.gh, decision, stage="review").get("pull_head"), found)
+
+    def test_a_persons_review_goes_on_when_the_head_cannot_be_read(self):
+        gh = self.gh
+        gh.add_pull(10, 5, branch="upgrade/nexkit")
+        decision = {"action": "review", "issue": 10, "pr": 10, "person": True, "head": "a"}
+        self.assertEqual(gather(gh, decision, stage="review")["pull_head"], "a" * 40)
+        with (
+            mock.patch.object(gh, "pull", side_effect=GitHubError(502, "Bad Gateway")),
+            contextlib.redirect_stdout(io.StringIO()) as printed,
+        ):
+            context = gather(gh, decision, stage="review")
+        self.assertNotIn("pull_head", context)
+        self.assertIn("::warning::Could not read the head of #10", printed.getvalue())
+
     def test_review_gets_what_the_implementation_did_outside_the_plan(self):
         result = {
             "summary": "Marked the item as planned.",

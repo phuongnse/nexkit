@@ -2491,6 +2491,15 @@ def _pull_step(
     comment, latest = _meaningful(rounds)
     if latest is None:
         return _step(issue, "active", f"pull request #{pull} is open")
+    newest = rounds[-1][1]
+    if newest.get("outcome") in NOTHING_DONE and isinstance(newest.get("next"), dict):
+        # A round that found nothing to do and started a review (`report._start_review`): when
+        # that review never starts, the latest round would be an earlier one, and nobody would
+        # send it again.
+        what = f"the review that pull request #{pull} started next"
+        lost = _handed_on(gh, issue, rounds[-1][0], newest, start, now, cfg, what, write, pull)
+        if lost:
+            return lost
     if latest.get("status") in ACTIVE:
         stalled = _stalled(gh, issue, comment, latest, record, start, pull, now, cfg, write)
         reason = retry_waits(latest) or f"pull request #{pull} has a round on its way"

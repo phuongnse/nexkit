@@ -69,6 +69,7 @@ from tests.support import (
     plan_running,
     play_resume,
     profile_config,
+    saved_before_dispatch,
     shown,
     store_fields,
     store_pending,
@@ -4997,7 +4998,8 @@ def not_filed(*causes):
 
 
 # The positions of the `merged` round, as (method, n), after its merge, and of the `fix` round
-# after the pull request's state was saved. The take of the writers'
+# after the pull request's state was saved, not counting its dispatch, which stops nothing: GitHub's
+# refusal is logged and a sweep sends the round again. The take of the writers'
 # changes before the round's end (`report._take_changes`) reads three comment lists, calls 2 to 4,
 # so the later ones count from 5, and a stop inside it only warns.
 MERGED_AFTER_MERGE = (
@@ -5007,7 +5009,7 @@ MERGED_AFTER_MERGE = (
     ("comments", 22),
     ("comment", 3),
 )
-FIX_AFTER_SAVE = (("comment", 1), ("dispatch", 0), ("comments", 12), ("comment", 2))
+FIX_AFTER_SAVE = (("comment", 1), ("comments", 12), ("comment", 2))
 KNOWN = {}
 
 
@@ -5205,6 +5207,20 @@ class ReportStoppedTest(RoundCase):
                     ]
                     self.assertEqual(len(started), 1)
                     self.assertEqual(found["differs"], [])
+
+    def test_a_fix_round_that_github_refuses_to_start_stops_nothing_and_keeps_its_record(self):
+        swept = self.sweep()
+        for code in self.ERRORS:
+            with self.subTest(code=code):
+                found = swept[("fix", code, "dispatch", 0)]
+                self.assertFalse(found["stopped"])
+                self.assertEqual(found["replay"]["outcome"]["outcome"], "auto_fix")
+                self.assertEqual(found["replay"]["dispatches"], [])
+                self.assertEqual(found["differs"], ["dispatches"])
+                # The round's comment holds the round, which a sweep sends again.
+                self.assertEqual(
+                    found["replay"]["comments"], found["clean"]["comments"], "the record differs"
+                )
 
     def test_a_report_stopped_after_its_merge_ends_merged(self):
         swept = self.sweep()
@@ -6540,12 +6556,26 @@ class RoundEndTest(RoundCase):
         self.assertIn("refused", outcome["attention"])
         self.assertNotIn(outcome["outcome"], ("retry", "retry_waiting", "retry_failed"))
 
-    def test_a_review_whose_run_again_could_not_start_waits_for_a_person(self):
+    def test_a_review_runs_again_only_after_its_comment_holds_the_run(self):
+        self.candidate(review={**self.TRANSIENT, "tokens": TOKENS})
+        seen = saved_before_dispatch(self.gh, 6)
+        self.assertEqual(self.run_report(d=self.fix(), cfg=ONCE)["outcome"], "retry")
+        [(inputs, recorded)] = seen
+        self.assertEqual((inputs["command"], inputs["auto"]), ("review", "retry"))
+        self.assertTrue(recorded)
+
+    def test_a_review_whose_run_again_could_not_start_keeps_it_for_a_sweep(self):
         self.candidate(review={**self.TRANSIENT, "tokens": TOKENS})
         with mock.patch.object(self.gh, "dispatch", side_effect=GitHubError(500, "no")):
             outcome = self.run_report(d=self.fix(), cfg=ONCE)
-        self.assertEqual(outcome["outcome"], "review_failed")
+        # Nobody is asked: the round's comment holds the run, and a sweep sends it again.
+        self.assertEqual(outcome["outcome"], "retry")
+        self.assertIsNone(outcome["attention"])
         self.assertEqual(self.gh.dispatches, [])
+        [row] = self.gh.run_comments(6)
+        self.assertEqual(row["run"]["next"]["command"], "review")
+        self.assertEqual(row["run"]["next"]["auto"], "retry")
+        self.assertNotIn("attention", row["run"])
 
     def test_a_refused_review_end_asks_a_person_why(self):
         self.candidate(review=LIMIT)

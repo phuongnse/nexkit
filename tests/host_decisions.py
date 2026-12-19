@@ -140,7 +140,10 @@ ALLOWED = {
     "report.report": (1, REASON),
     "report.required_checks": (1, NOT_ITEM),
     "state.next_round": (1, COUNT),
+    "status.closed_item": (1, SHOWN),
     "status.collect": (1, REASON),
+    "status.merge_item": (1, SHOWN),
+    "status._split_waits_for": (1, SHOWN),
 }
 
 

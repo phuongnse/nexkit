@@ -18,6 +18,7 @@ from nexkit.github import GitHubError, run_url
 from nexkit.maintain import WAIT_INPUTS
 from nexkit.progress import trigger
 from nexkit.report import (
+    MOVED_UNCONFIRMED,
     REVIEW_RUN_PREFIX,
     STATUS_CUT,
     after_merge,
@@ -62,6 +63,7 @@ from tests.support import (
     make_config,
     plan_running,
     prompt_texts,
+    saved_before_dispatch,
     store_fields,
     store_pending,
     store_steps,
@@ -1365,6 +1367,36 @@ class ReportTests(ReportCase):
         self.assertEqual(len(self.gh.dispatches), 1)
         self.assertTrue(self.gh.comments_matching(5, "@olivia a person is needed"))
 
+    def test_a_transient_error_sends_the_command_again_only_after_its_comment_holds_it(self):
+        self.write(
+            "nexkit-agent",
+            "result.json",
+            {"status": "error", "error": "API Error: 529", "transient": True},
+        )
+        seen = saved_before_dispatch(self.gh, 5)
+        outcome = self.run_report(
+            d=decision(note="Use the cache."), cfg=ONCE, published=False, start=True
+        )
+        self.assertEqual(outcome["outcome"], "retry")
+        again = {"command": "go", "number": "5", "note": "Use the cache.", "auto": "retry"}
+        self.assertEqual(seen, [(again, True)])
+
+    def test_a_command_again_that_github_refuses_to_start_stays_recorded_for_a_sweep(self):
+        self.write(
+            "nexkit-agent",
+            "result.json",
+            {"status": "error", "error": "API Error: 529", "transient": True},
+        )
+        self.gh.dispatch_errors["nexkit.yml"] = GitHubError(503, "Service Unavailable")
+        outcome = self.run_report(d=decision(), cfg=ONCE, published=False, start=True)
+        # Nobody is asked, and the report raises nothing: the comment holds the run.
+        self.assertEqual(outcome["outcome"], "retry")
+        self.assertIsNone(outcome.get("attention"))
+        [run] = [c["run"] for c in self.gh.run_comments(5)]
+        self.assertEqual(run["status"], "continued")
+        self.assertEqual(run["next"]["auto"], "retry")
+        self.assertEqual(self.gh.dispatches, [])
+
     def test_a_transient_error_runs_again_after_growing_waits_then_waits_for_a_person(self):
         cfg = make_config(notify=["olivia"])
         errors = ["API Error: 529 overloaded", "Connection error", "API Error: 500", "ETIMEDOUT"]
@@ -2134,6 +2166,22 @@ class ReportTests(ReportCase):
             dispatch["inputs"],
             {"command": "review", "number": "6", "note": "", "auto": "autopilot,retry"},
         )
+
+    def test_a_moved_review_of_a_head_that_did_not_move_is_a_transient_review_error(self):
+        said = "The pull request's head moved to dddd, so the review agent did not run."
+        zero = {"input": 0, "cached": 0, "output": 0}
+        self.candidate(review={"stage": "review", "status": "moved", "error": said, "tokens": zero})
+        outcome = self.run_report(d=decision("fix", pr=6, target=6, head=HEAD), cfg=ONCE)
+        self.assertEqual(outcome["outcome"], "retry")
+        [dispatch] = self.gh.dispatches
+        self.assertEqual(dispatch["inputs"]["command"], "review")
+        # No review is published and no status says the review passed.
+        self.assertFalse(self.gh.created_reviews)
+        self.assertNotIn(("nexkit/review", "success"), self.statuses())
+        # The comment holds what report checked itself, not the artifact's text.
+        body = self.gh.run_comments(6)[-1]["body"]
+        self.assertIn(MOVED_UNCONFIRMED, body)
+        self.assertNotIn("dddd", body)
 
     def test_a_review_stopped_by_cloudflare_runs_again_without_asking_for_new_secrets(self):
         cloudflare = "Failed to authenticate. API Error: 403 Attention Required! | Cloudflare"
@@ -2958,6 +3006,23 @@ class ReportTests(ReportCase):
         self.assertEqual(self.gh.created_reviews, [])
         _, state = read_state(self.gh.comments(6))
         self.assertEqual(state["feedback"], {"head": HEAD, "checks": None, "review": None})
+
+    def test_a_head_that_conflicts_sends_its_conflict_round_only_after_its_comment_holds_it(self):
+        conflicting = {"published": True, "pr": 6, "head": HEAD, "conflicts": ["calc.py"]}
+        seen = saved_before_dispatch(self.gh, 6)
+        self.assertEqual(self.report_published(conflicting)["outcome"], "conflict_fix")
+        [(inputs, recorded)] = seen
+        self.assertEqual(inputs["auto"], "conflicts")
+        self.assertTrue(recorded)
+
+    def test_a_head_that_conflicts_keeps_its_conflict_round_when_github_refuses_it(self):
+        conflicting = {"published": True, "pr": 6, "head": HEAD, "conflicts": ["calc.py"]}
+        self.gh.dispatch_errors["nexkit.yml"] = GitHubError(503, "Service Unavailable")
+        outcome = self.report_published(conflicting)
+        self.assertEqual(outcome["outcome"], "conflict_fix")
+        self.assertIsNone(outcome["attention"])
+        [row] = self.gh.run_comments(6)
+        self.assertEqual(row["run"]["next"]["auto"], "conflicts")
 
     def test_a_head_that_conflicts_after_the_conflict_rounds_are_used_up_waits(self):
         cfg = make_config(conflicts={"auto_resolve": True, "max_rounds": 1}, notify=["olivia"])

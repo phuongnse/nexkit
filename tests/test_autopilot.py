@@ -1312,6 +1312,31 @@ class SweepTests(AutopilotCase):
         self.assertEqual((step["state"], step["person"]), ("waits", True))
         self.assertIn("after autopilot started it once more", step["reason"])
 
+    def test_a_round_that_found_nothing_to_do_and_recorded_its_review_starts_it_once_more(self):
+        self.issue(5)
+        self.planned(5)
+        self.run_comment(5, "go", outcome="ready")
+        self.gh.add_pull(6, 5)
+        self.reviewing(5, 6)
+        row = {"round": 2, "trigger": "fix (auto, conflicts)", "url": "u", "status": "success"}
+        nxt = {"command": "review", "number": "6", "note": "", "auto": "true"}
+        found = {**row, "outcome": "up_to_date", "up_to_date": True, "next": nxt}
+        comment = self.gh.comment(6, render_run(found))
+        comment["updated_at"] = "2026-01-01T00:00:00Z"
+        soon = datetime(2026, 1, 1, 0, 29, tzinfo=UTC)
+        step = autopilot.assess(self.gh, self.cfg, self.gh.issues[5], {5: 6}, now=soon)
+        self.assertNotEqual(step["state"], "start")
+        late = datetime(2026, 1, 1, 0, 31, tzinfo=UTC)
+        step = autopilot.assess(self.gh, self.cfg, self.gh.issues[5], {5: 6}, now=late, write=True)
+        self.assertEqual((step["state"], step["command"], step["target"]), ("start", "review", 6))
+        self.assertIn("the review that pull request #6 started next", step["reason"])
+        self.assertIn("did not start within 30 minutes", step["reason"])
+        # A round that ran after it is the latest: nothing is sent again.
+        later = {"round": 3, "trigger": "review", "url": "v", "status": "success"}
+        self.gh.comment(6, render_run({**later, "outcome": "ready"}))
+        step = autopilot.assess(self.gh, self.cfg, self.gh.issues[5], {5: 6}, now=late)
+        self.assertNotEqual(step["state"], "start")
+
     def test_a_reportless_round_whose_agent_ran_starts_once_more_only(self):
         self.issue(5)
         self.planned(5)
@@ -5656,7 +5681,9 @@ class CIWaitTests(AutopilotCase):
 
         data = collect(self.gh, self.cfg, workers=1)
         [item] = data["pull_requests"]
-        self.assertEqual((item["state"], item["waits_for"]), ("waiting", self.bug))
+        self.assertEqual(
+            [(w["for"], w["on"]) for w in item["waits"]], [("baseFailure", str(self.bug))]
+        )
         self.assertIn(f"waits for #{self.bug}", render(data))
         self.assertNotIn(pull, [n["number"] for n in data["needs_person"]])
         self.assertNotIn(5, [n["number"] for n in data["needs_person"]])

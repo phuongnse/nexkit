@@ -1133,9 +1133,9 @@ def _criteria_trigger(workflow):
 
 
 def _pushed_trigger(workflow):
-    """Findings: a `pull_request_target` trigger, which a prerelease added for a push to a pull
-    request's branch, goes. GitHub refuses it on public repositories unless an Actions policy
-    allows it, so its runs end in `startup_failure`, and NexKit no longer needs it (D25)."""
+    """Findings: the workflow has no `pull_request_target` trigger. GitHub refuses it on public
+    repositories unless an Actions policy allows it, so its runs end in `startup_failure`, and
+    the round reads its pull request's head itself (D25)."""
     if trigger(workflow, "pull_request_target") is None:
         return []
     return [

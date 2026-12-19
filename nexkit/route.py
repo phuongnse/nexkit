@@ -738,8 +738,8 @@ def _route(gh, event_name, event, inputs, cfg, taken, problem=None, stored=False
     if event_name == "pull_request_target":
         # A push to the branch of a pull request: `maintain` stops the round that checks or
         # reviews the old head, and the review of the new head follows. The workflow that
-        # `nexkit init` installs no longer sends this event, since GitHub refuses
-        # `pull_request_target` on public repositories without an Actions policy (D25).
+        # `nexkit init` installs sends no such event (D25); only an older workflow that kept
+        # the `pull_request_target` trigger does.
         pull = event.get("pull_request") or {}
         if event.get("action") != "synchronize":
             return _none("Only a push to a pull request's branch (`synchronize`) is handled")

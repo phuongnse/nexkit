@@ -71,7 +71,8 @@ Each run comment's hidden marker is machine-readable. It holds the command or ro
 | `conflicts` | Marks a conflict round. Round markers only. |
 | `base_sha` | The commit of the base branch that a conflict round started for. Round markers only. |
 | `up_to_date` | True when a conflict round found nothing to merge. Round markers only. |
-| `conflicts_started` | The base commit for which NexKit started a conflict round. Round markers only. |
+| `conflicts_started` | The base commit for which NexKit started a conflict round. NexKit stores it, with the round as `next`, before it sends the round. Round markers only. |
+| `conflicts_resent` | The base commit for which a sweep sent a recorded conflict round once more, because it never ran. It sends it once for each base commit. Round markers only. |
 | `resumed` | Marks a run that carries on a paused one. |
 | `retry` | Which run again after a transient error this is. |
 | `setup` | A digest of the `setup` commands that the round's checks ran with. |
@@ -135,7 +136,7 @@ A person meets these outcomes in run comments and in `nexkit status --json`. [Wh
 | `branch_updated` | GitHub refused the merge because the branch was behind its base. NexKit merged the base branch in and started `/nexkit review`. |
 | `head_moved` | GitHub refused the merge because the branch moved after the round checked it. NexKit started `/nexkit review` on the new head. If GitHub says it moved but the pull request still shows the checked head, or NexKit cannot read the head, it is `merge_refused`. |
 | `superseded` | The base branch moved so that the round's checks or review cannot lead to a merge, or a push moved the pull request's branch past the head they check. NexKit stopped the round, and the next one, or a writer's command that waited, carries on. See [Stopping a round in its checks or review](events-that-start-work.md#stopping-a-round-in-its-checks-or-review). |
-| `stop_failed` | NexKit stopped the round in its checks or review after a move of the base branch or a push, but the next round could not start. A person starts it. |
+| `stop_failed` | NexKit stopped the round in its checks or review after a move of the base branch, but the next round could not start, such as an update of the branch that GitHub refused. A person starts it. A refused dispatch is no such case: the round stays `superseded` and a sweep sends the round again. |
 | `merge_waiting` | The automatic merge waits for required checks. See [Failure handling](failure-handling.md#failure-handling). |
 | `split_waiting` | The round ended, but its merge waits: an issue above the part, which autopilot filed, is being planned again or revised, or has a writer's change that no plan holds yet. It also waits so when a rate limit, a server error or a dropped connection stops the read of the issues above while a sweep or an approval tries the merge again, and its comment then quotes the error. The round's checks and review stand. Nobody is mentioned, and `nexkit status` shows the item's stored state and names the issue above. A sweep tries the merge once nothing above is moving, however long it waited. See [Automatic merge](merges-and-waits.md#automatic-merge). |
 | `recheck_failed` | The checks failed again after a fix round named a cause outside the code. See [Failing checks the base branch fixed](base-branch.md#failing-checks-the-base-branch-fixed). |

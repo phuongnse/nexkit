@@ -36,6 +36,7 @@ from .maintain import (
     is_conflicting,
     reach,
     resolve_conflicts,
+    send_queued,
     start_conflict_round,
     start_waiting,
     update_branch,
@@ -2225,8 +2226,8 @@ def merge_pull(gh, cfg, target, row, message, workflow, default_branch):
     engine decides what a merge by a person and an emptied change end (`host.change_seen`), and
     whether a parent ends once its part ended (`host.part_ended`). `target["sends"]` is the list
     that the rounds it starts go on, as `(inputs, kind)`, each also recorded in the row's `next`:
-    the caller sends them once it saved the row (`_send_queued`). It runs only in the issue's
-    concurrency group (the round's `report`, the `step` run, the approval's merge), so each
+    the caller sends them once it saved the row (`maintain.send_queued`). It runs only in the
+    issue's concurrency group (the round's `report`, the `step` run, the approval's merge), so each
     answer of the engine that it asks for is stored (`write`)."""
     pr, head = target["pr"], target["head"]
     number = pr
@@ -3330,7 +3331,7 @@ def merge_waiting(gh, cfg, step, workflow, default_branch, now=None):
         else:
             run.pop("attention", None)
         progress.edit_run(gh, pr, comment, run, text.strip())
-        _send_queued(gh, workflow, default_branch, target["sends"])
+        send_queued(gh, workflow, default_branch, target["sends"])
         notify(gh, cfg, pr, reason)
         return f"#{pr}: {outcome}."
     return f"#{pr}: its round comment is gone."
@@ -3571,21 +3572,6 @@ def _say_change_waits(gh, decision, cfg):
         decision["changed"] = notice
 
 
-def _send_queued(gh, workflow, ref, sends):
-    """Send the rounds that a report queued as `(inputs, kind)`, once the comment that records
-    each as its `next` is saved. A dispatch that GitHub refuses is logged, not raised: the round
-    keeps its `next`, and the first sweep after `autopilot.lost_after_minutes` sends it again."""
-    for inputs, kind in sends:
-        try:
-            dispatches.send(gh, workflow, ref, inputs, kind)
-        except GitHubError as exc:
-            print(
-                f"::warning::Could not start {kind} for #{inputs['number']}: "
-                f"{autopilot.logged(exc)}. Its round keeps `next`, and a sweep sends it again "
-                "after autopilot.lost_after_minutes."
-            )
-
-
 def report(gh, decision, cfg, needs, artifacts, *, workflow_ref, default_branch):
     """Post the outcome. Returns a short machine-readable summary for logs and tests. A round
     of a pull request first marks each earlier round of it that ended without a report as lost
@@ -3634,7 +3620,7 @@ def report(gh, decision, cfg, needs, artifacts, *, workflow_ref, default_branch)
     progress.finish(gh, decision, run_status(result["outcome"]), result["summary"], **fields)
     # The last writes that can stop the report: a report run again in the same run starts each
     # round once.
-    _send_queued(gh, workflow_file(workflow_ref), default_branch, sends)
+    send_queued(gh, workflow_file(workflow_ref), default_branch, sends)
     retry = result["outcome"] == autopilot.RETRY_WAITING
     wait_for_reset(gh, cfg, result.get("resume_at"), workflow_ref, default_branch, retry=retry)
     notify(

@@ -1267,6 +1267,7 @@ RUN_FIELDS = frozenset(
         "decide",
         "limited",
         "conflicts_started",
+        "conflicts_resent",
         "updated_branch",
         "setup_updated",
         "setup_failure",

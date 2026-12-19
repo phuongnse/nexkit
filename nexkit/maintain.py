@@ -170,12 +170,6 @@ STOP_FAILED_REASON = autopilot.person(
     "then comment `/nexkit review`",
     "NexKit stopped the round after the base branch moved, but could not start the next round",
 )
-# The same for a push to the branch: the review of the new head did not start.
-PUSH_STOP_FAILED_REASON = autopilot.person(
-    "comment `/nexkit review` on the pull request",
-    "NexKit stopped the round after the branch moved, but could not start the review of the "
-    "new head",
-)
 ON_BASE_FAILED_NEED = (
     "close the pull request and its issue yourself",
     "the base branch already holds this change, but GitHub refused NexKit's close",
@@ -959,6 +953,8 @@ def start_conflict_round(
     now=None,
     settle=False,
     sends=None,
+    lost_after=None,
+    cfg=None,
 ):
     """Start an automatic fix round that merges `base` into the pull request, unless one
     started since the base branch last moved and since the pull request's last round
@@ -967,10 +963,16 @@ def start_conflict_round(
     by itself. `row` is the round that calls this while it reports: its comment still says
     running, but it is ending, and it records the start as it saves. With `sends`, that
     round does not dispatch: it adds `(inputs, kind)` to the list, and its caller sends it once
-    the row is saved with `next` (`report._send_queued`). Any other start dispatches at once.
+    the row is saved with `next` (`send_queued`). Any other start saves the start on the latest
+    round first and dispatches after, and a dispatch that GitHub refuses is logged, not raised.
 
-    A start is recorded on the pull request's latest round (`conflicts_started`), so a
-    sweep that looks before the new round posts its comment does not start it twice.
+    A start is recorded on the pull request's latest round (`conflicts_started`, with the
+    round as its `next`) before it is dispatched, so a sweep that looks before the new round
+    posts its comment does not start it twice. A recorded start that never ran, which
+    `lost_after` (a `timedelta`) tells, is sent once more for the same base commit: the round's
+    comment is older than `lost_after`, no round followed it, and it was not sent again before
+    (`conflicts_resent`). `cfg` is the configuration, which says whether an autopilot sweep sends
+    that round itself (`autopilot._handed_on`), so this does not.
     With `settle`, when autopilot does not, a latest round whose run ended without a
     report is shown as ended first (the stored state still holds it on its way until the
     lost-run detection stores its end, and the engine decides on that). Whether a conflict
@@ -990,18 +992,21 @@ def start_conflict_round(
         rounds.append(({}, row))
     sha = gh.branch_sha(base)
     last = _tried(rounds)
+    comment, latest = rounds[-1] if rounds else ({}, {})
+    lost = False
     if last and last == (len(rounds) - 1, sha):
         # Tried on this base commit, and no round ended since: a blocked round waits for a
-        # person or the next move of the base branch.
-        return ""
-    comment, latest = rounds[-1] if rounds else ({}, {})
+        # person or the next move of the base branch, unless the start never ran.
+        lost = not row and _never_ran(gh, number, comment, latest, sha, now, lost_after, cfg)
+        if not lost:
+            return ""
     ending = bool(own) and latest.get("url") == own
     if latest.get("status") in (PAUSED, RUNNING, CONTINUED) and not ending:
         # A running round merges the base branch itself when it conflicts, and a dispatch
         # now would replace a command waiting behind it. Its end starts the round.
         # A continued round has a run on its way.
         return ""
-    if not ending and _queued(comment, latest, now):
+    if not ending and not lost and _queued(comment, latest, now):
         # The round it started next merges the base branch itself when it conflicts.
         return ""
     issue = issue_from_branch(gh.pull(number)["head"]["ref"])
@@ -1023,28 +1028,85 @@ def start_conflict_round(
         )
     inputs = {"command": "fix", "number": str(number), "note": conflict_note(base)}
     inputs["auto"] = "conflicts"
-    if ending and sends is not None:
-        sends.append((inputs, dispatches.CONFLICTS))
-    else:
-        dispatches.send(gh, workflow, ref, inputs, dispatches.CONFLICTS)
     if ending:
+        sends.append((inputs, dispatches.CONFLICTS))
         row.update(conflicts_started=sha, next=inputs)
-    elif comment.get("id"):
-        latest.update(conflicts_started=sha, next=inputs)
-        progress.edit_run(gh, number, comment, latest)
+        return f"Started an automatic round on #{number} to merge `{base}`."
+    if not comment.get("id"):
+        # No round comment holds the record, so the round is sent without one.
+        dispatches.send(gh, workflow, ref, inputs, dispatches.CONFLICTS)
+        return f"Started an automatic round on #{number} to merge `{base}`."
+    latest.update(conflicts_started=sha, next=inputs)
+    if lost:
+        latest["conflicts_resent"] = sha
+    progress.edit_run(gh, number, comment, latest)
+    try:
+        dispatches.send(gh, workflow, ref, inputs, dispatches.CONFLICTS)
+    except GitHubError as exc:
+        print(
+            f"::warning::Could not start the automatic round on #{number}: "
+            f"{autopilot.logged(exc)}. Its record stays, and a sweep sends it again after "
+            "autopilot.lost_after_minutes."
+        )
+        return (
+            f"Recorded an automatic round on #{number} to merge `{base}`; GitHub did not start "
+            "it, so a later sweep sends it again."
+        )
     return f"Started an automatic round on #{number} to merge `{base}`."
 
 
-def update_branch(gh, target, row, limit, workflow, ref, *, left, before_review=None, sends=None):
+def _never_ran(gh, number, comment, latest, sha, now, lost_after, cfg):
+    """Whether the conflict round that the pull request's latest round recorded for the base
+    commit `sha` (found by `_tried`) never ran, so the conflict step sends it once more: the
+    record holds that round as its `next` and was not sent again for `sha`, no round followed it,
+    and its comment has not changed for `lost_after`. An autopilot sweep sends the round itself
+    when its outcome is chained or found nothing to do, on an issue that autopilot takes
+    (`autopilot._handed_on`)."""
+    sent = latest.get("next")
+    if not lost_after or latest.get("conflicts"):
+        # A conflict round itself ended; only a start that a round recorded never ran.
+        return False
+    if not isinstance(sent, dict) or sent.get("auto") != "conflicts":
+        return False
+    if latest.get("conflicts_resent") == sha:
+        return False
+    at = parse_iso(comment.get("updated_at") or comment.get("created_at"))
+    if at is None or now - at <= lost_after:
+        return False
+    if cfg and autopilot.takes(cfg) and (latest.get("outcome") in autopilot.CHAINED | NOTHING_DONE):
+        issue = issue_from_branch(gh.pull(number)["head"]["ref"])
+        if issue and autopilot.taken(gh, cfg, gh.issue(issue)):
+            return False
+    return True
+
+
+def send_queued(gh, workflow, ref, sends):
+    """Send the rounds that a sender queued as `(inputs, kind)`, once the comment that records
+    each as its `next` is saved: the one mechanism for every round that a run's comment holds
+    before its dispatch (D25). A dispatch that GitHub refuses is logged, not raised: the round
+    keeps its `next`, and the first sweep after `autopilot.lost_after_minutes` sends it again,
+    or for a conflict round the sweep's conflict step does."""
+    for inputs, kind in sends:
+        try:
+            dispatches.send(gh, workflow, ref, inputs, kind)
+        except GitHubError as exc:
+            print(
+                f"::warning::Could not start {kind} for #{inputs['number']}: "
+                f"{autopilot.logged(exc)}. Its round keeps `next`, and a sweep sends it again "
+                "after autopilot.lost_after_minutes."
+            )
+
+
+def update_branch(gh, target, row, limit, workflow, ref, *, left, sends, before_review=None):
     """Bring the branch of pull request `target["pr"]`, at `target["head"]`, up to date
-    with its base branch on GitHub, and start `/nexkit review` on the new commit, which
+    with its base branch on GitHub, and queue `/nexkit review` on the new commit, which
     carries an earlier approval over when the pull request's own change is the same. At
     most `limit` updates per pull request (`conflicts.max_rounds`): `row`, the round that
     asks, records this one. `before_review` runs once the branch is updated. Whether an
-    update is left is the engine's answer `left` (`host.accept_answer`), not counted here. With
-    `sends`, the review is not dispatched: it is added to the list as `(inputs, kind)` and
-    recorded in `row["next"]`, and the caller sends it once it saved the row
-    (`report._send_queued`). Returns None, or why nothing started."""
+    update is left is the engine's answer `left` (`host.accept_answer`), not counted here. It
+    never dispatches: the review is added to `sends` as `(inputs, kind)` and recorded in
+    `row["next"]`, and the caller sends it once the round's comment holds it (`send_queued`).
+    Returns None, or why nothing started."""
     pr, head, base = target["pr"], target["head"], target["base"]
     if not left:
         return f"Its {limit} automatic updates of the branch from `{base}` are used up."
@@ -1056,14 +1118,11 @@ def update_branch(gh, target, row, limit, workflow, ref, *, left, before_review=
             if gh.pull(pr)["head"]["sha"] != head:
                 break
             time.sleep(UPDATE_WAIT)
-        # The review carries an earlier approval over when the change is the same.
-        inputs = {"command": "review", "number": str(pr), "note": "", "auto": "true,carry"}
-        if sends is None:
-            dispatches.send(gh, workflow, ref, inputs, dispatches.UPDATE_REVIEW)
-        else:
-            sends.append((inputs, dispatches.UPDATE_REVIEW))
     except GitHubError as error:
         return f"NexKit could not update the branch: {error}"
+    # The review carries an earlier approval over when the change is the same.
+    inputs = {"command": "review", "number": str(pr), "note": "", "auto": "true,carry"}
+    sends.append((inputs, dispatches.UPDATE_REVIEW))
     row.update(updated_branch=True, next=inputs)
     return None
 
@@ -1356,15 +1415,27 @@ def stop_superseded(gh, pull, base, conflicting, strict, workflow, ref, max_roun
             f"NexKit stopped this round's checks: `{base}` moved to `{tip[:7]}`, and {why}, so "
             "they could not lead to a merge."
         )
+    sends = []
     if conflicting:
         started = start_conflict_round(
-            gh, number, base, workflow, ref, max_rounds, row=run, left=answer == "round"
+            gh,
+            number,
+            base,
+            workflow,
+            ref,
+            max_rounds,
+            row=run,
+            left=answer == "round",
+            sends=sends,
         )
         failed = "" if started.startswith("Started") else started or "No round started."
     else:
         target = {"pr": number, "head": head, "base": base}
         failed = (
-            update_branch(gh, target, run, max_rounds, workflow, ref, left=answer == "update") or ""
+            update_branch(
+                gh, target, run, max_rounds, workflow, ref, left=answer == "update", sends=sends
+            )
+            or ""
         )
         started = failed or (
             f"NexKit merged `{base}` into it and started `/nexkit review` on the new commit, "
@@ -1372,9 +1443,12 @@ def stop_superseded(gh, pull, base, conflicting, strict, workflow, ref, max_roun
             "is the same."
         )
     status = f"Stopped: {base} moved"
-    return _end_round(
+    line = _end_round(
         gh, pull, stoppable, cancelled, head, stopped, started, failed, STOP_FAILED_REASON, status
     )[0]
+    # The stopped round's comment holds the round now, so a refused dispatch leaves it for a sweep.
+    send_queued(gh, workflow, ref, sends)
+    return line
 
 
 def unstoppable(gh, pull):
@@ -1398,7 +1472,8 @@ def stop_for_push(gh, cfg, pull, stoppable, workflow, ref, own):
 
     The stopped round's record, with the review it sends as `next`, is saved before that dispatch,
     so a caller that runs again in the same run sends it once, and the sweep sends it when no run
-    does (D25). A dispatch that GitHub refuses saves the record again as `stop_failed`.
+    does (D25). A dispatch that GitHub refuses is logged (`send_queued`): the round stays
+    `superseded` with its `next`, and a sweep sends the review after `autopilot.lost_after_minutes`.
 
     `own` is the round of the caller, which ends it itself: `{"head": the round's head, "passed":
     the checks that passed on it, "fields": what its record holds besides, such as its tokens}`.
@@ -1443,31 +1518,21 @@ def stop_for_push(gh, cfg, pull, stoppable, workflow, ref, own):
         )
     status = "Stopped: the branch moved"
 
-    def end(stopped, failed, saved=None):
-        return _end_round(
-            gh,
-            pull,
-            stoppable,
-            cancelled,
-            head,
-            stopped,
-            "",
-            failed,
-            PUSH_STOP_FAILED_REASON,
-            status,
-            own=True,
-            saved=saved,
-        )
-
-    text, saved = end(stopped, "")
+    text, _ = _end_round(
+        gh,
+        pull,
+        stoppable,
+        cancelled,
+        head,
+        stopped,
+        "",
+        "",
+        STOP_FAILED_REASON,
+        status,
+        own=True,
+    )
     if inputs:
-        try:
-            dispatches.send(gh, workflow, ref, inputs, dispatches.PUSH_REVIEW)
-        except GitHubError as exc:
-            run.pop("next", None)
-            failed = f"NexKit could not start the review of the new head: {exc}"
-            gave_up = f"NexKit stopped this round: the branch moved to `{seen}`."
-            text, _ = end(gave_up, failed, saved)
+        send_queued(gh, workflow, ref, [(inputs, dispatches.PUSH_REVIEW)])
     return run, text
 
 
@@ -1547,7 +1612,16 @@ def moved_round(gh, cfg, pull, base, workflow, ref, max_rounds, settle):
     except host.Refused as error:
         return f"#{number}: {host.refused_reason(error)}"
     return start_conflict_round(
-        gh, number, base, workflow, ref, max_rounds, settle=settle, left=answer == "round"
+        gh,
+        number,
+        base,
+        workflow,
+        ref,
+        max_rounds,
+        settle=settle,
+        left=answer == "round",
+        lost_after=timedelta(minutes=cfg["autopilot"]["lost_after_minutes"]),
+        cfg=cfg,
     )
 
 

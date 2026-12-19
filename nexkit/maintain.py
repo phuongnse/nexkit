@@ -1187,22 +1187,27 @@ def _stoppable(gh, pull):
     return (*found, *stoppable) if stoppable else None
 
 
-def _cancel_round(gh, pull, stoppable, head, only=False):
+def _cancel_round(gh, pull, stoppable, head, only=False, own=None):
     """Cancel the workflow run of the round `stoppable` (`_stoppable`) that checked `head`, with
     the jobs that would follow a cancellation, so no `report` or `finish` runs for it. Returns
     ((the round's record as the pull request shows it, the implement round's record that opened
     it or None, the shas that its statuses are set on, the checks that passed), "") or (None, the
     line that says why it did not stop). With `only`, the statuses are set on `head` alone. The
-    caller has asked the engine first."""
+    caller has asked the engine first. With `own`, the round is the caller's own, which `report`
+    ends: nothing is cancelled, since that would stop the caller, and the checks that passed are
+    `own["passed"]`, the ones it read itself."""
     where, comment, run, run_id, _ = stoppable
     number = pull["number"]
     comments = gh.comments(number)
-    # Before the stop, so only check jobs that finished count.
-    passed = passed_before_stop(gh, run_id, head)
-    try:
-        gh.cancel_run(run_id)
-    except GitHubError as exc:
-        return None, f"Could not stop the round of #{number}: {exc}"
+    if own:
+        passed = own["passed"]
+    else:
+        # Before the stop, so only check jobs that finished count.
+        passed = passed_before_stop(gh, run_id, head)
+        try:
+            gh.cancel_run(run_id)
+        except GitHubError as exc:
+            return None, f"Could not stop the round of #{number}: {exc}"
     issue_run, checked = None, {head} if only else {head, run.get("head") or head}
     if where != number:
         # The implement round that opened the pull request: its round shows here too.
@@ -1221,11 +1226,28 @@ def _cancel_round(gh, pull, stoppable, head, only=False):
     return (run, issue_run, checked, passed), ""
 
 
-def _end_round(gh, pull, stoppable, cancelled, head, stopped, started, failed, reason, status):
+def _end_round(
+    gh,
+    pull,
+    stoppable,
+    cancelled,
+    head,
+    stopped,
+    started,
+    failed,
+    reason,
+    status,
+    own=False,
+    saved=None,
+):
     """Show the stopped round: its record `cancelled` (`_cancel_round`) saved as `superseded`, or
     as `stop_failed` with `reason` when `failed` says why nothing carries the pull request on,
-    the comment `stopped` + `started`, and `status` as the error status on its shas. Returns the
-    line for the log."""
+    the comment `stopped` + `started`, and `status` as the error status on its shas. Returns (the
+    line for the log, the id of the pull request's round comment that it saved). A caller that
+    ends the same round again passes that id as `saved`, so the second record replaces the first
+    instead of standing beside it. The comment of the implement round that opened the pull
+    request is written too, unless the round is the caller's `own`: its `report` writes that
+    comment once, when it finishes (`progress.finish`)."""
     where, comment, _, _, _ = stoppable
     run, issue_run, checked, passed = cancelled
     number = pull["number"]
@@ -1246,15 +1268,16 @@ def _end_round(gh, pull, stoppable, cancelled, head, stopped, started, failed, r
     for sha in checked:
         for context in progress.STATUS_CONTEXTS:
             gh.set_status(sha, context, "error", status, run.get("url"))
-    progress.save_round(gh, number, None if issue_run else comment["id"], run, text)
-    if issue_run:
+    comment_id = saved or (None if issue_run else comment["id"])
+    saved = progress.save_round(gh, number, comment_id, run, text)
+    if issue_run and not own:
         issue_run.update({key: run[key] for key in ("status", "outcome")})
         if failed:
             issue_run["attention"] = reason
         progress.save_run(
             gh, where, comment["id"], render_run(issue_run, f"Pull request #{number}: {text}")
         )
-    return f"#{number}: {text}"
+    return f"#{number}: {text}", saved
 
 
 def stop_superseded(gh, pull, base, conflicting, strict, workflow, ref, max_rounds, cfg):
@@ -1266,12 +1289,12 @@ def stop_superseded(gh, pull, base, conflicting, strict, workflow, ref, max_roun
       its tip: an update of the branch and `/nexkit review`, which carries an approval
       over when the change is the same.
 
-    A push to the pull request's branch stops a round the same way (`pushed`), through the same
-    steps (`_cancel_round`, `_end_round`). The stopped round's outcome is `superseded`: it counts
-    against neither `fix.max_auto_rounds` nor `conflicts.max_rounds`, and its run is cancelled with
-    the jobs that would follow a cancellation, so no `report` or `finish` runs for it. The round it
-    starts counts as usual; when none can start, nothing is stopped. Returns a line, or "" when the
-    round goes on."""
+    A push to the pull request's branch stops a round the same way (`stop_for_push`, which `pushed`
+    and `report` call), through the same steps (`_cancel_round`, `_end_round`). The stopped round's
+    outcome is `superseded`: it counts against neither `fix.max_auto_rounds` nor
+    `conflicts.max_rounds`, and its run is cancelled with the jobs that would follow a
+    cancellation, so no `report` or `finish` runs for it. The round it starts counts as usual; when
+    none can start, nothing is stopped. Returns a line, or "" when the round goes on."""
     number, head = pull["number"], pull["head"]["sha"]
     stoppable = _stoppable(gh, pull)
     if not stoppable:
@@ -1334,83 +1357,119 @@ def stop_superseded(gh, pull, base, conflicting, strict, workflow, ref, max_roun
     status = f"Stopped: {base} moved"
     return _end_round(
         gh, pull, stoppable, cancelled, head, stopped, started, failed, STOP_FAILED_REASON, status
-    )
+    )[0]
+
+
+def unstoppable(gh, pull):
+    """The line that says why no round of `pull` stops for a new head, or "": a closed pull
+    request and a fork start nothing."""
+    if pull["state"] != "open":
+        return f"#{pull['number']} is closed; nothing to stop."
+    if (pull["head"].get("repo") or {}).get("full_name") != gh.repository:
+        return f"#{pull['number']} comes from a fork; nothing to stop."
+    return ""
+
+
+def stop_for_push(gh, cfg, pull, stoppable, workflow, ref, own=None):
+    """Stop the round `stoppable` (`_stoppable`) of `pull` when its head moved on from what the
+    round checks, and let the review of the new head follow: the steps that `pushed` and `report`
+    share. The engine is asked first, and the round stops only when it cancels the work on the old
+    version (`host.head_moved`): a fix round's own push, whose head the stored state holds
+    already, stops nothing. A writer's `/nexkit` comment that waits for its run carries on, since
+    a dispatch of NexKit's own would replace that run (`_waiting_command`); otherwise `/nexkit
+    review` is dispatched, whose run stores the observation of the head.
+
+    The stopped round's record, with the review it sends as `next`, is saved before that dispatch,
+    so a caller that runs again in the same run sends it once, and the sweep sends it when no run
+    does (D25). A dispatch that GitHub refuses saves the record again as `stop_failed`.
+
+    `own` is the round of the caller, which ends it itself: `{"head": the round's head, "passed":
+    the checks that passed on it, "fields": what its record holds besides, such as its tokens}`.
+    Nothing is cancelled then (`_cancel_round`). Returns (the stopped round's record, the line for
+    the log) or (None, the line that says why nothing stopped). A GitHub error goes through."""
+    from . import host
+
+    pr, new = pull["number"], pull["head"]["sha"]
+    issue = issue_from_branch(pull["head"]["ref"])
+    try:
+        old = host.head_moved(gh, cfg, issue or pr, pr, new)
+    except host.Refused as error:
+        return None, f"#{pr}: {host.refused_reason(error)}"
+    if old is None:
+        return None, f"#{pr}: the round checks this head already; nothing to stop."
+    try:
+        # Read before the stop, so that an unreadable state leaves the round as it is.
+        waiting = _waiting_command(gh, cfg, issue or pr, pr, issue, stoppable[1]["id"])
+    except host.Refused as error:
+        return None, f"#{pr}: {host.refused_reason(error)}"
+    # The version that the engine stores is the head that the round checks.
+    head = own["head"] if own else old
+    cancelled, line = _cancel_round(gh, pull, stoppable, head, only=True, own=own)
+    if line:
+        return None, line
+    run = cancelled[0]
+    if own:
+        run.update(own["fields"])
+    seen = new[:7]
+    inputs = None
+    if not waiting:
+        inputs = {"command": "review", "number": str(pr), "note": "", "auto": "true,pushed"}
+        run["next"] = inputs
+    if waiting and waiting != "review":
+        stopped = (
+            f"NexKit stopped this round: the branch moved to `{seen}`, and the "
+            f"`/nexkit {waiting}` posted meanwhile runs next."
+        )
+    else:
+        stopped = (
+            f"NexKit stopped this round: the branch moved to `{seen}`, and round "
+            f"{run['round'] + 1} reviews it."
+        )
+    status = "Stopped: the branch moved"
+
+    def end(stopped, failed, saved=None):
+        return _end_round(
+            gh,
+            pull,
+            stoppable,
+            cancelled,
+            head,
+            stopped,
+            "",
+            failed,
+            PUSH_STOP_FAILED_REASON,
+            status,
+            own=bool(own),
+            saved=saved,
+        )
+
+    text, saved = end(stopped, "")
+    if inputs:
+        try:
+            dispatches.send(gh, workflow, ref, inputs, dispatches.PUSH_REVIEW)
+        except GitHubError as exc:
+            run.pop("next", None)
+            failed = f"NexKit could not start the review of the new head: {exc}"
+            gave_up = f"NexKit stopped this round: the branch moved to `{seen}`."
+            text, _ = end(gave_up, failed, saved)
+    return run, text
 
 
 def pushed(gh, cfg, pr, workflow, ref):
-    """The run of a push to the branch of pull request `pr`: stop the round that checks or
-    reviews the old head, as `stop_superseded` stops one after a move of the base branch, and let
-    the review of the new head follow. The round stops only when the engine cancels the work on
-    the old version (`host.head_moved`): a fix round's own push, whose head the stored state holds
-    already, stops nothing. A writer's `/nexkit` comment that waits for its run carries on, since a
-    dispatch of NexKit's own would replace that run (`_waiting_command`); otherwise `/nexkit
-    review` is dispatched, whose run stores the observation of the head. A closed pull request and
-    a fork start nothing. Returns lines for the log."""
-    from . import host
-
+    """Stop the round of pull request `pr` that checks or reviews an old head, as `stop_superseded`
+    stops one after a move of the base branch, and let the review of the new head follow
+    (`stop_for_push`). `report` stops its own round the same way, without this run, which no
+    event starts any more. A closed pull request and a fork start nothing. Returns lines for the
+    log."""
     pull = gh.pull(pr)
-    if pull["state"] != "open":
-        return [f"#{pr} is closed; nothing to stop."]
-    if (pull["head"].get("repo") or {}).get("full_name") != gh.repository:
-        return [f"#{pr} comes from a fork; nothing to stop."]
-    issue = issue_from_branch(pull["head"]["ref"])
+    line = unstoppable(gh, pull)
+    if line:
+        return [line]
     try:
         stoppable = _stoppable(gh, pull)
         if not stoppable:
             return [f"#{pr}: no round runs only its checks or its review; nothing to stop."]
-        try:
-            old = host.head_moved(gh, cfg, issue or pr, pr, pull["head"]["sha"])
-        except host.Refused as error:
-            return [f"#{pr}: {host.refused_reason(error)}"]
-        if old is None:
-            return [f"#{pr}: the round checks this head already; nothing to stop."]
-        try:
-            # Read before the stop, so that an unreadable state leaves the round as it is.
-            waiting = _waiting_command(gh, cfg, issue or pr, pr, issue, stoppable[1]["id"])
-        except host.Refused as error:
-            return [f"#{pr}: {host.refused_reason(error)}"]
-        # The version that the engine stores is the head that the round checks.
-        head = old
-        cancelled, line = _cancel_round(gh, pull, stoppable, head, only=True)
-        if line:
-            return [line]
-        run = cancelled[0]
-        new = pull["head"]["sha"][:7]
-        failed = ""
-        if not waiting:
-            inputs = {"command": "review", "number": str(pr), "note": "", "auto": "true,pushed"}
-            try:
-                dispatches.send(gh, workflow, ref, inputs, dispatches.PUSH_REVIEW)
-                run["next"] = inputs
-            except GitHubError as exc:
-                failed = f"NexKit could not start the review of the new head: {exc}"
-        if failed:
-            stopped = f"NexKit stopped this round: the branch moved to `{new}`."
-        elif waiting and waiting != "review":
-            stopped = (
-                f"NexKit stopped this round: the branch moved to `{new}`, and the "
-                f"`/nexkit {waiting}` posted meanwhile runs next."
-            )
-        else:
-            stopped = (
-                f"NexKit stopped this round: the branch moved to `{new}`, and round "
-                f"{run['round'] + 1} reviews it."
-            )
-        status = "Stopped: the branch moved"
-        return [
-            _end_round(
-                gh,
-                pull,
-                stoppable,
-                cancelled,
-                head,
-                stopped,
-                "",
-                failed,
-                PUSH_STOP_FAILED_REASON,
-                status,
-            )
-        ]
+        return [stop_for_push(gh, cfg, pull, stoppable, workflow, ref)[1]]
     except GitHubError as exc:
         return [f"Could not stop the round of #{pr}: {exc}"]
 

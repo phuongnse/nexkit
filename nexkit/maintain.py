@@ -1208,14 +1208,27 @@ def _cancel_round(gh, pull, stoppable, head, only=False, own=None):
 
 
 def _end_round(
-    gh, pull, stoppable, cancelled, head, stopped, started, failed, reason, status, own=False
+    gh,
+    pull,
+    stoppable,
+    cancelled,
+    head,
+    stopped,
+    started,
+    failed,
+    reason,
+    status,
+    own=False,
+    saved=None,
 ):
     """Show the stopped round: its record `cancelled` (`_cancel_round`) saved as `superseded`, or
     as `stop_failed` with `reason` when `failed` says why nothing carries the pull request on,
-    the comment `stopped` + `started`, and `status` as the error status on its shas. Returns the
-    line for the log. The comment of the implement round that opened the pull request is written
-    too, unless the round is the caller's `own`: its `report` writes that comment once, when it
-    finishes (`progress.finish`)."""
+    the comment `stopped` + `started`, and `status` as the error status on its shas. Returns (the
+    line for the log, the id of the pull request's round comment that it saved). A caller that
+    ends the same round again passes that id as `saved`, so the second record replaces the first
+    instead of standing beside it. The comment of the implement round that opened the pull
+    request is written too, unless the round is the caller's `own`: its `report` writes that
+    comment once, when it finishes (`progress.finish`)."""
     where, comment, _, _, _ = stoppable
     run, issue_run, checked, passed = cancelled
     number = pull["number"]
@@ -1236,7 +1249,8 @@ def _end_round(
     for sha in checked:
         for context in progress.STATUS_CONTEXTS:
             gh.set_status(sha, context, "error", status, run.get("url"))
-    progress.save_round(gh, number, None if issue_run else comment["id"], run, text)
+    comment_id = saved or (None if issue_run else comment["id"])
+    saved = progress.save_round(gh, number, comment_id, run, text)
     if issue_run and not own:
         issue_run.update({key: run[key] for key in ("status", "outcome")})
         if failed:
@@ -1244,7 +1258,7 @@ def _end_round(
         progress.save_run(
             gh, where, comment["id"], render_run(issue_run, f"Pull request #{number}: {text}")
         )
-    return f"#{number}: {text}"
+    return f"#{number}: {text}", saved
 
 
 def stop_superseded(gh, pull, base, conflicting, strict, workflow, ref, max_rounds, cfg):
@@ -1324,7 +1338,7 @@ def stop_superseded(gh, pull, base, conflicting, strict, workflow, ref, max_roun
     status = f"Stopped: {base} moved"
     return _end_round(
         gh, pull, stoppable, cancelled, head, stopped, started, failed, STOP_FAILED_REASON, status
-    )
+    )[0]
 
 
 def unstoppable(gh, pull):
@@ -1394,7 +1408,7 @@ def stop_for_push(gh, cfg, pull, stoppable, workflow, ref, own=None):
         )
     status = "Stopped: the branch moved"
 
-    def end(stopped, failed):
+    def end(stopped, failed, saved=None):
         return _end_round(
             gh,
             pull,
@@ -1407,16 +1421,18 @@ def stop_for_push(gh, cfg, pull, stoppable, workflow, ref, own=None):
             PUSH_STOP_FAILED_REASON,
             status,
             own=bool(own),
+            saved=saved,
         )
 
-    text = end(stopped, "")
+    text, saved = end(stopped, "")
     if inputs:
         try:
             dispatches.send(gh, workflow, ref, inputs, dispatches.PUSH_REVIEW)
         except GitHubError as exc:
             run.pop("next", None)
             failed = f"NexKit could not start the review of the new head: {exc}"
-            text = end(f"NexKit stopped this round: the branch moved to `{seen}`.", failed)
+            gave_up = f"NexKit stopped this round: the branch moved to `{seen}`."
+            text, _ = end(gave_up, failed, saved)
     return run, text
 
 

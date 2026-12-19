@@ -45,6 +45,7 @@ from nexkit import (
 from nexkit.checks import check_matrix
 from nexkit.github import GitHubError
 from nexkit.maintain import (
+    PUSH_STOP_FAILED_REASON,
     held_action,
     limited_command,
     longest_reach,
@@ -6413,6 +6414,40 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(
             [r["commit_id"] for r in pipe.gh.created_reviews if r["pr"] == 6][-1:], [new]
         )
+
+    def test_an_implement_round_whose_review_dispatch_is_refused_shows_one_stop_failed_record(
+        self,
+    ):
+        pushed = []
+
+        def push(pipe, pull):
+            if not pushed:
+                pushed.append(pipe.head(pull))
+                # GitHub refuses the dispatch of the review of the new head, once.
+                refused = GitHubError(503, "down")
+                real = pipe.gh.dispatch
+
+                def dispatch(workflow, ref, inputs, run_details=False):
+                    pipe.gh.dispatch = real
+                    raise refused
+
+                pipe.gh.dispatch = dispatch
+
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                return plan()
+            return {**done(), "checking": push}
+
+        pipe = Pipeline(self, config(), script)
+        pipe.issue(5)
+        pipe.play()
+        self.assertEqual(pipe.played[1], ("go", 5, "stop_failed"))
+        # The round's record on the pull request is saved once and then replaced: no comment
+        # still says `superseded` with a review to follow.
+        records = [r["run"] for r in pipe.gh.run_comments(6)]
+        self.assertEqual([r["outcome"] for r in records], ["stop_failed"])
+        self.assertNotIn("next", records[0])
+        self.assertEqual(records[0]["attention"], PUSH_STOP_FAILED_REASON)
 
     def test_a_fix_round_whose_own_commit_is_the_head_is_not_stopped(self):
         def script(pipe, inputs):

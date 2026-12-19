@@ -241,7 +241,7 @@ A check runs in full in implement and fix rounds. It also runs in full in a `/ne
 
 ### A pull request waits for a bug issue
 
-Its checks fail only in commands, and tests, that also fail on the default branch. The commands run in a workflow of `merge.after_workflows` or `autopilot.watch_workflows` whose `bug` issue autopilot opened. The outcome is `ci_waiting`, and `nexkit status` shows the state `waiting`.
+Its checks fail only in commands, and tests, that also fail on the default branch. The commands run in a workflow of `merge.after_workflows` or `autopilot.watch_workflows` whose `bug` issue autopilot opened. The outcome is `ci_waiting`, and `nexkit status` shows the item's stored state with a wait that names the `bug` issue.
 
 NexKit waits instead of fixing the same failure in every pull request. The wait ends once the workflow passes on the default branch again, or the `bug` issue is closed. Then the next sweep checks and reviews the pull request again, with no fix round counted, after it updates a head that is behind from the default branch. If the failure is the pull request's own after all, comment `/nexkit fix <instructions>` on it.
 

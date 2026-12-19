@@ -168,8 +168,8 @@ over the version or the changelog.
      release pull request names, run on the prerelease's tag and linked there.
   2. No open issue says that it was shown on this prerelease.
 
-  Then the session moves this repository's pin to the release, and its pull request lists the
-  commands that close the milestones above. The owner runs them after the merge, which ends the
+  Then the session opens the pull request that moves this repository's pin to the release, which
+  the owner merges. It lists the commands that close the milestones above. The owner runs them after the merge, which ends the
   release.
 - A failure that a release shows in real use, here or in another repository, ships its fix in a
   patch release, through a release pull request and its prereleases like any other. That fix

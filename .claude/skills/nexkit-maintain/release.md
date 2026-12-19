@@ -1,8 +1,8 @@
 # Release a version
 
 A release follows [Releases](../../../docs/delivery.md#releases). The session prepares the release
-pull request, runs the sandbox on each prerelease and moves the pin. It never merges, pushes a tag
-or runs `gh release create`, because an agent does the work and
+pull request, runs the sandbox on each prerelease and opens the pin's pull request. It never
+merges, pushes a tag or runs `gh release create`, because an agent does the work and
 [NexKit on this repository](../../../docs/delivery.md#nexkit-on-this-repository) leaves those steps
 to the owner.
 
@@ -36,4 +36,5 @@ to the owner.
    gh release create vX.Y.Z --target <commit of the last prerelease> --title 'NexKit X.Y.Z' --notes-file <file>
    ```
 
-   Then [move the pin](pin.md) to it, which ends the release.
+   Then open the pull request that [moves the pin](pin.md) to it, whose merge and milestone commands
+   end the release.

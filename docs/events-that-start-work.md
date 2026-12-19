@@ -89,7 +89,10 @@ A push to the branch of an open pull request sends no event in the workflow that
   - A round whose commit conflicts with the base branch ran no checks or review, and is not stopped.
   - A head that cannot be read, a closed pull request and a fork leave the report as it is.
   - A workflow that kept the old `pull_request_target` trigger also stops the round on the event of a push. `route` starts that stop only for the action `synchronize`. A fork, a closed pull request and any other action start nothing, and the run's log says why.
-- **The review job's read.** _(planned, #1910)_ The review job reads the head before its agent starts, so no agent time goes to a head that is gone. Until then a push during the checks still lets the review agent run on the old head, and its tokens stay on the stopped round.
+- **The review job's read.** For an open pull request of the repository, the review job reads the head in its context step, with its read-only token. Its agent step compares the head with the commit it checked out, and a head that differs runs no review agent.
+  - The job prints why and writes a review result with status `moved`, zero tokens and both shas, and no `run.json`. A push during the checks so spends no agent time on the old head.
+  - `report` still decides from its own read of the head, and never trusts the `moved` result, which an agent could rewrite. When it finds the head unmoved, such as after a force-push that moved it back, it shows the result as a transient review error, and the review runs again after its wait ([Transient errors](merges-and-waits.md#transient-errors)).
+  - A closed pull request and a fork are not read, since `report` stops no round of theirs. Their review runs as before.
 
 What follows applies to either stop.
 
@@ -101,7 +104,7 @@ With no such comment, NexKit starts `/nexkit review` as an automatic round, and 
 
 When the event stops the round, NexKit cancels the run with the jobs that would follow a cancellation, so neither `report` nor `finish` runs. When `report` stops its own round, it cancels nothing, since that would cancel the report.
 
-`report` saves the stopped round's record, with the review of the new head as its `next`, before it dispatches that review. A `report` that runs again in the same run finds its round stopped, writes nothing new and sends that review once. If the review agent already ran, the stopped round still records its tokens.
+`report` saves the stopped round's record, with the review of the new head as its `next`, before it dispatches that review. A `report` that runs again in the same run finds its round stopped, writes nothing new and sends that review once. The stopped round records the tokens of the agents that ran. A push during the checks leaves no review agent, so a review round records none, and a push during the review leaves the review agent's tokens on the round.
 
 The round shows outcome `superseded`, checks and review `not run`, and a comment that says why it stopped and what started instead. Its commits show an error on `nexkit/checks` and `nexkit/review`. It is not a run a person cancelled, so it counts against neither `fix.max_auto_rounds`, which an automatic fix round gives back, nor `conflicts.max_rounds`. Nothing retries it. The round it starts counts against `conflicts.max_rounds`. When none is left, NexKit leaves the round to end by itself.
 

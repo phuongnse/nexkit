@@ -18,6 +18,7 @@ from nexkit.github import GitHubError, run_url
 from nexkit.maintain import WAIT_INPUTS
 from nexkit.progress import trigger
 from nexkit.report import (
+    MOVED_UNCONFIRMED,
     REVIEW_RUN_PREFIX,
     STATUS_CUT,
     after_merge,
@@ -2165,6 +2166,22 @@ class ReportTests(ReportCase):
             dispatch["inputs"],
             {"command": "review", "number": "6", "note": "", "auto": "autopilot,retry"},
         )
+
+    def test_a_moved_review_of_a_head_that_did_not_move_is_a_transient_review_error(self):
+        said = "The pull request's head moved to dddd, so the review agent did not run."
+        zero = {"input": 0, "cached": 0, "output": 0}
+        self.candidate(review={"stage": "review", "status": "moved", "error": said, "tokens": zero})
+        outcome = self.run_report(d=decision("fix", pr=6, target=6, head=HEAD), cfg=ONCE)
+        self.assertEqual(outcome["outcome"], "retry")
+        [dispatch] = self.gh.dispatches
+        self.assertEqual(dispatch["inputs"]["command"], "review")
+        # No review is published and no status says the review passed.
+        self.assertFalse(self.gh.created_reviews)
+        self.assertNotIn(("nexkit/review", "success"), self.statuses())
+        # The comment holds what report checked itself, not the artifact's text.
+        body = self.gh.run_comments(6)[-1]["body"]
+        self.assertIn(MOVED_UNCONFIRMED, body)
+        self.assertNotIn("dddd", body)
 
     def test_a_review_stopped_by_cloudflare_runs_again_without_asking_for_new_secrets(self):
         cloudflare = "Failed to authenticate. API Error: 403 Attention Required! | Cloudflare"

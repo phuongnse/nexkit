@@ -45,6 +45,7 @@ from nexkit import (
 from nexkit.checks import check_matrix
 from nexkit.github import GitHubError
 from nexkit.maintain import (
+    PUSH_STOP_FAILED_REASON,
     held_action,
     limited_command,
     longest_reach,
@@ -68,6 +69,7 @@ from nexkit.route import (
 from nexkit.route import (
     HELD as HELD_TASK,
 )
+from nexkit.runlog import add_tokens
 from nexkit.state import (
     ACTIONS_BOT,
     FAILURE,
@@ -5846,9 +5848,16 @@ class ScenarioTests(unittest.TestCase):
 
     def test_a_merge_refused_because_the_head_moved_reviews_the_new_head(self):
         def push(pipe, pull):
-            # A person pushes to the branch while the round reviews.
-            pipe.gh.merge_error = [GitHubError(409, "Head branch was modified.")]
-            pipe.head(pull)
+            # A person pushes to the branch after `report` read its head, the moment before the
+            # merge: only the merge, which names the sha it takes, notices it.
+            merge = pipe.gh.merge
+
+            def pushing(number, sha, method="squash"):
+                pipe.gh.merge = merge
+                pipe.head(pull)
+                raise GitHubError(409, "Head branch was modified.")
+
+            pipe.gh.merge = pushing
 
         def script(pipe, inputs):
             if inputs["command"] == "plan":
@@ -6242,53 +6251,45 @@ class ScenarioTests(unittest.TestCase):
 
     def pushed_during(self, stage, asks):
         """A scenario of a person's pull request whose branch gets a new commit while its first
-        review runs its `stage` (`checking` or `reviewing`). The hook is the push, the writer's
-        `/nexkit review` after it when `asks`, and the run that `route` and `maintain` make of the
-        push event. Gives (pipe, the new head, the lines of that run)."""
-        lines, pushed = [], []
+        review runs its `stage` (`checking` or `reviewing`). The hook is only the push and, when
+        `asks`, the writer's `/nexkit review` after it: it routes no event, runs no `maintain` and
+        cancels nothing, since the round notices the push itself, when `report` reads the head.
+        Gives (pipe, the first head, [the new head, and the writer's comment when `asks`])."""
+        pushed = []
 
         def hook(pipe, pull):
-            if pipe.gh.cancelled or pushed:
+            if pushed:
                 return
             pushed.append(pipe.head(pull))
             if asks:
                 pushed.append(pipe.gh.human_comment(pull, "/nexkit review"))
-            event = {"action": "synchronize", "pull_request": pipe.gh.pulls[pull]}
-            decision = route(pipe.gh, "pull_request_target", event)
-            self.assertEqual(decision, {"action": "maintain", "task": "pushed", "pr": pull})
-            lines.extend(maintain(pipe.gh, decision, pipe.cfg, workflow="nexkit.yml", ref="main"))
 
         pipe = Pipeline(self, config(), lambda pipe, inputs: {**done(), stage: hook})
         pull = self.persons_pull_request(pipe)
         first = pull["head"]["sha"]
         pipe.play()
         self.assertEqual(pipe.played[0], ("review", 9, "superseded"))
-        return pipe, first, pushed, lines
+        return pipe, first, pushed
 
-    def check_the_stopped_round_and_its_next_round(self, pipe, first, pushed, lines):
-        """What both pushes show: the first round is `superseded` with no review published, its
-        comment names the new head and mentions nobody, and the next round, which the writer's
-        command started, reviews the new head."""
-        new, asked = pushed
-        [line] = lines
-        words = f"the branch moved to `{new[:7]}`, and round 2 reviews it."
-        self.assertIn(f"NexKit stopped this round: {words}", line)
+    def check_the_stopped_round(self, pipe, first, new):
+        """What every stopped round shows: it is `superseded` with its checks and review `not run`,
+        its review agent's tokens, and the error status on the old head. Its comment names the new
+        head and mentions nobody. No review of the old head was published, and nothing was
+        cancelled. Gives the round's comment."""
+        self.assertEqual(pipe.gh.cancelled, [])
         [stopped] = [r for r in pipe.gh.run_comments(9) if r["run"].get("outcome") == "superseded"]
+        run = stopped["run"]
         self.assertEqual(
-            (stopped["run"]["status"], stopped["run"]["verdict"]), ("success", "not run")
+            (run["status"], run["checks"], run["verdict"]), ("success", "not run", "not run")
         )
-        self.assertIn(words, stopped["body"])
+        self.assertEqual(run["head"], first)
+        # The review agent ran before `report` read the head: its tokens are the round's.
+        self.assertEqual(run["tokens"], add_tokens(TOKENS))
+        self.assertIn(
+            f"NexKit stopped this round: the branch moved to `{new[:7]}`", stopped["body"]
+        )
         self.assertNotIn("@", stopped["body"])
-        self.assertEqual(stopped["run"]["head"], first)
-        # NexKit sent no review of its own: the writer's command carries on.
-        self.assertEqual(
-            [
-                d["inputs"]["command"]
-                for d in pipe.gh.dispatches
-                if d["inputs"]["command"] == "review"
-            ],
-            ["review"],
-        )
+        self.assertEqual([r for r in pipe.gh.created_reviews if r["commit_id"] == first], [])
         errors = [
             (s["sha"], s["context"], s["description"])
             for s in pipe.gh.statuses
@@ -6300,15 +6301,34 @@ class ScenarioTests(unittest.TestCase):
                 (first, c, "Stopped: the branch moved") for c in ("nexkit/checks", "nexkit/review")
             ),
         )
+        return stopped
+
+    def check_the_stopped_round_and_its_next_round(self, pipe, first, pushed):
+        """What both pushes show when the writer asks for the review: the first round is stopped,
+        NexKit sent no review of its own, and the writer's command reviews the new head."""
+        new, asked = pushed
+        stopped = self.check_the_stopped_round(pipe, first, new)
+        self.assertIn(f"the branch moved to `{new[:7]}`, and round 2 reviews it.", stopped["body"])
+        # NexKit sent no review of its own: the writer's command carries on.
+        self.assertEqual(
+            [
+                d["inputs"]["command"]
+                for d in pipe.gh.dispatches
+                if d["inputs"]["command"] == "review"
+            ],
+            ["review"],
+        )
+        self.assertNotIn("next", stopped["run"])
         event = {"action": "created", "issue": {"number": 9, "pull_request": {}}, "comment": asked}
         decision, _ = routed(pipe.gh, pipe.cfg, event)
         self.assertEqual((decision["action"], decision["head"]), ("review", new))
-        # The first round's review agent never ran.
-        self.assertEqual((pipe.played, pipe.reviews), ([("review", 9, "superseded")], 0))
+        # The first round's review agent ran on the old head, and nothing more.
+        self.assertEqual((pipe.played, pipe.reviews), ([("review", 9, "superseded")], 1))
         pipe.script = lambda pipe, inputs: done()
         pipe.carry_out(decision)
         self.assertEqual(pipe.played[-1], ("review", 9, "person_reviewed"))
-        self.assertEqual(pipe.reviews, 1)
+        self.assertEqual(pipe.reviews, 2)
+        self.assertEqual([r["commit_id"] for r in pipe.gh.created_reviews if r["pr"] == 9], [new])
         states = {
             s["context"]: s["state"]
             for s in pipe.gh.statuses
@@ -6332,11 +6352,10 @@ class ScenarioTests(unittest.TestCase):
         self.check_the_stopped_round_and_its_next_round(*found)
 
     def test_a_push_with_no_writer_comment_starts_the_review_of_the_new_head_by_itself(self):
-        pipe, first, pushed, lines = self.pushed_during("checking", asks=False)
+        pipe, first, pushed = self.pushed_during("checking", asks=False)
         [new] = pushed
-        [line] = lines
-        self.assertIn(f"the branch moved to `{new[:7]}`, and round 2 reviews it.", line)
-        self.assertNotIn("@", line)
+        stopped = self.check_the_stopped_round(pipe, first, new)
+        self.assertIn(f"the branch moved to `{new[:7]}`, and round 2 reviews it.", stopped["body"])
         # NexKit sent `/nexkit review`, marked as the review after a push.
         [sent] = [d for d in pipe.gh.dispatches if "pushed" in d["inputs"].get("auto", "")]
         self.assertEqual(
@@ -6352,13 +6371,140 @@ class ScenarioTests(unittest.TestCase):
         state = item_state.read(pipe.gh, 9)[1]
         self.assertEqual(state["recentEvents"].count(moved), 1)
         self.assertEqual((state["state"], state["change"]["version"]), ("ready", new))
-        self.assertEqual(pipe.reviews, 1)
+        # The review of the old head ran before `report` read the head; only the new head's
+        # review was published.
+        self.assertEqual(pipe.reviews, 2)
+        self.assertEqual([r["commit_id"] for r in pipe.gh.created_reviews if r["pr"] == 9], [new])
         rounds = [run for _, run in run_comments(pipe.gh.comments(9)) if "round" in run]
         self.assertEqual(
             [(r["outcome"], r["head"]) for r in rounds],
             [("superseded", first), ("person_reviewed", new)],
         )
         self.assertEqual(rounds[0]["next"], sent["inputs"])
+        self.assertFalse(pipe.gh.comments_matching(9, "a person is needed"))
+
+    def test_a_report_that_runs_again_on_a_moved_head_sends_the_review_of_the_new_head_once(self):
+        again, real_report = [], report
+
+        def twice(*args, **kwargs):
+            first = real_report(*args, **kwargs)
+            if first["outcome"] != "superseded":
+                return first
+            # GitHub stopped the report after its writes, and it runs again in the same run.
+            again.append(real_report(*args, **kwargs))
+            return first
+
+        patch = mock.patch(f"{__name__}.report", twice)
+        patch.start()
+        self.addCleanup(patch.stop)
+        pipe, first, pushed = self.pushed_during("checking", asks=False)
+        [new] = pushed
+        [second] = again
+        self.assertEqual(second["outcome"], "superseded")
+        self.assertIn(f"the branch moved to `{new[:7]}`", second["summary"])
+        [sent] = [d for d in pipe.gh.dispatches if "pushed" in d["inputs"].get("auto", "")]
+        self.assertEqual(sent["inputs"]["number"], "9")
+        # One stopped round, and one round that reviews the new head.
+        rounds = [run for _, run in run_comments(pipe.gh.comments(9)) if "round" in run]
+        self.assertEqual(
+            [(r["outcome"], r["head"]) for r in rounds],
+            [("superseded", first), ("person_reviewed", new)],
+        )
+        self.assertEqual(pipe.reviews, 2)
+
+    def test_an_implement_round_that_a_push_stops_shows_on_its_issue_once(self):
+        pushed = []
+
+        def push(pipe, pull):
+            if not pushed:
+                pushed.append(pipe.head(pull))
+
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                return plan()
+            return {**done(), "checking": push}
+
+        pipe = Pipeline(self, config(), script)
+        pipe.issue(5)
+        pipe.play()
+        [new] = pushed
+        self.assertEqual(pipe.played[1], ("go", 5, "superseded"))
+        self.assertEqual(pipe.gh.cancelled, [])
+        # The round shows on the pull request as stopped, and the issue's comment says it once.
+        [stopped] = [r for r in pipe.gh.run_comments(6) if r["run"].get("outcome") == "superseded"]
+        self.assertEqual(stopped["run"]["tokens"], add_tokens(TOKENS, TOKENS))
+        [issue_run] = [r for r in pipe.gh.run_comments(5) if r["run"].get("command") == "go"]
+        self.assertEqual(
+            (issue_run["run"]["status"], issue_run["run"]["outcome"]), ("success", "superseded")
+        )
+        self.assertIn(
+            f"Pull request #6: NexKit stopped this round: the branch moved to `{new[:7]}`",
+            issue_run["body"],
+        )
+        self.assertEqual(
+            [
+                d["inputs"]["auto"]
+                for d in pipe.gh.dispatches
+                if "pushed" in d["inputs"].get("auto", "")
+            ],
+            ["true,pushed"],
+        )
+        self.assertEqual(
+            [r["commit_id"] for r in pipe.gh.created_reviews if r["pr"] == 6][-1:], [new]
+        )
+
+    def test_an_implement_round_whose_review_dispatch_is_refused_shows_one_stop_failed_record(
+        self,
+    ):
+        pushed = []
+
+        def push(pipe, pull):
+            if not pushed:
+                pushed.append(pipe.head(pull))
+                # GitHub refuses the dispatch of the review of the new head, once.
+                refused = GitHubError(503, "down")
+                real = pipe.gh.dispatch
+
+                def dispatch(workflow, ref, inputs, run_details=False):
+                    pipe.gh.dispatch = real
+                    raise refused
+
+                pipe.gh.dispatch = dispatch
+
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                return plan()
+            return {**done(), "checking": push}
+
+        pipe = Pipeline(self, config(), script)
+        pipe.issue(5)
+        pipe.play()
+        self.assertEqual(pipe.played[1], ("go", 5, "stop_failed"))
+        # The round's record on the pull request is saved once and then replaced: no comment
+        # still says `superseded` with a review to follow.
+        records = [r["run"] for r in pipe.gh.run_comments(6)]
+        self.assertEqual([r["outcome"] for r in records], ["stop_failed"])
+        self.assertNotIn("next", records[0])
+        self.assertEqual(records[0]["attention"], PUSH_STOP_FAILED_REASON)
+
+    def test_a_fix_round_whose_own_commit_is_the_head_is_not_stopped(self):
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                return plan()
+            if inputs["command"] == "go":
+                return done(checks=False)
+            return done()
+
+        pipe = Pipeline(self, config(fix={"max_auto_rounds": 3}), script)
+        pipe.issue(5)
+        pipe.play()
+        self.assertEqual(
+            [outcome for *_, outcome in pipe.played], ["planned", "auto_fix", "merged"]
+        )
+        self.assertEqual(pipe.gh.cancelled, [])
+        self.assertFalse([d for d in pipe.gh.dispatches if "pushed" in d["inputs"].get("auto", "")])
+        rounds = [run for _, run in run_comments(pipe.gh.comments(6)) if "round" in run]
+        self.assertNotIn("superseded", [run["outcome"] for run in rounds])
 
     def test_a_fix_round_that_gets_the_push_event_of_its_own_commit_is_not_stopped(self):
         lines = []

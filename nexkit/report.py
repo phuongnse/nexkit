@@ -24,6 +24,7 @@ from .config import CONFIG_PATH, after_workflows
 from .github import GitHubError, dispatched_runs_url, run_url
 from .maintain import (
     ON_BASE_FAILED_NEED,
+    STOP_FAILED,
     UPDATE_TRIES,
     UPDATE_WAIT,
     close_on_base,
@@ -46,7 +47,9 @@ from .state import (
     CONTINUED,
     FAILURE,
     PAUSED,
+    RUN_PATTERN,
     SUCCESS,
+    SUPERSEDED,
     TROUBLESHOOTING,
     UNCOUNTED,
     by_bot,
@@ -55,6 +58,7 @@ from .state import (
     conflict_names,
     criteria_boxes,
     empty_state,
+    find_run,
     inert_markers,
     latest_plan,
     option_marks,
@@ -68,6 +72,7 @@ from .state import (
     questions,
     read_state,
     round_questions,
+    run_body,
     run_comments,
     stored_questions,
     with_ticks,
@@ -112,6 +117,7 @@ COMPLETED = {
     "issue_closed",
     "merge_issue_closed",
     "conflicting",
+    SUPERSEDED,
     autopilot.PULL_CLOSED,
     "person_reviewed",
     autopilot.UNTRUSTED_MERGE,
@@ -3464,7 +3470,6 @@ def _changed_during_round(gh, decision, pull):
     comment cannot be found or read, or whose GitHub reads fail, counts as having none, so its
     comment makes no claim about the time of the change."""
     from . import host
-    from .state import find_run
 
     try:
         number = decision["issue"]
@@ -3490,7 +3495,6 @@ def _say_change_waits(gh, decision, cfg):
     its comment. A GitHub error only warns, and a round with no change leaves the comment as it
     is."""
     from . import host
-    from .state import find_run
 
     action, pull = decision.get("action"), decision.get("pr")
     if cfg is None or (pull and (action not in ("fix", "review") or decision.get("person"))):
@@ -3548,7 +3552,9 @@ def report(gh, decision, cfg, needs, artifacts, *, workflow_ref, default_branch)
     with their inputs, which each round also stores as its `next`. They are sent after every
     other write that can stop the report, so a report that GitHub stops and that runs again in
     the same run starts each once. A dispatch that GitHub refuses is logged and does not stop the
-    report: the round keeps its `next`, and a sweep sends it again (`autopilot._handed_on`)."""
+    report: the round keeps its `next`, and a sweep sends it again (`autopilot._handed_on`).
+    Before it sets a status or posts a review, a round whose pull request's head moved on is
+    stopped (`_stopped_by_push`): no review of the old head is posted."""
     if decision.get("pr"):
         try:
             autopilot.settle_earlier(gh, decision["pr"], run_url())
@@ -3709,6 +3715,104 @@ def linked_line(*results):
             "than guess when the work depends on one of these."
         )
     return "\n".join(lines)
+
+
+def _saved_text(comments, comment):
+    """The text of the round comment `comment` of `comments` as a round saved it: what follows its
+    table and its line of agents, without the marker. "" when it has none."""
+    lines = RUN_PATTERN.sub("", run_body(comments, comment)).strip().splitlines()
+    rule = next((i for i, line in enumerate(lines) if line.startswith("|---")), None)
+    if rule is None:
+        return ""
+    paragraphs = "\n".join(lines[rule + 2 :]).strip().split("\n\n", 1)
+    if paragraphs[0].startswith("**Agents:**"):
+        paragraphs = paragraphs[1:]
+    return "\n\n".join(paragraphs).strip()
+
+
+def _stopped_by_push(gh, cfg, decision, found, saved, ran, workflow):
+    """The result of a round that a push stopped, or None when it goes on to report.
+
+    The pull request's head is read before `report` sets a status or posts a review, and no
+    event is needed to notice a push (D25). When it moved on from the round's head, the round
+    stops as `maintain.pushed` stops one (`maintain.stop_for_push`, which asks the engine first),
+    but ends its own record and cancels nothing: no review of the old head is posted, and one
+    review of the new head follows. A fix round's own commit is the head, so it stops nothing. A
+    head that cannot be read, a closed pull request or a fork, a round that cannot be found, and
+    an engine that refuses or answers no cancel leave the report as it is.
+
+    A report that runs again in the same run finds its round `superseded` or `stop_failed`, and
+    returns that without a write: the review of the new head is sent once.
+
+    `found` is (the pull request, the round's head, the publish result), `saved` the comments of
+    the pull request, the id of this run's round comment and its record, `ran` the checks, the
+    agent's result and what it spent, the review's and what that spent, and `workflow` the workflow
+    and the default branch that the review is dispatched on."""
+    from .maintain import stop_for_push, unstoppable
+
+    pr, head, publish = found
+    comments, round_id, row = saved
+    checks, agent, agent_ran, reviewed, review_ran = ran
+    workflow_ref, default_branch = workflow
+    action = decision["action"]
+
+    def result(record, text):
+        return {
+            "outcome": record["outcome"],
+            "summary": f"Pull request #{pr}: {text}" if action == "implement" else text,
+            # What the stopped round's record shows of it.
+            **{key: record.get(key) for key in ("attention", "agents")},
+            "pr": pr,
+            "head": head,
+        }
+
+    if row.get("outcome") in (SUPERSEDED, STOP_FAILED) and round_id:
+        comment = next((c for c in comments if c["id"] == round_id), None)
+        return result(row, _saved_text(comments, comment) if comment else "")
+    run_id = os.environ.get("GITHUB_RUN_ID") or ""
+    if cfg is None or not pr or not run_id.isdigit():
+        return None
+    try:
+        pull = gh.pull(pr)
+    except GitHubError as exc:
+        print(f"::warning::Could not read the head of #{pr}: {autopilot.logged(exc)}")
+        return None
+    if pull["head"]["sha"] == head or unstoppable(gh, pull):
+        return None
+    from .host import Refused, round_published
+
+    if action in ("implement", "fix"):
+        # So the stored version is the round's head, which the push is then compared with.
+        try:
+            round_published(gh, cfg, decision, pr, head, agent, agent_ran, False)
+        except Refused as error:
+            why = autopilot.logged(error)
+            print(f"::warning::The state of #{decision['issue']} does not hold the round: {why}")
+    stage = "review" if reviewed or review_ran else "checks"
+    fields = {"tokens": _tokens(agent if action != "review" else None, reviewed)}
+    _show_agents(fields, agent if action != "review" else None, reviewed)
+    if decision.get("pr"):
+        if not round_id:
+            return None
+        stoppable = (pr, {"id": round_id}, row, int(run_id), stage)
+    else:
+        # The implement round that opened the pull request shows on its issue.
+        issue = decision["issue"]
+        where, record = find_run(gh.comments(issue), run_url())
+        if not where:
+            return None
+        stoppable = (issue, {"id": where}, record, int(run_id), stage)
+        # What the round's own record holds, which the pull request's has not got yet.
+        keys = ("trigger", "action", "kinds", "why", "changed", "conflicts", "resumed", "retry")
+        fields.update({key: row[key] for key in keys if key in row})
+    own = {"head": head, "passed": passed_checks(checks), "fields": fields}
+    record, line = stop_for_push(
+        gh, cfg, pull, stoppable, workflow_file(workflow_ref), default_branch, own
+    )
+    if record is None:
+        print(autopilot.logged(line))
+        return None
+    return result(record, line.removeprefix(f"#{pr}: "))
 
 
 def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch, sends):
@@ -3988,6 +4092,19 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch, s
     round_id, row = progress.find_round(comments, decision)
     if decision.get("head") and decision["head"] != head:
         _restore_statuses(gh, decision["head"], state.get("feedback"), url)
+    if not conflicting:
+        # Before any status or review of this head: a push that came meanwhile stops the round.
+        stopped = _stopped_by_push(
+            gh,
+            cfg,
+            decision,
+            (pr, head, publish),
+            (comments, round_id, row),
+            (checks, agent, agent_ran, reviewed, review_ran),
+            (workflow_ref, default_branch),
+        )
+        if stopped:
+            return stopped
     resume = None
     if review_paused:
         # The commit is published; the run again after the reset runs the checks and the review.

@@ -38,11 +38,11 @@ A command that posted no run comment starts again when its workflow run ended wi
 
 A command whose dispatch failed after its record was stored starts again too, once `autopilot.lost_after_minutes` have passed, since its record holds no link. The base-branch wait that its start ended stays ended.
 
-A round that starts the next one as it reports stores the command in its own comment before it sends it. That holds for a run again after a transient error, a fix round for failed required checks, a conflict round, and a review after a branch update, a moved head or a round that found nothing to do. When GitHub refuses the dispatch, nobody is mentioned, and the first sweep after `autopilot.lost_after_minutes` sends the command from that comment. Only a refused dispatch is sent again: an agent's error or `blocked` result still starts nothing by itself.
-
 It starts again with the same note: at once, then 30, 60 and 120 minutes after its last start. An outage wastes nothing. When the fifth start does not run either, the issue waits for a person, with a reason that names the outage. A sweep notices a refused or replaced command at once (see [What starts a sweep](#what-starts-a-sweep)).
 
 A command that `route` refused starts once more. If that start is refused too, the issue waits for a person, with the refusal quoted.
+
+A round that starts the next one as it reports stores the command in its own comment before it sends it. That holds for a run again after a transient error, a fix round for failed required checks, a conflict round, and a review after a branch update, a moved head or a round that found nothing to do. When GitHub refuses the dispatch, nobody is mentioned, and the first sweep after `autopilot.lost_after_minutes` sends the command from that comment. Only a refused dispatch is sent again: an agent's error or `blocked` result still starts nothing by itself.
 
 ### Runs that never end
 

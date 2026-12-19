@@ -207,6 +207,8 @@ class Recorded:
             if item is None:
                 raise GitHubError(404, "Not Found")
             return self.issue_path(item, match.group(2) or "", paged)
+        if rest.startswith(("/actions/workflows/", "/contents/")):
+            raise GitHubError(404, "Not Found")
         if rest == "/rate_limit":
             return {"resources": {"core": {"remaining": 5000, "reset": 1_796_565_720}}}
         raise AssertionError(f"no answer for {method} {path}")

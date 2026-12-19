@@ -1229,6 +1229,10 @@ class GitHub:
         path = f"{self._repo}/actions/workflows/{quote(workflow)}/runs"
         return self.request("GET", path, params=params).get("workflow_runs") or []
 
+    def workflow(self, workflow):
+        """A workflow as GitHub gives it: its `state` and `created_at`."""
+        return self.request("GET", f"{self._repo}/actions/workflows/{quote(workflow)}")
+
     def run_attempt(self, run_id, attempt):
         """One attempt of a run, with that attempt's status and conclusion."""
         return self.request("GET", f"{self._repo}/actions/runs/{run_id}/attempts/{attempt}")

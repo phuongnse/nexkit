@@ -55,11 +55,12 @@ and the plugin. Read [the package](docs/architecture.md#the-package) to find a m
   the schema, runs again after its waits. See [Failure
   handling](docs/failure-handling.md#failure-handling) and
   [D15](docs/decisions/d15-agent-errors-and-blocked-results-never-retry-automatically.md).
-- Every issue in autopilot's scope is carried on by a run that exists, or waits for a person who
+- Every issue in autopilot's scope is carried on by an existing run, or waits for a person who
   sees why. A command starts again only after a change, a transient error or a limit's reset, or
   when GitHub never ran it or lost its report. A new automatic rule needs a scenario in
-  `tests/test_scenarios.py`. See [Autopilot](docs/work-without-a-command.md#autopilot) and
-  [Failure handling](docs/failure-handling.md#failure-handling).
+  `tests/test_scenarios.py`. See [Autopilot](docs/work-without-a-command.md#autopilot),
+  [Failure handling](docs/failure-handling.md#failure-handling) and
+  [D25](docs/decisions/d25-work-is-recorded-before-its-dispatch-and-the-sweep-alone-sends-again-what-no-run-carries-out.md).
 - Automatic actions check their needs before they spend agent time, and budgets count only rounds
   that ran to their end or published. See [Autopilot](docs/work-without-a-command.md#autopilot),
   [States](docs/engine-states.md#states) and [Conformance](docs/engine.md#conformance).

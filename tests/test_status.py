@@ -4,7 +4,7 @@ import json
 import os
 import tempfile
 import unittest
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -634,6 +634,21 @@ class ScheduleTests(unittest.TestCase):
 
     def test_a_schedule_every_three_hours_is_not_silent_after_four(self):
         self.workflow("active", timedelta(hours=4), "23 */3 * * *")
+        _, needs = self.needs()
+        self.assertEqual(needs, [])
+
+    def test_status_reads_the_times_in_the_form_github_writes_them(self):
+        self.workflow("active", None)
+        old = (self.now - timedelta(days=2)).astimezone(timezone(timedelta(hours=-8)))
+        stamp = old.strftime("%Y-%m-%dT%H:%M:%S.000-08:00")
+        self.gh.workflow_states["nexkit.yml"]["created_at"] = stamp
+        _, [need] = self.needs()
+        self.assertTrue(need["reason"].startswith("No scheduled run of nexkit.yml since "))
+        self.workflow("active", timedelta(minutes=30))
+        recent = (self.now - timedelta(minutes=30)).astimezone(timezone(timedelta(hours=5)))
+        self.gh.workflow_history["nexkit.yml"][0]["created_at"] = recent.strftime(
+            "%Y-%m-%dT%H:%M:%S.000+05:00"
+        )
         _, needs = self.needs()
         self.assertEqual(needs, [])
 

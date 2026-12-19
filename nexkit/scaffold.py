@@ -18,7 +18,7 @@ from .github import alerts_off
 from .globs import branch_matches
 from .route import BRANCH_PREFIX
 from .runtimes import DECLARED_SECRETS, DEFAULT_AGENT, PROVIDERS
-from .usage import parse_iso, shown
+from .usage import shown
 
 KIT_REPOSITORY = "phuongnse/nexkit"
 # How the key of an `actions/cache` step that saves an entry by hand starts.
@@ -1066,6 +1066,16 @@ def schedule_finding(repo, state, last_run_at, created_at, every, now):
     return (True, f"{WORKFLOW_NAME} is active, and no scheduled run has come yet")
 
 
+def github_time(text):
+    """A time as GitHub's REST API writes it, with or without milliseconds and with `Z` or
+    an offset such as `2020-01-08T23:48:37.000-08:00`, in UTC, or None when it is no time."""
+    try:
+        when = datetime.fromisoformat(str(text))
+    except ValueError:
+        return None
+    return when.astimezone(UTC) if when.tzinfo else when.replace(tzinfo=UTC)
+
+
 def _schedule(repo, branch, text):
     """The finding on the workflow's state and its newest scheduled run, from GitHub."""
     path = f"repos/{repo}/actions/workflows/{WORKFLOW_NAME}"
@@ -1085,8 +1095,8 @@ def _schedule(repo, branch, text):
         schedule_finding(
             repo,
             found.get("state"),
-            parse_iso((newest or "").strip()),
-            parse_iso(found.get("created_at")),
+            github_time((newest or "").strip()),
+            github_time(found.get("created_at")),
             schedule_every(text),
             datetime.now(UTC),
         )

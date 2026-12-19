@@ -31,7 +31,6 @@ from .state import (
     plan_profile,
     run_comments,
 )
-from .usage import parse_iso
 
 MERGES = 5
 # Why a pull request waits as `split_waiting`, until `_split_waits_for` finds the issue above.
@@ -388,12 +387,12 @@ def schedule_item(gh, now=None):
         return None
     if not isinstance(found, dict):
         return None
-    last = parse_iso(runs[0].get("created_at")) if runs else None
+    last = scaffold.github_time(runs[0].get("created_at")) if runs else None
     ok, message = scaffold.schedule_finding(
         gh.repository,
         found.get("state"),
         last,
-        parse_iso(found.get("created_at")),
+        scaffold.github_time(found.get("created_at")),
         scaffold.schedule_every(text or ""),
         now or datetime.now(UTC),
     )

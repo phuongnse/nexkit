@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 import textwrap
 import unittest
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 from urllib.error import HTTPError
@@ -1227,7 +1227,7 @@ class InitDoctorTests(unittest.TestCase):
         self.assertTrue(ok)
         self.assertIn("could not tell", found)
 
-    def schedule_findings(self, state, ago, cron=None, age=timedelta(days=30)):
+    def schedule_findings(self, state, ago, cron=None, age=timedelta(days=30), created=None):
         """What `doctor` says of the workflow's state, with the newest scheduled run `ago`
         old (None: no run at all), the line about it only."""
         with contextlib.redirect_stdout(io.StringIO()):
@@ -1236,7 +1236,7 @@ class InitDoctorTests(unittest.TestCase):
             path = self.root / scaffold.WORKFLOW_PATH
             path.write_text(path.read_text().replace('"23 * * * *"', f'"{cron}"'))
         now = datetime.now(UTC)
-        created = (now - age).strftime("%Y-%m-%dT%H:%M:%SZ")
+        created = created or (now - age).strftime("%Y-%m-%dT%H:%M:%SZ")
         last = (now - ago).strftime("%Y-%m-%dT%H:%M:%SZ") if ago else ""
         answers = {
             ".default_branch": "main\n",
@@ -1254,6 +1254,23 @@ class InitDoctorTests(unittest.TestCase):
         [(ok, found)] = self.schedule_findings("active", timedelta(minutes=30))
         self.assertTrue(ok)
         self.assertIn("nexkit.yml is active, and its last scheduled run started at", found)
+
+    def test_doctor_reads_the_times_in_the_form_github_writes_them(self):
+        created = "2020-01-08T23:48:37.000-08:00"
+        self.assertEqual(scaffold.github_time(created), datetime(2020, 1, 9, 7, 48, 37, tzinfo=UTC))
+        self.assertEqual(
+            scaffold.github_time("2026-10-11T04:40:00Z"), datetime(2026, 10, 11, 4, 40, tzinfo=UTC)
+        )
+        self.assertIsNone(scaffold.github_time(None))
+        self.assertIsNone(scaffold.github_time("soon"))
+
+    def test_doctor_reports_a_workflow_that_never_ran_when_github_gives_an_offset(self):
+        now = datetime.now(UTC).astimezone(timezone(timedelta(hours=-8)))
+        created = (now - timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%S.000%z")
+        created = created[:-2] + ":" + created[-2:]
+        [(ok, found)] = self.schedule_findings("active", None, created=created)
+        self.assertFalse(ok)
+        self.assertIn("No scheduled run of nexkit.yml since ", found)
 
     def test_doctor_says_that_no_scheduled_run_has_come_yet(self):
         [(ok, found)] = self.schedule_findings("active", None, age=timedelta(minutes=20))

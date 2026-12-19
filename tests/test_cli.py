@@ -536,9 +536,8 @@ class InitDoctorTests(unittest.TestCase):
             "github.event.review.state == 'approved') && format('approved-{0}', "
             "github.event.pull_request.number) || (github.event_name == 'issue_comment' && "
             "github.event.action == 'edited') && format('criteria-{0}', "
-            "github.event.issue.number) || (github.event_name == 'pull_request_target') && "
-            "format('pushed-{0}', github.event.pull_request.number) || "
-            "needs.item.outputs.item || github.event_name }}\n"
+            "github.event.issue.number) || needs.item.outputs.item || "
+            "github.event_name }}\n"
         )
         self.assertIn("\n    " + group, text.split("\n  nexkit:\n", 1)[1])
         self.assertNotRegex(text, r"(?m)^concurrency:|cancel-in-progress")
@@ -926,9 +925,6 @@ class InitDoctorTests(unittest.TestCase):
             cli.main(["init", "--repo", str(self.root), "--check", "test=true"])
         workflow = (self.root / ".github/workflows/nexkit.yml").read_text()
         self.assertIn("branches: [trunk]", scaffold.trigger(workflow, "push"))
-        pushed = scaffold.trigger(workflow, "pull_request_target")
-        self.assertIn("types: [synchronize]", pushed)
-        self.assertIn("branches: [trunk]", pushed)
         self.assertEqual(scaffold.default_branch_of(self.root / ".nexkit"), "trunk")
 
     def test_doctor_checks_the_push_trigger_for_conflicts(self):
@@ -945,39 +941,19 @@ class InitDoctorTests(unittest.TestCase):
         findings = scaffold.doctor(self.root)
         self.assertTrue(any("has no 'push' trigger" in m for ok, m in findings if not ok))
 
-    def test_doctor_checks_the_trigger_and_group_of_a_push_to_a_pull_requests_branch(self):
+    def test_doctor_asks_to_remove_a_push_to_a_pull_requests_branch(self):
+        """A workflow that kept the `pull_request_target` trigger of a prerelease is told to
+        remove it, and the workflow `nexkit init` writes has none."""
         with contextlib.redirect_stdout(io.StringIO()):
             cli.main(["init", "--repo", str(self.root), "--check", "test=true"])
-        ok = (True, "Pushes to pull request branches stop the round of the old head")
-        self.assertIn(ok, scaffold.doctor(self.root))
-        path = self.root / ".github/workflows/nexkit.yml"
-        text = path.read_text()
-        without_trigger = re.sub(r"  pull_request_target:\n(?:    .*\n)+", "", text)
-        self.assertNotIn("pull_request_target:", without_trigger)
-        path.write_text(without_trigger)
-        findings = scaffold.doctor(self.root)
-        self.assertNotIn(ok, findings)
-        self.assertTrue(
-            any(
-                "no 'pull_request_target' trigger" in m and "leaves the old round running" in m
-                for passed, m in findings
-                if not passed
-            )
-        )
-        # Only a trigger that passes another action does not count.
-        path.write_text(text.replace("types: [synchronize]", "types: [opened]"))
-        self.assertNotIn(ok, scaffold.doctor(self.root))
-        group = "format('pushed-{0}', github.event.pull_request.number)"
-        path.write_text(text.replace(group, "''"))
-        findings = scaffold.doctor(self.root)
-        self.assertNotIn(ok, findings)
-        self.assertTrue(
-            any(
-                "does not give a push to a pull request's branch a group of its own" in m
-                for passed, m in findings
-                if not passed
-            )
-        )
+        workflow = self.root / ".github/workflows/nexkit.yml"
+        text = workflow.read_text()
+        self.assertIsNone(scaffold.trigger(text, "pull_request_target"))
+        self.assertFalse(any("pull_request_target" in m for _, m in scaffold.doctor(self.root)))
+        pushed = "  pull_request_target:\n    types: [synchronize]\n    branches: [main]\n"
+        workflow.write_text(text.replace("  schedule:\n", pushed + "  schedule:\n", 1))
+        findings = [m for ok, m in scaffold.doctor(self.root) if not ok]
+        self.assertTrue(any("has a 'pull_request_target' trigger" in m for m in findings))
 
     def test_doctor_checks_that_the_refs_match(self):
         with contextlib.redirect_stdout(io.StringIO()):
@@ -3264,76 +3240,6 @@ class WorkflowSafetyTests(unittest.TestCase):
             ],
         )
 
-    def test_a_push_to_a_pull_requests_branch_checks_out_nothing_of_it(self):
-        """The `pull_request_target` event runs with the repository's secrets, so no job that
-        it starts may check out or run what was pushed: only `route` and `maintain` run, and
-        they check out NexKit's code and the default branch's `.nexkit`."""
-        jobs = jobs_of(self.text)
-        for action, expected in (("maintain", {"route", "maintain"}), ("none", {"route"})):
-            with self.subTest(action):
-                outputs = {
-                    "route": {
-                        "action": action,
-                        "head": "",
-                        "skip_verify": "",
-                        "count_shards": "",
-                        "parallel_checks": "",
-                    }
-                }
-                needs = {}
-                ran = set()
-                for name, body in jobs.items():
-                    found = re.search(r"^    needs: (\[.*\]|\w+)$", body, re.M)
-                    needs[name] = re.findall(r"\w+", found.group(1)) if found else []
-                    given = re.search(r"^    if: (?:>-\n((?:      .*\n)+)|(.*)\n)", body, re.M)
-                    condition = given and (given.group(1) or given.group(2))
-                    context = {
-                        "needs": {
-                            need: {
-                                "result": "success" if need in ran else "skipped",
-                                "outputs": outputs.get(need, {}),
-                            }
-                            for need in needs[name]
-                        }
-                    }
-                    waits = all(need in ran for need in needs[name])
-                    if condition is None:
-                        runs = waits
-                    elif "always()" in condition:
-                        runs = bool(evaluate(condition, context))
-                    else:
-                        runs = waits and bool(evaluate(condition, context))
-                    if runs:
-                        ran.add(name)
-                self.assertEqual(ran, expected)
-                for name in ran:
-                    for step in jobs[name].split("\n      - ")[1:]:
-                        if "actions/checkout@" not in step:
-                            continue
-                        self.assertNotIn("persist-credentials: true", step, name)
-                        nexkits = "repository: ${{ inputs.nexkit_repository }}" in step
-                        base = (
-                            "ref: ${{ github.event.repository.default_branch }}" in step
-                            and "sparse-checkout: .nexkit\n" in step
-                        )
-                        self.assertTrue(nexkits or base, (name, step))
-
-    def test_route_hands_a_push_only_to_maintain_or_nothing(self):
-        gh = FakeGitHub()
-        gh.add_issue(5)
-        gh.add_pull(11, 5)
-        gh.add_pull(12, 5, repo="someone/fork")
-        closed = {**gh.pulls[11], "state": "closed"}
-        for pull, action in (
-            (gh.pulls[11], "synchronize"),
-            (gh.pulls[12], "synchronize"),
-            (closed, "synchronize"),
-            (gh.pulls[11], "opened"),
-        ):
-            event = {"action": action, "pull_request": pull}
-            decision = route.route(gh, "pull_request_target", event)
-            self.assertIn(decision["action"], ("maintain", "none"))
-
     def test_jobs_that_run_agents_or_repository_code_cannot_write(self):
         for name in ("agent", "shards", "verify", "combine", "review"):
             self.assertNotIn(": write", self.jobs[name], name)
@@ -4013,31 +3919,11 @@ class WorkflowSafetyTests(unittest.TestCase):
         self.assertIn("ref: ${{ github.event.repository.default_branch }}", self.jobs["route"])
 
 
-def _format(template, *arguments):
-    return re.sub(r"\{(\d+)\}", lambda m: str(arguments[int(m.group(1))]), template)
-
-
-def _contains(haystack, needle):
-    if isinstance(haystack, list):
-        return needle in haystack
-    return str(needle) in str(haystack or "")
-
-
-FUNCTIONS = {
-    "format": _format,
-    "contains": _contains,
-    "fromJSON": json.loads,
-    "startsWith": lambda text, prefix: str(text or "").startswith(str(prefix)),
-    "always": lambda: True,
-}
-
-
 def evaluate(expression, context):
     """The value of a GitHub Actions expression of the kind the workflow template uses:
-    `||`, `&&`, `==`, `!=`, `!`, parentheses, quoted strings, dotted names and the functions
-    `format`, `contains`, `fromJSON`, `startsWith` and `always` (true). As in GitHub, `||` and
-    `&&` give one of their operands, and '' and null are false."""
-    tokens = re.findall(r"'[^']*'|\|\||&&|==|!=|[(),!]|[\w.-]+", expression)
+    `||`, `&&`, `==`, `!=`, parentheses, quoted strings, `format` and dotted names. As in
+    GitHub, `||` and `&&` give one of their operands, and '' and null are false."""
+    tokens = re.findall(r"'[^']*'|\|\||&&|==|!=|[(),]|[\w.-]+", expression)
     position = 0
 
     def peek():
@@ -4085,17 +3971,15 @@ def evaluate(expression, context):
             return value
         if token.startswith("'"):
             return token[1:-1]
-        if token == "!":
-            return not truthy(primary())
-        if token in FUNCTIONS and peek() == "(":
+        if token == "format" and peek() == "(":
             take("(")
+            template = primary()
             arguments = []
-            while peek() != ")":
-                arguments.append(either())
-                if peek() == ",":
-                    take()
+            while peek() == ",":
+                take()
+                arguments.append(primary())
             take(")")
-            return FUNCTIONS[token](*arguments)
+            return re.sub(r"\{(\d+)\}", lambda m: str(arguments[int(m.group(1))]), template)
         value = context
         for part in token.split("."):
             value = value.get(part) if isinstance(value, dict) else None
@@ -4217,37 +4101,10 @@ class WorkItemGroupTests(unittest.TestCase):
         }
         self.assertEqual(self.group_of("workflow_dispatch", {"inputs": inputs}), "nexkit-5")
 
-    def test_a_push_to_a_pull_requests_branch_has_a_group_of_its_own(self):
-        for number in (10, 11):
-            event = {"action": "synchronize", "pull_request": self.gh.pulls[number]}
-            # Never the item's group, where it would replace a command that waits.
-            self.assertEqual(self.group_of("pull_request_target", event), f"nexkit-pushed-{number}")
-            self.assertIsNone(route.queue_item(self.gh, "pull_request_target", event))
-            self.assertIsNone(route.work_item(self.gh, "pull_request_target", event))
-
-    def test_the_item_job_lets_through_a_push_to_a_branch_of_this_repository_only(self):
-        text = scaffold.workflow_text("acme/kit", "v1.0.0")
-        condition = re.search(r"^    if: >-\n((?:      .*\n)+)", jobs_of(text)["item"], re.M)
-        for number, runs in ((11, True), (10, True), (12, False)):
-            event = {"action": "synchronize", "pull_request": self.gh.pulls[number]}
-            context = {
-                "github": {
-                    "event_name": "pull_request_target",
-                    "event": event,
-                    "repository": "acme/app",
-                }
-            }
-            self.assertEqual(bool(evaluate(condition.group(1), context)), runs, number)
-        trigger = scaffold.trigger(text, "pull_request_target")
-        self.assertEqual(
-            [line.strip() for line in trigger.splitlines() if line.strip()],
-            ["types: [synchronize]", "branches: [main]"],
-        )
-
     def test_nexkits_own_workflow_passes_comments_in_the_templates_groups(self):
-        """This repository's caller passes the same comments, edits and pushes to a pull
-        request's branch, in the same groups, as the workflow `nexkit init` installs, so a
-        writer's edit of a plan comment and a push reach it."""
+        """This repository's caller passes the same comments and edits, in the same groups, and
+        has the same `pull_request_target` trigger, none, as the workflow `nexkit init` installs,
+        so a writer's edit of a plan comment reaches it."""
         own = (ROOT / ".github/workflows/nexkit.yml").read_text()
         template = (ROOT / "nexkit/templates/workflow.yml").read_text()
 
@@ -4350,11 +4207,6 @@ class WorkItemGroupTests(unittest.TestCase):
             ),
             ("a schedule", "schedule", {}),
             ("a push", "push", {}),
-            (
-                "a push to a pull request's branch",
-                "pull_request_target",
-                {"action": "synchronize", "pull_request": pull},
-            ),
             ("a finished workflow run", "workflow_run", {"action": "completed"}),
         ]
 

@@ -43,8 +43,8 @@ With an Anthropic API key instead, run `gh secret set ANTHROPIC_API_KEY` and cha
 The workflow that `nexkit init` writes passes the pipeline `secrets: inherit`, so it can
 read each secret by the name the configuration gives it.
 
-The workflow must be on the default branch, because GitHub only runs comment-triggered and
-`pull_request_target` workflows from there.
+The workflow must be on the default branch, because GitHub only runs comment-triggered
+workflows from there.
 
 NexKit acts on GitHub as a GitHub App of your own: one App per owner, for all their
 repositories. Plain `nexkit init` creates a new App, so don't run it in another repository.

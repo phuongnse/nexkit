@@ -71,8 +71,7 @@ files or repository settings, and wait for confirmation.
    the `claude` agent with `"oauth_token_secret": "CLAUDE_CODE_OAUTH_TOKEN"`. With an API key,
    change it to `"api_key_secret": "ANTHROPIC_API_KEY"`. The config names secrets,
    never values. Keep the workflow's `secrets: inherit`, so the pipeline
-   reads secrets by those names, its `pull_request_target` trigger for pushes to pull
-   request branches, and its first job, `item`, which names each run's work item.
+   reads secrets by those names, and its first job, `item`, which names each run's work item.
 
 5. **Add the agents' credentials** as repository secrets. With a Claude Pro or Max subscription,
    the user runs `claude setup-token` in their own terminal (in this session they can type

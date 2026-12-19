@@ -943,6 +943,44 @@ class PausedRunTests(unittest.TestCase):
         self.assertIn("Could not resume /nexkit plan on #5", line)
         self.assertIn("resume", self.gh.run_comments(5)[0]["run"])
 
+    def test_a_resume_stores_the_continued_run_before_it_dispatches_and_links_the_run_after(self):
+        now = datetime(2026, 10, 11, 5, 0, tzinfo=UTC)
+        url = "https://github.com/acme/app/actions/runs/77"
+        self.gh.dispatch_runs["nexkit.yml"] = url
+        self.paused(5, 1)
+        dispatch = self.gh.dispatch
+        seen = []
+
+        def reading(workflow, ref, inputs, run_details=False):
+            [found] = self.gh.run_comments(5)
+            seen.append((found["run"], inputs, found["body"]))
+            return dispatch(workflow, ref, inputs, run_details)
+
+        self.gh.dispatch = reading
+        comment_id = self.gh.run_comments(5)[0]["id"]
+        resume_one(self.gh, make_config(), 5, comment_id, "nexkit.yml", "main", now=now)
+        [(during, inputs, text)] = seen
+        self.assertEqual((during["status"], during["next"]), ("continued", inputs))
+        self.assertNotIn("resume", during)
+        self.assertEqual(text.count("Resumed "), 1)
+        self.assertNotIn(url, text)
+        [after] = self.gh.run_comments(5)
+        self.assertEqual(after["run"]["status"], "continued")
+        self.assertEqual(after["body"].count("Resumed "), 1)
+        self.assertEqual(after["body"].count(f"[a new run]({url})"), 1)
+
+    def test_a_refused_resume_puts_the_paused_comment_back_as_it_was(self):
+        now = datetime(2026, 10, 11, 5, 0, tzinfo=UTC)
+        before = self.paused(5, 1)["body"]
+        self.gh.dispatch_errors["nexkit.yml"] = GitHubError(500, "Server error")
+        comment_id = self.gh.run_comments(5)[0]["id"]
+        [line] = resume_one(self.gh, make_config(), 5, comment_id, "nexkit.yml", "main", now=now)
+        self.assertIn("Could not resume /nexkit plan on #5", line)
+        [found] = self.gh.run_comments(5)
+        self.assertEqual((found["run"]["status"], "resume" in found["run"]), ("paused", True))
+        self.assertNotIn("next", found["run"])
+        self.assertEqual(found["body"], before)
+
     def test_the_schedule_resumes_only_when_enabled(self):
         self.paused(5, 1, at="2026-01-01T00:00:00Z")
         task = {"action": "maintain", "task": "schedule"}

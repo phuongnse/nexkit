@@ -175,7 +175,7 @@ The sweep carries out no item's step itself: it sends a `step` event into each i
 
 An approval's run in `approved-N` stores no state. It previews the engine's answer on the stored state and sends one `step` event for the item's issue, and the run that takes it in the item's group merges and stores the answer. The one exception is an approval that starts nothing while a writer's change of requirements stands that no fix round carries: that run replies once on the pull request, and sends no `step`.
 
-The run in `resume` that waits for paused commands writes nothing either. For each resume that is due it sends a `step` event into the item's group, where that run reads the paused run comment again, starts the command, clears the wait in the stored state and marks the comment continued.
+The run in `resume` that waits for paused commands writes nothing either. For each due resume it sends a `step` event into the item's group, where that run rereads the paused comment, clears the wait, marks it continued, starts the command and links its run. A refused dispatch puts it back.
 
 ### Start a dispatched action
 

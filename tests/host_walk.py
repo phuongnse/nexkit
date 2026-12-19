@@ -133,10 +133,10 @@ NOT_FILED_STARTED_RUN = (
     "not filed yet: a run that has ended still holds its agent run as started, so a reply says to "
     "wait for that run to end, and no run is left to end, so the command is refused again"
 )
-NOT_FILED_REPLY_PLAN = (
-    "not filed yet: a refused `/nexkit go` says to comment `/nexkit plan`, which the engine "
-    "refuses in that state, and the reply to that refusal says to report a NexKit issue, so the "
-    "step starts nothing"
+NOT_FILED_HELD_SPLIT = (
+    "not filed yet: a refused `/nexkit go` on a split parent that a hold label keeps from filing "
+    "its parts says to comment `/nexkit plan`, which the engine refuses in `split`, and the item "
+    "holds no attention, so the reply names no wait of a person, and the step starts nothing"
 )
 NOT_FILED_APPROVE_PUSHED = (
     "not filed yet: a person pushed to a pull request that waits for a confirmation of criteria, "
@@ -160,7 +160,7 @@ UNREPORTED_WAITS = (9, 41, 64, 140, 180)
 UNREPORTED_PULLS = (22, 53, 167)
 LONG_EVENTS = (58,)
 STARTED_RUNS = (70, 196)
-REPLY_PLANS = (10, 16, 19, 87, 135, 158, 177, 190, 192)
+HELD_SPLITS = (158,)
 APPROVE_PUSHED = (12, 112, 122)
 APPROVE_CANCEL = (99,)
 LOST_TWICE = (168,)
@@ -170,7 +170,7 @@ KNOWN = {
     **{("stuck", 1657, w): NOT_FILED_UNREPORTED_PULL for w in UNREPORTED_PULLS},
     **{("loop", 1657, w): NOT_FILED_LONG_EVENT for w in LONG_EVENTS},
     **{("step", 1657, w): NOT_FILED_STARTED_RUN for w in STARTED_RUNS},
-    **{("step", 1657, w): NOT_FILED_REPLY_PLAN for w in REPLY_PLANS},
+    **{("step", 1657, w): NOT_FILED_HELD_SPLIT for w in HELD_SPLITS},
     **{("step", 1657, w): NOT_FILED_APPROVE_PUSHED for w in APPROVE_PUSHED},
     **{("step", 1657, w): NOT_FILED_APPROVE_CANCEL for w in APPROVE_CANCEL},
     **{("not-mentioned", 1657, w): NOT_FILED_LOST_TWICE for w in LOST_TWICE},

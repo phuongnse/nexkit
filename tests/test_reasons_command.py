@@ -17,10 +17,11 @@ injected on the fake GitHub (`comments_errors`), and the person waits for it to 
 limit that stops a writer's comment is not one: the run waits for it (`route.limited_handover`),
 so only a server error, and a resumed command that the limit stops again, get the reply.
 
-`SITES` maps each `person(` call of `command_refusal` and `refused_reason`, as `reasons.keyed`
-keys it, to the cases that reach it. The test fails when such a call has no case, and when a site
-or a case names one that the code no longer has. `covers` says which sites of `reasons.found()`
-this module is about, for tests/test_reasons_scope.py.
+`SITES` maps each `person(` call of `command_refusal` and `refused_reason`, and the
+`attention_words(` call of `command_refusal` (the reply on an item that waits for a person), as
+`reasons.keyed` keys them, to the cases that reach it. The test fails when such a call has no case,
+and when a site or a case names one that the code no longer has. `covers` says which sites of
+`reasons.found()` this module is about, for tests/test_reasons_scope.py.
 """
 
 import unittest
@@ -38,8 +39,10 @@ from tests.test_report import HEAD
 from tests.test_route import ready_round, stored_plan
 
 PULL = 6
-# The functions whose `person(` calls this module covers.
+# The functions whose `person(` calls this module covers, and the call of `command_refusal` that
+# words an item's wait for a person.
 FUNCTIONS = ("command_refusal", "refused_reason")
+ATTENTION = "attention_words"
 # A group of steps that is the sweep of autopilot instead of a command: where the item has no pull
 # request and autopilot takes it, the sweep carries a stored run that has not started out itself.
 SWEEP = "sweep"
@@ -53,6 +56,12 @@ def covers(site):
     `person(` call of `host.command_refusal` or `host.refused_reason`."""
     module, qualname, kind, *_ = site
     return module == "host" and qualname in FUNCTIONS and kind == "person"
+
+
+def is_attention(site):
+    """Whether `site`, as `reasons.keyed` keys it, is the `attention_words(` call of
+    `host.command_refusal`."""
+    return site[:2] == ("host", "command_refusal") and site[2:4] == ("call", ATTENTION)
 
 
 class Reply:
@@ -167,6 +176,29 @@ class CommandCase(OutcomeCase):
         round_stored(self.gh, cfg, 5, PULL, state="checking")
         return self.asked(cfg, "review", PULL)
 
+    def go_failed_no_attention(self):
+        """A `failed` item whose stored state holds no attention waits for no person, so a `go`
+        gets `/nexkit plan`, which plans it again."""
+        cfg = config()
+        self.stored(cfg, state="failed", attention=None, pending=[])
+        return self.asked(cfg, "go")
+
+    # An item that waits for a person.
+
+    def split_closed(self, command):
+        """A split parent whose parts are all closed: its state is `split`, which takes neither
+        `go` nor `plan`, and it waits for a person to close the issue (`splitIncomplete`)."""
+        cfg = config()
+        attention = {"reason": "splitIncomplete", "text": "A person decides.", "ref": None}
+        self.stored(cfg, state="split", attention=attention, pending=[])
+        return self.asked(cfg, command)
+
+    def split_go(self):
+        return self.split_closed("go")
+
+    def split_plan(self):
+        return self.split_closed("plan")
+
     # An engine refusal.
 
     def declined(self):
@@ -219,6 +251,9 @@ class CommandCase(OutcomeCase):
 # stopped run's own command is its `again`), or `SWEEP`.
 CASES = {
     "a go with nothing pending": ("go_nothing", [["plan"]]),
+    "a go on a failed item that waits for no person": ("go_failed_no_attention", [["plan"]]),
+    "a split whose parts all closed, go": ("split_go", [["close-issue"]]),
+    "a split whose parts all closed, plan": ("split_plan", [["close-issue"]]),
     "a run is running, no pull request": ("running_plan", [["go"]]),
     "a run is running, pull request": ("running_review", [["fix"]]),
     "a run has not started, taken, no pull request": ("unstarted_taken", [SWEEP]),
@@ -239,8 +274,16 @@ CASES = {
 # Each `person(` call of `command_refusal` and `refused_reason`, as `reasons.keyed` keys it, with
 # the cases that reach it.
 REFUSED = ("host", "refused_reason", "person", "*refused_parts(error, pull, at)", 0)
+ATTENTION_SITE = ("host", "command_refusal", "call", ATTENTION, 0)
 SITES = {
-    ("host", "command_refusal", "person", "do", 0): ["a go with nothing pending"],
+    ("host", "command_refusal", "person", "do", 0): [
+        "a go on a failed item that waits for no person"
+    ],
+    ATTENTION_SITE: [
+        "a go with nothing pending",
+        "a split whose parts all closed, go",
+        "a split whose parts all closed, plan",
+    ],
     ("host", "command_refusal", "person", "do", 1): [
         "a run is running, no pull request",
         "a run is running, pull request",
@@ -266,14 +309,18 @@ SITES = {
 
 
 def problems(sites, cases=None, sources=None):
-    """What is wrong between the `person(` calls of `command_refusal` and `refused_reason` in
-    `sources` (the modules of `nexkit/` by default) and the table `sites`: a call with no case, a
-    site that the code no longer has, and a site that names a case which is not in `cases`."""
+    """What is wrong between the `person(` calls of `command_refusal` and `refused_reason`, and the
+    `attention_words(` call of `command_refusal`, in `sources` (the modules of `nexkit/` by
+    default) and the table `sites`: a call with no case, a site that the code no longer has, and a
+    site that names a case which is not in `cases`."""
     cases = CASES if cases is None else cases
     found = {
         site
         for site in reasons.keyed(reasons.found(sources))
         if site[2] == "person" and site[0] == "host" and site[1] in FUNCTIONS
+    }
+    found |= {
+        site for site in reasons.calls_of(ATTENTION, ("host",), sources) if site[1] in FUNCTIONS
     }
     named = {name for names in sites.values() for name in names}
     return {
@@ -328,6 +375,9 @@ class CommandTests(CommandCase):
                 continue
             if step == "merge":
                 self.assertEqual([(n, sha) for n, sha, _ in self.gh.merged], [(PULL, HEAD)])
+                continue
+            if step == "close-issue":
+                self.assertEqual(self.gh.issues[5]["state"], "closed")
                 continue
             self.assertEqual(result["action"], reasons.STARTS[step], (name, step, result))
             self.assertNotEqual(result.get("reason"), found.text, "the same reply again")
@@ -416,7 +466,9 @@ class CommandTests(CommandCase):
     def test_the_covered_sites_are_the_person_calls_of_the_two_functions(self):
         sites = reasons.keyed(reasons.found())
         covered = {site for site in sites if covers(site)}
-        self.assertEqual(covered, set(SITES))
+        persons = {site for site in SITES if site[2] == "person"}
+        self.assertEqual(covered, persons)
+        self.assertEqual({site for site in SITES if is_attention(site)}, {ATTENTION_SITE})
         self.assertFalse(covers(("host", "refused_parts", "person", "do", 0)))
         self.assertFalse(covers(("host", "command_refusal", "do", "UNFIT_DO", 0)))
         self.assertFalse(covers(("report", "command_refusal", "person", "do", 0)))

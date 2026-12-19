@@ -10224,11 +10224,12 @@ class LostAgentRunTest(unittest.TestCase):
         reason = decision["reason"]
         self.assertIn(host.REFUSAL_WORDS["wrongState"], reason)
         self.assertNotIn("`accepting`", reason)
-        # The engine starts no fix while the item is `accepting`: the reply names the merge, and a
-        # push followed by a review, which does start.
+        # The engine starts no fix while the item is `accepting`. This one waits for a person
+        # (`acceptRefused`), so the reply is that wait's step, which is the merge, and says that
+        # the command started nothing.
         self.assertIn("merge the pull request yourself", reason)
-        self.assertIn("comment `/nexkit review` on pull request #6", reason)
-        before = reason.split("NexKit's engine refused")[0]
+        self.assertIn("NexKit starts nothing for this command", reason)
+        before = reason.split("NexKit starts nothing for this command")[0]
         for command in ("fix", "plan", "go"):
             self.assertNotIn(f"/nexkit {command}", before)
 

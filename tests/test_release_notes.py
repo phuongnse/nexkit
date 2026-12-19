@@ -1,4 +1,6 @@
+import contextlib
 import importlib.util
+import io
 import subprocess
 import tempfile
 import unittest
@@ -202,6 +204,135 @@ class MissingTests(unittest.TestCase):
         with mock.patch.object(release_notes, "missing", side_effect=release_notes.NotesError("x")):
             with self.assertRaises(SystemExit):
                 release_notes.main(["--missing", "1.2.0"])
+
+
+ENTRY = (
+    "# Changelog\n\n## 1.1.0\n\n- {item} (#10, #11{more}).\n\n{comment}\n\n## 1.0.0\n\n- First.\n"
+)
+
+
+class NotesAtTests(unittest.TestCase):
+    """The notes of a commit that only `origin` has, read through git with the checkout apart."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.upstream = Path(tmp.name) / "upstream"
+        self.clone = Path(tmp.name) / "clone"
+        self.upstream.mkdir()
+        git(self.upstream, "init", "-q", "-b", "main")
+        git(self.upstream, "config", "user.email", "a@example.com")
+        git(self.upstream, "config", "user.name", "A")
+        self.init = self.commit("init (#1)", ENTRY.format(item="Old", more="", comment=""), "1.0.0")
+        git(self.upstream, "tag", "v1.0.0")
+        self.a = self.commit("a (#10)")
+        self.b = self.commit("b (#11)")
+        self.e = self.commit("e no number")
+        self.left_out = f"<!-- Left out: #99, {self.e[:7]} -->"
+        self.rc1 = self.release("1.1.0-rc.1", "First", "")
+        git(self.upstream, "tag", "v1.1.0-rc.1")
+        git(self.upstream.parent, "clone", "-q", str(self.upstream), str(self.clone))
+        git(self.clone, "config", "user.email", "a@example.com")
+        git(self.clone, "config", "user.name", "A")
+        # Upstream moves on after the clone: only the fetch reaches these commits.
+        self.c = self.commit("c (#12)")
+        self.rc2 = self.release("1.1.0-rc.2", "Second", ", #12")
+        (self.clone / "CHANGELOG.md").write_text("## 1.1.0\n\n- Checkout.\n")
+
+    def commit(self, subject, changelog=None, version=None):
+        for path, text in [
+            ("CHANGELOG.md", changelog),
+            ("nexkit/__init__.py", version and f'__version__ = "{version}"\n'),
+        ]:
+            if text is not None:
+                (self.upstream / path).parent.mkdir(exist_ok=True)
+                (self.upstream / path).write_text(text)
+                git(self.upstream, "add", path)
+        git(self.upstream, "commit", "--allow-empty", "-q", "-m", subject)
+        return git(self.upstream, "rev-parse", "HEAD")
+
+    def release(self, name, item, more):
+        text = ENTRY.format(item=item, more=more, comment=self.left_out)
+        return self.commit(f"release {name} (#20)", text, "1.1.0")
+
+    def test_the_notes_come_from_the_entry_at_the_commit_not_the_checkout(self):
+        with self.assertRaises(subprocess.CalledProcessError):
+            git(self.clone, "cat-file", "-e", self.rc2)
+        text = release_notes.notes_at("1.1.0-rc.2", self.rc2, self.clone)
+        self.assertIn("- Second (#10, #11, #12).", text)
+        self.assertNotIn("Checkout", text)
+        self.assertIn("change each ref of NexKit to `v1.1.0-rc.2`", text)
+        first = release_notes.notes_at("1.1.0-rc.1", self.rc1, self.clone)
+        self.assertIn("- First (#10, #11).", first)
+
+    def test_without_at_the_tag_of_the_version_is_used(self):
+        text = release_notes.notes_at("1.1.0-rc.1", cwd=self.clone)
+        self.assertIn("- First (#10, #11).", text)
+        self.assertNotIn("Checkout", text)
+
+    def test_without_at_a_version_with_no_tag_asks_for_at(self):
+        with self.assertRaisesRegex(release_notes.NotesError, "No tag v1.1.0; pass --at"):
+            release_notes.notes_at("1.1.0", cwd=self.clone)
+
+    def test_a_left_out_comment_is_not_in_the_notes(self):
+        text = release_notes.notes_at("1.1.0-rc.1", self.rc1, self.clone)
+        self.assertNotIn("Left out", text)
+        self.assertNotIn("<!--", text)
+        self.assertNotIn("\n\n\n", text)
+
+    def test_numbers_and_short_shas_of_a_left_out_comment_clear_commits(self):
+        git(self.clone, "fetch", "-q", "origin")
+        entry = "## 1.1.0\n\n- Item.\n\n<!-- Left out: {}-->\n\n## 1.0.0\n\n- First.\n"
+        text = "# Changelog\n\n" + entry
+        listed = lambda cites: release_notes.missing(  # noqa: E731
+            "1.1.0", text.format(cites), self.clone, ref=self.c
+        )
+        self.assertEqual(
+            [line.split(" ", 1)[1] for line in listed("")],
+            ["a (#10)", "b (#11)", "e no number", "c (#12)"],
+        )
+        self.assertEqual(
+            [line.split(" ", 1)[1] for line in listed(f"#10, #12, {self.e[:7]} ")],
+            ["b (#11)"],
+        )
+        # A hex word outside the comment clears nothing.
+        outside = text.format("").replace("- Item.", f"- Item {self.a[:7]}.")
+        found = release_notes.missing("1.1.0", outside, self.clone, ref=self.c)
+        self.assertIn("a (#10)", found[0])
+
+    def test_a_commit_that_changes_the_changelog_is_never_listed(self):
+        git(self.clone, "fetch", "-q", "origin")
+        text = ENTRY.format(item="Bare", more="", comment="").replace("#10, #11", "")
+        found = release_notes.missing("1.1.0", text, self.clone, ref=self.rc2)
+        subjects = [line.split(" ", 1)[1] for line in found]
+        self.assertEqual(subjects, ["a (#10)", "b (#11)", "e no number", "c (#12)"])
+
+    def test_notes_are_refused_while_a_commit_is_missing_from_the_entry(self):
+        late = self.commit("late (#13)")
+        with self.assertRaises(release_notes.NotesError) as raised:
+            release_notes.notes_at("1.1.0-rc.2", late, self.clone)
+        message = str(raised.exception)
+        self.assertIn(f"{late[:7]} late (#13)", message)
+        self.assertNotIn("c (#12)", message)
+        self.assertIn("Left out", message)
+
+    def test_notes_are_refused_when_the_version_at_the_commit_is_another(self):
+        with self.assertRaisesRegex(release_notes.NotesError, "has version 1.0.0, not 1.1.0"):
+            release_notes.notes_at("1.1.0-rc.1", self.a, self.clone)
+
+    def test_main_prints_the_notes_and_the_missing_commits_at_a_commit(self):
+        late = self.commit("late (#13)")
+        with mock.patch.object(release_notes, "ROOT", self.clone):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                release_notes.main(["1.1.0-rc.2", "--at", self.rc2])
+            self.assertIn("- Second (#10, #11, #12).", out.getvalue())
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                release_notes.main(["--missing", "1.1.0-rc.2", "--at", late])
+            self.assertEqual(out.getvalue(), f"{late[:7]} late (#13)\n")
+            with self.assertRaisesRegex(SystemExit, "late"):
+                release_notes.main(["1.1.0-rc.2", "--at", late])
 
 
 if __name__ == "__main__":

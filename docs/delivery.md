@@ -131,12 +131,14 @@ over the version or the changelog.
   `nexkit/protocol/v1/examples/calls/describe.answer.json` and the `pipx install` line of `docs/setup.md`,
   and adds a `## X.Y.Z` changelog entry, ending with `### Upgrade` steps when the configuration,
   caller workflow or permissions must change. Its description holds the output of
-  `python3 scripts/release_notes.py X.Y.Z`.
+  `python3 scripts/release_notes.py X.Y.Z --at HEAD`, run after the entry is committed.
 - Everything merged on `main` before the release pull request ships, since its tags go on that
   pull request's merge commit. The description
   also holds the output of `python3 scripts/release_notes.py --missing X.Y.Z`. Each commit it lists
   joins the entry, or goes under *Left out* with its reason, such as a change to this repository's
-  `.nexkit/config.json` alone. A change that must not ship is reverted on `main` before the release.
+  `.nexkit/config.json` alone. A *Left out* commit is named in the entry's comment
+  `<!-- Left out: #1685, cc1093e -->` by its number, or by its sha when it has none. The notes omit
+  that comment. A change that must not ship is reverted on `main` before the release.
 - The description marks each item of the entry as proven by the repository's own tests (`unit`), or
   by a named scenario of `verify github` or `verify app`, and leaves a column for the run of that
   scenario on the prerelease. Both live on the `verify`
@@ -154,8 +156,12 @@ over the version or the changelog.
 - The release pull request of 7.0, and each later one that raises `protocol.MINOR`, also runs
   `python3 scripts/protocol_freeze.py` and commits `tests/golden/protocol/`, the copy of the
   protocol's schemas that a test compares with the tree ([versions](engine.md#versions)).
-- After the merge, the owner publishes the prerelease `vX.Y.Z-rc.1` (titled `NexKit X.Y.Z-rc.1`)
-  on the merge commit with those notes, marked as a prerelease. The owner's session runs the
+- After the merge, the owner writes the notes with
+  `python3 scripts/release_notes.py X.Y.Z-rc.1 --at <merge commit>`. It refuses while a commit is in
+  neither the entry nor its *Left out* comment. Those commits join the entry through a release pull
+  request that changes only the entry, and the prerelease goes on its merge commit.
+- The owner publishes the prerelease `vX.Y.Z-rc.1` (titled `NexKit X.Y.Z-rc.1`) on that commit
+  with those notes, marked as a prerelease. The owner's session runs the
   scenarios that the description names on the prerelease's tag, and links each run in the
   description's column. No pin moves to a prerelease.
 - A failure that the prerelease shows is fixed on `main`. A release pull request that changes only
@@ -163,7 +169,8 @@ over the version or the changelog.
   merge commit. Its description holds the table of the whole entry, which the session fills in on
   the new prerelease.
 - The owner publishes the release `vX.Y.Z` (titled `NexKit X.Y.Z`) on the commit of the last
-  prerelease once that prerelease meets two conditions:
+  prerelease, with the notes of `python3 scripts/release_notes.py X.Y.Z --at vX.Y.Z-rc.N`, once that
+  prerelease meets two conditions:
   1. Each item of the entry is proven on it: by `unit`, or by the sandbox scenario that the last
      release pull request names, run on the prerelease's tag and linked there.
   2. No open issue says that it was shown on this prerelease.

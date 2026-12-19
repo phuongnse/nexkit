@@ -83,7 +83,7 @@ with its operation name when it has one. A command that spent no charged call pr
 | `smoke.py` | The smoke test: every agent stage and the change check against a real agent runtime |
 | `agent_version.py` | Shows or updates the pin of each agent runtime, for `update-agents.yml` |
 | `image_digest.py` | Shows or updates the pin of the image's base, for `update-image.yml` |
-| `release_notes.py` | Prints a version's release notes, or with `--missing` the commits on `main` that its changelog entry does not cite |
+| `release_notes.py` | Prints a version's release notes, read with `--at` at a commit, or with `--missing` the commits on `main` that neither its changelog entry nor the entry's *Left out* comment cites |
 | `docs_audit.py` | The docs audit: reads the docs against the code and turns findings into issues |
 | `conformance.py` | Writes the engine's conformance suite as one file, and plays it against an engine |
 | `protocol_freeze.py` | Copies the protocol's schemas to `tests/golden/protocol/`, for a test |

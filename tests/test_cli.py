@@ -4243,46 +4243,26 @@ class WorkItemGroupTests(unittest.TestCase):
         )
 
     def test_nexkits_own_workflow_passes_comments_in_the_templates_groups(self):
-        """This repository's caller passes the same comments and edits, in the same groups, as
-        the workflow `nexkit init` installs, so a writer's edit of a plan comment reaches it.
-        A person adds the trigger for a push to a pull request's branch to this repository's
-        caller by hand after a release, since `.github/` is protected. Until then the test
-        leaves out the clauses of that push, and it compares them once the trigger is there."""
+        """This repository's caller passes the same comments, edits and pushes to a pull
+        request's branch, in the same groups, as the workflow `nexkit init` installs, so a
+        writer's edit of a plan comment and a push reach it."""
         own = (ROOT / ".github/workflows/nexkit.yml").read_text()
         template = (ROOT / "nexkit/templates/workflow.yml").read_text()
-        pushed = scaffold.trigger(own, "pull_request_target") is not None
-        if not pushed:
-            template = re.sub(
-                r"^      \(github\.event_name == 'pull_request_target' &&.*\n",
-                "",
-                template,
-                flags=re.M,
-            )
-            template = template.replace(
-                "(github.event_name == 'pull_request_target') && "
-                "format('pushed-{0}', github.event.pull_request.number) || ",
-                "",
-            )
 
         def pieces(text):
             jobs = jobs_of(text)
             trigger = re.search(r"^  issue_comment:\n    types: .*$", text, re.M).group(0)
             condition = re.search(r"^    if: >-\n(?:.*\n)*?(?=    runs-on:)", jobs["item"], re.M)
             group = re.search(r"^      group: .*$", jobs["nexkit"], re.M).group(0)
-            return trigger, condition.group(0), group
+            text = text.replace("__DEFAULT_BRANCH__", "main")
+            block = scaffold.trigger(text, "pull_request_target")
+            pushed = [line.strip() for line in (block or "").splitlines() if line.strip()]
+            return trigger, condition.group(0), group, pushed
 
-        for name, mine, theirs in zip(
-            ("trigger", "item condition", "group"), pieces(own), pieces(template), strict=True
-        ):
+        names = ("trigger", "item condition", "group", "push trigger")
+        for name, mine, theirs in zip(names, pieces(own), pieces(template), strict=True):
             with self.subTest(name):
                 self.assertEqual(mine, theirs)
-        if pushed:
-
-            def lines(text):
-                block = scaffold.trigger(text, "pull_request_target")
-                return [line.strip() for line in block.splitlines() if line.strip()]
-
-            self.assertEqual(lines(own), lines(template.replace("__DEFAULT_BRANCH__", "main")))
 
     def test_a_resume_step_joins_the_group_of_its_item(self):
         inputs = {"command": "step", "number": "11", "note": "resume 99", "auto": "false"}

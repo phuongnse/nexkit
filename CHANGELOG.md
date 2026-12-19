@@ -46,7 +46,8 @@ releases now ship first as prereleases.
   #1752). A sweep or waiting run lost twice fails its job with an error that names a GitHub Actions
   outage. A sweep's `step` run lost twice makes its issue wait for a person with the reason
   `outage`, and `notify` is mentioned once (#1749, #1857). Every dispatch goes through one sender
-  (#1728, #1746). See
+  (#1728, #1746). Autopilot's command starts and resumed commands store their record before they
+  dispatch, so a sweep starts again one whose dispatch failed (#1913, #1925). See
   [Replaced sweeps and lost steps](docs/work-without-a-command.md#replaced-sweeps-and-lost-steps).
 - A sweep saves what it read, with each answer's ETag, as the `nexkit-sweep-reads` artifact, and
   the next sweep loads it after a check of where it came from, so an item that did not change costs

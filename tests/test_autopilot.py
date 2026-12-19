@@ -4892,7 +4892,6 @@ class CITests(AutopilotCase):
         self.assertEqual(self.gh.reruns, [50])  # what a sweep does for a first failure
         # Runs a sweep has nothing to do for start none.
         quiet = [
-            ({**run, "conclusion": "success"}, "ci.yml"),
             ({**run, "head_branch": "feature"}, "ci.yml"),
             ({**run, "event": "pull_request"}, "ci.yml"),
             (run, "lint.yml"),
@@ -4901,9 +4900,9 @@ class CITests(AutopilotCase):
             self.gh.runs[50] = found
             maintain_({"action": "maintain", "task": "ci", "workflow": workflow, "run": 50})
             self.assertEqual(self.sweeps(), [], (found, workflow))
-        # A pass while a bug issue about the workflow is open ends the waits on it.
+        # A run that passed requests one too, with no bug issue open: a workflow may have
+        # opened an issue with the Actions token, which sends no issues event.
         self.gh.runs[50] = {**run, "conclusion": "success"}
-        self.gh.add_issue(8, body="<!-- nexkit:ci ci.yml -->\nRed.", user=BOT_LOGIN)
         maintain_({"action": "maintain", "task": "ci", "workflow": "ci.yml", "run": 50})
         self.assertEqual(len(self.sweeps()), 1)
 

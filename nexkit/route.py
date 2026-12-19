@@ -140,14 +140,11 @@ def work_item(gh, event_name, event):
 def queue_item(gh, event_name, event):
     """The number of the work item whose concurrency group (`nexkit-<number>`) the run of
     this event joins, or None for a run in a group of its own: a sweep, the run that waits for
-    paused commands, an approval, an edit of a plan comment (`nexkit-criteria-<number>`), a push
-    to a pull request's branch (`nexkit-pushed-<number>`), an autopilot event and each other
-    event. It follows the group expression of the installed workflow
-    (`nexkit/templates/workflow.yml`), which a test checks. A run in an item's group takes the
-    item's events (`host.take`)."""
+    paused commands, an approval, an edit of a plan comment (`nexkit-criteria-<number>`), an
+    autopilot event and each other event. It follows the group expression of the installed
+    workflow (`nexkit/templates/workflow.yml`), which a test checks. A run in an item's group
+    takes the item's events (`host.take`)."""
     if event_name == "milestone" or (event_name == "issues" and event.get("action") != "closed"):
-        return None
-    if event_name == "pull_request_target":
         return None
     if event_name == "issue_comment" and event.get("action") == "edited":
         return None
@@ -741,8 +738,8 @@ def _route(gh, event_name, event, inputs, cfg, taken, problem=None, stored=False
     if event_name == "pull_request_target":
         # A push to the branch of a pull request: `maintain` stops the round that checks or
         # reviews the old head, and the review of the new head follows. The workflow that
-        # `nexkit init` installs sends it through its `pull_request_target` trigger, in the
-        # group `nexkit-pushed-<number>`.
+        # `nexkit init` installs sends no such event (D25); only an older workflow that kept
+        # the `pull_request_target` trigger does.
         pull = event.get("pull_request") or {}
         if event.get("action") != "synchronize":
             return _none("Only a push to a pull request's branch (`synchronize`) is handled")
@@ -765,7 +762,7 @@ def _route(gh, event_name, event, inputs, cfg, taken, problem=None, stored=False
     if event_name == "workflow_run":
         # A run of another workflow finished. Maintain starts a sweep when it is a run of a
         # workflow in merge.after_workflows or autopilot.watch_workflows on the default
-        # branch that a sweep acts on.
+        # branch.
         run = event.get("workflow_run") or {}
         if event.get("action") != "completed" or not isinstance(run.get("id"), int):
             return _none("Only finished workflow runs are handled")

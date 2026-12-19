@@ -19,7 +19,7 @@ A sweep starts at each of these:
 - The end of every NexKit run, except one that waits for a usage limit or waits to run again after a transient error. A run that started the next automatic round itself starts none, while no finished run on the default branch needs one (see [CI on the default branch](ci-on-the-default-branch.md)). A run whose `report` did not finish starts one from its `finish` job. A run whose `route` refused a command NexKit started itself starts one from its `maintain` job. Both wait for the run to end.
 - A closed issue, whether a person or NexKit closed it. An issue that opens, is reopened or gets a milestone. A closed milestone: for the milestone scope, the issue comes into scope, or the next milestone becomes the scope.
 - An issue that gets or loses a label, and a writer's `/nexkit trust` on an issue, whose `maintain` run starts one.
-- A finished run on the default branch of a workflow in `merge.after_workflows` or `autopilot.watch_workflows`, through a `workflow_run` trigger, when it failed or was run again, or passed while a `bug` issue about its workflow is open (see [When a finished run is noticed](autopilot.md#when-a-finished-run-is-noticed)).
+- A finished run on the default branch of a workflow in `merge.after_workflows` or `autopilot.watch_workflows`, through a `workflow_run` trigger, whatever its conclusion (see [When a finished run is noticed](autopilot.md#when-a-finished-run-is-noticed)).
 - The hourly schedule, which catches anything the others missed.
 
 No sweep waits for new work: with nothing to start, a sweep ends.

@@ -625,15 +625,15 @@ class OutcomeCase(ReportCase):
         cfg = self.superseded()
         self.gh.pulls[6]["head"]["sha"] = "f" * 40
         refused = mock.patch.object(self.gh, "dispatch", side_effect=GitHubError(503, "down"))
-        with refused, mock.patch("nexkit.maintain.time.sleep"):
-            lines = maintain(
-                self.gh,
-                {"action": "maintain", "task": "pushed", "pr": 6},
-                cfg,
-                workflow="nexkit.yml",
-                ref="main",
-            )
-        self.assertTrue(lines[0].startswith("#6: NexKit stopped this round"), lines)
+        pull = self.gh.pull(6)
+        # As `report` stops its own round: with the round's own record.
+        own = {"head": CHECKED, "passed": {}, "fields": {}}
+        with refused:
+            stoppable = maintain_module._stoppable(self.gh, pull)
+            line = maintain_module.stop_for_push(
+                self.gh, cfg, pull, stoppable, "nexkit.yml", "main", own
+            )[1]
+        self.assertTrue(line.startswith("#6: NexKit stopped this round"), line)
         run = self.gh.run_comments(6)[-1]["run"]
         self.assertEqual((run["status"], run["outcome"]), ("failure", "stop_failed"))
         self.assertEqual(run["attention"], maintain_module.PUSH_STOP_FAILED_REASON)

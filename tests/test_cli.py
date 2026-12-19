@@ -3260,7 +3260,15 @@ class SupportedVersionTests(unittest.TestCase):
                 len(re.findall(rf'python-version: "{re.escape(wanted_python)}"', text)),
                 name,
             )
-            self.assertNotIn("python3 ", text, name)
+            # `python3` runs the pinned Python only in a job whose setup-python step comes first
+            # and puts its Python on the PATH, as ci.yml's jobs do to run the checks' commands.
+            jobs = jobs_of(text).values() if "\njobs:\n" in text else [text]
+            for job in jobs:
+                if "python3 " not in job:
+                    continue
+                setup = job.find("actions/setup-python@")
+                self.assertTrue(0 <= setup < job.index("python3 "), name)
+                self.assertNotIn("update-environment: false", job, name)
             # Runtime versions are read from nexkit/__init__.py, never repeated.
             for runtime in RUNTIMES.values():
                 self.assertNotIn(runtime.version, text, name)

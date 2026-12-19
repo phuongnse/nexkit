@@ -121,6 +121,9 @@ class ProgressTests(unittest.TestCase):
         path.write_text(json.dumps(data))
 
     def finish(self, d, publish=None):
+        if publish and publish.get("pr") and publish.get("head"):
+            # The publish job left the pull request at its commit, which `report` reads.
+            self.gh.pulls[publish["pr"]]["head"]["sha"] = publish["head"]
         needs = {"publish": {"outputs": {"result": json.dumps(publish)}}} if publish else {}
         return report(
             self.gh,

@@ -70,7 +70,7 @@ GitHub's *Require branches to be up to date before merging* keeps two pull reque
 
 - When the base branch moved while a round's agent worked, `publish` merges its tip after the round's commit, if the merge is clean. The checks then run on a head that can merge. See [A base branch that moved while the agent worked](base-branch.md#a-base-branch-that-moved-while-the-agent-worked).
 - When the base branch moves while a round runs its checks or its review, that round cannot lead to a merge. With `conflicts.auto_resolve`, NexKit stops that round, brings the pull request up to date and runs its checks again. A move after the checks, which GitHub refuses at the merge, is handled the same way. See [Stopping a round in its checks or review](events-that-start-work.md#stopping-a-round-in-its-checks-or-review).
-- When a push moves the branch of a pull request while a round runs its checks or its review on the old head, NexKit stops that round too, and the review of the new head carries on as the writer's waiting command or as NexKit's own `/nexkit review`. A fix round's own push does not stop it. See [Stopping a round in its checks or review](events-that-start-work.md#stopping-a-round-in-its-checks-or-review).
+- **A push to the branch of a pull request.** _(planned, #1910)_ When a push moves the branch of a pull request while a round runs its checks or its review on the old head, NexKit stops that round too, and the review of the new head carries on as the writer's waiting command or as NexKit's own `/nexkit review`. A fix round's own push does not stop it. See [Stopping a round in its checks or review](events-that-start-work.md#stopping-a-round-in-its-checks-or-review).
 - When the update adds no conflict and the pull request's own change is the one the review approved, the approval carries over. The rule then costs a run of the checks, not a second AI review. See [A pull request brought up to date](base-branch.md#a-pull-request-brought-up-to-date).
 
 ### Run workflows after a merge
@@ -206,6 +206,8 @@ The same settings apply to a sweep that holds back its starts because the App ha
 The job that sent a waiting run checks that GitHub started it, and sends it once more when it did not (see [Failure handling](failure-handling.md#failure-handling)). The hourly `schedule` stays as the safety net: it starts a waiting run that GitHub never started twice, at any distance, and with `wait_minutes` at 0 it resumes the command.
 
 `nexkit init` writes the schedule, and `nexkit doctor` warns when it is missing. GitHub runs scheduled workflows when it can, so a scheduled run can come hours late. A schedule run with nothing to resume runs only the workflow's `item` job and the pipeline's `route` and `maintain`. It takes well under a minute and runs no agent. To check less often, change the `cron` line, for example to `"23 */3 * * *"`.
+
+`nexkit doctor` and `nexkit status` report a workflow that GitHub or a person disabled, and a schedule that has not run for three of its own intervals: three hours for the hourly line, nine for `"23 */3 * * *"`, three days for a daily one. See [A scheduled run does not come](troubleshooting.md#no-scheduled-run-of-nexkityml-since).
 
 ## Transient errors
 

@@ -7,6 +7,7 @@ import re
 import shlex
 import shutil
 import subprocess
+from datetime import UTC, datetime, timedelta
 from importlib import resources
 from pathlib import Path
 from urllib.parse import quote
@@ -17,11 +18,15 @@ from .github import alerts_off
 from .globs import branch_matches
 from .route import BRANCH_PREFIX
 from .runtimes import DECLARED_SECRETS, DEFAULT_AGENT, PROVIDERS
+from .usage import shown
 
 KIT_REPOSITORY = "phuongnse/nexkit"
 # How the key of an `actions/cache` step that saves an entry by hand starts.
 HAND_WRITTEN_KEY = "nexkit-${{ runner.os }}-"
 WORKFLOW_PATH = ".github/workflows/nexkit.yml"
+WORKFLOW_NAME = "nexkit.yml"
+# A schedule counts as silent after this many of its own intervals without a run.
+SILENT_RUNS = 3
 
 
 # What the template holds in place of the `workflow_run` trigger, and what replaces it when
@@ -1012,6 +1017,92 @@ def trigger(workflow, event):
     return found.group(1) if found else None
 
 
+def schedule_every(text):
+    """The hours between the runs of the workflow's schedule, or None without a schedule. It
+    takes the smallest step of the cron lines' hour field: `*` is 1, `*/N` is N, else 24."""
+    block = trigger(text, "schedule")
+    if block is None:
+        return None
+    steps = []
+    for cron in re.findall(r"cron:\s*[\"']?([^\"'\n]+)", block):
+        fields = cron.split()
+        hour = fields[1] if len(fields) > 1 else ""
+        found = re.fullmatch(r"\*/(\d+)", hour)
+        steps.append(1 if hour == "*" else int(found.group(1)) if found else 24)
+    return min(steps) if steps else None
+
+
+def schedule_finding(repo, state, last_run_at, created_at, every, now):
+    """(ok, message) on the workflow's state and its newest scheduled run. `state` is
+    GitHub's; `last_run_at` and `created_at` are datetimes or None; `every` is the hours
+    between scheduled runs, or None for a workflow without a schedule."""
+    enable = (
+        f"enable it with 'gh workflow enable {WORKFLOW_NAME} --repo {repo}' "
+        f"or at https://github.com/{repo}/actions/workflows/{WORKFLOW_NAME}"
+    )
+    stops = "so no command, round, sweep or scheduled run starts"
+    if state == "disabled_inactivity":
+        return (
+            False,
+            f"GitHub disabled {WORKFLOW_NAME} in {repo} after 60 days without activity, "
+            f"{stops}: {enable}",
+        )
+    if state == "disabled_manually":
+        return (False, f"Someone disabled {WORKFLOW_NAME} in {repo}, {stops}: {enable}")
+    last = last_run_at or created_at
+    if every and last and now - last > timedelta(hours=SILENT_RUNS * every):
+        since = shown(last.strftime("%Y-%m-%dT%H:%M:%SZ"))
+        return (
+            False,
+            f"No scheduled run of {WORKFLOW_NAME} since {since}: GitHub drops scheduled runs "
+            "under load, so waits that end on the schedule wait longer. Sweeps still start at "
+            "the end of every NexKit run and on issue events; to start one now, run "
+            f"'gh workflow run {WORKFLOW_NAME} --repo {repo} -f command=autopilot "
+            "-f number=autopilot'",
+        )
+    if last_run_at:
+        stamp = shown(last_run_at.strftime("%Y-%m-%dT%H:%M:%SZ"))
+        return (True, f"{WORKFLOW_NAME} is active, and its last scheduled run started at {stamp}")
+    return (True, f"{WORKFLOW_NAME} is active, and no scheduled run has come yet")
+
+
+def github_time(text):
+    """A time as GitHub's REST API writes it, with or without milliseconds and with `Z` or
+    an offset such as `2020-01-08T23:48:37.000-08:00`, in UTC, or None when it is no time."""
+    try:
+        when = datetime.fromisoformat(str(text))
+    except ValueError:
+        return None
+    return when.astimezone(UTC) if when.tzinfo else when.replace(tzinfo=UTC)
+
+
+def _schedule(repo, branch, text):
+    """The finding on the workflow's state and its newest scheduled run, from GitHub."""
+    path = f"repos/{repo}/actions/workflows/{WORKFLOW_NAME}"
+    try:
+        found = json.loads(_gh("api", path) or "")
+    except ValueError:
+        found = None
+    if not isinstance(found, dict):
+        return [(True, f"Could not read the state of {WORKFLOW_NAME}")]
+    newest = _gh(
+        "api",
+        f"{path}/runs?branch={branch}&event=schedule&per_page=1",
+        "-q",
+        ".workflow_runs[0].created_at // empty",
+    )
+    return [
+        schedule_finding(
+            repo,
+            found.get("state"),
+            github_time((newest or "").strip()),
+            github_time(found.get("created_at")),
+            schedule_every(text),
+            datetime.now(UTC),
+        )
+    ]
+
+
 def _triggers(root, cfg, workflow):
     """Findings for the triggers that configuration keys need."""
     findings = []
@@ -1045,6 +1136,7 @@ def _triggers(root, cfg, workflow):
     if cfg["autopilot"]["enabled"]:
         findings.append(_autopilot_triggers(cfg, workflow))
         findings += _ci_trigger(root, cfg, workflow)
+    findings += _pushed_trigger(workflow)
     findings += _paused_schedule(cfg, workflow)
     return findings
 
@@ -1129,6 +1221,23 @@ def _criteria_trigger(workflow):
             "waits on the issue; use the group 'nexkit init' writes",
         )
     return (True, "A writer's tick of the criteria the review could not verify can merge")
+
+
+def _pushed_trigger(workflow):
+    """Findings: the workflow has no `pull_request_target` trigger. GitHub refuses it on public
+    repositories unless an Actions policy allows it, so its runs end in `startup_failure`, and
+    the round reads its pull request's head itself (D25)."""
+    if trigger(workflow, "pull_request_target") is None:
+        return []
+    return [
+        (
+            False,
+            f"{WORKFLOW_PATH} has a 'pull_request_target' trigger, which GitHub refuses on public "
+            "repositories without an Actions policy, so its runs fail to start, and NexKit no "
+            "longer uses it; remove the trigger, its clause in the 'item' job's 'if' and its "
+            "'pushed-' group, as 'nexkit init' writes the workflow",
+        )
+    ]
 
 
 def _autopilot_triggers(cfg, workflow):
@@ -1473,4 +1582,6 @@ def doctor(root, key_file=None, app_id=None):
                 "run workflows from the default branch",
             )
         )
+        if on_default and workflow.is_file():
+            findings += _schedule(repo, branch, workflow.read_text())
     return findings

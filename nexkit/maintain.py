@@ -27,6 +27,8 @@ from .route import (
     CALLS,
     CALLS_PATTERN,
     CRITERIA,
+    HELD,
+    HELD_WAIT,
     ISSUE_COMMANDS,
     LIMITED,
     NEEDS_WRITE,
@@ -34,6 +36,7 @@ from .route import (
     PR_COMMANDS,
     RESUMED,
     RUN_ID,
+    STOPPED,
     implementing,
     issue_from_branch,
     moved_head,
@@ -125,6 +128,11 @@ TASKS = {
     # that gates it, `usage_limit.resume`, is read in `route.limited_stop`, so the task never
     # comes up with the setting off.
     LIMITED: (),
+    # A person's approval, confirmation or plan edit that a transient GitHub error stopped in
+    # `route`: the job of the same run that shows a waiting line, sleeps and carries the action
+    # on once (`held_action`). The settings of the action it carries on gate it there, since
+    # `route` stopped before it could read them: `STOPPED` names the task.
+    HELD: (),
 }
 UNDECIDED = "<!-- nexkit:parent-undecided -->"
 UNFILED = "<!-- nexkit:parent-unfiled -->"
@@ -1930,6 +1938,8 @@ def maintain(gh, decision, cfg, *, workflow="", ref="", alerts=None):
         return pushed(gh, cfg, decision["pr"], workflow, ref)
     if task == LIMITED:
         return limited_command(gh, cfg, decision, workflow, ref)
+    if task == HELD:
+        return held_action(gh, cfg, decision, workflow, ref)
     if task == "trust":
         return answer_trust(gh, cfg, decision, workflow, ref)
     if task == "split":
@@ -2136,6 +2146,42 @@ def limited_command(gh, cfg, decision, workflow, ref, now=None, sleep=time.sleep
     except GitHubError as exc:
         unread = host.Unread(f"GitHub could not be read for #{target}: {exc}")
         return _limited_reply(gh, target, host.refused_reason(unread, named), exc, raises=exc)
+
+
+def held_action(gh, cfg, decision, workflow, ref, now=None, sleep=time.sleep):
+    """Carry on a person's approval, confirmation or plan edit that a transient GitHub error
+    stopped in `route` (`decision`, `route._person_stopped`): show the waiting line where the
+    person acted, sleep until GitHub's rate limit resets (at most `route.LIMITED_WAIT` away, as
+    `route` checked) or `route.HELD_WAIT` when it gave no reset, then route the action again
+    once (`route.held_again`) and carry out what it decides. A second stop gets the reply of
+    `route`. A line that GitHub refuses is only logged, and the action still runs again. It does
+    nothing when the setting of the action it carries on is off, as `cmd_route` would have
+    dropped the action. Nothing runs here but the host's own code: no agent, no repository code.
+    Returns lines for the job log. `now` gives the clock (`datetime.now` when None) and `sleep`
+    waits, for the tests."""
+    kind, place = decision["kind"], decision["place"]
+    task = STOPPED[kind].task
+    if not enabled(task, cfg):
+        return [f"Nothing to carry on at #{place}: the settings of the {task} task are off."]
+    stopped, reset = parse_iso(decision["at"]), parse_iso(decision["reset"])
+    until = reset if decision["rate_limited"] and reset is not None else stopped + HELD_WAIT
+    try:
+        gh.comment(place, route.held_line(decision))
+    except GitHubError as exc:
+        print(f"Could not post the waiting line: {exc}", file=sys.stderr)
+    clock = now or datetime.now
+    sleep(max(0.0, (until + timedelta(seconds=1) - clock(UTC)).total_seconds()))
+    found = route.held_again(gh, decision)
+    if found["action"] == "none":
+        if found.get("reply_to"):
+            try:
+                gh.comment(found["reply_to"], found["reason"])
+            except GitHubError as exc:
+                print(f"Could not reply: {exc}", file=sys.stderr)
+        return [f"Did not carry on the {kind} at #{place} again: {found['reason']}"]
+    if found["action"] == "maintain" and enabled(found["task"], cfg):
+        return maintain(gh, found, cfg, workflow=workflow, ref=ref)
+    return [f"Nothing to carry on at #{place}: {found['task']} is off."]
 
 
 def _limited_reply(gh, target, reason, error, raises=None):

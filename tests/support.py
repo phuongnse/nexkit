@@ -391,6 +391,9 @@ class FakeGitHub:
         self.dispatch_errors = {}
         # Errors that reading an item's comments raises, by number.
         self.comments_errors = {}
+        # Errors that reading a pull request or its reviews raises, by number.
+        self.pull_errors = {}
+        self.reviews_errors = {}
         self.close_errors = {}
         # Issues that another request closes as NexKit tries to: GitHub closes them and
         # answers NexKit's close with its 422.
@@ -401,6 +404,7 @@ class FakeGitHub:
         self.blockers = defaultdict(list)  # issue number -> numbers of issues that block it
         self.open_milestones = []
         self.workflow_history = {}  # workflow file -> its runs, oldest first
+        self.workflow_states = {}  # workflow file -> GitHub's workflow object
         self.jobs = {}  # run id, or (run id, attempt) -> jobs
         self.attempts = {}  # (run id, attempt) -> conclusion; others: the run's own
         self.annotations = {}  # job id -> its annotations
@@ -749,6 +753,8 @@ class FakeGitHub:
         self.reactions.append((comment_id, content))
 
     def pull(self, number):
+        if number in self.pull_errors:
+            raise self.pull_errors[number]
         return self.pulls[number]
 
     def open_pulls(self, branch):
@@ -841,6 +847,11 @@ class FakeGitHub:
         if run_id not in self.runs:
             raise GitHubError(404, "Not Found")
         return self.runs[run_id]
+
+    def workflow(self, name):
+        if name not in self.workflow_states:
+            raise GitHubError(404, "Not Found")
+        return self.workflow_states[name]
 
     def workflow_runs(self, workflow, branch, limit=5, event=None):
         found = [r for r in self.workflow_history.get(workflow, []) if r["head_branch"] == branch]
@@ -1003,6 +1014,8 @@ class FakeGitHub:
         return pull
 
     def reviews(self, number):
+        if number in self.reviews_errors:
+            raise self.reviews_errors[number]
         return list(self.pr_reviews[number])
 
     def review_comments(self, number):

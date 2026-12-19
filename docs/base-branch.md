@@ -38,14 +38,15 @@ The round works in these steps:
 3. When a conflict needs a choice, the agent does not guess. A choice is needed when both sides changed the same behaviour differently, or one side deleted code the other changed, and nothing in the plan, the issue, the feedback or the note settles it. The agent returns `blocked`, and NexKit pushes nothing.
 
    The round's comment lists each open conflict: the file, what each side changed and the question. A person answers on the issue, for example `/nexkit plan Keep main's validation in Program.cs and add this PR's endpoint after it.` `/nexkit fix` is refused while the round waits for answers.
-4. `publish` commits the result as a merge commit. Its parents are the branch head and the exact base commit the agent merged, never a newer tip. It pushes normally, never with force, so the reviewed commits stay. A squash merge keeps the base branch's history clean.
-5. The checks and the review run on the merge commit. The round's comment says that the base branch was merged and which files had conflicts.
+4. When the agent returns `done` but a file that had a conflict still holds a conflict marker, the round ends with the error "The agent left conflict markers in `calc.py`.", naming each such file, and NexKit pushes nothing. NexKit looks for a line that starts with `<<<<<<<`, `|||||||` or `>>>>>>>`, followed by a space or the end of the line, and checks only the files that had conflicts. Like any agent error, it starts no automatic round, and a person decides ([When a run fails](failure-handling.md#failure-handling)).
+5. `publish` commits the result as a merge commit. Its parents are the branch head and the exact base commit the agent merged, never a newer tip. It pushes normally, never with force, so the reviewed commits stay. A squash merge keeps the base branch's history clean.
+6. The checks and the review run on the merge commit. The round's comment says that the base branch was merged and which files had conflicts.
 
 ### Which view decides
 
 GitHub's mergeability check decides that a pull request needs a merge, and git decides how to merge it. The two can disagree. Git follows renames, and GitHub's check does not. When both sides move the same file to the same new path with different contents, git merges cleanly, while GitHub sees an add/add conflict at the new path. The pull request then cannot merge, though a local merge has nothing to resolve.
 
-An automatic conflict round therefore reads GitHub's flag when its context job starts. When git merges the base branch cleanly and GitHub still reports a conflict, the `agent` job runs no setup and no agent. It merges the base branch alone, and `publish` commits that merge as in step 4. The checks and the review then run on the new head. The round's comment says that git merged the base branch cleanly although GitHub reported a conflict.
+An automatic conflict round therefore reads GitHub's flag when its context job starts. When git merges the base branch cleanly and GitHub still reports a conflict, the `agent` job runs no setup and no agent. It merges the base branch alone, and `publish` commits that merge as in step 5. The checks and the review then run on the new head. The round's comment says that git merged the base branch cleanly although GitHub reported a conflict.
 
 When GitHub reports the pull request as mergeable, or has not worked it out after the usual wait, a clean merge still ends the round as `up_to_date` with nothing pushed. The same holds when the branch already holds the base branch's tip. A person's `/nexkit fix` merges only when git finds a conflict, or when `setup` fails on a head behind its base.
 

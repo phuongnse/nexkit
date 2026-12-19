@@ -260,11 +260,13 @@ class ChecksTests(unittest.TestCase):
         self.assertEqual(rows[18], "Done")
         # Review is done again: 7.3.0 shipped its work and its last issue closed after it.
         self.assertEqual(rows[9], "Done")
-        # Commands and rounds is done: its milestone closed.
-        self.assertEqual(rows[8], "Done")
-        # Engine and hosts and Autopilot are done again: their milestones have no open issue.
+        # Commands and rounds is under way again: its milestone is open.
+        self.assertEqual(rows[8], "Under way")
+        # Engine and hosts is done again: its milestone has no open issue.
         self.assertEqual(rows[1], "Done")
-        self.assertEqual(rows[13], "Done")
+        # Autopilot is under way again: its milestone is open for the sweep of every finished run
+        # and for the schedule's report.
+        self.assertEqual(rows[13], "Under way")
         self.assertEqual(rows[17], "Under way")
         self.assertTrue(all(s in ("Done", "Under way") for s in rows.values()))
 

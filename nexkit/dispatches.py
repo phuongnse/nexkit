@@ -98,26 +98,38 @@ def scope():
         _SENT[:] = saved
 
 
-def _outage(gh, entry):
+def _outage(gh, cfg, entry):
     return (
         f"GitHub never started the {entry['kind']} it was sent twice, as in an outage of "
         f"GitHub Actions: {entry['url'] or 'no link'}"
     )
 
 
-def _left(gh, entry):
+def left(entry):
+    """The line for a step lost twice that a later sweep sends again."""
     number = entry["inputs"].get("number")
     return f"GitHub never started the step for #{number} twice: a later sweep handles it"
 
 
-# What follows a kind's second loss: a function of the lost run's record that returns a line.
+def _step_lost(gh, cfg, entry):
+    """A step lost twice makes its issue wait for a person (`autopilot.step_lost`) when there is
+    a configuration, and otherwise is left to the next sweep. Returns lines."""
+    if cfg is None:
+        return [left(entry)]
+    from . import autopilot  # autopilot imports this module
+
+    return autopilot.step_lost(gh, cfg, entry)
+
+
+# What follows a kind's second loss: a function of the configuration, which is None when the job
+# has none, and of the lost run's record, that returns a line or a list of lines.
 # `_outage` also fails the job. Kinds outside the table are never watched.
 SECOND_LOSS = {
     SWEEP: _outage,
     REFUSED_SWEEP: _outage,
     FINISH_SWEEP: _outage,
     WAITING: _outage,
-    STEP: _left,
+    STEP: _step_lost,
 }
 
 
@@ -131,7 +143,7 @@ def _lost(gh, run_id):
     return True if (run or {}).get("status") == "completed" else None
 
 
-def watch(gh, tries=WATCH_TRIES, delay=WATCH_POLL):
+def watch(gh, tries=WATCH_TRIES, delay=WATCH_POLL, cfg=None):
     """Check each sweep, step and waiting run this process sent, and send a lost one once
     more. Returns the lines to print. Raises `Lost` when a run whose `SECOND_LOSS` entry is
     `_outage` was lost twice. A run still queued after the last look is left to a later sweep."""
@@ -163,7 +175,8 @@ def watch(gh, tries=WATCH_TRIES, delay=WATCH_POLL):
                     still.append(({**entry, **run}, False))
             elif lost:
                 handler = SECOND_LOSS[kind]
-                lines.append(handler(gh, entry))
+                found = handler(gh, cfg, entry)
+                lines.extend([found] if isinstance(found, str) else found)
                 if handler is _outage:
                     failed.append(entry)
         watching = still

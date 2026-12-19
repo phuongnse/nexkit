@@ -90,18 +90,18 @@ The labels of NexKit's issues and of the docs audit's issues are in the table ab
 ## NexKit on this repository
 
 NexKit works this repository's issues itself, so a session and NexKit never work the same issue,
-and every release runs here as a prerelease before any other repository gets it. The reasons are in
-[D23](decisions/d23-a-release-ships-only-after-its-prerelease-ran-on-nexkits-own-repository.md).
+and it runs a release here only once the sandbox has shown it. The reasons are in
+[D24](decisions/d24-a-release-ships-after-its-prerelease-passed-the-sandbox-and-nexkits-own-repository-pins-releases-only.md).
 
-- NexKit works this repository's issues itself (`.nexkit/config.json`), pinned to a release or a
-  prerelease, never `main`. Autopilot takes every open issue but those labelled `on-hold` or `hand-made`, and merges
+- NexKit works this repository's issues itself (`.nexkit/config.json`), pinned to a release, never
+  a prerelease or `main`. Autopilot takes every open issue but those labelled `on-hold` or `hand-made`, and merges
   its own pull requests once their checks and review pass. An issue labelled `urgent` starts
   before the others, after those for a CI failure or a Dependabot advisory, at the next free place
   within `max_parallel`.
 - A session outside NexKit takes only `hand-made` issues, those that change `.github/` or
   `.nexkit/` among them. It never merges.
-- No agent pushes a tag or releases: the owner does, and moves the pin to each prerelease and then
-  to its release, as [Releases](#releases) says.
+- No agent pushes a tag or releases: the owner does, and moves the pin to each release, as
+  [Releases](#releases) says.
 
 ## Changing a rule
 
@@ -131,14 +131,17 @@ over the version or the changelog.
   `nexkit/protocol/v1/examples/calls/describe.answer.json` and the `pipx install` line of `docs/setup.md`,
   and adds a `## X.Y.Z` changelog entry, ending with `### Upgrade` steps when the configuration,
   caller workflow or permissions must change. Its description holds the output of
-  `python3 scripts/release_notes.py X.Y.Z`.
+  `python3 scripts/release_notes.py X.Y.Z --at HEAD`, run after the entry is committed.
 - Everything merged on `main` before the release pull request ships, since its tags go on that
   pull request's merge commit. The description
   also holds the output of `python3 scripts/release_notes.py --missing X.Y.Z`. Each commit it lists
   joins the entry, or goes under *Left out* with its reason, such as a change to this repository's
-  `.nexkit/config.json` alone. A change that must not ship is reverted on `main` before the release.
+  `.nexkit/config.json` alone. A *Left out* commit is named in the entry's comment
+  `<!-- Left out: #1685, cc1093e -->` by its number, or by its sha when it has none. The notes omit
+  that comment. A change that must not ship is reverted on `main` before the release.
 - The description marks each item of the entry as proven by the repository's own tests (`unit`), or
-  by a named scenario of `verify github` or `verify app` on the head. Both live on the `verify`
+  by a named scenario of `verify github` or `verify app`, and leaves a column for the run of that
+  scenario on the prerelease. Both live on the `verify`
   branch of `phuongnse/nexkit-sandbox`: `verify github` carries issues through the GitHub pipeline
   with autopilot, and `verify app` carries requests through an application host. Only a change that
   only GitHub or a real host shows needs the sandbox.
@@ -147,29 +150,37 @@ over the version or the changelog.
   description says why in one sentence.
 - The release closes each milestone except *Releases and upkeep* that has no open issue, or whose
   only open issues can merge only once NexKit's own pin moves to this release, with the parent
-  issues above them. Its pull request moves that milestone's row under *Done*, with the release
-  that first had the feature in *Since*. The owner closes the milestone once the release, not its
-  prerelease, is published, or, for one that waits for the pin, once the release's pin has merged
-  and its issues have closed.
+  issues above them. The owner closes it after the release's pin has merged, and the docs audit
+  then moves its row under *Done* in [the roadmap](roadmap.md). The release pull request moves no
+  row.
 - The release pull request of 7.0, and each later one that raises `protocol.MINOR`, also runs
   `python3 scripts/protocol_freeze.py` and commits `tests/golden/protocol/`, the copy of the
   protocol's schemas that a test compares with the tree ([versions](engine.md#versions)).
-- After the merge, the owner publishes the prerelease `vX.Y.Z-rc.1` (titled `NexKit X.Y.Z-rc.1`)
-  on the merge commit with those notes, marked as a prerelease, and moves this repository's pin to
-  it. The sandbox runs the scenarios that the description names on the prerelease's tag.
+- After the merge, the owner writes the notes with
+  `python3 scripts/release_notes.py X.Y.Z-rc.1 --at <merge commit>`. It refuses while a commit is in
+  neither the entry nor its *Left out* comment. Those commits join the entry through a release pull
+  request that changes only the entry, and the prerelease goes on its merge commit.
+- The owner publishes the prerelease `vX.Y.Z-rc.1` (titled `NexKit X.Y.Z-rc.1`) on that commit
+  with those notes, marked as a prerelease. The owner's session runs the
+  scenarios that the description names on the prerelease's tag, and links each run in the
+  description's column. No pin moves to a prerelease.
 - A failure that the prerelease shows is fixed on `main`. A release pull request that changes only
   the entry, with the commits merged since, then ships the next prerelease, `-rc.2` and on, on its
-  merge commit. The pin never moves back to an earlier version.
+  merge commit. Its description holds the table of the whole entry, which the session fills in on
+  the new prerelease.
 - The owner publishes the release `vX.Y.Z` (titled `NexKit X.Y.Z`) on the commit of the last
-  prerelease once that prerelease meets three conditions:
-  1. Each item of the entry is proven on it: by a run of real work on this repository, which the
-     release pull request links, or by the sandbox scenario that its description names, run on
-     the prerelease's tag. An item that `unit` proves needs no run.
-  2. The pin has been on it for at least 24 hours, and at least one scheduled sweep has finished.
-  3. No open issue says that it was shown on this prerelease.
+  prerelease, with the notes of `python3 scripts/release_notes.py X.Y.Z --at vX.Y.Z-rc.N`, once that
+  prerelease meets two conditions:
+  1. Each item of the entry is proven on it: by `unit`, or by the sandbox scenario that the last
+     release pull request names, run on the prerelease's tag and linked there.
+  2. No open issue says that it was shown on this prerelease.
 
-  For a release that fixes a failure of a stable release, the owner may skip the 24 hours, and the
-  release pull request says why. Then the pin moves to the release.
+  Then the session opens the pull request that moves this repository's pin to the release, which
+  the owner merges. It lists the commands that close the milestones above. The owner runs them after the merge, which ends the
+  release.
+- A failure that a release shows in real use, here or in another repository, ships its fix in a
+  patch release, through a release pull request and its prereleases like any other. That fix
+  comes with a sandbox scenario or a walk that plays its kind of failure.
 - Publishing a release or a prerelease runs `release.yml`, which builds `Dockerfile`, publishes the
   engine's image `ghcr.io/phuongnse/nexkit-engine:X.Y.Z`, or `X.Y.Z-rc.N` for a prerelease, and
   attaches the [conformance suite](engine.md#conformance) that the image passed. It refuses a tag

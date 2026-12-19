@@ -111,7 +111,6 @@ ALLOWED = {
     "host.change_notice": (2, NEXT),
     "host.change_seen": (2, NEXT),
     "host.checks_waited": (3, NEXT),
-    "host.conflict_refusal": (1, COUNT),
     "host.conflicting": (1, NEXT),
     "host.decide_all.answer": (1, POLICY),
     "host.ends_without_change": (1, NEXT),

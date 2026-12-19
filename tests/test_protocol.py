@@ -15,6 +15,7 @@ import unittest
 from pathlib import Path
 
 from nexkit import agent, engine, host, item_state, protocol
+from nexkit.protocol import stages
 from nexkit.schema import problems
 from tests.support import make_config, profile_config
 from tests.test_agent import CHECKLIST
@@ -717,6 +718,24 @@ class ProtocolTest(unittest.TestCase):
         names = re.findall(r"`(\w+)`", paragraphs[0])
         fields = protocol.load("actions/runAgent.result.schema.json")["properties"]
         self.assertEqual(sorted(names), sorted(fields))
+
+    def test_the_page_names_each_stage_s_result_schema(self):
+        # The paragraph under "Runners" that starts "**One result schema for each stage.**" names
+        # each stage, and each stage has its result schema in results/, as writing-docs.md's
+        # rule 6 asks.
+        paragraphs = [
+            text
+            for text in section("Runners").split("\n\n")
+            if text.startswith("**One result schema for each stage.**")
+        ]
+        self.assertEqual(len(paragraphs), 1, "the paragraph on result schemas changed")
+        for stage in stages.ACCESS:
+            self.assertRegex(paragraphs[0], rf"\b{stage}\b", stage)
+        files = {
+            path.name.removesuffix(".schema.json")
+            for path in (protocol.ROOT / "results").glob("*.schema.json")
+        }
+        self.assertEqual(files - {"checklist"}, set(stages.ACCESS))
 
     def test_the_github_host_sets_each_policy(self):
         # The GitHub table under "Policies and settings" names each policy in the same first cell

@@ -31,10 +31,12 @@ from nexkit import (
     maintain,
     program,
     progress,
+    protocol,
     status,
 )
 from nexkit import config as configuration
 from nexkit import report as reports
+from nexkit import route as routes
 from nexkit.github import GitHubError
 from nexkit.protocol.size import LONGEST, MOST
 from nexkit.report import NO_CHANGE_PLAN, TOO_LARGE, report
@@ -477,6 +479,15 @@ def round_requests(answer):
     while requests and requests[0].get("event", {}).get("kind") == "created":
         requests.pop(0)
     return requests
+
+
+# The reason codes of the engine's step answer, from the protocol's schema.
+REASON_CODES = protocol.load("calls/step.answer.schema.json")["properties"]["reason"]["enum"]
+
+
+def missing(table, codes):
+    """The codes of `codes` that the wording `table` has no entry for."""
+    return [code for code in codes if code not in table]
 
 
 def asked_step(answer):
@@ -1735,7 +1746,7 @@ class TakeTest(TestCase):
 
     def test_a_command_is_answered_and_the_cursor_names_the_source_taken(self):
         asked = self.gh.human_comment(42, "/nexkit plan", at=LATER)
-        [(event, actions)] = host.take(self.gh, self.CFG, 42)
+        [(event, actions, _)] = host.take(self.gh, self.CFG, 42)
         self.assertEqual(event["id"], f"comment-{asked['id']}")
         self.assertEqual([a["kind"] for a in actions], ["runAgent"])
         self.assertEqual(self.state()["state"], "planning")
@@ -1761,7 +1772,7 @@ class TakeTest(TestCase):
 
         with mock.patch.object(host, "step", spy):
             taken = host.take(self.gh, self.CFG, 42)
-        [(event, actions)] = taken
+        [(event, actions, _)] = taken
         self.assertEqual(event["id"], f"comment-{asked['id']}")
         self.assertEqual([e["kind"] for e in events], ["changeObserved", "requested"])
         self.assertEqual(events[0]["id"], f"comment-{asked['id']}-moved")
@@ -1880,7 +1891,7 @@ class TakeTest(TestCase):
         record = profile_record({"profile": "hard", "chosen_by": "triage"})
         self.gh.comment(43, f"{PLAN_MARKER}\n{record}\n## Plan\n\nAdd it.")
         self.gh.human_comment(43, "/nexkit fix", at=LATER)
-        [(_, actions)] = host.take(self.gh, cfg, 43)
+        [(_, actions, _)] = host.take(self.gh, cfg, 43)
         self.assertEqual([a["kind"] for a in actions], ["runAgent"])
         pending = item_state.read(self.gh, 43)[1]["pending"]
         [stored] = [a for a in pending if a["kind"] == "runAgent"]
@@ -1893,7 +1904,7 @@ class TakeTest(TestCase):
         remark = self.gh.human_comment(6, "Allow 300.", login="alice", at=LATER)
         asked = self.gh.human_comment(6, "/nexkit review", login="alice", at="2026-01-02T00:00:01Z")
         after = self.gh.human_comment(6, "And 400.", login="alice", at="2026-01-02T00:00:02Z")
-        [(event, _)] = host.take(self.gh, self.CFG, 42, changes_only=True)
+        [(event, *_)] = host.take(self.gh, self.CFG, 42, changes_only=True)
         self.assertEqual((event["kind"], event["id"]), ("commented", f"comment-{remark['id']}"))
         self.assertIn("requirementsChanged", self.state())
         self.assertEqual(self.cursor(), (LATER, f"comment-{remark['id']}"))
@@ -1902,7 +1913,9 @@ class TakeTest(TestCase):
         # The command and the comment after it are still at their source for the run that follows.
         taken = host.take(self.gh, self.CFG, 42)
         self.assertEqual(
-            [e["id"] for e, _ in taken][:1], [f"comment-{asked['id']}"], [e["id"] for e, _ in taken]
+            [e["id"] for e, *_ in taken][:1],
+            [f"comment-{asked['id']}"],
+            [e["id"] for e, *_ in taken],
         )
         self.assertEqual(self.cursor(), ("2026-01-02T00:00:02Z", f"comment-{after['id']}"))
 
@@ -1966,7 +1979,7 @@ class TakeTest(TestCase):
         after = gh.human_comment(42, "/nexkit plan", at=second)
         # Listed late, though from before: it is not taken either.
         gh.human_comment(42, "/nexkit plan", at="2025-12-31T23:59:59Z")
-        [(event, _)] = host.take(gh, self.CFG, 42)
+        [(event, *_)] = host.take(gh, self.CFG, 42)
         self.assertEqual(event["id"], f"comment-{after['id']}")
         self.assertLess(before["id"], after["id"])
 
@@ -2250,19 +2263,65 @@ class StoredReadTest(TestCase):
         self.gh.comment(42, f"### NexKit state\n\n{item_state.PREFIX}{data} -->")
         self.assertEqual(host.stored(self.gh, self.CFG, 42), (None, None))
 
-    def test_a_conflict_log_line_and_a_refusal_reply_name_github_not_a_bug(self):
-        error = self.ERRORS[0]
-        stopping = support.Stopping(self.gh, ("comments", 0), error)
-        line = host.conflict_refusal(stopping, self.CFG, 42, 43, "main")
-        self.assertIn("could not read its stored state", line)
-        self.assertNotIn("used up", line)
-        for pull in (None, 43):
-            with self.subTest(pull=pull):
-                stopping = support.Stopping(self.gh, ("comments", 0), error)
-                reply = host.command_refusal(stopping, self.CFG, 42, "plan", pull)
-                self.assertIn("GitHub could not be read for #42", reply)
-                self.assertIn("rate limit", reply)
-                self.assertNotIn(host.UNFIT_DO, reply)
+    def test_a_refusal_reply_and_a_conflict_log_line_read_no_stored_state(self):
+        """They are worded from the engine's reason alone: no read of the state comment is made,
+        for any code of the schema or none, with and without a pull request."""
+        agent_run = {"id": "a1.1", "kind": "runAgent", "stage": "fix", "changeVersion": "c" * 40}
+        checks = {"id": "a2.1", "kind": "runChecks", "changeVersion": "c" * 40}
+        refusing = AssertionError("the state was read")
+        with (
+            mock.patch.object(host, "stored", side_effect=refusing),
+            mock.patch.object(host, "stored_or_unread", side_effect=refusing),
+            mock.patch.object(item_state, "read", side_effect=refusing),
+            mock.patch.object(item_state, "find", side_effect=refusing),
+        ):
+            for code in (*REASON_CODES, None):
+                runs = (agent_run, checks) if code in ("running", "notStarted") else (None,)
+                for run in runs:
+                    why = None if code is None else {"reason": code}
+                    if run:
+                        why["waitFor"] = run
+                    for pull in (None, 43):
+                        for command in ("plan", "go", "fix"):
+                            with self.subTest(code=code, run=run, pull=pull, command=command):
+                                reply = host.command_refusal(
+                                    self.gh, self.CFG, 42, command, pull, why
+                                )
+                                self.assertTrue(reply)
+                                self.assertEqual(
+                                    reply,
+                                    routes._refusal(
+                                        host, self.gh, self.CFG, 42, command, pull, why
+                                    ),
+                                )
+                                if run:
+                                    self.assertIn(run["id"], reply)
+                        with self.subTest(code=code, run=run, pull=pull, log=True):
+                            self.assertTrue(
+                                host.conflict_refusal(self.gh, self.CFG, 42, 43, "main", why)
+                            )
+
+    def test_a_conflict_log_line_says_used_up_only_for_the_engines_reason(self):
+        rounds = self.CFG["conflicts"]["max_rounds"]
+        used = host.conflict_refusal(
+            self.gh, self.CFG, 42, 43, "main", {"reason": "conflictRoundsUsed"}
+        )
+        self.assertIn("used up", used)
+        self.assertIn(f"{rounds} automatic conflict rounds", used)
+        for why in ({"reason": "held"}, {"reason": "conflictsToPerson"}, None):
+            with self.subTest(why=why):
+                line = host.conflict_refusal(self.gh, self.CFG, 42, 43, "main", why)
+                self.assertNotIn("used up", line)
+                self.assertIn("a person decides", line)
+                self.assertNotIn("could not read", line)
+
+    def test_every_reason_code_of_the_schema_has_words(self):
+        self.assertEqual(missing(host.REFUSAL_WORDS, REASON_CODES), [])
+        self.assertIn(None, host.REFUSAL_WORDS)
+
+    def test_the_check_of_the_wording_table_fails_on_a_code_it_lacks(self):
+        self.assertEqual(missing({"a": "x"}, ["a", "b"]), ["b"])
+        self.assertEqual(missing(host.REFUSAL_WORDS, [*REASON_CODES, "brandNew"]), ["brandNew"])
 
 
 class RefusedTest(HostCase):
@@ -3587,7 +3646,7 @@ class ClosingCommandTest(HostCase):
         said = self.gh.human_comment(5, "/nexkit go Close the issue", at=LATER)
         taken = host.take(self.gh, self.cfg, 5)
         # The engine closes only on an answer: `take` sends the command as one.
-        self.assertEqual([event["kind"] for event, _ in taken], ["answered"])
+        self.assertEqual([event["kind"] for event, *_ in taken], ["answered"])
         self.assertEqual(self.revision(), 2)
         with mock.patch.object(host.program, "call", side_effect=AssertionError("asked again")):
             decision = self.decide("/nexkit go Close the issue", said, taken)
@@ -3607,7 +3666,7 @@ class ClosingCommandTest(HostCase):
         closing = self.gh.human_comment(5, "/nexkit go Close the issue", at=LATER)
         later = self.gh.human_comment(5, "Thanks.", login="bob", at=LATER)
         taken = host.take(self.gh, self.cfg, 5)
-        self.assertEqual([event["kind"] for event, _ in taken][0], "answered")
+        self.assertEqual([event["kind"] for event, *_ in taken][0], "answered")
         # The run of the later comment is the one that ran: it carries out the earlier command.
         decision = self.decide("Thanks.", later, taken)
         self.assertEqual(decision["task"], "close_answer")
@@ -3651,17 +3710,28 @@ class ClosingCommandTest(HostCase):
 
 class ReplacedGoTest(HostCase):
     """A person's `/nexkit go` that a writer's edit, taken after it in the same run, replaced
-    with a plan starts no agent (`host.command`)."""
+    with a plan starts no agent (`host.command`), and a command after another taken command that
+    started a stage starts none either. Both refusals are the host's own and give `notStarted`
+    with the run to wait for."""
 
-    def go(self, taken):
+    def go(self, taken, why=None, source_id=11):
         self.issue(5)
         return host.command(
-            make_config(), 5, "go", gh=self.gh, taken=taken, by="alice", source_id=11
+            make_config(),
+            5,
+            "go",
+            gh=self.gh,
+            taken=taken,
+            by="alice",
+            source_id=source_id,
+            why=why,
         )
 
     @staticmethod
-    def request():
-        return host._event("requested", 5, LATER, "comment-11", what="go", by=None, note="")
+    def request(source_id=11, what="go"):
+        return host._event(
+            "requested", 5, LATER, f"comment-{source_id}", what=what, by=None, note=""
+        )
 
     @staticmethod
     def edit():
@@ -3669,23 +3739,50 @@ class ReplacedGoTest(HostCase):
 
     def test_a_go_that_a_later_edit_of_the_same_take_cancelled_is_refused(self):
         run = {"kind": "runAgent", "stage": "implement", "id": "a1"}
-        replanned = [
-            {"kind": "cancel", "action": "a1"},
-            {"kind": "runAgent", "stage": "plan", "id": "a2"},
+        plan = {"kind": "runAgent", "stage": "plan", "id": "a2"}
+        replanned = [{"kind": "cancel", "action": "a1"}, plan]
+        taken = [(self.request(), [run], None), (self.edit(), replanned, None)]
+        why = []
+        self.assertEqual(self.go(taken, why), "refused")
+        self.assertEqual(why, [{"reason": "notStarted", "waitFor": plan}])
+
+    def test_a_go_whose_cancelling_edit_started_no_run_is_refused_as_wrong_state(self):
+        run = {"kind": "runAgent", "stage": "implement", "id": "a1"}
+        taken = [
+            (self.request(), [run], None),
+            (self.edit(), [{"kind": "cancel", "action": "a1"}], None),
         ]
-        taken = [(self.request(), [run]), (self.edit(), replanned)]
-        self.assertEqual(self.go(taken), "refused")
+        why = []
+        self.assertEqual(self.go(taken, why), "refused")
+        self.assertEqual(why, [{"reason": "wrongState"}])
 
     def test_a_go_that_nothing_cancelled_starts_its_round(self):
         run = {"kind": "runAgent", "stage": "implement", "id": "a1"}
         elsewhere = [{"kind": "cancel", "action": "other"}]
-        self.assertEqual(self.go([(self.request(), [run])]), "implement")
-        self.assertEqual(self.go([(self.request(), [run]), (self.edit(), elsewhere)]), "implement")
-        # An edit taken before the go cannot cancel what the go started.
+        why = []
+        self.assertEqual(self.go([(self.request(), [run], None)], why), "implement")
         self.assertEqual(
-            self.go([(self.edit(), [{"kind": "cancel", "action": "a1"}]), (self.request(), [run])]),
+            self.go([(self.request(), [run], None), (self.edit(), elsewhere, None)], why),
             "implement",
         )
+        # An edit taken before the go cannot cancel what the go started.
+        self.assertEqual(
+            self.go(
+                [
+                    (self.edit(), [{"kind": "cancel", "action": "a1"}], None),
+                    (self.request(), [run], None),
+                ]
+            ),
+            "implement",
+        )
+        self.assertEqual(why, [])
+
+    def test_a_command_after_another_taken_command_that_started_a_stage_is_refused(self):
+        fix = {"kind": "runAgent", "stage": "fix", "id": "a3"}
+        taken = [(self.request(12, "fix"), [fix], None)]
+        why = []
+        self.assertEqual(self.go(taken, why), "refused")
+        self.assertEqual(why, [{"reason": "notStarted", "waitFor": fix}])
 
 
 class NoConfigurationTest(HostCase):
@@ -4290,7 +4387,7 @@ class AfterGoTest(HostCase):
             (stored["state"], stored["attention"]["reason"]), ("failed", "roundFailed")
         )
         comment = self.gh.human_comment(5, "The secret is set now.")
-        self.assertEqual([e["kind"] for e, _ in host.take(self.gh, self.cfg, 5)], ["commented"])
+        self.assertEqual([e["kind"] for e, *_ in host.take(self.gh, self.cfg, 5)], ["commented"])
         taken = item_state.read(self.gh, 5)[1]
         self.assertEqual(runs_of(taken), ["plan"])
         self.assertIn(f"comment-{comment['id']}", taken["recentEvents"])
@@ -4378,7 +4475,7 @@ class AfterGoTest(HostCase):
             host.round_carried_on(self.gh, self.cfg, self.gh.issues[5], comment, agent, write=True)
         self.gh.human_comment(5, "Close the issue", at=LATER)
         ref = item_state.read(self.gh, 5)[1]["questions"]["ref"]
-        [(taken, _)] = host.take(self.gh, self.cfg, 5)
+        [(taken, *_)] = host.take(self.gh, self.cfg, 5)
         # The writer's pick on the questions that the state holds is stored as an answer.
         self.assertEqual((taken["kind"], taken["asked"]), ("answered", ref))
         sent, spy = self.spy()
@@ -4393,7 +4490,7 @@ class AfterGoTest(HostCase):
         with mock.patch.dict(os.environ, {"GITHUB_RUN_ID": str(self.runs)}):
             host.round_carried_on(self.gh, self.cfg, self.gh.issues[5], comment, agent, write=True)
         self.gh.human_comment(5, "Close the issue", login="bob", at=LATER)
-        [(taken, _)] = host.take(self.gh, self.cfg, 5)
+        [(taken, *_)] = host.take(self.gh, self.cfg, 5)
         self.assertEqual((taken["kind"], taken["by"]["role"]), ("commented", "reader"))
 
     WAITS = {
@@ -4416,7 +4513,7 @@ class AfterGoTest(HostCase):
 
     def test_a_writer_s_comment_of_an_option_that_waits_for_an_open_issue_marks_the_issue(self):
         taken, blockers = self.waiting_pick("Wait for the download")
-        self.assertEqual([e["kind"] for e, _ in taken], ["commented"])
+        self.assertEqual([e["kind"] for e, *_ in taken], ["commented"])
         self.assertEqual(blockers, [4])
         # The same pick again adds no second mark.
         self.assertEqual(autopilot.mark_prerequisites(self.gh, self.gh.issues[5], [4]), [4])
@@ -4462,7 +4559,7 @@ class AfterGoTest(HostCase):
             contextlib.redirect_stdout(out),
         ):
             taken = host.take(self.gh, self.cfg, 5)
-        self.assertEqual([e["kind"] for e, _ in taken], ["commented"])
+        self.assertEqual([e["kind"] for e, *_ in taken], ["commented"])
         self.assertIn("::warning::Could not mark #5 blocked by the issue", out.getvalue())
 
     def test_a_blocker_s_close_that_the_stored_state_holds_is_not_sent_again(self):
@@ -4577,7 +4674,11 @@ class RoundClosingCommandTest(HostCase):
         opened(self.gh, 6)
         decision = self.decide("/nexkit plan Close the issue")
         self.assertEqual(decision["action"], "none")
-        self.assertIn("Pull request #6 is already open for this issue", decision["reason"])
+        # The item still holds the implement run that no job started, which the engine names
+        # before the open change: the reply names that run, and the pull request's own step.
+        self.assertNotIn("already open", decision["reason"])
+        self.assertIn("the implement run `a3.2`", decision["reason"])
+        self.assertIn("push a commit to pull request #6's branch", decision["reason"])
 
 
 class PlanMentionTest(HostCase):
@@ -7247,6 +7348,146 @@ class DispatchedTest(HostCase):
         self.assertNotRegex(Path(host.__file__).read_text(), r'f"command-\{')
 
 
+class RefusalReasonTest(HostCase):
+    """`host.command` gives the engine's reason for a refusal, `{reason, waitFor?}`, in the list
+    `why` that the caller passes, and `route._decide` passes it as the last argument of the
+    helpers that word the refusal."""
+
+    HEAD = "c" * 40
+
+    def setUp(self):
+        super().setUp()
+        self.cfg = make_config(
+            fix={"max_auto_rounds": 3}, conflicts={"auto_resolve": True, "max_rounds": 2}
+        )
+        self.issue(5)
+        self.gh.add_pull(6, 5, head_sha=self.HEAD)
+        opened(self.gh, 6, self.HEAD)
+        round_stored(
+            self.gh,
+            self.cfg,
+            5,
+            state="ready",
+            pending=[],
+            attention=ACCEPT_ATTENTION,
+        )
+        self.change = {"id": "6", "version": self.HEAD}
+
+    def pending(self):
+        return item_state.read(self.gh, 5)[1]["pending"]
+
+    def test_a_fix_while_a_started_fix_run_is_pending_is_refused_as_running(self):
+        first = host.command(
+            self.cfg, 5, "fix", gh=self.gh, by="alice", source_id=11, change=self.change
+        )
+        self.assertEqual(first, "fix")
+        [run] = [a for a in self.pending() if a["kind"] == "runAgent"]
+        began = host._event("actionStarted", 5, None, "dispatch-1-started", action=run["id"])
+        host.decide(self.gh, self.cfg, 5, began, pull=6, write=True)
+        why = []
+        second = host.command(
+            self.cfg, 5, "fix", gh=self.gh, by="alice", source_id=12, change=self.change, why=why
+        )
+        self.assertEqual(second, "refused")
+        [reason] = why
+        self.assertEqual(reason["reason"], "running")
+        [stored] = [a for a in self.pending() if a["kind"] == "runAgent"]
+        self.assertEqual(reason["waitFor"]["id"], stored["id"])
+
+    def test_a_command_that_take_stored_with_a_reason_is_refused_with_that_reason(self):
+        said = self.gh.human_comment(5, "/nexkit plan", at=LATER)
+        real = host.step
+
+        def refusing(state, event, found_policies):
+            found = real(state, event, found_policies)
+            if event["kind"] != "requested":
+                return found
+            return {**found, "actions": [], "changed": True, "reason": "wrongState"}
+
+        with mock.patch.object(host, "step", refusing):
+            taken = host.take(self.gh, self.cfg, 5)
+        [(event, actions, reason)] = taken
+        self.assertEqual(event["id"], f"comment-{said['id']}")
+        self.assertEqual((actions, reason), ([], {"reason": "wrongState"}))
+        why = []
+        with mock.patch.object(host.program, "call", side_effect=AssertionError("asked again")):
+            answer = host.command(
+                self.cfg,
+                5,
+                "plan",
+                gh=self.gh,
+                by="alice",
+                source_id=said["id"],
+                taken=taken,
+                why=why,
+            )
+        self.assertEqual(answer, "refused")
+        self.assertEqual(why, [{"reason": "wrongState"}])
+
+    def test_a_conflict_dispatch_with_the_rounds_used_up_is_refused_as_such(self):
+        doc = item_state.read(self.gh, 5)[1]
+        restate(self.gh, 5, rounds={**doc["rounds"], "conflicts": 2})
+        self.gh.pulls[6]["mergeable"] = False
+        why = []
+        with mock.patch.dict(os.environ, {"GITHUB_RUN_ID": "1001"}):
+            answer = host.command(
+                self.cfg,
+                5,
+                "fix",
+                gh=self.gh,
+                dispatched=True,
+                observe_conflict=True,
+                change=self.change,
+                why=why,
+            )
+        self.assertEqual(answer, "refused")
+        self.assertEqual([reason["reason"] for reason in why], ["conflictRoundsUsed"])
+
+    def test_a_plan_on_an_issue_with_an_open_pull_request_is_refused_as_an_open_change(self):
+        why = []
+        answer = host.command(
+            self.cfg, 5, "plan", gh=self.gh, by="alice", source_id=11, change=self.change, why=why
+        )
+        self.assertEqual(answer, "refused")
+        self.assertEqual([reason["reason"] for reason in why], ["openChange"])
+
+    def test_a_command_that_starts_a_stage_adds_no_reason(self):
+        why = []
+        answer = host.command(
+            self.cfg, 5, "fix", gh=self.gh, by="alice", source_id=11, change=self.change, why=why
+        )
+        self.assertEqual((answer, why), ("fix", []))
+
+    def test_a_refused_command_passes_the_engines_reason_to_the_reply(self):
+        host.command(self.cfg, 5, "fix", gh=self.gh, by="alice", source_id=11, change=self.change)
+        [run] = [a for a in self.pending() if a["kind"] == "runAgent"]
+        began = host._event("actionStarted", 5, None, "dispatch-1-started", action=run["id"])
+        host.decide(self.gh, self.cfg, 5, began, pull=6, write=True)
+        event = comment_event(6, "/nexkit fix")
+        event["issue"]["pull_request"] = {}
+        with mock.patch.object(host, "command_refusal", wraps=host.command_refusal) as asked:
+            found = route(self.gh, "issue_comment", event, cfg=self.cfg)
+        self.assertEqual(found["action"], "none")
+        [call] = asked.call_args_list
+        reason = call.args[-1]
+        self.assertEqual(reason["reason"], "running")
+        self.assertEqual(reason["waitFor"]["id"], run["id"])
+
+    def test_a_refused_conflict_dispatch_passes_the_engines_reason_to_the_log_line(self):
+        doc = item_state.read(self.gh, 5)[1]
+        restate(self.gh, 5, rounds={**doc["rounds"], "conflicts": 2})
+        inputs = {"command": "fix", "number": "6", "note": "", "auto": "true,conflicts"}
+        event = {"inputs": inputs, "sender": {"login": "nexkit[bot]"}}
+        with (
+            mock.patch.dict(os.environ, {"GITHUB_RUN_ID": "1001"}),
+            mock.patch.object(host, "conflict_refusal", wraps=host.conflict_refusal) as asked,
+        ):
+            found = route(self.gh, "workflow_dispatch", event, inputs, cfg=self.cfg)
+        self.assertEqual(found["action"], "none")
+        [call] = asked.call_args_list
+        self.assertEqual(call.args[-1]["reason"], "conflictRoundsUsed")
+
+
 class AutomaticGoTest(HostCase):
     """The automatic go that a clean plan left pending (`host.command`, `host.lost_again`): its
     dispatch reports that its run began, and a collaborator's comment taken before replaced it
@@ -7819,7 +8060,7 @@ class RoundDecideTest(RoundCase):
         self.waiting(outcome="held", held_back="fix")
         self.gh.label_event(5, "on-hold", "unlabeled", at=LATER)
         taken = host.take(self.gh, self.cfg, 5)
-        self.assertEqual([event["kind"] for event, _ in taken], ["released"])
+        self.assertEqual([event["kind"] for event, *_ in taken], ["released"])
         _, doc = self.read()
         self.assertFalse(doc["hold"])
         self.assertEqual(runs_of(doc), ["fix"])
@@ -10975,6 +11216,99 @@ class NotRunTest(HostCase):
         self.cfg = make_config()
         self.assertIsNone(self.lose(write=True))
         self.assertIsNone(item_state.read(self.gh, 5)[1])
+
+
+class StepLostTest(HostCase):
+    """The answer to a `step` run that GitHub never started twice (`host.step_lost`): the stored
+    agent run that has not started is lost with no wait to start it again, so the item fails with
+    the reason `outage`. The answer is the engine's `actionLost`, stored by the sending job."""
+
+    HEAD = "c" * 40
+    NOW = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
+
+    def stored(self, run=None):
+        """Issue 5 with its plan run pending, as `run` (an unstarted plan run by default)."""
+        self.cfg = make_config()
+        self.gh.add_issue(5)
+        plan_running(self.gh, self.cfg, 5)
+        if run is not None:
+            comment, doc = item_state.read(self.gh, 5)
+            doc["pending"] = [run]
+            self.gh.update_comment(comment["id"], item_state.render(doc))
+
+    def read(self):
+        return item_state.read(self.gh, 5)[1]
+
+    def lose(self):
+        return host.step_lost(self.gh, self.cfg, 5, self.NOW)
+
+    def test_an_unstarted_run_is_lost_with_no_wait_and_the_item_waits_for_a_person(self):
+        self.stored()
+        before = self.read()
+        action, state = self.lose()
+        self.assertEqual(action["stage"], "plan")
+        self.assertEqual((state["state"], state["attention"]["reason"]), ("failed", "outage"))
+        after = self.read()
+        self.assertEqual(after, state)
+        self.assertEqual(after["revision"], before["revision"] + 1)
+        self.assertEqual([a for a in after["pending"] if a["kind"] == "runAgent"], [])
+        self.assertIn(f"step-lost-5-{action['id']}", after["recentEvents"])
+        # No wait to start the run again: a person decides.
+        self.assertNotIn("time", {w["for"] for w in after.get("waits") or []})
+
+    def test_the_engine_is_asked_with_an_actionLost_and_no_waits(self):
+        self.stored()
+        asked = []
+        real = host.step
+
+        def step(state, event, found):
+            asked.append((event, found))
+            return real(state, event, found)
+
+        with mock.patch.object(host, "step", step):
+            self.lose()
+        [(event, found)] = asked
+        self.assertEqual(event["kind"], "actionLost")
+        self.assertEqual(found["lostWaits"], [])
+        self.assertIsNone(event["tokens"])
+
+    def test_a_second_call_for_the_same_run_changes_nothing(self):
+        self.stored()
+        self.lose()
+        after = self.read()
+        self.assertIsNone(self.lose())
+        self.assertEqual(self.read(), after)
+
+    def test_a_run_that_started_is_not_lost_and_nothing_is_stored(self):
+        self.stored()
+        comment, doc = item_state.read(self.gh, 5)
+        doc["pending"] = [{**a, "started": True} for a in doc["pending"]]
+        self.gh.update_comment(comment["id"], item_state.render(doc))
+        before = self.read()
+        self.assertIsNone(self.lose())
+        self.assertEqual(self.read(), before)
+
+    def test_a_state_with_no_pending_agent_run_stores_nothing(self):
+        self.stored()
+        comment, doc = item_state.read(self.gh, 5)
+        doc["pending"] = []
+        self.gh.update_comment(comment["id"], item_state.render(doc))
+        before = self.read()
+        self.assertIsNone(self.lose())
+        self.assertEqual(self.read(), before)
+
+    def test_an_item_with_no_state_comment_stores_nothing(self):
+        self.cfg = make_config()
+        self.gh.add_issue(5)
+        self.assertIsNone(self.lose())
+        self.assertIsNone(item_state.read(self.gh, 5)[1])
+
+    def test_with_no_configuration_it_is_refused_before_it_reads_anything(self):
+        self.gh.add_issue(5)
+        self.gh.calls.clear()
+        with self.assertRaises(host.Refused):
+            host.step_lost(self.gh, None, 5, self.NOW)
+        self.assertEqual(self.gh.calls, [])
 
 
 class ProgramTransportTest(HostCase):

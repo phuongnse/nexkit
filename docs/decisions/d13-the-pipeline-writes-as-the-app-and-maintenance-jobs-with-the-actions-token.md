@@ -35,9 +35,13 @@ The detail is in [The GitHub App](../configuration.md#the-github-app),
   key exists.
 - Each further repository of a personal account needs the App's key set again, which is one more
   step to do.
-- The pull requests and issues of the maintenance jobs start no workflow, so those jobs start
-  what must follow: the update jobs start CI on their branch, and autopilot's sweep takes the
-  issues the audit opens.
+- The pull requests and issues of the maintenance jobs start no workflow. So the update jobs
+  dispatch what must follow: `update-agents.yml` dispatches the live smoke test on its branch, and
+  `update-image.yml` dispatches its build and check, `release.yml`, and `live.yml` with no runtime,
+  which reports the smoke test as skipped. NexKit's checks, which `main` requires, run on these
+  pull requests only when a writer comments `/nexkit review`, as
+  [Where the checks run](../testing.md#where-the-checks-run-on-a-pull-request) says. Autopilot's
+  sweep takes the issues the audit opens.
 - A broken action in a maintenance job reaches at most this repository, and only while its job
   runs.
 - A test fails when a job of the pipeline's workflows can write with `github.token`, and when a

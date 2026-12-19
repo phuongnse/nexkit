@@ -46,7 +46,7 @@ and the plugin. Read [the package](docs/architecture.md#the-package) to find a m
   where NexKit writes them. See [Agent output](docs/security.md#agent-output) and
   [Comments and markers](docs/security.md#comments-and-markers) and
   [D19](docs/decisions/d19-outside-text-is-untrusted-and-a-ticked-checkbox-keeps-a-comment-nexkits.md).
-- State lives only on GitHub: comments, pull requests, statuses and the Actions artifacts of
+- State lives only on GitHub: comments, issue texts, commit statuses and Actions artifacts of
   NexKit's own runs. See [State](docs/state.md#state) and
   [D1](docs/decisions/d1-state-lives-only-on-github.md).
 - An agent error or `blocked` result starts no automatic round, apart from what autopilot answers or
@@ -55,11 +55,12 @@ and the plugin. Read [the package](docs/architecture.md#the-package) to find a m
   the schema, runs again after its waits. See [Failure
   handling](docs/failure-handling.md#failure-handling) and
   [D15](docs/decisions/d15-agent-errors-and-blocked-results-never-retry-automatically.md).
-- Every issue in autopilot's scope is carried on by a run that exists, or waits for a person who
+- Every issue in autopilot's scope is carried on by an existing run, or waits for a person who
   sees why. A command starts again only after a change, a transient error or a limit's reset, or
   when GitHub never ran it or lost its report. A new automatic rule needs a scenario in
-  `tests/test_scenarios.py`. See [Autopilot](docs/work-without-a-command.md#autopilot) and
-  [Failure handling](docs/failure-handling.md#failure-handling).
+  `tests/test_scenarios.py`. See [Autopilot](docs/work-without-a-command.md#autopilot),
+  [Failure handling](docs/failure-handling.md#failure-handling) and
+  [D25](docs/decisions/d25-work-is-recorded-before-its-dispatch-and-the-sweep-alone-sends-again-what-no-run-carries-out.md).
 - Automatic actions check their needs before they spend agent time, and budgets count only rounds
   that ran to their end or published. See [Autopilot](docs/work-without-a-command.md#autopilot),
   [States](docs/engine-states.md#states) and [Conformance](docs/engine.md#conformance).
@@ -90,4 +91,4 @@ and the plugin. Read [the package](docs/architecture.md#the-package) to find a m
   [D3](docs/decisions/d3-agent-jobs-hold-no-write-token.md).
 - A session outside NexKit takes only `hand-made` issues, and never merges, pushes a tag or
   releases. See [NexKit on this repository](docs/delivery.md#nexkit-on-this-repository) and
-  [D23](docs/decisions/d23-a-release-ships-only-after-its-prerelease-ran-on-nexkits-own-repository.md).
+  [D24](docs/decisions/d24-a-release-ships-after-its-prerelease-passed-the-sandbox-and-nexkits-own-repository-pins-releases-only.md).

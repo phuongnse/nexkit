@@ -68,9 +68,11 @@ due, for a lost command and about a pull request's rounds (a round's end, its co
 a wait for a hold or the base branch, and which rounds count).
 
 The `publish` job after a round's push, the `report` after a stage, a round or at a merge, the
-`step` run, the approval's merge and the `step` that starts a due resume write them. A decision that
-sends several events in a row, such as a hold and then the stop, stores one answer, the state after
-the last event, at the revision it read plus one. So does every answer the host stores, one that `take` stores included, however many events it holds.
+`step` run, the approval's merge and the `step` that starts a due resume write them. So does the job
+that sent a sweep's `step` run GitHub never started twice, from outside the group
+(`host.step_lost`). A decision that sends several
+events in a row, such as a hold and then the stop, stores one answer: the state after the last
+event, at the revision it read plus one. So does every answer the host stores, `take`'s too.
 
 GitHub gives an issue no event when its blocker closes, so a state stored while a blocker was open
 keeps waiting for it. The first plan of an issue therefore sends the close of each stored blocker
@@ -192,7 +194,7 @@ run carries out the stored `close`.
 
 A command that the engine does not take on the stored state, such as `/nexkit plan` while a NexKit
 pull request is ready or a round runs on it, or `/nexkit fix` on an item with no change, gets the
-reply that `route` writes.
+reply that `route` words from the engine's reason.
 
 A `/nexkit review` on a pull request whose head is not the version of the stored change is sent after an observation of that head, and both are stored as one revision, the one read plus one. The engine checks a new version as soon as it observes one, so the checks that it starts are on the head that the run checks, and the run's result is for the version that the stored action names. A `/nexkit fix` and a *Request changes* review are sent without one, because their results follow the head that the round publishes.
 
@@ -220,11 +222,11 @@ defines the writes, and fails on a write with no engine call before it. `NAMED` 
 answer an earlier job took from the engine. The docstring of `nexkit/host.py` holds the detail of
 each decision.
 
-Every dispatch of NexKit's own workflow goes through `nexkit/dispatches.py`, which asks GitHub for
-the run it started and records it. `tests/test_dispatches.py` fails on a `.dispatch(` call in
-`nexkit/` that bypasses it, unless the sender's `OUTSIDE` list names the function with a reason.
+Every dispatch of NexKit's own workflow goes through `nexkit/dispatches.py`, which records the run
+GitHub started. `tests/test_dispatches.py` fails on a `.dispatch(` call in `nexkit/` outside it,
+unless `OUTSIDE` names the function with a reason.
 
-At the end of their work, the `maintain`, `report` and `finish` jobs call `dispatches.watch`. It reads each sweep, `step` run and waiting run that the job sent, and sends a run that GitHub ended without listing a job once more, with the same inputs. It decides nothing about an item: it repeats a dispatch that followed an engine answer, which `NAMED` of `tests/answers.py` lists as `dispatches.watch`. The record lives in the job's memory only, and GitHub holds each run's state.
+`maintain`, `report` and `finish` end by calling `dispatches.watch`. It sends once more each sweep, `step` run or waiting run that GitHub ended without a job. It decides nothing about an item: it repeats a dispatch that followed an engine answer (`tests/answers.py` lists it in `NAMED`). A sweep's step lost twice goes to the `STEP` entry of `SECOND_LOSS`, which stores `host.step_lost`'s answer, since nothing runs in the item's group during an outage. The record lives in the job's memory only.
 
 ### Write the state comment
 

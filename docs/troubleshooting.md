@@ -120,11 +120,23 @@ The `setup` commands must work on a fresh runner of the image NexKit pins (`RUNN
 
 ## Commands and runs
 
-This section covers a `/nexkit` comment that does nothing or is refused, and a run whose report or artifacts are missing.
+This section covers a `/nexkit` comment that does nothing or is refused, a workflow that is disabled or has no scheduled runs, and a run whose report or artifacts are missing.
 
 ### Nothing happens after a `/nexkit` comment
 
 The workflow file must be on the default branch. The comment's first line must start with `/nexkit`. Edited comments are ignored, so post a new one.
+
+### "GitHub disabled nexkit.yml ... after 60 days without activity"
+
+GitHub disables the workflows of a public repository that had no activity for 60 days. While `nexkit.yml` is disabled, no command, round, sweep or scheduled run starts. `nexkit doctor` and `nexkit status` say so. Enable it with `gh workflow enable nexkit.yml --repo OWNER/REPO` or on the workflow's page in the repository's *Actions* tab. Work that waited on the schedule then carries on at the next scheduled run.
+
+### "Someone disabled nexkit.yml"
+
+A person with write access turned the workflow off, so nothing of NexKit starts, as in the entry above. Enable it again the same way. `status` lists it under *Needs a person* until then.
+
+### "No scheduled run of nexkit.yml since"
+
+The workflow is active, but GitHub started no scheduled run for three schedule intervals: three hours for the default hourly `cron` line. GitHub drops scheduled runs under load. A wait that ends only on the schedule, such as a usage limit's reset or a retry wait, then waits longer. Sweeps still start at the end of every NexKit run and on issue events. To start one now, run `gh workflow run nexkit.yml --repo OWNER/REPO -f command=autopilot -f number=autopilot`. If the line keeps coming, check the `cron` line in `.github/workflows/nexkit.yml` on the default branch: GitHub runs a schedule only from there.
 
 ### A command never got the eyes reaction
 

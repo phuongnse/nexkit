@@ -5,9 +5,9 @@
 Fixes for runs that GitHub's API rate limit, a lost dispatch or a report run again left waiting for
 a person, found while NexKit 7.4.0 ran on its own repository. Sweeps spend fewer API calls, budgets
 count only rounds that ran, and a plan can name the issues it waits for. The engine names the reason
-of each refusal and each wait for a person. The protocol is 1.10, and the state document's schema
-version is 8, which a pin moved back to an earlier release refuses. NexKit's releases now ship first
-as prereleases.
+of each refusal and each wait for a person, and replies word it. The protocol is 1.10, and the state
+document's schema version is 8, which a pin moved back to an earlier release refuses. NexKit's
+releases now ship first as prereleases.
 
 - A `report` that GitHub stops at any of its calls, and that `report-wait` runs again in the same
   run, ends as one that nothing stopped (#1686, #1726, #1687, #1725, #1688, #1731, #1722, #1741,
@@ -23,7 +23,15 @@ as prereleases.
   longer names the usage limit (#1709, #1724). While `report` waits in its job, the round's comment
   shows the ⏸️ line (#1712, #1782). A report whose try after the reset fails another way is paused
   and started again by the sweep, and a paused fix round starts again as a review of its pushed
-  commit (#1723, #1742). See [Resuming after the reset](docs/usage-limits.md#resuming-after-the-reset).
+  commit (#1723, #1742). A writer's command that the rate limit stops in `route` gets no reply and
+  no failed job: it waits for a reset at most 45 minutes away in the same run, and pauses until a
+  later or unknown reset, then starts again (#1783, #1839, #1784, #1846). See
+  [Resuming after the reset](docs/usage-limits.md#resuming-after-the-reset).
+- An approval, a confirmation of criteria or a plan edit that a GitHub error stops in `route` is
+  no longer dropped. A rate limit, a server error or a failed connection shows a waiting line where
+  the person acted and carries the action out once more in the same job, and any other error, or a
+  second stop, replies there with the error and the step to approve again (#1849, #1855, #1850,
+  #1876). See [Failure handling](docs/failure-handling.md#failure-handling).
 - A rate limit, a server error or a dropped connection while NexKit reads the issues above a part
   of a split no longer refuses the part's merge. A round's report runs again after its wait and
   merges (#1802, #1809), and a merge that a sweep or an approval tries again waits as
@@ -32,7 +40,9 @@ as prereleases.
 - A sweep, `step` run or waiting run that GitHub never starts is sent once more by the job that sent
   it, within about 3 minutes, instead of waiting for a later sweep or the hourly run (#1748,
   #1752). A sweep or waiting run lost twice fails its job with an error that names a GitHub Actions
-  outage. Every dispatch goes through one sender (#1728, #1746). See
+  outage. A sweep's `step` run lost twice makes its issue wait for a person with the reason
+  `outage`, and `notify` is mentioned once (#1749, #1857). Every dispatch goes through one sender
+  (#1728, #1746). See
   [Replaced sweeps and lost steps](docs/work-without-a-command.md#replaced-sweeps-and-lost-steps).
 - A sweep saves what it read, with each answer's ETag, as the `nexkit-sweep-reads` artifact, and
   the next sweep loads it after a check of where it came from, so an item that did not change costs
@@ -51,7 +61,9 @@ as prereleases.
   after a person's push is no longer lost (#1703, #1740). A move of the base branch stops a round in
   its review, as it stopped one in its checks, and the next round starts at once (#1813, #1820). A
   pull request that waits for the default branch's failure is checked and reviewed again when the
-  wait ends, and counts no fix round (#1817, #1822). See
+  wait ends, and counts no fix round (#1817, #1822). Its round's comment is one short line that
+  names the failing checks and the `nexkit:ci` issue, says there is nothing to do, and mentions
+  nobody (#1818, #1851). See
   [When the base branch moves](docs/base-branch.md#failing-checks-the-default-branch-has).
 - A plan can name open issues that must close first. Autopilot marks the issue, or each part of a
   split, *blocked by* them and starts nothing until they close (#1805, #1821, #1804, #1811). A
@@ -67,11 +79,22 @@ as prereleases.
   *Needs a person* from the stored state alone, worded by one table (#1698, #1710). Protocol 1.10
   adds `reason`, `waitFor` and `updateWithheld` to the `step` answer, `cause` to `needPerson`,
   `refused` to a close's result, `limit.for` to `actionLost`, and `prerequisites` and `waits_for`
-  to the plan and implement results. See [Local commands](docs/commands.md#local-commands).
-- Each release ships first as the prerelease `vX.Y.Z-rc.N`, which NexKit's own repository runs
-  before the release is published on the same commit (#1837, #1838). `nexkit status` and
-  `nexkit doctor` fetch a pinned prerelease as a release. See
+  to the plan and implement results. The reply to a refused command, and the log line of a refused
+  conflict round, are worded from the engine's reason alone and read no stored state (#1672, #1856,
+  #1673, #1858). See [Local commands](docs/commands.md#local-commands).
+- `nexkit doctor` asks to remove a `pull_request_target` trigger from the caller workflow, such as
+  the one that the 7.5.0 prereleases asked for. GitHub refuses that trigger on public repositories
+  unless an Actions policy allows it, so its runs never start (#1903, #1912). See
+  [Stopping a round in its checks or review](docs/events-that-start-work.md#stopping-a-round-in-its-checks-or-review).
+- Each release ships first as the prerelease `vX.Y.Z-rc.N`, and the release is published on the
+  same commit once the sandbox's scenarios passed on the prerelease (#1837, #1838, #1893, #1895).
+  `nexkit status` and `nexkit doctor` fetch a pinned prerelease as a release. See
   [Which release a local command runs](docs/commands.md#which-release-a-local-command-runs).
+
+<!-- Left out: #1691, #1692, cc1093e, #1720, #1751, #1693, #1759, #1781, #1786, #1800, #1812, #1828,
+#1825, #1842, #1843, #1845, #1847, #1848, #1852, #1854, #1880, #1881, #1882, #1883, #1885, #1884,
+#1887, #1890, #1889, #1891, #1892, #1897, #1898, #1899, #1901, #1902, #1814, #1823, #1815,
+#1853 -->
 
 ## 7.4.0
 

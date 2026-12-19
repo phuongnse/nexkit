@@ -45,6 +45,7 @@ from nexkit import (
 from nexkit.checks import check_matrix
 from nexkit.github import GitHubError
 from nexkit.maintain import (
+    held_action,
     limited_command,
     longest_reach,
     maintain,
@@ -63,6 +64,9 @@ from nexkit.route import (
     queue_item,
     route,
     skip_unaffected,
+)
+from nexkit.route import (
+    HELD as HELD_TASK,
 )
 from nexkit.state import (
     ACTIONS_BOT,
@@ -252,6 +256,10 @@ class Pipeline:
         # when they are sent: each ends as a completed run that lists no job. `lost_dispatches`
         # holds the dispatches it dropped, and `watched` the lines of every job's check.
         self.lose = collections.Counter()
+        # The seconds that each `maintain` job slept for a held action (`held_sleep`), and what a
+        # test does at each sleep, such as clearing the fault that GitHub answers with.
+        self.slept = []
+        self.on_sleep = None
         self.lost_dispatches = []
         self.watched = []
         # When on, a newer `autopilot` dispatch replaces each earlier one that still waits to
@@ -371,13 +379,36 @@ class Pipeline:
                     {"name": "item", "status": "completed", "conclusion": "cancelled"}
                 ]
 
+    def held_sleep(self, seconds):
+        """The sleep of a `maintain` job that waits for GitHub (`held_action`): it records the
+        seconds, lets the test change GitHub, and moves the clock by them. It never sleeps."""
+        self.slept.append(seconds)
+        if self.on_sleep:
+            self.on_sleep(seconds)
+        self.clock.move(timedelta(seconds=seconds))
+
+    def maintained_by(self, decision):
+        """The `maintain` job of `decision`, as a job that checks what it sent (`job`): a held
+        action sleeps through `held_sleep`."""
+        if decision.get("task") == HELD_TASK:
+            return self.job(
+                lambda: held_action(
+                    self.gh, self.cfg, decision, "nexkit.yml", "main", sleep=self.held_sleep
+                )
+            )
+        return self.job(
+            lambda: maintain(
+                self.gh, decision, self.cfg, workflow="nexkit.yml", ref="main", alerts=self.alerts
+            )
+        )
+
     def job(self, work):
         """Play the end of a job that sent dispatches: `work` runs with a record of its own,
         then the job checks what it sent (`dispatches.watch`) and sends a lost run once more.
         Returns what `work` returned. The lines of the check go to `watched`."""
         with dispatches.scope():
             out = work()
-            self.watched.extend(dispatches.watch(self.gh))
+            self.watched.extend(dispatches.watch(self.gh, cfg=self.cfg))
         return out
 
     def issue(self, number, **kw):
@@ -481,14 +512,12 @@ class Pipeline:
         decision = route(self.gh, "workflow_dispatch", {}, dispatch["inputs"])
         if decision["action"] == "none":
             # As `nexkit route` ends it: a step with nothing to do, such as an approval of a
-            # commit that is no longer the head.
+            # commit that is no longer the head. It replies where the decision names a place.
+            if decision.get("reply_to"):
+                self.gh.comment(decision["reply_to"], decision["reason"])
             self.gh.runs[run_id] = {"status": "completed"}
             return
-        lines = self.job(
-            lambda: maintain(
-                self.gh, decision, self.cfg, workflow="nexkit.yml", ref="main", alerts=self.alerts
-            )
-        )
+        lines = self.maintained_by(decision)
         # A split that GitHub refused in part still starts the sweep, and so does a revised one.
         starts = ("Split #", "Could not split #", "Revised the split of #")
         if any(line.startswith(starts) for line in lines):
@@ -572,10 +601,11 @@ class Pipeline:
         }
         decision = route(self.gh, "issue_comment", event, cfg=self.cfg)
         if decision["action"] != "maintain":
+            # `nexkit route` replies where the decision names a place.
+            if decision.get("reply_to"):
+                self.gh.comment(decision["reply_to"], decision["reason"])
             return [decision["reason"]]
-        return self.job(
-            lambda: maintain(self.gh, decision, self.cfg, workflow="nexkit.yml", ref="main")
-        )
+        return self.maintained_by(decision)
 
     def waited(self, inputs):
         """The waiting run, as a job that checks what it sent (`job`)."""
@@ -1762,6 +1792,45 @@ class ScenarioTests(unittest.TestCase):
         self.assertNotEqual(lost["run_id"], again["run_id"])
         self.assertEqual(pipe.gh.issues[5]["state"], "closed")
 
+    def test_a_step_that_github_never_starts_twice_makes_its_issue_wait_for_a_person(self):
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                # The sweep after the plan sends the step that starts `go`: lose it and its resend.
+                pipe.lose["step"] = 2
+                return plan()
+            return done()
+
+        pipe = Pipeline(self, config(), script)
+        pipe.issue(5)
+        autopilot.request(pipe.gh, "nexkit.yml", "main")
+        pipe.drain()
+        self.assertEqual([(c, n) for c, n, _ in pipe.played], [("plan", 5)])
+        lost = [d for d in pipe.lost_dispatches if d["inputs"]["command"] == "step"]
+        self.assertEqual(len(lost), 2)
+        self.assertEqual(lost[0]["inputs"], lost[1]["inputs"])
+        self.assertEqual(lost[0]["inputs"]["number"], "5")
+        self.assertEqual(pipe.gh.issues[5]["state"], "open")
+        stored = item_state.read(pipe.gh, 5)[1]
+        self.assertEqual(stored["state"], "failed")
+        self.assertEqual(stored["attention"]["reason"], "outage")
+        [mention] = pipe.gh.comments_matching(5, "@olivia")
+        self.assertIn("githubstatus.com", mention["body"])
+        self.assertIn("`/nexkit plan`", mention["body"])
+        self.assertTrue(any("waits for a person" in line for line in pipe.watched))
+        # Later sweeps send no step and mention no one again: it waits for a person.
+        steps = len([d for d in pipe.gh.dispatches if d["inputs"]["command"] == "step"])
+        for _ in range(2):
+            pipe.later(timedelta(hours=7))
+            autopilot.request(pipe.gh, "nexkit.yml", "main")
+            pipe.drain()
+        self.assertEqual(
+            len([d for d in pipe.gh.dispatches if d["inputs"]["command"] == "step"]), steps
+        )
+        self.assertEqual([(c, n) for c, n, _ in pipe.played], [("plan", 5)])
+        self.assertEqual(len(pipe.gh.comments_matching(5, "@olivia")), 1)
+        self.assertEqual(pipe.gh.issues[5]["state"], "open")
+        pipe.check(quiet=True)
+
     def test_a_sweep_that_report_sends_and_github_never_ran_is_sent_again(self):
         ends = []
         for lose in (0, 1):
@@ -1856,6 +1925,49 @@ class ScenarioTests(unittest.TestCase):
         body = "<!-- nexkit:workflow audit.yml 900 -->\nStale docs."
         pipe.issue(5, body=body, user=ACTIONS_BOT)["created_at"] = "2026-11-01T10:05:00Z"
         self.assertEqual(pipe.play(), [("plan", 5), ("go", 5)])
+        self.assertEqual(pipe.gh.issues[5]["state"], "closed")
+
+    def test_an_issue_a_watched_workflow_opened_is_planned_after_its_run_passes(self):
+        def script(pipe, inputs):
+            return plan() if inputs["command"] == "plan" else done()
+
+        cfg = config(
+            autopilot={"trusted_workflows": ["audit.yml"], "watch_workflows": ["audit.yml"]}
+        )
+        pipe = Pipeline(self, cfg, script)
+        run = {
+            "id": 900,
+            "path": ".github/workflows/audit.yml",
+            "head_branch": "main",
+            "head_repository": {"full_name": "acme/app"},
+            "event": "schedule",
+            "status": "completed",
+            "conclusion": "success",
+            "run_attempt": 1,
+            "head_sha": "e" * 40,
+            "html_url": "https://github.com/acme/app/actions/runs/900",
+            "created_at": "2026-11-01T10:00:00Z",
+            "updated_at": "2026-11-01T10:10:00Z",
+        }
+        pipe.gh.runs[900] = run
+        pipe.gh.workflow_history["audit.yml"] = [run]
+        body = "<!-- nexkit:workflow audit.yml 900 -->\nStale docs."
+        # The Actions token sends no issues event, so nothing starts a sweep yet.
+        pipe.issue(5, body=body, user=ACTIONS_BOT)["created_at"] = "2026-11-01T10:05:00Z"
+        self.assertEqual(pipe.gh.dispatches, [])
+        # The end of the audit's run does.
+        event = {
+            "action": "completed",
+            "workflow_run": {"id": 900, "path": ".github/workflows/audit.yml"},
+        }
+        decision = route(pipe.gh, "workflow_run", event)
+        lines = pipe.job(
+            lambda: maintain(pipe.gh, decision, pipe.cfg, workflow="nexkit.yml", ref="main")
+        )
+        self.assertEqual(lines, ["Started an autopilot sweep."])
+        pipe.drain()
+        self.assertEqual(pipe.played[0][:2], ("plan", 5))
+        pipe.play()
         self.assertEqual(pipe.gh.issues[5]["state"], "closed")
 
     def test_an_issue_whose_marker_fails_waits_for_a_person_and_says_why(self):
@@ -3897,6 +4009,147 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(pipe.approve(), ["#6: sent @olivia's approval to #5's queue."])
         pipe.drain()
         self.assertEqual(pipe.gh.merged, [(6, "e" * 40, "squash")])
+
+    def test_an_approval_that_a_github_error_stops_gets_a_reply_and_the_next_approval_merges(self):
+        def script(pipe, inputs):
+            return plan() if inputs["command"] == "plan" else done()
+
+        pipe = Pipeline(self, config(), script)
+        pipe.issue(5)
+        pipe.gh.review_states[6] = {"decision": "REVIEW_REQUIRED"}
+        pipe.gh.files["CODEOWNERS"] = "* @olivia\n"
+        pipe.gh.pr_files[6] = [{"filename": "app.py", "additions": 3, "deletions": 1}]
+        pipe.gh.merge_error = GitHubError(405, "Waiting on code owner review from olivia.")
+        self.assertEqual(pipe.play(), [("plan", 5), ("go", 5)])
+        self.assertEqual(pipe.played[-1][2], "merge_refused")
+        pipe.gh.merge_error = None
+        # GitHub answers 404 when the approval's `step` run reads the review back.
+        pipe.gh.reviews_errors[6] = GitHubError(404, "Not Found")
+        before = len(pipe.gh.comments(6))
+        self.assertEqual(pipe.approve(), ["#6: sent @olivia's approval to #5's queue."])
+        pipe.drain()
+        [reply] = pipe.gh.comments(6)[before:]
+        self.assertIn("Not Found", reply["body"])
+        self.assertIn("Approve pull request #6 again", reply["body"])
+        self.assertNotIn("@olivia", reply["body"])
+        self.assertEqual(pipe.gh.merged, [])
+        # Approving again, once GitHub answers, merges the pull request.
+        del pipe.gh.reviews_errors[6]
+        self.assertEqual(pipe.approve(), ["#6: sent @olivia's approval to #5's queue."])
+        pipe.drain()
+        self.assertEqual(len(pipe.gh.merged), 1)
+
+    def held_pipe(self):
+        """Issue 5 planned and implemented, with its pull request 6 waiting for an approval."""
+
+        def script(pipe, inputs):
+            return plan() if inputs["command"] == "plan" else done()
+
+        pipe = Pipeline(self, config(), script)
+        pipe.issue(5)
+        pipe.gh.review_states[6] = {"decision": "REVIEW_REQUIRED"}
+        pipe.gh.files["CODEOWNERS"] = "* @olivia\n"
+        pipe.gh.pr_files[6] = [{"filename": "app.py", "additions": 3, "deletions": 1}]
+        pipe.gh.merge_error = GitHubError(405, "Waiting on code owner review from olivia.")
+        self.assertEqual(pipe.play(), [("plan", 5), ("go", 5)])
+        pipe.gh.merge_error = None
+        return pipe
+
+    @staticmethod
+    def stopped_by_the_limit(minutes=5):
+        reset = datetime.now(UTC) + timedelta(minutes=minutes)
+        return GitHubError(403, "API rate limit exceeded for installation", reset)
+
+    @staticmethod
+    def comment_counts(pipe):
+        return {number: len(pipe.gh.comments(number)) for number in (5, 6)}
+
+    def assert_nobody_asked(self, pipe, before, waiting, place=6):
+        """The waiting line shows once at `place`, and no comment written since `before` (the
+        counts of `comment_counts`) on the issue or the pull request mentions the writer or asks
+        for an approval."""
+        lines = [c["body"] for c in pipe.gh.comments(place) if "Nothing to do." in c["body"]]
+        self.assertEqual(len(lines), 1, lines)
+        self.assertIn(waiting, lines[0])
+        self.assertIn("GitHub's API rate limit, which resets at", lines[0])
+        for number in (5, 6):
+            for comment in pipe.gh.comments(number)[before[number] :]:
+                body = comment["body"]
+                self.assertIsNone(re.search(r"(?<!`)@olivia", body), body)
+                self.assertNotIn("Approve pull request", body)
+                self.assertNotIn("Approve the NexKit pull request", body)
+
+    def test_an_approval_that_the_rate_limit_stops_waits_and_merges_with_no_new_approval(self):
+        pipe = self.held_pipe()
+        pipe.gh.reviews_errors[6] = self.stopped_by_the_limit()
+        seen = []
+
+        def sleep(seconds):
+            # The waiting line is on the pull request before the job sleeps.
+            seen.append([c["body"] for c in pipe.gh.comments(6) if "Nothing to do." in c["body"]])
+            del pipe.gh.reviews_errors[6]
+
+        pipe.on_sleep = sleep
+        before = self.comment_counts(pipe)
+        self.assertEqual(pipe.approve(), ["#6: sent @olivia's approval to #5's queue."])
+        pipe.drain()
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(len(seen[0]), 1)
+        self.assertEqual(len(pipe.slept), 1)
+        self.assertGreater(pipe.slept[0], 4 * 60)
+        self.assertEqual(len(pipe.gh.merged), 1)
+        self.assert_nobody_asked(pipe, before, "An approval of pull request #6 waits for")
+
+    def test_a_confirmation_that_the_rate_limit_stops_waits_and_merges(self):
+        pipe = reviewed_with(self, ("met", "unverifiable"))
+        self.assertEqual(
+            pipe.tick(1), ["#6: sent the confirmations of the criteria to #5's queue."]
+        )
+        pipe.gh.pull_errors[6] = self.stopped_by_the_limit()
+        pipe.on_sleep = lambda seconds: pipe.gh.pull_errors.clear()
+        before = self.comment_counts(pipe)
+        pipe.drain()
+        self.assertEqual(len(pipe.slept), 1)
+        self.assertGreater(pipe.slept[0], 4 * 60)
+        self.assertEqual(len(pipe.gh.merged), 1)
+        self.assert_nobody_asked(
+            pipe, before, "A confirmation of criteria on pull request #6 waits for"
+        )
+
+    def test_a_plan_edit_that_the_rate_limit_stops_waits_and_merges(self):
+        pipe = reviewed_with(self, ("met", "unverifiable"))
+        before = self.comment_counts(pipe)
+        pipe.gh.comments_errors[5] = self.stopped_by_the_limit()
+        pipe.on_sleep = lambda seconds: pipe.gh.comments_errors.clear()
+        # The edit's own run waits for the reset and sends the step, which merges.
+        pipe.tick(1)
+        self.assertEqual(len(pipe.slept), 1)
+        self.assertGreater(pipe.slept[0], 4 * 60)
+        # The line shows where the person edited: on the issue.
+        [line] = [c["body"] for c in pipe.gh.comments(5) if "Nothing to do." in c["body"]]
+        self.assertIn("An edit of the plan of #5 waits for GitHub's API rate limit", line)
+        pipe.drain()
+        self.assertEqual(len(pipe.gh.merged), 1)
+        self.assert_nobody_asked(pipe, before, "An edit of the plan of #5 waits for", place=5)
+
+    def test_a_stop_of_the_retry_gets_the_reply_with_the_reset_and_runs_no_third_time(self):
+        pipe = self.held_pipe()
+        error = self.stopped_by_the_limit()
+        pipe.gh.reviews_errors[6] = error
+        before = len(pipe.gh.comments(6))
+        pipe.approve()
+        pipe.drain()
+        # The fault stays: the limit stops the retry again.
+        self.assertEqual(len(pipe.slept), 1)
+        self.assertEqual(pipe.gh.merged, [])
+        written = [c["body"] for c in pipe.gh.comments(6)[before:]]
+        [waiting] = [b for b in written if "Nothing to do." in b]
+        self.assertIn("An approval of pull request #6 waits for", waiting)
+        [reply] = [b for b in written if "Approve pull request #6 again" in b]
+        self.assertIn(f"resets at {error.reset:%H:%M} UTC", reply)
+        self.assertNotIn("@olivia", reply)
+        self.assertEqual(len(written), 2)
+        self.assertEqual(len(pipe.slept), 1)
 
     def test_an_owner_who_approves_and_merges_at_once_gets_no_mention(self):
         def script(pipe, inputs):
@@ -9714,19 +9967,20 @@ class LostAgentRunTest(unittest.TestCase):
         self.lost(pipe)
         doc = self.stored(pipe)
         [action] = [a for a in doc["pending"] if a["kind"] == "runAgent"]
-        action["started"] = True
-        with mock.patch.object(host, "stored", lambda *args: (None, doc)):
-            reason = host.command_refusal(pipe.gh, pipe.cfg, 5, "fix", pull=6)
+        why = {"reason": "running", "waitFor": {**action, "started": True}}
+        reason = host.command_refusal(pipe.gh, pipe.cfg, 5, "fix", pull=6, why=why)
         self.assertIn(action["id"], reason)
         self.assertIn("is running", reason)
         self.assertNotIn("lost_after_minutes", reason)
         self.assertNotIn("/nexkit plan", reason)
 
-    def test_a_refusal_with_nothing_pending_names_the_state(self):
+    def test_a_refusal_with_nothing_pending_names_the_engines_cause_not_the_state(self):
         pipe = self.pipeline()
         round_stored(pipe.gh, pipe.cfg, 5, 6, state="accepting")
-        reason = host.command_refusal(pipe.gh, pipe.cfg, 5, "fix", pull=6)
-        self.assertIn("while the item is `accepting`", reason)
+        decision = self.refused(pipe, "/nexkit fix x")
+        reason = decision["reason"]
+        self.assertIn(host.REFUSAL_WORDS["wrongState"], reason)
+        self.assertNotIn("`accepting`", reason)
         # The engine starts no fix while the item is `accepting`: the reply names the merge, and a
         # push followed by a review, which does start.
         self.assertIn("merge the pull request yourself", reason)

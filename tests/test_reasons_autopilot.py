@@ -125,6 +125,9 @@ CASES = {
     ("host", "_lost_attention", "do", 1): [
         ("outage", ("check and post the command",)),
     ],
+    ("autopilot", "step_lost", "<expr>", 1): [
+        ("step_lost_twice", ("check and post the command",)),
+    ],
     ("autopilot", "_unrun", "<expr>", 1): [
         ("unrun_waits_for_an_approval", ("approve it", "review it")),
     ],
@@ -725,6 +728,30 @@ class WaitCases(test_autopilot.AnswerAndSplitCase):
         step = self.assessed_at(5, datetime.now(UTC))
         do = autopilot.OUTAGE_DO.format(command="`/nexkit plan`")
         # Actions works again: the runs of the fake are ended, then the command is posted.
+        return step["reason"], do, self.posted("plan")
+
+    def step_lost_twice(self, option):
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                # The sweep after the plan loses the step that starts `go`, and its resend.
+                pipe.lose["step"] = 2
+                return test_scenarios.plan()
+            return test_scenarios.done()
+
+        pipe = self.use(test_scenarios.Pipeline(self, test_scenarios.config(), script))
+        pipe.issue(5)
+        waits, carry_out = [], autopilot.carry_out
+
+        def carrying(gh, cfg, step, *rest):
+            waits.append(step)
+            return carry_out(gh, cfg, step, *rest)
+
+        with mock.patch.object(autopilot, "carry_out", carrying):
+            autopilot.request(pipe.gh, "nexkit.yml", "main")
+            pipe.drain()
+        [step] = [one for one in waits if one["state"] == "waits"]
+        # The item is `failed`, which takes no `/nexkit go`: a person plans it again.
+        do = autopilot.OUTAGE_DO.format(command="`/nexkit plan`")
         return step["reason"], do, self.posted("plan")
 
     # The helpers of `LostAgentRunTest` that leave a fix run that never started.

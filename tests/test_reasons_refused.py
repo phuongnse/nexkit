@@ -252,60 +252,93 @@ class CommandRefusalTests(Case):
     """The reply to a command that started nothing, without a pull request, never names the
     command it replies to."""
 
-    def doc(self, **run):
-        pending = [{"kind": "runAgent", "id": "a1.1", "stage": "plan", "changeVersion": None}]
-        pending[0].update(run)
-        return {"state": "planning", "pending": pending}
+    def run_named(self, kind="runAgent", **fields):
+        """The action that the engine's `waitFor` names: an agent run, or checks."""
+        if kind == "runChecks":
+            return {"kind": kind, "id": "a2.1", "changeVersion": "c" * 40, **fields}
+        return {"kind": kind, "id": "a1.1", "stage": "plan", "changeVersion": None, **fields}
 
-    def refusal(self, command, doc=None, taken=False):
+    def why(self, code, run=None):
+        return {"reason": code, **({"waitFor": run} if run else {})}
+
+    def refusal(self, command, why=None, taken=False):
         gh = self.item()
-        found = (None, doc) if doc is not None else host.stored(gh, self.cfg, 5)
-        with (
-            mock.patch.object(host, "stored", lambda *args: found),
-            mock.patch.object(host, "item_taken", lambda *args: taken),
-        ):
-            return host.command_refusal(gh, self.cfg, 5, command)
+        with mock.patch.object(host, "item_taken", lambda *args: taken):
+            return host.command_refusal(gh, self.cfg, 5, command, None, why)
 
     def test_it_never_names_the_command_that_it_replies_to(self):
         cases = {
-            "nothing pending": None,
-            "a run that is running": self.doc(started=True),
-            "a run that has not started": self.doc(started=False),
+            "no reason": None,
+            "nothing pending": self.why("wrongState"),
+            "a run that is running": self.why("running", self.run_named(started=True)),
+            "a run that has not started": self.why("notStarted", self.run_named()),
         }
         for command in ("plan", "go"):
-            for label, doc in cases.items():
+            for label, why in cases.items():
                 for taken in (False, True):
                     with self.subTest(command=command, case=label, taken=taken):
-                        reply = self.refusal(command, doc, taken)
+                        reply = self.refusal(command, why, taken)
                         self.assertNotIn(command, reasons.steps(reply))
 
     def test_a_go_with_nothing_pending_names_plan_and_plan_starts(self):
-        reply = self.refusal("go")
+        reply = self.refusal("go", self.why("wrongState"))
         self.assertEqual(reasons.steps(reply), ["plan"])
         self.assertStarts(self.each_step(self.item, reply, None), ["plan"])
 
     def test_a_plan_with_nothing_pending_says_to_report_an_issue(self):
-        reply = self.refusal("plan")
-        self.assertIn("report a NexKit issue", reply)
-        self.assertEqual(reasons.steps(reply), [])
+        for why in (None, self.why("wrongState")):
+            reply = self.refusal("plan", why)
+            self.assertIn("report a NexKit issue", reply)
+            self.assertEqual(reasons.steps(reply), [])
+
+    def test_the_cause_is_in_words_and_never_the_name_of_a_state(self):
+        reply = self.refusal("plan", self.why("changeMissing"))
+        self.assertIn(host.REFUSAL_WORDS["changeMissing"], reply)
 
     def test_a_run_that_is_running_is_waited_for(self):
-        reply = self.refusal("plan", self.doc(started=True))
+        reply = self.refusal("plan", self.why("running", self.run_named(started=True)))
         self.assertIn("wait for the plan run", reply)
         self.assertIn("is running", reply)
 
+    def test_checks_that_are_running_are_named_as_checks_of_their_commit(self):
+        run = self.run_named("runChecks", started=True)
+        reply = self.refusal("fix", self.why("running", run))
+        self.assertIn("wait for the checks `a2.1` of `ccccccc` to end", reply)
+
     def test_a_run_that_has_not_started_waits_for_the_sweep_of_autopilot_or_is_reported(self):
-        doc = self.doc(started=False)
-        self.assertIn("autopilot sweep", self.refusal("plan", doc, taken=True))
-        self.assertNotIn("autopilot sweep", self.refusal("plan", doc, taken=False))
-        self.assertIn("report a NexKit issue", self.refusal("plan", doc, taken=False))
+        why = self.why("notStarted", self.run_named())
+        self.assertIn("autopilot sweep", self.refusal("plan", why, taken=True))
+        self.assertNotIn("autopilot sweep", self.refusal("plan", why, taken=False))
+        self.assertIn("report a NexKit issue", self.refusal("plan", why, taken=False))
+
+    def test_checks_that_have_not_started_are_no_run_for_the_sweep(self):
+        why = self.why("notStarted", self.run_named("runChecks"))
+        reply = self.refusal("plan", why, taken=True)
+        self.assertNotIn("autopilot sweep", reply)
+        self.assertIn("report a NexKit issue", reply)
+        gh = self.item(PULL)
+        with mock.patch.object(host, "item_taken", lambda *args: True):
+            reply = host.command_refusal(gh, self.cfg, 5, "review", PULL, why)
+        self.assertNotIn("autopilot sweep", reply)
+        self.assertIn("push a commit to pull request #6's branch", reply)
+        self.assertEqual(reasons.steps(reply, actions=True), ["review", "push"])
+
+    def test_a_running_plan_on_an_issue_with_a_pull_request_points_to_the_pull_request(self):
+        gh = self.item(PULL)
+        why = self.why("running", self.run_named("runAgent", stage="fix", started=True))
+        for command in ("plan", "go"):
+            reply = host.command_refusal(gh, self.cfg, 5, command, PULL, why)
+            self.assertIn("then use `/nexkit fix` on pull request #6", reply)
+            self.assertNotIn("comment the command again", reply)
+        reply = host.command_refusal(gh, self.cfg, 5, "fix", PULL, why)
+        self.assertIn("then comment the command again", reply)
 
     def test_with_a_pull_request_the_reply_names_the_steps_of_the_pull_request(self):
-        # A pull request with no run pending is `accepting` or `checking`, where the engine starts
-        # no fix: the reply names the merge, or a push followed by a review. The cases that follow
-        # these steps are in tests/test_reasons_command.py.
+        # A pull request with no run named is one where the engine starts no fix: the reply names
+        # the merge, or a push followed by a review. The cases that follow these steps are in
+        # tests/test_reasons_command.py.
         gh = self.item(PULL)
-        reply = host.command_refusal(gh, self.cfg, 5, "fix", PULL)
+        reply = host.command_refusal(gh, self.cfg, 5, "fix", PULL, {"reason": "wrongState"})
         self.assertTrue(reply.startswith(host.DECLINED_MERGE_DO.format(pull=PULL)))
         self.assertEqual(reasons.steps(reply), ["review"])
         self.assertEqual(reasons.steps(reply, actions=True), ["review", "merge", "push"])

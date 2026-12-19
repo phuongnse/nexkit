@@ -19,7 +19,7 @@ A sweep starts at each of these:
 - The end of every NexKit run, except one that waits for a usage limit or waits to run again after a transient error. A run that started the next automatic round itself starts none, while no finished run on the default branch needs one (see [CI on the default branch](ci-on-the-default-branch.md)). A run whose `report` did not finish starts one from its `finish` job. A run whose `route` refused a command NexKit started itself starts one from its `maintain` job. Both wait for the run to end.
 - A closed issue, whether a person or NexKit closed it. An issue that opens, is reopened or gets a milestone. A closed milestone: for the milestone scope, the issue comes into scope, or the next milestone becomes the scope.
 - An issue that gets or loses a label, and a writer's `/nexkit trust` on an issue, whose `maintain` run starts one.
-- A finished run on the default branch of a workflow in `merge.after_workflows` or `autopilot.watch_workflows`, through a `workflow_run` trigger, when it failed or was run again, or passed while a `bug` issue about its workflow is open (see [When a finished run is noticed](autopilot.md#when-a-finished-run-is-noticed)).
+- A finished run on the default branch of a workflow in `merge.after_workflows` or `autopilot.watch_workflows`, through a `workflow_run` trigger, whatever its conclusion (see [When a finished run is noticed](autopilot.md#when-a-finished-run-is-noticed)).
 - The hourly schedule, which catches anything the others missed.
 
 No sweep waits for new work: with nothing to start, a sweep ends.
@@ -116,7 +116,7 @@ A sweep is a `workflow_dispatch` with the command `autopilot`. Its `number` inpu
 
 Issue and milestone events other than a closed issue run in that group too, and each starts a sweep, even one that changes nothing in scope, such as a milestone event with the `null` scope, as it may have replaced a waiting sweep.
 
-A step that GitHub replaced leaves the issue as it was, so the next sweep sends it again. Its sender sends a step that GitHub never started again ([Failure handling](failure-handling.md#failure-handling)). The notice in [Done notices](#done-notices) comes from what GitHub shows, so a sweep that replaced a closed issue's sweep says it too.
+A step that GitHub replaced leaves the issue as it was, so the next sweep sends it again. Its sender sends a step that GitHub never started again, and when that one is lost too, an issue whose stored state holds an agent run that has not started waits for a person ([Failure handling](failure-handling.md#failure-handling)). The notice in [Done notices](#done-notices) comes from what GitHub shows, so a sweep that replaced a closed issue's sweep says it too.
 
 A dispatch that names no run, as on older GitHub Enterprise Servers, or whose run cannot be read, counts as lost after `autopilot.lost_after_minutes`. Only the first sweep after that time notices it: at the end of any NexKit run, or on the hourly schedule.
 

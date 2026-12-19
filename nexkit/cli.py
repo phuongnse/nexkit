@@ -308,8 +308,9 @@ def _take(gh, cfg, event_name, event):
     event, a state comment that someone else changed (a writer's `/nexkit plan` or `/nexkit go`
     then sets it aside in `route`, and stores the first state again), a state that cannot be
     stored, or GitHub failing while the sources are read, only warns: the run goes on. Raises
-    `item_state.Moved` when every write lost. Gives what `host.take` stored, [(event, actions)],
-    for `route` to carry out the run's own command from, or None when nothing was taken."""
+    `item_state.Moved` when every write lost. Gives what `host.take` stored,
+    [(event, actions, why)], for `route` to carry out the run's own command from, or None when
+    nothing was taken."""
     from . import host, item_state
     from .github import GitHubError
     from .route import limited_handover, queue_item
@@ -345,6 +346,16 @@ def limited_minutes(decision):
     if not reset or not at or reset - at > LIMITED_WAIT:
         return 0
     return max(0, int((reset - at).total_seconds() // 60))
+
+
+def held_minutes(decision):
+    """The whole minutes that the `maintain` job sleeps for a hand-over of `route.HELD`: those to
+    GitHub's rate limit reset (`limited_minutes`), or `route.HELD_WAIT` when GitHub gave none."""
+    from .route import HELD_WAIT
+
+    if decision["rate_limited"] and decision["reset"]:
+        return limited_minutes(decision)
+    return int(HELD_WAIT.total_seconds() // 60)
 
 
 def route_event(gh, loaded, problem, event_name, event):
@@ -395,7 +406,7 @@ def cmd_route(args):
     from .checks import all_skipped, check_jobs, check_matrix, sharded
     from .github import GitHubError
     from .maintain import TASKS, enabled, longest_reach
-    from .route import LIMITED, parse_command
+    from .route import HELD, LIMITED, parse_command
 
     gh = _gh()
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
@@ -462,6 +473,9 @@ def cmd_route(args):
         if decision["task"] == LIMITED:
             # The job sleeps until a near reset (`maintain.limited_command`), and a minute more.
             minutes = MAINTAIN_MINUTES + limited_minutes(decision) + 1
+        elif decision["task"] == HELD:
+            # The job sleeps until the reset or `HELD_WAIT` (`held_action`), and a minute more.
+            minutes = MAINTAIN_MINUTES + held_minutes(decision) + 1
         _output(action="maintain", decision=decision, config=cfg, maintain_timeout=str(minutes))
         return 0
     if decision["action"] == "none":
@@ -975,13 +989,14 @@ def cmd_publish(args):
     return 0
 
 
-def _watch(gh):
+def _watch(gh, cfg):
     """Check the sweeps, steps and waiting runs this job sent, and send a lost one once more.
-    A run lost twice that `dispatches.SECOND_LOSS` fails on fails the job."""
+    A run lost twice that `dispatches.SECOND_LOSS` fails on fails the job. A step lost twice
+    makes its issue wait for a person, which needs `cfg`."""
     from . import dispatches
 
     try:
-        lines = dispatches.watch(gh)
+        lines = dispatches.watch(gh, cfg=cfg)
     except dispatches.Lost as exc:
         for line in exc.lines:
             print(line)
@@ -999,10 +1014,11 @@ def cmd_report(args):
     try:
         gh = _gh()
         decision = _decision()
+        cfg = _config()
         outcome = report(
             gh,
             decision,
-            _config(),
+            cfg,
             json.loads(os.environ.get("NEXKIT_NEEDS") or "{}"),
             args.artifacts,
             workflow_ref=os.environ.get("GITHUB_WORKFLOW_REF", ""),
@@ -1017,7 +1033,7 @@ def cmd_report(args):
                 show_rate_limit(gh, decision, exc)
         raise
     print(json.dumps(outcome, indent=2))
-    _watch(gh)
+    _watch(gh, cfg)
     return 0
 
 
@@ -1057,6 +1073,7 @@ def cmd_maintain(args):
     workflow = workflow_file(os.environ.get("GITHUB_WORKFLOW_REF", ""))
     ref = os.environ.get("NEXKIT_DEFAULT_BRANCH") or gh.default_branch()
     # Only a sweep keeps its reads from one job to the next, and never the alerts client's.
+    cfg = _config()
     sweep = decision.get("task") == "sweep"
     path = os.environ.get("NEXKIT_SWEEP_READS") if sweep else None
     if sweep:
@@ -1065,14 +1082,14 @@ def cmd_maintain(args):
         lines = maintain(
             gh,
             decision,
-            _config(),
+            cfg,
             workflow=workflow,
             ref=ref,
             alerts=GitHub(token=token) if token else None,
         )
         for line in lines:
             print(line)
-        _watch(gh)
+        _watch(gh, cfg)
     finally:
         if path:
             print(stopped(save(gh, path)), flush=True)
@@ -1084,16 +1101,17 @@ def cmd_finish(args):
     from .report import workflow_file
 
     gh = _gh()
+    cfg = _config()
     lines = after_unreported(
         gh,
-        _config(),
+        cfg,
         workflow_file(os.environ.get("GITHUB_WORKFLOW_REF", "")),
         os.environ.get("NEXKIT_DEFAULT_BRANCH") or gh.default_branch(),
         os.environ["GITHUB_RUN_ID"],
     )
     for line in lines:
         print(line)
-    _watch(gh)
+    _watch(gh, cfg)
     return 0
 
 

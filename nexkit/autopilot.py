@@ -396,10 +396,12 @@ def after_unreported(gh, cfg, workflow, ref, run_id):
 
 
 def after_ci_run(gh, cfg, decision, workflow, ref):
-    """Start a sweep after a run of another workflow finished, when it is a run of a
-    workflow that sweeps watch (`watched_workflows`) on the default branch `ref` that a
-    sweep acts on. A run whose event never came is noticed at the end of the next NexKit
-    run (`after_run`)."""
+    """Request a sweep after a run of another workflow finished, whatever its conclusion,
+    when it is a run of a workflow that sweeps watch (`watched_workflows`) on the default
+    branch `ref`. A workflow may open issues with the Actions token, which sends no
+    `issues` event, so a run that passed needs a sweep too. The `nexkit-autopilot` group
+    merges the requests that wait. A run whose event never came is noticed at the end of
+    the next NexKit run (`after_run`)."""
     name = decision.get("workflow")
     if name not in watched_workflows(cfg):
         return [f"`{name}` is in neither merge.after_workflows nor autopilot.watch_workflows."]
@@ -407,8 +409,6 @@ def after_ci_run(gh, cfg, decision, workflow, ref):
         run = gh.workflow_run(int(decision["run"]))
         if run.get("head_branch") != ref or not on_default_branch(gh, run):
             return [f"The run of `{name}` did not test `{ref}`."]
-        if not _acts_on(run, lambda: name in open_bugs(gh)):
-            return [f"`{name}` passed on `{ref}`; a sweep has nothing to do for it."]
     except (GitHubError, KeyError, TypeError, ValueError) as exc:
         return [f"Could not read the run of `{name}`: {exc}"]
     return request_safely(gh, cfg, workflow, ref)
@@ -6134,6 +6134,62 @@ def step(gh, cfg, number, workflow, ref):
     if lines:
         return lines
     return [f"Autopilot: #{number} {one['state']}: {one.get('reason', '')}; nothing to do."]
+
+
+def step_lost(gh, cfg, entry):
+    """Lines for the job log, after GitHub never started a `step` run twice in a row. The job
+    that sent it calls this from outside the issue's queue, where nothing runs in an outage
+    (`dispatches.SECOND_LOSS`). A step that a sweep sent, which has no `note` and the `auto` of
+    autopilot, for an issue whose stored state holds an agent run that never started, makes the
+    issue wait for a person: the engine answers that this run is lost for good
+    (`host.step_lost`), the job stores that answer, and the wait is carried out as a sweep
+    carries out any: it names the outage and the command to post, and `notify` is mentioned
+    once for this run (`carry_out`). Any other step is left to the next sweep, with the line of
+    `dispatches.left`: one with a note, which approves, ends a part or resumes something other
+    than an agent run; one for an issue with no state comment or no run that never started,
+    which the engine has no action to lose for; and one that the engine or GitHub refuses."""
+    from .host import Refused
+    from .host import step_lost as engine_step_lost
+
+    inputs = entry["inputs"]
+    left = [dispatches.left(entry)]
+    if inputs.get("note") or inputs.get("auto") != AUTO or not str(inputs.get("number")).isdigit():
+        return left
+    number = int(inputs["number"])
+    try:
+        found = engine_step_lost(gh, cfg, number, datetime.now(UTC))
+        if found is None:
+            return left
+        action, _ = found
+        issue = gh.issue(number)
+        pull = nexkit_pulls(gh).get(number)
+        stage = action["stage"]
+        # The item is `failed`, which takes no `/nexkit go`: the engine's refusal of it names
+        # `/nexkit plan`, which plans the item again.
+        command = "plan" if stage == "implement" else UNRUN_COMMAND.get(stage, "plan")
+        where = f" on pull request #{pull}" if pull and stage in ("fix", "review") else ""
+        command = f"`/nexkit {command}`{where}"
+        why = (
+            f"GitHub never started the step that carries out the {stage} run `{action['id']}`, "
+            "twice in a row, as in an outage of GitHub Actions"
+        )
+        step = _step(
+            issue,
+            "waits",
+            person(OUTAGE_DO.format(command=command), why),
+            **({"pull": pull} if pull else {}),
+        )
+        step["mentioned"] = mentioned_for(
+            action["id"], gh.comments(number), gh.comments(pull) if pull else []
+        )
+        lines = carry_out(gh, cfg, step, entry["workflow"], entry["ref"])
+    except (Refused, GitHubError) as exc:
+        return [*left, f"Could not make #{number} wait for a person: {exc}"]
+    return [
+        f"GitHub never started the step for #{number} twice, as in an outage of GitHub Actions: "
+        "the issue waits for a person.",
+        *lines,
+    ]
 
 
 def send_step(gh, step, workflow, ref, sent):

@@ -6,11 +6,11 @@ import json
 import os
 import tempfile
 import unittest
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
-from nexkit import autopilot, cli, host, item_state, protocol, report, status
+from nexkit import autopilot, cli, host, item_state, protocol, report, scaffold, status
 from nexkit.config import CONFIG_PATH
 from nexkit.github import GitHubError
 from nexkit.state import PLAN_MARKER, profile_record, render_run
@@ -684,6 +684,104 @@ class StatusTests(unittest.TestCase):
         code, out, err = self.status("--local-config")
         self.assertEqual((code, out), (1, ""))
         self.assertIn("Missing .nexkit/config.json", err)
+
+
+class ScheduleTests(unittest.TestCase):
+    """What `status` says of the workflow's state and its newest scheduled run."""
+
+    def setUp(self):
+        self.gh = FakeGitHub()
+        self.now = datetime.now(UTC)
+
+    def workflow(self, state, ago, cron=None):
+        """The workflow in `state`, its newest scheduled run `ago` old (None: no run)."""
+        text = scaffold.workflow_text("acme/kit", "v1.0.0", "main")
+        if cron:
+            text = text.replace('"23 * * * *"', f'"{cron}"')
+        self.gh.files[scaffold.WORKFLOW_PATH] = text
+        created = iso(self.now - timedelta(days=30))
+        self.gh.workflow_states["nexkit.yml"] = {"state": state, "created_at": created}
+        runs = []
+        if ago is not None:
+            runs.append(
+                {
+                    "id": 1,
+                    "head_branch": "main",
+                    "event": "schedule",
+                    "created_at": iso(self.now - ago),
+                }
+            )
+        self.gh.workflow_history["nexkit.yml"] = runs
+
+    def needs(self):
+        data = collect(self.gh, make_config())
+        return data, [n for n in data["needs_person"] if n["kind"] == "workflow"]
+
+    def test_an_active_workflow_with_a_recent_scheduled_run_needs_nobody(self):
+        self.workflow("active", timedelta(minutes=30))
+        data, needs = self.needs()
+        self.assertEqual(needs, [])
+        self.assertEqual(
+            data["schedule"],
+            {
+                "workflow": "nexkit.yml",
+                "state": "active",
+                "last_scheduled_run": iso(self.now - timedelta(minutes=30)),
+                "problem": None,
+            },
+        )
+
+    def test_each_disabled_state_needs_a_person(self):
+        for state, start in (
+            ("disabled_inactivity", "GitHub disabled nexkit.yml"),
+            ("disabled_manually", "Someone disabled nexkit.yml"),
+        ):
+            with self.subTest(state):
+                self.workflow(state, timedelta(minutes=30))
+                data, [need] = self.needs()
+                self.assertIsNone(need["number"])
+                self.assertTrue(need["reason"].startswith(start))
+                self.assertIn("gh workflow enable nexkit.yml", need["reason"])
+                self.assertEqual(data["schedule"]["state"], state)
+                self.assertEqual(data["schedule"]["problem"], need["reason"])
+                self.assertIn(need["reason"], render(data))
+
+    def test_a_schedule_silent_for_four_hours_needs_a_person(self):
+        self.workflow("active", timedelta(hours=4))
+        data, [need] = self.needs()
+        self.assertTrue(need["reason"].startswith("No scheduled run of nexkit.yml since "))
+        self.assertIn("-f command=autopilot", need["reason"])
+
+    def test_a_schedule_every_three_hours_is_not_silent_after_four(self):
+        self.workflow("active", timedelta(hours=4), "23 */3 * * *")
+        _, needs = self.needs()
+        self.assertEqual(needs, [])
+
+    def test_status_reads_the_times_in_the_form_github_writes_them(self):
+        self.workflow("active", None)
+        old = (self.now - timedelta(days=2)).astimezone(timezone(timedelta(hours=-8)))
+        stamp = old.strftime("%Y-%m-%dT%H:%M:%S.000-08:00")
+        self.gh.workflow_states["nexkit.yml"]["created_at"] = stamp
+        _, [need] = self.needs()
+        self.assertTrue(need["reason"].startswith("No scheduled run of nexkit.yml since "))
+        self.workflow("active", timedelta(minutes=30))
+        recent = (self.now - timedelta(minutes=30)).astimezone(timezone(timedelta(hours=5)))
+        self.gh.workflow_history["nexkit.yml"][0]["created_at"] = recent.strftime(
+            "%Y-%m-%dT%H:%M:%S.000+05:00"
+        )
+        _, needs = self.needs()
+        self.assertEqual(needs, [])
+
+    def test_a_workflow_without_a_scheduled_run_counts_from_its_creation(self):
+        self.workflow("active", None)
+        data, needs = self.needs()
+        self.assertEqual(needs[0]["kind"], "workflow")
+        self.assertIsNone(data["schedule"]["last_scheduled_run"])
+
+    def test_without_the_workflows_state_status_says_nothing_of_the_schedule(self):
+        data = collect(self.gh, make_config())
+        self.assertNotIn("schedule", data)
+        self.assertEqual(data["needs_person"], [])
 
 
 if __name__ == "__main__":

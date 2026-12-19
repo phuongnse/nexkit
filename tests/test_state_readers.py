@@ -219,8 +219,6 @@ READERS = {
     "autopilot._engine_wait": engine_wait,
     "autopilot._unrun": unrun,
     "context.change_check_input": change_check_input,
-    "host.conflict_refusal": lambda gh, cfg: lambda: host.conflict_refusal(gh, cfg, 5, 6, "main"),
-    "host.command_refusal": lambda gh, cfg: lambda: host.command_refusal(gh, cfg, 5, "review", 6),
     "host.store_created": lambda gh, cfg: lambda: host.store_created(gh, cfg, 5),
     "host.set_aside_state": lambda gh, cfg: lambda: host.set_aside_state(gh, cfg, 5, "alice", "go"),
     "host._take": lambda gh, cfg: lambda: host._take(gh, cfg, 5, 1, lambda _: None),
@@ -267,6 +265,7 @@ READERS = {
         gh, cfg, 5, 6, HEAD, False, write=True
     ),
     "host.lost_again": lost_again,
+    "host.step_lost": lambda gh, cfg: lambda: host.step_lost(gh, cfg, 5, NOW),
     "maintain._conflict_rounds_stored": lambda gh, cfg: lambda: maintain._conflict_rounds_stored(
         gh, 5
     ),

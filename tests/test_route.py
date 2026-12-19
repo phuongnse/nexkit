@@ -1,5 +1,7 @@
+import ast
 import base64
 import json
+import pathlib
 import unittest
 from datetime import UTC, datetime, timedelta
 from unittest import mock
@@ -33,11 +35,15 @@ from nexkit.state import (
     render_state,
     setup_fingerprint,
 )
+from nexkit.usage import iso, parse_iso
 from tests import support
 from tests.support import APP, BOT_LOGIN, FakeGitHub, make_config, profile_config, with_claude
-from tests.test_host import ACCEPT_ATTENTION, restate, round_stored
+from tests.test_host import ACCEPT_ATTENTION, engine_run, restate, round_stored
 from tests.test_item_state import CREATED
 from tests.test_item_state import step as engine_step
+from tests.test_shown import outside_code
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 def config_text():
@@ -389,6 +395,20 @@ class ClosingAnswerTests(unittest.TestCase):
         self.assertIsNone(closing_answer("2", [other, ASKED]))
         self.assertEqual(closing_answer(NOT_REPRODUCED, [other, ASKED]), NOT_REPRODUCED)
         self.assertEqual(closing_answer("2", [ASKED]), NOT_REPRODUCED)
+
+    def test_a_plan_refused_for_a_running_run_names_the_run_not_the_open_pull_request(self):
+        gh = self.gh = FakeGitHub()
+        gh.add_issue(5)
+        gh.add_pull(6, 5)
+        head = gh.pull(6)["head"]["sha"]
+        run = {**engine_run("fix", head), "started": True}
+        round_stored(gh, self.cfg, 5, 6, state="fixing", pending=[run])
+        decision = self.decide("/nexkit plan Start over")
+        self.assertEqual(decision["action"], "none")
+        self.assertIn(run["id"], decision["reason"])
+        self.assertIn("is running", decision["reason"])
+        self.assertIn("`/nexkit fix` on pull request #6", decision["reason"])
+        self.assertNotIn("already open", decision["reason"])
 
     def test_an_open_pull_request_keeps_its_issue_for_a_person(self):
         gh = self.gh = FakeGitHub()
@@ -1661,7 +1681,7 @@ class TakenCommandTests(unittest.TestCase):
             return real(state, event, found_policies)
 
         with mock.patch("nexkit.host.step", only_began):
-            found = self.route([(self.asked, actions)])
+            found = self.route([(self.asked, actions, None)])
         self.assertEqual((found["action"], found["issue"]), ("plan", 7))
         self.assertEqual(found["comment_id"], 7)
         self.assertEqual(sent, ["actionStarted"])
@@ -1681,7 +1701,7 @@ class TakenCommandTests(unittest.TestCase):
         planning, actions, _ = engine_step(waiting, self.asked)
         self.assertTrue(any(a["kind"] == "runAgent" for a in actions))
         self.gh.issues[7]["state"] = "closed"
-        found = self.route([(self.asked, actions)])
+        found = self.route([(self.asked, actions, None)])
         self.assertEqual((found["action"], found["reason"]), ("none", "The issue is closed"))
         self.assertEqual(found["reply_to"], 7)
 
@@ -1701,7 +1721,7 @@ class TakenCommandTests(unittest.TestCase):
         self.store(planning)
         # This run's own comment is a command that an issue does not take.
         own = comment_event(7, "/nexkit fix")
-        found = self.route([(event, actions)], event=own)
+        found = self.route([(event, actions, None)], event=own)
         self.assertEqual((found["action"], found["comment_id"]), ("plan", asked["id"]))
         self.assertEqual(found["also_reply"]["to"], 7)
         self.assertIn("is not an issue command", found["also_reply"]["reason"])
@@ -1823,7 +1843,7 @@ class EngineStartsTests(unittest.TestCase):
                     "issue_comment",
                     own,
                     cfg=self.cfg,
-                    taken=[(event, actions)],
+                    taken=[(event, actions, None)],
                 )
                 self.assertEqual((found["action"], found["comment_id"]), (command, asked["id"]))
                 self.assertNotIn("also_reply", found)
@@ -1845,7 +1865,7 @@ class EngineStartsTests(unittest.TestCase):
         state, actions, _ = engine_step(read[1], event)
         self.assertTrue(item_state.write(self.gh, 5, state, read))
         own = comment_event(6, "/nexkit fix", on_pull=True, comment_id=99)
-        found = route(self.gh, "issue_comment", own, cfg=self.cfg, taken=[(event, actions)])
+        found = route(self.gh, "issue_comment", own, cfg=self.cfg, taken=[(event, actions, None)])
         self.assertEqual((found["action"], found["comment_id"]), ("review", asked["id"]))
         self.assertEqual(found["also_reply"]["to"], 6)
 
@@ -2420,6 +2440,218 @@ class LimitedHandoverTests(unittest.TestCase):
             )
             self.assertEqual((found["action"], found["reply_to"]), ("none", 7))
             self.assertTrue(found["reason"].startswith(host.UNREAD_DO), found)
+
+
+class PersonStoppedTests(unittest.TestCase):
+    """A person's approval, confirmation or plan edit that a GitHub error stops in `route`
+    gets a reply where the person acted, with GitHub's answer and the step, and mentions
+    nobody."""
+
+    PLAN = "<!-- nexkit:plan -->\n## Plan\n\n### Acceptance criteria\n\n- [x] a\n- [ ] b"
+
+    def setUp(self):
+        self.gh = FakeGitHub()
+        self.cfg = make_config()
+        self.gh.add_issue(5)
+        self.gh.add_pull(9, 5)
+        self.gh.roles["olivia"] = "write"
+        self.gh.pr_reviews[9] = [
+            {"id": 77, "state": "APPROVED", "user": {"login": "olivia"}, "commit_id": "a" * 40}
+        ]
+        # A 404 does not end by itself, so it gets the reply at once.
+        self.error = GitHubError(404, "Not Found")
+
+    def step(self, note):
+        inputs = {"command": "step", "number": "5", "note": note, "auto": "false"}
+        return route(self.gh, "workflow_dispatch", {}, inputs, cfg=self.cfg)
+
+    def check(self, decision, place, *words):
+        self.assertEqual(decision["action"], "none")
+        self.assertEqual(decision["reply_to"], place)
+        for word in ("Not Found", *words):
+            self.assertIn(word, decision["reason"])
+        self.assertNotIn("@", outside_code(decision["reason"]))
+
+    def test_an_approval_whose_review_cannot_be_read_replies_on_the_pull_request(self):
+        self.gh.reviews_errors[9] = self.error
+        decision = self.step("approval 9 77")
+        self.check(decision, 9, "the approval of #9", "Approve pull request #9 again")
+
+    def test_an_approval_whose_pull_request_cannot_be_read_replies_on_the_pull_request(self):
+        self.gh.pull_errors[9] = self.error
+        self.check(self.step("approval 9 77"), 9, "the approval of #9", "again")
+
+    def test_an_approval_whose_role_cannot_be_read_names_the_login_in_a_code_span(self):
+        with mock.patch.object(self.gh, "can_write", side_effect=self.error):
+            decision = self.step("approval 9 77")
+        self.check(decision, 9, "the role of `olivia`", "Approve pull request #9 again")
+
+    def test_a_confirmation_whose_pull_request_cannot_be_read_replies_on_the_pull_request(self):
+        self.gh.pull_errors[9] = self.error
+        note = route_module.CRITERIA.format(9, "a" * 40)
+        self.check(self.step(note), 9, "pull request #9", "Approve pull request #9 again")
+
+    def test_an_edit_whose_issue_cannot_be_read_replies_on_the_issue(self):
+        plan = self.gh.comment(5, self.PLAN)
+        self.gh.comments_errors[5] = self.error
+        event = {
+            "action": "edited",
+            "issue": {"number": 5},
+            "comment": plan,
+            "sender": {"login": "olivia", "type": "User"},
+        }
+        decision = route(self.gh, "issue_comment", event, cfg=self.cfg)
+        self.check(decision, 5, "#5 for the edit", "Approve the NexKit pull request of #5")
+
+    def stops(self, error):
+        """The decision of each of the four exits when `error` stops its first read, by kind."""
+        found = {}
+        edit = {
+            "action": "edited",
+            "issue": {"number": 5},
+            "comment": self.gh.comment(5, self.PLAN),
+            "sender": {"login": "olivia", "type": "User"},
+        }
+        self.gh.reviews_errors[9] = error
+        found["approval"] = self.step("approval 9 77")
+        del self.gh.reviews_errors[9]
+        with mock.patch.object(self.gh, "can_write", side_effect=error):
+            found["role"] = self.step("approval 9 77")
+        self.gh.pull_errors[9] = error
+        found["confirmation"] = self.step(route_module.CRITERIA.format(9, "a" * 40))
+        del self.gh.pull_errors[9]
+        self.gh.comments_errors[5] = error
+        found["edit"] = route(self.gh, "issue_comment", edit, cfg=self.cfg)
+        del self.gh.comments_errors[5]
+        return found
+
+    def test_a_rate_limit_hands_each_exit_to_the_maintain_job(self):
+        reset = datetime.now(UTC) + timedelta(minutes=5)
+        error = GitHubError(403, "API rate limit exceeded for installation", reset)
+        places = {"approval": 9, "role": 9, "confirmation": 9, "edit": 5}
+        retries = {
+            "approval": {"issue": 5, "pr": 9, "review": 77},
+            "role": {"issue": 5, "pr": 9, "review": 77},
+            "confirmation": {"issue": 5, "pr": 9, "head": "a" * 40},
+        }
+        for kind, decision in self.stops(error).items():
+            with self.subTest(kind):
+                self.assertEqual((decision["action"], decision["task"]), ("maintain", "held"))
+                self.assertEqual((decision["kind"], decision["place"]), (kind, places[kind]))
+                self.assertTrue(decision["rate_limited"])
+                self.assertEqual(parse_iso(decision["reset"]), parse_iso(iso(reset)))
+                if kind in retries:
+                    self.assertEqual(decision["retry"], retries[kind])
+                else:
+                    self.assertEqual(decision["retry"]["issue"], 5)
+                    self.assertEqual(decision["retry"]["actor"], "olivia")
+                json.dumps(decision)
+
+    def test_a_server_error_or_a_rate_limit_with_no_reset_hands_over_with_no_reset(self):
+        for error in (GitHubError(503, "Service Unavailable"), GitHubError(0, "no connection")):
+            for kind, decision in self.stops(error).items():
+                with self.subTest(kind, error=str(error)):
+                    self.assertEqual(decision["task"], "held")
+                    self.assertIsNone(decision["reset"])
+                    self.assertFalse(decision["rate_limited"])
+        unknown = GitHubError(429, "Too Many Requests")
+        for kind, decision in self.stops(unknown).items():
+            with self.subTest(kind, error="no reset"):
+                self.assertEqual(decision["task"], "held")
+                self.assertIsNone(decision["reset"])
+                self.assertTrue(decision["rate_limited"])
+
+    def test_a_reset_more_than_45_minutes_away_gets_the_reply_naming_it(self):
+        reset = datetime.now(UTC) + timedelta(minutes=60)
+        error = GitHubError(403, "API rate limit exceeded for installation", reset)
+        for kind, decision in self.stops(error).items():
+            with self.subTest(kind):
+                self.assertEqual(decision["action"], "none")
+                self.assertIn(f"resets at {reset:%H:%M} UTC", decision["reason"])
+                self.assertNotIn("@", outside_code(decision["reason"]))
+
+    def test_a_second_stop_always_gets_the_reply(self):
+        near = datetime.now(UTC) + timedelta(minutes=5)
+        error = GitHubError(403, "API rate limit exceeded for installation", near)
+        for kind, decision in self.stops(error).items():
+            with self.subTest(kind):
+                hand = decision
+                self.gh.reviews_errors[9] = error
+                self.gh.pull_errors[9] = error
+                self.gh.comments_errors[5] = error
+                with mock.patch.object(self.gh, "can_write", side_effect=error):
+                    again = route_module.held_again(self.gh, hand)
+                self.gh.reviews_errors.clear()
+                self.gh.pull_errors.clear()
+                self.gh.comments_errors.clear()
+                self.assertEqual(again["action"], "none")
+                self.assertEqual(again["reply_to"], hand["place"])
+                self.assertIn(f"resets at {near:%H:%M} UTC", again["reason"])
+                self.assertNotIn("@", outside_code(again["reason"]))
+
+    def test_the_waiting_line_says_what_waits_why_and_when_and_mentions_nobody(self):
+        reset = datetime.now(UTC) + timedelta(minutes=5)
+        self.gh.reviews_errors[9] = GitHubError(403, "API rate limit exceeded", reset)
+        decision = self.step("approval 9 77")
+        self.assertEqual(
+            route_module.held_line(decision),
+            "An approval of pull request #9 waits for GitHub's API rate limit, which resets at "
+            f"{reset:%H:%M} UTC. NexKit carries it on then. Nothing to do.",
+        )
+        stopped = datetime(2026, 12, 18, 0, 56, tzinfo=UTC)
+        decision.update(reset=None, rate_limited=False, at=iso(stopped))
+        decision["error"] = "GitHub API 503: <b>@olivia</b>"
+        line = route_module.held_line(decision)
+        self.assertIn("waits for GitHub, which answered:", line)
+        self.assertIn("NexKit tries it again at 01:01 UTC. Nothing to do.", line)
+        self.assertNotIn("@", outside_code(line))
+
+    def test_the_hand_over_is_the_action_routed_again(self):
+        near = datetime.now(UTC) + timedelta(minutes=5)
+        error = GitHubError(403, "API rate limit exceeded for installation", near)
+        self.gh.pull_errors[9] = error
+        decision = self.step(route_module.CRITERIA.format(9, "a" * 40))
+        del self.gh.pull_errors[9]
+        found = route_module.held_again(self.gh, decision)
+        self.assertEqual((found["action"], found["task"]), ("maintain", "confirmed"))
+
+    def test_every_github_error_exit_of_route_replies_or_goes_through_the_stop_helper(self):
+        tree = ast.parse((ROOT / "nexkit" / "route.py").read_text())
+        helper, replied = 0, 0
+
+        def names_github_error(handler):
+            node = handler.type
+            nodes = node.elts if isinstance(node, ast.Tuple) else [node]
+            return any(isinstance(n, ast.Name) and n.id == "GitHubError" for n in nodes)
+
+        def callee(call):
+            return call.func.id if isinstance(call.func, ast.Name) else None
+
+        def reply_of(call):
+            if len(call.args) > 1:
+                return call.args[1]
+            return next((k.value for k in call.keywords if k.arg == "reply_to"), None)
+
+        for handler in ast.walk(tree):
+            if not isinstance(handler, ast.ExceptHandler) or not names_github_error(handler):
+                continue
+            for node in ast.walk(handler):
+                if not isinstance(node, ast.Return) or not isinstance(node.value, ast.Call):
+                    continue
+                name = callee(node.value)
+                if name == "_person_stopped":
+                    helper += 1
+                elif name == "_none":
+                    reply = reply_of(node.value)
+                    self.assertIsNotNone(reply, f"line {node.lineno}: a GitHub error, no reply")
+                    self.assertFalse(
+                        isinstance(reply, ast.Constant) and reply.value is None,
+                        f"line {node.lineno}: a GitHub error replies to None",
+                    )
+                    replied += 1
+        # A walk that found nothing would pass for any code.
+        self.assertGreaterEqual(helper, 4)
+        self.assertGreaterEqual(replied, 1)
 
 
 if __name__ == "__main__":

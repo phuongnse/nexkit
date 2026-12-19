@@ -101,7 +101,9 @@ NexKit's checks, `test`, `lint` and `walks` in `.nexkit/config.json`, run on eac
 as `nexkit/checks`: on NexKit's own pull requests, and on any other after a writer comments
 `/nexkit review`, such as a hand-made change or the pull request of `update-agents.yml` or
 `update-image.yml`. `ci.yml` runs them again only on `main`, when dispatched, and on a pull request
-that changes `ci.yml`.
+that changes `ci.yml`. It runs the checks' own commands, which a test in `tests/test_cli.py` keeps
+equal. A check that fails as `main` does then waits for `main`'s fix, as
+[Failing checks the default branch has](base-branch.md#failing-checks-the-default-branch-has) says.
 
 `live.yml` runs on every pull request what no check job can: the smoke test, the caches' jobs and
 the plugin's validation. The ruleset on `main` requires `nexkit/checks` and `smoke-claude-code`.

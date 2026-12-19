@@ -173,7 +173,8 @@ class RefusalStoryTests(unittest.TestCase):
 
 # A story of a writer's approval. Walk 0 plays it: a writer's plan on issue 5 is done, autopilot
 # starts `go`, whose review could not verify the plan's criterion, and the pull request waits for a
-# person. The writer then approves it, and the approval's `step` run is the one GitHub stops.
+# person. The writer then approves it, and the approval's `step` run is the one GitHub stops. The
+# stopped action waits for the reset, runs once more and merges the pull request.
 APPROVAL_RESULTS = ["done:5", "unverified:5"]
 APPROVAL_WALK = 0
 
@@ -189,21 +190,20 @@ class ApprovalStoryTests(unittest.TestCase):
             APPROVAL_WALK, SEED, 10, kinds=["command-plan:5", *events], results=APPROVAL_RESULTS
         )
 
-    def test_a_rate_limit_that_stops_an_approvals_step_run_leaves_the_pull_request_unmerged(self):
+    def test_a_rate_limit_that_stops_an_approvals_step_run_waits_and_merges_the_pull_request(self):
         rule, _, text, trail, counts = self.play("approve:5:rate-limit")
         self.assertIn("  result of go #5: unverified", trail)
         self.assertEqual(
-            person_lines(trail, "approve"), ["approve #7 of #5: rate-limit stop, #7 open"]
+            person_lines(trail, "approve"), ["approve #7 of #5: rate-limit stop, #7 merged"]
         )
         self.assertEqual((counts["approve"], counts["stopped-approval"]), (1, 1))
         self.assertEqual(counts["unverified"], 1)
-        # The walk has no rule yet that fails a stop that nothing shows to the person.
         self.assertIsNone(rule, text)
 
     def test_a_server_error_stops_the_same_run_the_same_way(self):
         _, _, _, trail, counts = self.play("approve:5:server-error")
         self.assertEqual(
-            person_lines(trail, "approve"), ["approve #7 of #5: server-error stop, #7 open"]
+            person_lines(trail, "approve"), ["approve #7 of #5: server-error stop, #7 merged"]
         )
         self.assertEqual(counts["stopped-approval"], 1)
 
@@ -220,7 +220,7 @@ class ApprovalStoryTests(unittest.TestCase):
         self.assertEqual(sum(counts[kind] for kind in host_walk.STOPS), 0)
         self.assertIsNone(rule, text)
 
-    def test_a_stop_of_the_edit_or_of_the_confirmations_step_run_leaves_it_unmerged(self):
+    def test_a_stop_of_the_edit_or_of_the_confirmations_step_run_waits_and_merges_it(self):
         for event, stop in (
             ("confirm:5:edit", "stopped-plan-edit"),
             ("confirm:5:step", "stopped-confirmation"),
@@ -229,7 +229,7 @@ class ApprovalStoryTests(unittest.TestCase):
             with self.subTest(event=event):
                 rule, _, text, trail, counts = self.play(event)
                 [line] = person_lines(trail, "confirm")
-                self.assertTrue(line.endswith("stop, #7 open"), trail)
+                self.assertTrue(line.endswith("stop, #7 merged"), trail)
                 self.assertEqual([kind for kind in host_walk.STOPS if counts[kind]], [stop], counts)
                 self.assertIsNone(rule, text)
 
@@ -316,6 +316,18 @@ class WalkerTests(unittest.TestCase):
         ):
             code = host_walk.main(walks)
         return code, out.getvalue()
+
+    def test_the_sample_takes_a_rules_example_only_from_a_walk_that_known_does_not_list(self):
+        def ended(w, seed, steps, show):
+            return ("step", 2, f"Step: {w}", [f"walk {w}"], host_walk.collections.Counter())
+
+        with (
+            mock.patch.object(host_walk, "walk", side_effect=ended),
+            mock.patch.dict(host_walk.KNOWN, {("step", 5, 0): "#1"}, clear=True),
+        ):
+            info = host_walk.sample(2, seed=5)
+        self.assertEqual(info["examples"]["step"]["walk"], 1)
+        self.assertEqual((info["problems"]["step"], info["known"]["step"]), (1, 1))
 
     def test_main_exits_one_and_prints_an_example_for_a_rule_that_known_does_not_list(self):
         code, out = self.broke(["--walks", "2", "--seed", "5"], {})

@@ -115,7 +115,6 @@ ALLOWED = {
     "host.decide_all.answer": (1, POLICY),
     "host.ends_without_change": (1, NEXT),
     "host.lost_again": (3, COUNT),
-    "host.lost_again.row": (1, COUNT),
     "host.no_change_asked": (1, NEXT),
     "host.no_change_found": (1, NEXT),
     "host.on_base_found": (1, NEXT),

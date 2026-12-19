@@ -9971,7 +9971,8 @@ class LostAgainTest(TestCase):
         self.assertEqual((lost["kind"], lost["at"]), ("actionLost", self.AT))
         # The loss names the stored run that it ends, not a stand-in id.
         self.assertEqual((lost["tokens"], lost["action"]), (None, before["pending"][0]["id"]))
-        self.assertEqual((lost["id"], tick["id"]), ("lost-5-2", "lost-tick-5-2"))
+        ident = before["pending"][0]["id"]
+        self.assertEqual((lost["id"], tick["id"]), (f"lost-5-{ident}", f"lost-tick-5-{ident}"))
         self.assertEqual(tick["kind"], "tick")
         self.assertEqual(tick["at"], autopilot.iso(self.NOW + timedelta(hours=2)))
         # The loss is decided on the stored state: a fix round of the pull request's head.
@@ -10053,7 +10054,7 @@ class LostAgainTest(TestCase):
         # The record says four starts; the stored state counted none, so the loss starts again.
         found, requests = self.lost("go", 5, 0, record={"tries": 4})
         self.assertEqual((found["state"], found["remember"]["tries"]), ("start", 1))
-        self.assertEqual(requests[0][1]["id"], "lost-5-0")
+        self.assertEqual(requests[0][1]["id"], "lost-5-a2.1")
         # The record says none; the stored state counted four, so a person decides.
         found, _ = self.lost("go", 5, 4, record={"tries": 0})
         self.assertEqual(found["state"], "waits")
@@ -10123,26 +10124,62 @@ class LostAgainTest(TestCase):
             with self.subTest(count=before):
                 found, previewed = self.lost("go", 5, gh=gh, unstored=True, now=later)
                 self.assertEqual(item_state.read(gh, 5)[1]["again"], {"lost": before})
+                ident = host._pending_of(item_state.read(gh, 5)[1], "implement")["id"]
                 found, sent = self.lost("go", 5, gh=gh, unstored=True, now=later, write=True)
                 self.assertEqual((found["state"], found["remember"]["tries"]), ("start", after))
                 self.assertEqual(
                     [event["id"] for _, event, _ in previewed],
                     [event["id"] for _, event, _ in sent],
                 )
-                self.assertEqual(sent[0][1]["id"], f"lost-5-{before}")
-                self.assertEqual(sent[1][1]["id"], f"lost-tick-5-{before}")
+                self.assertEqual(sent[0][1]["id"], f"lost-5-{ident}")
+                self.assertEqual(sent[1][1]["id"], f"lost-tick-5-{ident}")
                 self.assertEqual(item_state.read(gh, 5)[1]["again"], {"lost": after})
         found, _ = self.lost("go", 5, gh=gh, unstored=True, now=later)
         self.assertEqual(found["state"], "waits")
+        ident = host._pending_of(item_state.read(gh, 5)[1], "implement")["id"]
         found, sent = self.lost("go", 5, gh=gh, unstored=True, now=later, write=True)
         self.assertEqual(found["state"], "waits")
         self.assertIn("5 times", found["reason"])
         doc = item_state.read(gh, 5)[1]
         self.assertEqual((doc["again"], doc["attention"]["reason"]), ({"lost": 4}, "outage"))
-        self.assertEqual(sent[-1][1]["id"], "lost-5-4")
+        self.assertEqual(sent[-1][1]["id"], f"lost-5-{ident}")
         # The next sweep finds the stored outage and sends nothing more.
         found, sent = self.lost("go", 5, gh=gh, unstored=True, now=later, write=True)
         self.assertEqual((found["state"], sent), ("waits", []))
+
+    def test_a_loss_after_work_ended_is_stored_as_a_new_loss(self):
+        gh = self.github()
+        self.stored(gh, "go")
+        later = self.NOW + timedelta(hours=5)
+        ids = []
+        for number in (1, 2):
+            found, previewed = self.lost("go", 5, gh=gh, unstored=True, now=later)
+            found, sent = self.lost("go", 5, gh=gh, unstored=True, now=later, write=True)
+            self.assertEqual((found["state"], found["remember"]["tries"]), ("start", 1))
+            self.assertEqual(
+                [event["id"] for _, event, _ in previewed], [event["id"] for _, event, _ in sent]
+            )
+            self.assertEqual(item_state.read(gh, 5)[1]["again"], {"lost": 1})
+            ids.append(sent[0][1]["id"])
+            if number == 1:
+                # The restarted run ends, which the engine takes as work that ended: the count
+                # of losses starts again, and a person's command later starts a new run.
+                result = {**host.AGENT, "error": "It broke.", "output": None}
+                end = host._event(
+                    "actionFinished", 5, None, "end-5-1", changeVersion=None, result=result
+                )
+                ended = stepped(gh, self.CFG, 5, end)
+                self.assertNotIn("lost", ended.get("again") or {})
+                restate(
+                    gh,
+                    5,
+                    state="working",
+                    attention=None,
+                    pending=[engine_run("implement", None, "a9.1")],
+                )
+        self.assertNotEqual(*ids)
+        recent = item_state.read(gh, 5)[1]["recentEvents"]
+        self.assertTrue(all(ident in recent for ident in ids), (ids, recent))
 
     def test_a_second_loss_waits_for_its_time_and_sends_only_the_tick_once_it_is_due(self):
         gh = self.github()
@@ -10169,7 +10206,7 @@ class LostAgainTest(TestCase):
         self.assertEqual((found["state"], found["command"]), ("start", "go"))
         self.assertEqual(found["remember"]["tries"], 2)
         self.assertEqual([event["kind"] for _, event, _ in sent], ["tick"])
-        self.assertEqual(sent[0][1]["id"], "lost-tick-5-1")
+        self.assertEqual(sent[0][1]["id"], "lost-wait-tick-5-2099-01-01T12:20:00Z")
         doc = item_state.read(gh, 5)[1]
         self.assertEqual((doc["waits"], doc["again"]), ([], {"lost": 2}))
 

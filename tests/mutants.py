@@ -1171,6 +1171,15 @@ MUTANTS = {
         "new": """        elif False:
             self.retract_notices()""",
     },
+    # A lost run's restart may take the lost run's own id when a host left the item at an older
+    # revision, so the host's loss event, named after that id, is dropped as one it has seen
+    # (`lost`). The conformance suite sees it; the walker's states always sit at their own revision,
+    # so its invariant only guards the rule.
+    "lost-run-restarts-under-its-own-id": {
+        "path": PLUMBING,
+        "old": """        taken = self.held | {""",
+        "new": """        taken = set() | {""",
+    },
 }
 
 

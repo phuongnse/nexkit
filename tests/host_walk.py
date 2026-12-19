@@ -1129,8 +1129,8 @@ def walk(w, seed, steps, show=False, kinds=None, results=None, follows=None):
 
 def sample(walks, seed=1657, steps=STEPS, show=False):
     """`walks` walks of `seed`, in this process. Returns the broken rules with how often each
-    broke, one example of each (the first walk that broke it), the known ones, the number of walks
-    and how often each event and result was played."""
+    broke, one example of each (the first walk that broke it that `KNOWN` does not list), the known
+    ones, the number of walks and how often each event and result was played."""
     problems, known = collections.Counter(), collections.Counter()
     examples, counts = {}, collections.Counter()
     for w in range(walks):
@@ -1140,7 +1140,8 @@ def sample(walks, seed=1657, steps=STEPS, show=False):
             continue
         found = known if (rule, seed, w) in KNOWN else problems
         found[rule] += 1
-        examples.setdefault(rule, {"walk": w, "step": at, "text": text, "trail": trail})
+        if (rule, seed, w) not in KNOWN:
+            examples.setdefault(rule, {"walk": w, "step": at, "text": text, "trail": trail})
     return {
         "problems": problems,
         "examples": examples,

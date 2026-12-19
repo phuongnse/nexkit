@@ -3781,8 +3781,8 @@ def _stopped_by_push(gh, cfg, decision, found, saved, ran, workflow):
 
     The pull request's head is read before `report` sets a status or posts a review, and no
     event is needed to notice a push (D25). When it moved on from the round's head, the round
-    stops as `maintain.pushed` stops one (`maintain.stop_for_push`, which asks the engine first),
-    but ends its own record and cancels nothing: no review of the old head is posted, and one
+    stops through `maintain.stop_for_push`, which asks the engine first, but ends its own record
+    and cancels nothing: no review of the old head is posted, and one
     review of the new head follows. A fix round's own commit is the head, so it stops nothing. A
     head that cannot be read, a closed pull request or a fork, a round that cannot be found, and
     an engine that refuses or answers no cancel leave the report as it is.

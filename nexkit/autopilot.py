@@ -396,10 +396,12 @@ def after_unreported(gh, cfg, workflow, ref, run_id):
 
 
 def after_ci_run(gh, cfg, decision, workflow, ref):
-    """Start a sweep after a run of another workflow finished, when it is a run of a
-    workflow that sweeps watch (`watched_workflows`) on the default branch `ref` that a
-    sweep acts on. A run whose event never came is noticed at the end of the next NexKit
-    run (`after_run`)."""
+    """Request a sweep after a run of another workflow finished, whatever its conclusion,
+    when it is a run of a workflow that sweeps watch (`watched_workflows`) on the default
+    branch `ref`. A workflow may open issues with the Actions token, which sends no
+    `issues` event, so a run that passed needs a sweep too. The `nexkit-autopilot` group
+    merges the requests that wait. A run whose event never came is noticed at the end of
+    the next NexKit run (`after_run`)."""
     name = decision.get("workflow")
     if name not in watched_workflows(cfg):
         return [f"`{name}` is in neither merge.after_workflows nor autopilot.watch_workflows."]
@@ -407,8 +409,6 @@ def after_ci_run(gh, cfg, decision, workflow, ref):
         run = gh.workflow_run(int(decision["run"]))
         if run.get("head_branch") != ref or not on_default_branch(gh, run):
             return [f"The run of `{name}` did not test `{ref}`."]
-        if not _acts_on(run, lambda: name in open_bugs(gh)):
-            return [f"`{name}` passed on `{ref}`; a sweep has nothing to do for it."]
     except (GitHubError, KeyError, TypeError, ValueError) as exc:
         return [f"Could not read the run of `{name}`: {exc}"]
     return request_safely(gh, cfg, workflow, ref)
@@ -1486,7 +1486,8 @@ def _lost(gh, cfg, record, now):
     """Whether a command that autopilot started, which has posted no run comment since,
     never ran: its workflow run, which the dispatch named, ended, as when `route` refused
     it or a newer run in its concurrency group replaced it in the queue; or, when that run
-    cannot be read, it started more than `autopilot.lost_after_minutes` ago. A run that is
+    cannot be read, it started more than `autopilot.lost_after_minutes` ago. A record with no
+    link, because its dispatch failed or GitHub gave none, is such a command. A run that is
     queued or running is on its way."""
     at = parse_iso(record.get("at"))
     if at is None:
@@ -3634,13 +3635,34 @@ def _save_record(gh, step, record, text, now=None):
         body = f"{text}\n\n{record_marker(stored)}"
         if not comment:
             gh.comment(step["number"], body)
-            return
+            return stored
         # Read again just before the edit: a flag that another write stored since stays.
         if find_record([gh.issue_comment(comment["id"])])[1] == previous:
             gh.update_comment(comment["id"], body)
-            return
+            return stored
     raise StateMoved(
         f"Other writes to the record of #{step['number']} came first {item_state.TRIES} times."
+    )
+
+
+def _link_record(gh, number, stored, text, url):
+    """Add the run's link `url` to the record `stored` on the issue `number`, and show `text`
+    as its text. It edits only when the record is still that start (the same `at`, command and
+    target): a later start may have replaced it, and an old run's link never goes on a newer
+    start. Fields stored since, such as `split_asked`, stay."""
+    same = ("at", "command", "target")
+    for _ in range(item_state.TRIES):
+        comment, current = find_record(gh.comments(number))
+        if not comment or any(current.get(key) != stored.get(key) for key in same):
+            return
+        # Read again just before the edit: a write that came since stays.
+        if find_record([gh.issue_comment(comment["id"])])[1] != current:
+            continue
+        body = f"{text}\n\n{record_marker({**current, 'url': url})}"
+        gh.update_comment(comment["id"], body)
+        return
+    raise StateMoved(
+        f"Other writes to the record of #{number} came first {item_state.TRIES} times."
     )
 
 
@@ -3695,33 +3717,9 @@ def _cause(gh, step):
     return f"{issue}#issuecomment-{latest}" if latest else issue
 
 
-def start(gh, step, workflow, ref, now=None, cfg=None):
-    """Start a step's command, after posting its answers, and record it on the issue.
-    Returns a line for the log. A step of an `update` brings the pull request's branch up to
-    date with its base on GitHub first, which starts the review (`_update_then_review`); `cfg`
-    is the configuration for the engine, which it asks only then."""
+def _start_record(gh, step):
+    """The record of the command that the step `step` starts, without its run's link."""
     command, target = step["command"], step["target"]
-    if step.get("answers"):
-        post_answers(gh, target, step["answers"], step.get("replan", False))
-    settle(gh, step)
-    auto = step.get("auto") or AUTO
-    inputs = {"command": command, "number": str(target), "note": step["note"], "auto": auto}
-    # The wait ends before the dispatch, so a failure between the two never starts a round that
-    # the next sweep starts again; a dispatch that fails takes the end back. The engine counts
-    # a round when it ends, so nothing is counted here.
-    undo = _end_wait(gh, target) if step.get("count") or step.get("end_wait") else None
-    try:
-        if step.get("update"):
-            failed = _update_then_review(gh, cfg, step, workflow, ref, undo)
-            if failed:
-                return failed
-            started = {}
-        else:
-            started = dispatches.send(gh, workflow, ref, inputs, dispatches.START)
-    except GitHubError:
-        if undo:
-            undo()
-        raise
     record = {"command": command, "target": target}
     if step.get("auto"):
         # A command that never ran starts once more as the same kind of round.
@@ -3729,8 +3727,6 @@ def start(gh, step, workflow, ref, now=None, cfg=None):
     if step["note"]:
         # A command that never ran starts once more with the same note.
         record["note"] = step["note"]
-    if started.get("url"):
-        record["url"] = started["url"]
     # What the run's comment shows as why the run started, read by its run id (`started_by`).
     record["reason"] = step["reason"]
     cause = _cause(gh, step)
@@ -3742,12 +3738,66 @@ def start(gh, step, workflow, ref, now=None, cfg=None):
     if step.get("chain"):
         # The changes above a part's re-plan, which its revision passes on to the parts it rewrites.
         record["chain"] = step["chain"]
-    run = f" in [a new run]({record['url']})" if record.get("url") else ""
+    return record
+
+
+def _start_text(step, url=None):
+    """The text of a started command's record comment, with the run's link when there is one."""
+    command, target = step["command"], step["target"]
+    run = f" in [a new run]({url})" if url else ""
     on = "" if target == step["number"] else f" on #{target}"
-    text = textutil.ended(
+    return textutil.ended(
         f"NexKit autopilot started `/nexkit {command}`{on}{run}: {unmentioned(step['reason'])}"
     )
-    _save_record(gh, step, record, text, now)
+
+
+def start(gh, step, workflow, ref, now=None, cfg=None):
+    """Start a step's command, after posting its answers, and record it on the issue.
+    Returns a line for the log. The record comes before the dispatch and the run's link is
+    added after it, so a dispatch that fails, or a job that dies before it, leaves a record
+    that a later sweep sends again (`_lost`) once `autopilot.lost_after_minutes` have passed.
+    A step of an `update` brings the pull request's branch up to date with its base on GitHub
+    first, which starts the review (`_update_then_review`), and records it after; `cfg` is the
+    configuration for the engine, which it asks only then."""
+    command, target = step["command"], step["target"]
+    if step.get("answers"):
+        post_answers(gh, target, step["answers"], step.get("replan", False))
+    settle(gh, step)
+    auto = step.get("auto") or AUTO
+    inputs = {"command": command, "number": str(target), "note": step["note"], "auto": auto}
+    # The wait ends before the record, so a failure between the two never starts a round that
+    # the next sweep starts again; a failure to store the record takes the end back. The engine
+    # counts a round when it ends, so nothing is counted here.
+    undo = _end_wait(gh, target) if step.get("count") or step.get("end_wait") else None
+    record = _start_record(gh, step)
+    if step.get("update"):
+        try:
+            failed = _update_then_review(gh, cfg, step, workflow, ref, undo)
+        except GitHubError:
+            if undo:
+                undo()
+            raise
+        if failed:
+            return failed
+        _save_record(gh, step, record, _start_text(step), now)
+        return f"Started /nexkit {command} on #{target}: {logged(step['reason'])}."
+    try:
+        stored = _save_record(gh, step, record, _start_text(step), now)
+    except GitHubError:
+        # Nothing records the work, so the wait stands for the next sweep.
+        if undo:
+            undo()
+        raise
+    try:
+        started = dispatches.send(gh, workflow, ref, inputs, dispatches.START)
+    except GitHubError as exc:
+        # The record carries the work, so the end of the wait stays and a sweep sends it again.
+        return (
+            f"Could not start /nexkit {command} on #{target}: {logged(str(exc))}. Its record "
+            "stays, so a sweep starts it again after `autopilot.lost_after_minutes`."
+        )
+    if started.get("url"):
+        _link_record(gh, step["number"], stored, _start_text(step, started["url"]), started["url"])
     return f"Started /nexkit {command} on #{target}: {logged(step['reason'])}."
 
 

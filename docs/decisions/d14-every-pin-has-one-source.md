@@ -20,8 +20,9 @@ also writes out the Python version.
   and Python. The pipeline installs exactly those versions.
 - Code and steps that can read that file read it, so a runtime's version and the image's base are
   never repeated.
-- The workflows and composite actions that NexKit ships, and the caller template that `nexkit init`
-  installs, repeat the runner and Python as literals. A test keeps each copy equal to its pin.
+- The workflows and composite actions that NexKit ships repeat the runner and Python as literals.
+  The caller template that `nexkit init` installs repeats only the runner: its `item` job gets
+  Python from the `item` action it calls. A test keeps each copy equal to its pin.
 - The docs, the skills, README.md, AGENTS.md and the comments of the workflows may name the runner
   and Python for their readers. A test keeps each such copy equal to its pin.
 - `pyproject.toml` repeats Python, as the package's `requires-python` and ruff's `target-version`. A test

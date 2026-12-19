@@ -91,6 +91,10 @@ its token allow, so what the job holds decides the damage.
   `route`, `maintain` and `finish` was skipped, in every attempt, since code in another job could
   upload the file. The zip's size and member are checked before they are read. They never hold
   roles, protection, rulesets, alerts or the installation. A refused file only costs calls.
+- **`route` takes a push to a pull request's branch only from the default branch's workflow.**
+  The workflow that `nexkit init` installs sends no such event, but an older one that kept the
+  `pull_request_target` trigger does, with the App's secrets: `route` refuses a fork's pull
+  request and runs nothing of the push, and `nexkit doctor` asks to remove the trigger.
 - **The checks and `setup` come from the default branch's configuration.** A change to them counts
   from its merge on, so a pull request cannot widen its own checks.
 

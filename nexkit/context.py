@@ -546,6 +546,20 @@ HTML_COMMENT = re.compile(r"<!--.*?-->", re.S)
 MAX_LINKED = 20
 MAX_LINKED_ISSUES = 10
 MAX_SKIPPED = 30
+# Why a link was not read, as each line under *Links NexKit did not read* ends. Each value is a
+# `str.format` template where it has `{}` fields.
+NOT_READ = {
+    "repository": "not this repository",
+    "review": "NexKit reads no review comments",
+    "discussion": "NexKit reads no discussions",
+    "outsider": "not written by a collaborator",
+    "unvouched": "not written by a collaborator, and no writer vouched for it",
+    "plan": "a NexKit plan whose continuation is missing or was changed",
+    "no part": "#{child} is no part of it that NexKit or a writer opened",
+    "not split": "NexKit did not split this issue from it",
+    "limit": "past the {most} a round reads",
+    "unread": "could not be read ({status})",
+}
 
 
 def _links():
@@ -580,22 +594,21 @@ def ancestors(gh, issue):
                 break
             if not part_of_parent(gh, child, parent):
                 where = f"#{parent['number']}, which #{child['number']} is a sub-issue of"
-                lines.append(
-                    f"{where}: #{child['number']} is no part of it that NexKit or a writer opened"
-                )
+                lines.append(f"{where}: {NOT_READ['no part'].format(child=child['number'])}")
                 break
             found.append(parent)
             seen.add(parent["number"])
             child = parent
     except GitHubError as exc:
         lines.append(
-            f"the issue #{child['number']} is a sub-issue of: could not be read ({exc.status})"
+            f"the issue #{child['number']} is a sub-issue of: "
+            f"{NOT_READ['unread'].format(status=exc.status)}"
         )
     claimed = _part_of(issue)
     if claimed is not None and not found and not lines:
         lines.append(
             f"#{claimed}, which this issue's text names as the issue it was split from: "
-            "NexKit did not split this issue from it"
+            f"{NOT_READ['not split']}"
         )
     return found, lines
 
@@ -639,11 +652,11 @@ def _references(gh, texts, own, skip):
                     if kind == "comment"
                     else (f"{repository}#{number}")
                 )
-                skipped.append(f"{what}: not this repository")
+                skipped.append(f"{what}: {NOT_READ['repository']}")
             elif kind == "review":
-                skipped.append(f"a review comment on #{number}: NexKit reads no review comments")
+                skipped.append(f"a review comment on #{number}: {NOT_READ['review']}")
             elif kind == "discussion":
-                skipped.append(f"discussion {number}: NexKit reads no discussions")
+                skipped.append(f"discussion {number}: {NOT_READ['discussion']}")
             elif kind == "comment" and number not in own:
                 found.append(("comment", number))
             elif kind == "issue" and number not in skip:
@@ -663,18 +676,16 @@ def _linked_comment(gh, comment_id):
     try:
         comment = gh.issue_comment(comment_id)
     except GitHubError as exc:
-        return None, f"comment {comment_id}: could not be read ({exc.status})"
+        return None, f"comment {comment_id}: {NOT_READ['unread'].format(status=exc.status)}"
     plan = bot_record(comment) and (comment.get("body") or "").startswith(PLAN_MARKER)
     if not (_trusted(comment) or plan):
-        return None, f"comment {comment_id}: not written by a collaborator"
+        return None, f"comment {comment_id}: {NOT_READ['outsider']}"
     number = _issue_number(comment)
     if plan:
         # A plan that continues in more comments is read whole, or not at all.
         comment = joined_plan(gh.comments(number), comment) if number else comment
         if not comment:
-            return None, (
-                f"comment {comment_id}: a NexKit plan whose continuation is missing or was changed"
-            )
+            return None, f"comment {comment_id}: {NOT_READ['plan']}"
     where = f" on #{number}" if number else ""
     found = {
         "kind": "plan" if plan else "comment",
@@ -700,9 +711,9 @@ def _linked_issue(gh, number):
     try:
         item = gh.issue(number)
     except GitHubError as exc:
-        return None, f"#{number}: could not be read ({exc.status})"
+        return None, f"#{number}: {NOT_READ['unread'].format(status=exc.status)}"
     if not (_trusted(item) or by_bot(item)):
-        return None, f"#{number}: not written by a collaborator"
+        return None, f"#{number}: {NOT_READ['outsider']}"
     found = {
         "kind": "item",
         "id": number,
@@ -743,12 +754,13 @@ def linked(gh, issue, comments, chain=(), problems=(), skip=(), own=None):
         try:
             talks[number] = gh.comments(number)
         except GitHubError as exc:
-            skipped.append(f"the discussion of #{number}: could not be read ({exc.status})")
+            skipped.append(
+                f"the discussion of #{number}: {NOT_READ['unread'].format(status=exc.status)}"
+            )
             talks[number] = []
         counts[number] = _vouched_text(gh, above)
         if not counts[number]:
-            why = "not written by a collaborator, and no writer vouched for it"
-            skipped.append(f"the text of #{number}: {why}")
+            skipped.append(f"the text of #{number}: {NOT_READ['unvouched']}")
     texts = [issue.get("body") or ""] + [c.get("body") or "" for c in comments if _trusted(c)]
     for above in chain:
         if counts[above["number"]]:
@@ -775,7 +787,9 @@ def linked(gh, issue, comments, chain=(), problems=(), skip=(), own=None):
     for kind, label in (("comment", "comments"), ("issue", "issues or pull requests")):
         left_over = sum(1 for ref in refs if ref[0] == kind) - tried[kind]
         if left_over:
-            beyond.append(f"{left_over} more linked {label}: past the {most[kind]} a round reads")
+            beyond.append(
+                f"{left_over} more linked {label}: {NOT_READ['limit'].format(most=most[kind])}"
+            )
     above = []
     for issue_above in chain:
         number = issue_above["number"]

@@ -2231,10 +2231,15 @@ class MergeRefusalTests(RoundCase):
                 # Each refusal ends a round that checked `HEAD`, before the branch moved.
                 self.gh.pulls[6]["head"]["sha"] = HEAD
                 self.reopened(self.cfg)
-                self.gh.pulls[6]["head"]["sha"] = moved * 40
                 self.gh.pulls[6].pop("mergeable_state", None)
-                self.gh.merge_error = [error]
-                self.assertEqual(self.run_report(cfg=self.cfg)["outcome"], "head_moved")
+
+                def refusing(number, sha, method="squash", moved=moved, error=error):
+                    # The branch moves after `report` read its head, the moment before the merge.
+                    self.gh.pulls[6]["head"]["sha"] = moved * 40
+                    raise error
+
+                with mock.patch.object(self.gh, "merge", refusing):
+                    self.assertEqual(self.run_report(cfg=self.cfg)["outcome"], "head_moved")
 
     def test_required_checks_that_github_marks_on_the_pull_request_count(self):
         # Classic protection the token may not read: GitHub still marks the checks that

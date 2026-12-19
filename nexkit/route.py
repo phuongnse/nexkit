@@ -738,7 +738,8 @@ def _route(gh, event_name, event, inputs, cfg, taken, problem=None, stored=False
     if event_name == "pull_request_target":
         # A push to the branch of a pull request: `maintain` stops the round that checks or
         # reviews the old head, and the review of the new head follows. The workflow that
-        # `nexkit init` installs does not send this event yet.
+        # `nexkit init` installs sends no such event (D25); only an older workflow that kept
+        # the `pull_request_target` trigger does.
         pull = event.get("pull_request") or {}
         if event.get("action") != "synchronize":
             return _none("Only a push to a pull request's branch (`synchronize`) is handled")
@@ -761,7 +762,7 @@ def _route(gh, event_name, event, inputs, cfg, taken, problem=None, stored=False
     if event_name == "workflow_run":
         # A run of another workflow finished. Maintain starts a sweep when it is a run of a
         # workflow in merge.after_workflows or autopilot.watch_workflows on the default
-        # branch that a sweep acts on.
+        # branch.
         run = event.get("workflow_run") or {}
         if event.get("action") != "completed" or not isinstance(run.get("id"), int):
             return _none("Only finished workflow runs are handled")

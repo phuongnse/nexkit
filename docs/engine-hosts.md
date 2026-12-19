@@ -26,7 +26,7 @@ A runner is one of two kinds:
 
 The engine never sees a secret, and each runner gets only its own provider's. A usage limit belongs to an account or a key: the item waits for the reset, and the sweep starts no item on that account until then.
 
-**One result schema for each stage.** The protocol holds each stage's result schema: the plan with its questions, split and no-change finding, the implement and fix result, and the review with its verdict, criteria (`met`, `unmet`, `unverifiable`), findings (`blocking`, `suggestion`), checklist answers and earlier findings' resolutions. Every runner returns these shapes.
+**One result schema for each stage.** The protocol holds each stage's result schema: triage with the profile it chooses and its reason, the plan with its questions, split and no-change finding, the implement and fix result, and the review with its verdict, criteria (`met`, `unmet`, `unverifiable`), findings (`blocking`, `suggestion`), checklist answers and earlier findings' resolutions. Every runner returns these shapes.
 
 ## What a host decides
 

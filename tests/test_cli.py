@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 import textwrap
 import unittest
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 from urllib.error import HTTPError
@@ -941,6 +941,20 @@ class InitDoctorTests(unittest.TestCase):
         findings = scaffold.doctor(self.root)
         self.assertTrue(any("has no 'push' trigger" in m for ok, m in findings if not ok))
 
+    def test_doctor_asks_to_remove_a_push_to_a_pull_requests_branch(self):
+        """A workflow that kept the `pull_request_target` trigger of a prerelease is told to
+        remove it, and the workflow `nexkit init` writes has none."""
+        with contextlib.redirect_stdout(io.StringIO()):
+            cli.main(["init", "--repo", str(self.root), "--check", "test=true"])
+        workflow = self.root / ".github/workflows/nexkit.yml"
+        text = workflow.read_text()
+        self.assertIsNone(scaffold.trigger(text, "pull_request_target"))
+        self.assertFalse(any("pull_request_target" in m for _, m in scaffold.doctor(self.root)))
+        pushed = "  pull_request_target:\n    types: [synchronize]\n    branches: [main]\n"
+        workflow.write_text(text.replace("  schedule:\n", pushed + "  schedule:\n", 1))
+        findings = [m for ok, m in scaffold.doctor(self.root) if not ok]
+        self.assertTrue(any("has a 'pull_request_target' trigger" in m for m in findings))
+
     def test_doctor_checks_that_the_refs_match(self):
         with contextlib.redirect_stdout(io.StringIO()):
             cli.main(
@@ -1188,6 +1202,112 @@ class InitDoctorTests(unittest.TestCase):
         [(ok, found)] = self.dependabot_findings((False, "HTTP 403: Must have admin rights"))
         self.assertTrue(ok)
         self.assertIn("could not tell", found)
+
+    def schedule_findings(self, state, ago, cron=None, age=timedelta(days=30), created=None):
+        """What `doctor` says of the workflow's state, with the newest scheduled run `ago`
+        old (None: no run at all), the line about it only."""
+        with contextlib.redirect_stdout(io.StringIO()):
+            cli.main(["init", "--repo", str(self.root), "--check", "test=true"])
+        if cron:
+            path = self.root / scaffold.WORKFLOW_PATH
+            path.write_text(path.read_text().replace('"23 * * * *"', f'"{cron}"'))
+        now = datetime.now(UTC)
+        created = created or (now - age).strftime("%Y-%m-%dT%H:%M:%SZ")
+        last = (now - ago).strftime("%Y-%m-%dT%H:%M:%SZ") if ago else ""
+        answers = {
+            ".default_branch": "main\n",
+            "contents/.github": "abc123\n",
+            "actions/workflows/nexkit.yml/runs": f"{last}\n",
+            "actions/workflows/nexkit.yml": json.dumps({"state": state, "created_at": created}),
+        }
+        return [
+            (ok, m)
+            for ok, m in self.doctor_online(answers)
+            if "nexkit.yml" in m and ("scheduled run" in m or "isabled" in m or "active" in m)
+        ]
+
+    def test_doctor_says_when_the_last_scheduled_run_was_for_an_active_workflow(self):
+        [(ok, found)] = self.schedule_findings("active", timedelta(minutes=30))
+        self.assertTrue(ok)
+        self.assertIn("nexkit.yml is active, and its last scheduled run started at", found)
+
+    def test_doctor_reads_the_times_in_the_form_github_writes_them(self):
+        created = "2020-01-08T23:48:37.000-08:00"
+        self.assertEqual(scaffold.github_time(created), datetime(2020, 1, 9, 7, 48, 37, tzinfo=UTC))
+        self.assertEqual(
+            scaffold.github_time("2026-10-11T04:40:00Z"), datetime(2026, 10, 11, 4, 40, tzinfo=UTC)
+        )
+        self.assertIsNone(scaffold.github_time(None))
+        self.assertIsNone(scaffold.github_time("soon"))
+
+    def test_doctor_reports_a_workflow_that_never_ran_when_github_gives_an_offset(self):
+        now = datetime.now(UTC).astimezone(timezone(timedelta(hours=-8)))
+        created = (now - timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%S.000%z")
+        created = created[:-2] + ":" + created[-2:]
+        [(ok, found)] = self.schedule_findings("active", None, created=created)
+        self.assertFalse(ok)
+        self.assertIn("No scheduled run of nexkit.yml since ", found)
+
+    def test_doctor_says_that_no_scheduled_run_has_come_yet(self):
+        [(ok, found)] = self.schedule_findings("active", None, age=timedelta(minutes=20))
+        self.assertTrue(ok)
+        self.assertIn("no scheduled run has come yet", found)
+
+    def test_doctor_counts_from_the_workflows_creation_when_no_scheduled_run_ever_came(self):
+        [(ok, found)] = self.schedule_findings("active", None, age=timedelta(days=2))
+        self.assertFalse(ok)
+        self.assertIn("No scheduled run of nexkit.yml since ", found)
+
+    def test_doctor_fails_for_a_workflow_that_github_disabled_for_inactivity(self):
+        [(ok, found)] = self.schedule_findings("disabled_inactivity", timedelta(days=61))
+        self.assertFalse(ok)
+        start = "GitHub disabled nexkit.yml in acme/app after 60 days without activity"
+        self.assertTrue(found.startswith(start))
+        self.assertIn("no command, round, sweep or scheduled run starts", found)
+        self.assertIn("gh workflow enable nexkit.yml --repo acme/app", found)
+
+    def test_doctor_fails_for_a_workflow_that_someone_disabled(self):
+        [(ok, found)] = self.schedule_findings("disabled_manually", timedelta(minutes=30))
+        self.assertFalse(ok)
+        self.assertTrue(found.startswith("Someone disabled nexkit.yml in acme/app, so "))
+        self.assertIn("gh workflow enable nexkit.yml --repo acme/app", found)
+
+    def test_doctor_fails_for_an_hourly_schedule_that_has_been_silent_for_four_hours(self):
+        [(ok, found)] = self.schedule_findings("active", timedelta(hours=4))
+        self.assertFalse(ok)
+        self.assertTrue(found.startswith("No scheduled run of nexkit.yml since "))
+        self.assertIn("Sweeps still start at the end of every NexKit run", found)
+        self.assertIn("gh workflow run nexkit.yml --repo acme/app -f command=autopilot", found)
+
+    def test_doctor_gives_a_schedule_of_every_three_hours_three_times_as_long(self):
+        [(ok, _)] = self.schedule_findings("active", timedelta(hours=4), "23 */3 * * *")
+        self.assertTrue(ok)
+        [(ok, _)] = self.schedule_findings("active", timedelta(hours=10), "23 */3 * * *")
+        self.assertFalse(ok)
+
+    def test_doctor_cannot_always_read_the_workflow_and_that_is_no_failure(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            cli.main(["init", "--repo", str(self.root), "--check", "test=true"])
+        answers = {".default_branch": "main\n", "contents/.github": "abc123\n"}
+        found = self.doctor_online(answers)
+        self.assertIn((True, "Could not read the state of nexkit.yml"), found)
+
+    def test_schedule_every_reads_the_hour_field_of_the_cron_lines(self):
+        def at(*crons):
+            lines = "".join(f'    - cron: "{c}"\n' for c in crons)
+            return f"on:\n  push:\n    branches: [main]\n  schedule:\n{lines}"
+
+        cases = [
+            (["23 * * * *"], 1),
+            (["23 */3 * * *"], 3),
+            (["5 4 * * *"], 24),
+            (["5 4 * * *", "23 */2 * * *"], 2),
+            (["5 1,13 * * *"], 24),
+        ]
+        for crons, hours in cases:
+            with self.subTest(crons):
+                self.assertEqual(scaffold.schedule_every(at(*crons)), hours)
+        self.assertIsNone(scaffold.schedule_every("on:\n  push:\n    branches: [main]\n"))
 
     def test_doctor_asks_nothing_about_alerts_without_the_setting(self):
         cfg = nexkit.config.validate({"agents": CLAUDE, "github_app": APP})
@@ -3111,8 +3231,10 @@ class InstallAgentsTests(unittest.TestCase):
 
 class SupportedVersionTests(unittest.TestCase):
     """The workflows, NexKit's composite actions and the caller template use the tested versions.
-    They repeat the runner and Python as copies of the pins, and the Claude Code pin has one
-    source. Comments count too: any runner or Python version written in a file must be the pin."""
+    The workflows and actions repeat the runner and Python as copies of the pins. The caller
+    template repeats only the runner: its `item` job gets Python from the `item` action. The
+    Claude Code pin has one source. Comments count too: any runner or Python version written in
+    a file must be the pin."""
 
     def test_workflows_use_the_tested_versions(self):
         wanted_python = ".".join(map(str, nexkit.PYTHON))
@@ -3142,7 +3264,7 @@ class SupportedVersionTests(unittest.TestCase):
             # Runtime versions are read from nexkit/__init__.py, never repeated.
             for runtime in RUNTIMES.values():
                 self.assertNotIn(runtime.version, text, name)
-        # The template is what `nexkit init` installs, so it must name the runner and Python.
+        # The template is what `nexkit init` installs, so it must name the runner.
         text = template.read_text()
         self.assertEqual(set(re.findall(r"runs-on: (\S+)", text)), {nexkit.RUNNER})
         # Its `item` job runs NexKit through the item action, which names the Python.
@@ -4086,8 +4208,9 @@ class WorkItemGroupTests(unittest.TestCase):
         self.assertEqual(self.group_of("workflow_dispatch", {"inputs": inputs}), "nexkit-5")
 
     def test_nexkits_own_workflow_passes_comments_in_the_templates_groups(self):
-        """This repository's caller passes the same comments and edits, in the same groups, as
-        the workflow `nexkit init` installs, so a writer's edit of a plan comment reaches it."""
+        """This repository's caller passes the same comments and edits, in the same groups, and
+        has the same `pull_request_target` trigger, none, as the workflow `nexkit init` installs,
+        so a writer's edit of a plan comment reaches it."""
         own = (ROOT / ".github/workflows/nexkit.yml").read_text()
         template = (ROOT / "nexkit/templates/workflow.yml").read_text()
 
@@ -4096,11 +4219,13 @@ class WorkItemGroupTests(unittest.TestCase):
             trigger = re.search(r"^  issue_comment:\n    types: .*$", text, re.M).group(0)
             condition = re.search(r"^    if: >-\n(?:.*\n)*?(?=    runs-on:)", jobs["item"], re.M)
             group = re.search(r"^      group: .*$", jobs["nexkit"], re.M).group(0)
-            return trigger, condition.group(0), group
+            text = text.replace("__DEFAULT_BRANCH__", "main")
+            block = scaffold.trigger(text, "pull_request_target")
+            pushed = [line.strip() for line in (block or "").splitlines() if line.strip()]
+            return trigger, condition.group(0), group, pushed
 
-        for name, mine, theirs in zip(
-            ("trigger", "item condition", "group"), pieces(own), pieces(template), strict=True
-        ):
+        names = ("trigger", "item condition", "group", "push trigger")
+        for name, mine, theirs in zip(names, pieces(own), pieces(template), strict=True):
             with self.subTest(name):
                 self.assertEqual(mine, theirs)
 

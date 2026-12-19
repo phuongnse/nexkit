@@ -888,6 +888,29 @@ def _set_statuses(gh, head, checks, review, url, review_error="", config_error="
     return checks_ok, verdict
 
 
+MOVED_UNCONFIRMED = (
+    "the review job read another head than the one it checked out and ran no agent, but the "
+    "pull request's head had not moved when NexKit reported"
+)
+
+
+def unconfirmed_move(reviewed):
+    """The review result `reviewed`, with a `moved` one (`agent.head_moved_result`) turned into a
+    transient review error, so the review runs again after its wait. The result is untrusted, as
+    the agent step could rewrite the artifact: `report` decides a move only from its own read of
+    the head (`_stopped_by_push`), and what is left here is a move it could not confirm, such as
+    a force-push that moved the head back. Its text is `MOVED_UNCONFIRMED`, never the artifact's."""
+    if not reviewed or reviewed.get("status") != "moved":
+        return reviewed
+    return {
+        "stage": "review",
+        "status": "error",
+        "transient": True,
+        "error": MOVED_UNCONFIRMED,
+        "tokens": {"input": 0, "cached": 0, "output": 0},
+    }
+
+
 def review_failure(reviewed):
     """(reason, message) for a round whose review gave no verdict: why it stopped, from the
     review's result, and what a person can do about it."""
@@ -3536,7 +3559,10 @@ def report(gh, decision, cfg, needs, artifacts, *, workflow_ref, default_branch)
     The automatic fix round it ends with is dispatched after every other write that can stop the
     report, so a report that GitHub stops and that runs again in the same run starts it once.
     Before it sets a status or posts a review, a round whose pull request's head moved on is
-    stopped (`_stopped_by_push`): no review of the old head is posted."""
+    stopped (`_stopped_by_push`): no review of the old head is posted. A review result of
+    `moved`, which the review job writes when it skipped its agent for a moved head, is untrusted:
+    `report` decides only from its own read of the head, and shows a move it cannot confirm as a
+    transient review error (`unconfirmed_move`)."""
     if decision.get("pr"):
         try:
             autopilot.settle_earlier(gh, decision["pr"], run_url())
@@ -4038,7 +4064,7 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
     config_error = decision.get("config_error") or ""
     if config_error:
         checks = [config_check(config_error), *(checks or [])]
-    reviewed = _load(artifacts / "nexkit-review" / "result.json")
+    reviewed = unconfirmed_move(_load(artifacts / "nexkit-review" / "result.json"))
     review_ran = _ran(artifacts / "nexkit-review" / "run.json")
     given = reviewed["output"] if reviewed and reviewed.get("status") == "done" else None
     review = apply_criteria(given) if given else None

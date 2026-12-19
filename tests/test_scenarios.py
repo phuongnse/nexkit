@@ -42,7 +42,9 @@ from nexkit import (
     progress,
     state,
 )
+from nexkit.agent import head_moved_result
 from nexkit.checks import check_matrix
+from nexkit.context import pull_head
 from nexkit.github import GitHubError
 from nexkit.maintain import (
     PUSH_STOP_FAILED_REASON,
@@ -154,6 +156,7 @@ RATE_LIMITED_FOR = timedelta(minutes=30)
 MAX_DISPATCHES = 60
 MAX_STEPS = 200
 TOKENS = {"input": 10, "cached": 0, "output": 10}
+ZERO_TOKENS = {"input": 0, "cached": 0, "output": 0}
 
 
 def plan(questions=(), too_large=False, split=(), **fields):
@@ -1034,6 +1037,16 @@ class Pipeline:
         self.gh.jobs[run_id] = jobs_in("review")
         if reviewing and "checks" in outcome:
             write("nexkit-checks", outcome["checks"])
+        if reviewing and not decision.get("carry_from"):
+            # The review job's context step reads the pull request's head before its agent step
+            # starts, and that step runs no agent on a head that is not the checkout.
+            pr = published.get("pr") or decision["pr"]
+            moved = head_moved_result(
+                published.get("head") or decision["head"], pull_head(self.gh, self.gh.pull(pr))
+            )
+            if moved:
+                write("nexkit-review", moved)
+                return needs
         if reviewing and outcome.get("reviewing"):
             # What happens elsewhere while the round runs its review.
             outcome["reviewing"](self, published.get("pr") or decision["pr"])
@@ -6216,7 +6229,9 @@ class ScenarioTests(unittest.TestCase):
         review runs its `stage` (`checking` or `reviewing`). The hook is only the push and, when
         `asks`, the writer's `/nexkit review` after it: it routes no event, runs no `maintain` and
         cancels nothing, since the round notices the push itself, when `report` reads the head.
-        Gives (pipe, the first head, [the new head, and the writer's comment when `asks`])."""
+        A push during the checks stops the round before its review agent starts, so the round
+        records no review tokens. Gives (pipe, the first head, [the new head, and the writer's
+        comment when `asks`], the tokens that the stopped round records)."""
         pushed = []
 
         def hook(pipe, pull):
@@ -6231,13 +6246,14 @@ class ScenarioTests(unittest.TestCase):
         first = pull["head"]["sha"]
         pipe.play()
         self.assertEqual(pipe.played[0], ("review", 9, "superseded"))
-        return pipe, first, pushed
+        spent = add_tokens(TOKENS if stage == "reviewing" else ZERO_TOKENS)
+        return pipe, first, pushed, spent
 
-    def check_the_stopped_round(self, pipe, first, new):
+    def check_the_stopped_round(self, pipe, first, new, spent):
         """What every stopped round shows: it is `superseded` with its checks and review `not run`,
-        its review agent's tokens, and the error status on the old head. Its comment names the new
-        head and mentions nobody. No review of the old head was published, and nothing was
-        cancelled. Gives the round's comment."""
+        the tokens of the agents that ran (`spent`), and the error status on the old head. Its
+        comment names the new head and mentions nobody. No review of the old head was published,
+        and nothing was cancelled. Gives the round's comment."""
         self.assertEqual(pipe.gh.cancelled, [])
         [stopped] = [r for r in pipe.gh.run_comments(9) if r["run"].get("outcome") == "superseded"]
         run = stopped["run"]
@@ -6245,8 +6261,9 @@ class ScenarioTests(unittest.TestCase):
             (run["status"], run["checks"], run["verdict"]), ("success", "not run", "not run")
         )
         self.assertEqual(run["head"], first)
-        # The review agent ran before `report` read the head: its tokens are the round's.
-        self.assertEqual(run["tokens"], add_tokens(TOKENS))
+        # A push during the review comes after its agent started, so its tokens are the round's. A
+        # push during the checks leaves the review job no agent to run.
+        self.assertEqual(run["tokens"], spent)
         self.assertIn(
             f"NexKit stopped this round: the branch moved to `{new[:7]}`", stopped["body"]
         )
@@ -6265,11 +6282,11 @@ class ScenarioTests(unittest.TestCase):
         )
         return stopped
 
-    def check_the_stopped_round_and_its_next_round(self, pipe, first, pushed):
+    def check_the_stopped_round_and_its_next_round(self, pipe, first, pushed, spent):
         """What both pushes show when the writer asks for the review: the first round is stopped,
         NexKit sent no review of its own, and the writer's command reviews the new head."""
         new, asked = pushed
-        stopped = self.check_the_stopped_round(pipe, first, new)
+        stopped = self.check_the_stopped_round(pipe, first, new, spent)
         self.assertIn(f"the branch moved to `{new[:7]}`, and round 2 reviews it.", stopped["body"])
         # NexKit sent no review of its own: the writer's command carries on.
         self.assertEqual(
@@ -6284,12 +6301,16 @@ class ScenarioTests(unittest.TestCase):
         event = {"action": "created", "issue": {"number": 9, "pull_request": {}}, "comment": asked}
         decision, _ = routed(pipe.gh, pipe.cfg, event)
         self.assertEqual((decision["action"], decision["head"]), ("review", new))
-        # The first round's review agent ran on the old head, and nothing more.
-        self.assertEqual((pipe.played, pipe.reviews), ([("review", 9, "superseded")], 1))
+        # A push during the checks leaves the old head no review agent. One during the review does
+        # not: its agent had started.
+        during_review = spent == add_tokens(TOKENS)
+        self.assertEqual(
+            (pipe.played, pipe.reviews), ([("review", 9, "superseded")], int(during_review))
+        )
         pipe.script = lambda pipe, inputs: done()
         pipe.carry_out(decision)
         self.assertEqual(pipe.played[-1], ("review", 9, "person_reviewed"))
-        self.assertEqual(pipe.reviews, 2)
+        self.assertEqual(pipe.reviews, 1 + int(during_review))
         self.assertEqual([r["commit_id"] for r in pipe.gh.created_reviews if r["pr"] == 9], [new])
         states = {
             s["context"]: s["state"]
@@ -6314,9 +6335,9 @@ class ScenarioTests(unittest.TestCase):
         self.check_the_stopped_round_and_its_next_round(*found)
 
     def test_a_push_with_no_writer_comment_starts_the_review_of_the_new_head_by_itself(self):
-        pipe, first, pushed = self.pushed_during("checking", asks=False)
+        pipe, first, pushed, spent = self.pushed_during("checking", asks=False)
         [new] = pushed
-        stopped = self.check_the_stopped_round(pipe, first, new)
+        stopped = self.check_the_stopped_round(pipe, first, new, spent)
         self.assertIn(f"the branch moved to `{new[:7]}`, and round 2 reviews it.", stopped["body"])
         # NexKit sent `/nexkit review`, marked as the review after a push.
         [sent] = [d for d in pipe.gh.dispatches if "pushed" in d["inputs"].get("auto", "")]
@@ -6333,9 +6354,9 @@ class ScenarioTests(unittest.TestCase):
         state = item_state.read(pipe.gh, 9)[1]
         self.assertEqual(state["recentEvents"].count(moved), 1)
         self.assertEqual((state["state"], state["change"]["version"]), ("ready", new))
-        # The review of the old head ran before `report` read the head; only the new head's
-        # review was published.
-        self.assertEqual(pipe.reviews, 2)
+        # The review job skipped its agent on the old head: only the new head's review ran, and
+        # it alone was published.
+        self.assertEqual(pipe.reviews, 1)
         self.assertEqual([r["commit_id"] for r in pipe.gh.created_reviews if r["pr"] == 9], [new])
         rounds = [run for _, run in run_comments(pipe.gh.comments(9)) if "round" in run]
         self.assertEqual(
@@ -6359,7 +6380,7 @@ class ScenarioTests(unittest.TestCase):
         patch = mock.patch(f"{__name__}.report", twice)
         patch.start()
         self.addCleanup(patch.stop)
-        pipe, first, pushed = self.pushed_during("checking", asks=False)
+        pipe, first, pushed, _ = self.pushed_during("checking", asks=False)
         [new] = pushed
         [second] = again
         self.assertEqual(second["outcome"], "superseded")
@@ -6372,7 +6393,7 @@ class ScenarioTests(unittest.TestCase):
             [(r["outcome"], r["head"]) for r in rounds],
             [("superseded", first), ("person_reviewed", new)],
         )
-        self.assertEqual(pipe.reviews, 2)
+        self.assertEqual(pipe.reviews, 1)
 
     def test_an_implement_round_that_a_push_stops_shows_on_its_issue_once(self):
         pushed = []
@@ -6394,7 +6415,8 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(pipe.gh.cancelled, [])
         # The round shows on the pull request as stopped, and the issue's comment says it once.
         [stopped] = [r for r in pipe.gh.run_comments(6) if r["run"].get("outcome") == "superseded"]
-        self.assertEqual(stopped["run"]["tokens"], add_tokens(TOKENS, TOKENS))
+        # The push came during the checks: the review job ran no agent on the old head.
+        self.assertEqual(stopped["run"]["tokens"], add_tokens(TOKENS))
         [issue_run] = [r for r in pipe.gh.run_comments(5) if r["run"].get("command") == "go"]
         self.assertEqual(
             (issue_run["run"]["status"], issue_run["run"]["outcome"]), ("success", "superseded")

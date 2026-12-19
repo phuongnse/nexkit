@@ -720,6 +720,7 @@ def _agent(args, decision, stage, out):
         action_for,
         conflicts_with_base,
         finished,
+        head_moved_result,
         merge_alone,
         on_base,
         run_action,
@@ -739,6 +740,14 @@ def _agent(args, decision, stage, out):
         (out / "result.json").write_text(json.dumps(result, indent=2))
         print(json.dumps(result, indent=2))
         return 0
+    if stage == "review" and context.get("pull_head"):
+        # Before the agent: a head that moved on since the checkout is reviewed by the next round.
+        moved = head_moved_result(git(args.repo, "rev-parse", "HEAD").strip(), context["pull_head"])
+        if moved:
+            (out / "result.json").write_text(json.dumps(moved, indent=2))
+            print(moved["error"])
+            write_summary(summary(moved, []), Redactor())
+            return 0
     if stage in ("fix", "plan") and context.get("change_check"):
         # Before setup, triage and any repository code: a question or a thanks costs no round.
         checked = change_check.ask(context["change_check"], cfg, out)

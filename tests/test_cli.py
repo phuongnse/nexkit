@@ -2511,6 +2511,57 @@ class PipelineCommandTests(unittest.TestCase):
         result = json.loads((out / "result.json").read_text())
         self.assertEqual((result["status"], result["error"]), ("untrusted", "@bob edited it"))
 
+    def run_review_agent(self, repo, context):
+        """`nexkit agent --stage review` on `repo` with `context`, with the runtime mocked:
+        (the mock, the result file, the run summary)."""
+        out = self.root / "out"
+        shutil.rmtree(out, ignore_errors=True)
+        out.mkdir()
+        (out / "context.json").write_text(json.dumps(context))
+        summary = self.root / "summary.md"
+        env = {
+            "NEXKIT_DECISION": json.dumps({"action": "review", "base": "main"}),
+            "NEXKIT_CONFIG": json.dumps(nexkit.config.validate({"agents": CLAUDE})),
+            "GITHUB_STEP_SUMMARY": str(summary),
+        }
+        done = {"stage": "review", "status": "done", "tokens": {}}
+        with (
+            mock.patch.dict(os.environ, env),
+            mock.patch("nexkit.agent.run_action", return_value=(done, None)) as run_action,
+            contextlib.redirect_stdout(io.StringIO()) as printed,
+        ):
+            code = cli.main(["agent", "--stage", "review", "--repo", str(repo), "--out", str(out)])
+        self.assertEqual(code, 0)
+        return run_action, out, summary, printed.getvalue()
+
+    def test_a_review_of_a_head_that_moved_since_the_checkout_runs_no_agent(self):
+        repos = GitRepos()
+        self.addCleanup(repos.cleanup)
+        repo = repos.clone("review")
+        checked = git(repo, "rev-parse", "HEAD").strip()
+        run_action, out, summary, printed = self.run_review_agent(repo, {"pull_head": "b" * 40})
+        run_action.assert_not_called()
+        result = json.loads((out / "result.json").read_text())
+        self.assertEqual((result["stage"], result["status"]), ("review", "moved"))
+        self.assertEqual(result["tokens"], {"input": 0, "cached": 0, "output": 0})
+        self.assertIn(checked, result["error"])
+        self.assertIn("b" * 40, result["error"])
+        # The log says why, and no run.json says that no agent ran.
+        self.assertIn("review agent did not run", printed)
+        self.assertFalse((out / "run.json").exists())
+        self.assertIn("### NexKit review: moved", summary.read_text())
+
+    def test_a_review_of_the_checked_out_head_or_of_an_unread_head_runs_its_agent(self):
+        repos = GitRepos()
+        self.addCleanup(repos.cleanup)
+        repo = repos.clone("review")
+        checked = git(repo, "rev-parse", "HEAD").strip()
+        for name, context in (("the same head", {"pull_head": checked}), ("no head", {})):
+            with self.subTest(name):
+                run_action, out, _, _ = self.run_review_agent(repo, context)
+                run_action.assert_called_once()
+                self.assertFalse((out / "result.json").exists())
+
     def test_agent_that_raises_leaves_a_redacted_error(self):
         out = self.root / "out"
         out.mkdir()

@@ -109,15 +109,6 @@ NOT_FILED_UNREPORTED_WAIT = (
     "its command again, and the check after a sweep finds nothing running for its issue until "
     "that time passes"
 )
-NOT_FILED_UNREPORTED_PULL = (
-    "not filed yet: a go or fix round pushed its change and then lost its report, so the sweep "
-    "that follows finds the pull request open, or its round on its way, and starts no review or "
-    "round for it"
-)
-NOT_FILED_STARTED_RUN = (
-    "not filed yet: a run that has ended still holds its agent run as started, so a reply says to "
-    "wait for that run to end, and no run is left to end, so the command is refused again"
-)
 NOT_FILED_GO_PLAN = (
     "not filed yet: a refused `/nexkit go` with nothing pending says to comment `/nexkit plan`, "
     "which the engine refuses as unfit in that state, so the reply's step starts nothing"
@@ -134,21 +125,17 @@ NOT_FILED_WAIT_PLAN = (
 # The walks of seed 1657 below 200 that break a rule in today's host, grouped by their cause.
 # `--walk W --seed 1657 --show` plays one of them again.
 LOST_STARTS = (8, 17, 20, 22, 40, 43, 52, 54, 69, 81, 95, 104, 108, 121, 126, 128, 134)
-LOST_STARTS += (138, 144, 148, 151, 172, 173, 182, 187, 188, 199)
-LOST_STARTS += (34, 50, 92, 94, 124, 125, 130, 163, 181)
+LOST_STARTS += (138, 142, 144, 148, 151, 172, 173, 182, 187, 199)
+LOST_STARTS += (34, 50, 88, 92, 94, 124, 125, 130, 163, 179, 181)
 UNREPORTED_WAITS = (9, 41, 64, 140, 180)
-UNREPORTED_PULLS = (53, 167)
 LONG_EVENTS = (58,)
-STARTED_RUNS = (70, 142, 196)
 GO_PLANS = (60, 192)
-REPLY_PLANS = (10, 16, 19, 87, 105, 158, 177, 192)
+REPLY_PLANS = (10, 16, 19, 105, 158, 177, 192)
 WAIT_PLANS = (195,)
 KNOWN = {
     **{("stuck", 1657, w): NOT_FILED_LOST_START for w in LOST_STARTS},
     **{("stuck", 1657, w): NOT_FILED_UNREPORTED_WAIT for w in UNREPORTED_WAITS},
-    **{("stuck", 1657, w): NOT_FILED_UNREPORTED_PULL for w in UNREPORTED_PULLS},
     **{("loop", 1657, w): NOT_FILED_LONG_EVENT for w in LONG_EVENTS},
-    **{("step", 1657, w): NOT_FILED_STARTED_RUN for w in STARTED_RUNS},
     **{("step", 1657, w): NOT_FILED_GO_PLAN for w in GO_PLANS},
     **{("step", 1657, w): NOT_FILED_REPLY_PLAN for w in REPLY_PLANS},
     **{("step", 1657, w): NOT_FILED_WAIT_PLAN for w in WAIT_PLANS},

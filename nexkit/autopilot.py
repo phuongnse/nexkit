@@ -1903,6 +1903,26 @@ def _again(
         return _step(issue, "waits", refused_reason(exc), **(extra or {}))
 
 
+def _resume_overdue(cfg, run, now):
+    """The time a paused command was due, when it is more than `maintain.OVERDUE` ago and the
+    run still shows it paused, so that no waiting run carries it: a live one resumes it within
+    its poll. None for any other run, and for a repository whose settings leave the resume to
+    the hourly schedule (`usage_limit.wait_minutes` 0 with no `retry.wait_minutes`, or
+    `usage_limit.resume` off for a pause that is no retry)."""
+    # `maintain` imports this module.
+    from .maintain import OVERDUE, is_retry, longest_reach, waited_for
+
+    resume = run.get("resume")
+    if not cfg or run.get("status") != PAUSED or not isinstance(resume, dict):
+        return None
+    at = parse_iso(resume.get("at"))
+    if at is None or not (cfg["usage_limit"]["resume"] or is_retry(run)):
+        return None
+    if not longest_reach(cfg) or not waited_for(cfg, run, at, now):
+        return None
+    return at if now - at > OVERDUE else None
+
+
 def _stalled(gh, issue, comment, run, record, start, target, now, cfg=None, write=False):
     """The step for a run whose comment says it is running, paused or continued, when that
     no longer carries the issue on, or None. A run that ended without a report starts
@@ -1912,7 +1932,17 @@ def _stalled(gh, issue, comment, run, record, start, target, now, cfg=None, writ
     status = run.get("status")
     if status == PAUSED:
         reason = _not_resumed(comment, run, now)
-        return _step(issue, "waits", reason) if reason else None
+        if reason:
+            return _step(issue, "waits", reason)
+        at = _resume_overdue(cfg, run, now)
+        if at is None:
+            return None
+        command = (run.get("resume") or {}).get("command") or run.get("command") or "review"
+        due = (
+            f"`/nexkit {command}` was due at {at:%H:%M} UTC and no run has resumed it, so the "
+            "sweep starts the run that waits for paused commands"
+        )
+        return _step(issue, "active", due, resume_overdue=True)
     if status == CONTINUED:
         what = "the run that continues it"
         pull = target if target != issue["number"] else None
@@ -6285,6 +6315,22 @@ def send_step(gh, step, workflow, ref, sent):
     return f"Sent a step to #{number}: {step['state']}: {logged(step.get('reason', ''))}."
 
 
+def calls_reset(cfg, steps, now=None):
+    """The reset of the App's calls that a waiting run waits for (`wait_for_reset`), or None:
+    `steps` hold a start back for lack of calls, `usage_limit.resume` is on and the reset is
+    within the reach of `usage_limit.wait_minutes`."""
+    # `maintain` imports this module.
+    from .maintain import reach
+
+    reset = parse_iso(next((one["calls"] for one in steps if one.get("calls")), None))
+    if reset is None or not cfg["usage_limit"]["resume"]:
+        return None
+    minutes = reach(cfg)
+    if not minutes or reset > (now or datetime.now(UTC)) + timedelta(minutes=minutes):
+        return None
+    return reset
+
+
 def wait_for_reset(gh, cfg, steps, workflow, ref, now=None):
     """Lines for the job log. When `steps` hold back a start for lack of calls (`calls_wait`),
     starts the run that waits for the reset and then starts a sweep, so the start does not wait
@@ -6293,20 +6339,36 @@ def wait_for_reset(gh, cfg, steps, workflow, ref, now=None):
     before one reset start several such runs, and each that starts after the reset does
     nothing. It reads and writes nothing else, which costs the calls that are scarce."""
     # `maintain` imports this module.
-    from .maintain import reach, start_waiting
+    from .maintain import start_waiting
 
-    reset = parse_iso(next((one["calls"] for one in steps if one.get("calls")), None))
-    if reset is None or not cfg["usage_limit"]["resume"]:
-        return []
-    now = now or datetime.now(UTC)
-    minutes = reach(cfg)
-    if not minutes or reset > now + timedelta(minutes=minutes):
+    reset = calls_reset(cfg, steps, now)
+    if reset is None:
         return []
     try:
         start_waiting(gh, workflow, ref, calls=reset)
     except GitHubError as exc:
         return [f"Could not start the run that waits for the calls to reset: {exc}"]
     return [f"Started a run that waits for the calls to reset at {reset:%H:%M} UTC."]
+
+
+def wait_for_overdue(gh, steps, workflow, ref, started=False):
+    """Lines for the job log. When `steps` hold a paused command that is more than
+    `maintain.OVERDUE` past its resume time (`_resume_overdue`), no waiting run carries it, so
+    this starts one, once for all of them: its `resume_due` sends the step of every command that
+    is due. `started` is whether `wait_for_reset` started a waiting run in this sweep, which
+    resumes them too, so this starts none then. It reads and writes nothing else."""
+    # `maintain` imports this module.
+    from .maintain import start_waiting
+
+    found = [step for step in steps if step.get("resume_overdue")]
+    if not found or started:
+        return []
+    why = " ".join(f"#{step['number']}: {logged(step['reason'])}." for step in found)
+    try:
+        start_waiting(gh, workflow, ref)
+    except GitHubError as exc:
+        return [f"Could not start the run that resumes paused commands: {logged(exc)}. {why}"]
+    return [f"Started a run that resumes paused commands. {why}"]
 
 
 def sweep(gh, cfg, workflow, ref, closed=None, busy=None, alerts=None, sent=None):
@@ -6328,6 +6390,7 @@ def sweep(gh, cfg, workflow, ref, closed=None, busy=None, alerts=None, sent=None
     lines += label_own(gh)
     where, steps = preview(gh, cfg)
     lines += wait_for_reset(gh, cfg, steps, workflow, ref)
+    lines += wait_for_overdue(gh, steps, workflow, ref, calls_reset(cfg, steps) is not None)
     for step in steps:
         if step["state"] in ("start", "merge", "close"):
             busy.update(n for n in (step.get("target"), step.get("pull")) if n)

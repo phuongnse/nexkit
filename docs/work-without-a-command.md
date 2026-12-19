@@ -60,6 +60,7 @@ A command that autopilot started, or an automatic round, starts again as the sam
 - A round whose comment records no command it started waits for a person after six hours.
 - A run whose stored state already holds a wait for a time, such as after a transient error or a usage limit, starts its command again when that wait ends, with no person, even when its report was lost. Before then the issue shows as active.
 - A run that GitHub's rate limit stopped is paused, not lost: see [Failure handling](failure-handling.md#failure-handling).
+- A paused command that is more than 15 minutes past its resume time and still paused has no run that waits for it, for example after GitHub's rate limit stopped that run. A sweep then starts one waiting run (`resume`) for all such commands, which sends each its step at once, and says so in its log. Until then the issue shows as active, with the time the command was due. A command still to come is left to its waiting run, and with `usage_limit.wait_minutes` at 0 and no `retry.wait_minutes` the hourly schedule resumes it. See [Resuming after the reset](usage-limits.md#resuming-after-the-reset).
 
 ### People stay in charge
 

@@ -203,7 +203,7 @@ The same settings apply to a run that GitHub's API rate limit stopped, when `rep
 
 The same settings apply to a sweep that holds back its starts because the App has too few GitHub API calls left: the waiting run waits for the reset and then starts a sweep ([Calls left of GitHub's API](autopilot.md#calls-left-of-githubs-api)).
 
-The job that sent a waiting run checks that GitHub started it, and sends it once more when it did not (see [Failure handling](failure-handling.md#failure-handling)). The hourly `schedule` stays as the safety net: it starts a waiting run that GitHub never started twice, at any distance, and with `wait_minutes` at 0 it resumes the command.
+The job that sent a waiting run checks that GitHub started it, and sends it once more when it did not (see [Failure handling](failure-handling.md#failure-handling)). The hourly `schedule` stays as a safety net: it starts a waiting run that GitHub never started twice, at any distance, and with `wait_minutes` at 0 it resumes the command. A sweep is another: it starts a waiting run for a paused command that is more than 15 minutes past its time, as when GitHub's rate limit stopped the waiting run (see [Resuming after the reset](usage-limits.md#resuming-after-the-reset)).
 
 `nexkit init` writes the schedule, and `nexkit doctor` warns when it is missing. GitHub runs scheduled workflows when it can, so a scheduled run can come hours late. A schedule run with nothing to resume runs only the workflow's `item` job and the pipeline's `route` and `maintain`. It takes well under a minute and runs no agent. To check less often, change the `cron` line, for example to `"23 */3 * * *"`.
 
@@ -227,7 +227,7 @@ A fix round whose `setup` fails on a head that is behind its base branch gets th
 
 - While it waits, the run's comment shows ⏸️ with the time the command runs again. It also shows which run this is out of how many, and from the second on, the errors so far. `nexkit/checks` and `nexkit/review` stay as the round left them, except that a review waiting to run again is pending. A review that runs again runs the checks again first, and the round is decided on them.
 - `nexkit status` lists the issue or pull request with its stored state and a `time` wait that says when the command runs again, not under *Needs a person*. The run that starts the command is shown as `(retry N)`. Once it starts, the run's comment shows ⏭️ `continued`.
-- A wait holds no agent runner. NexKit starts the run that waits for paused commands, and that run also resumes runs paused at the [usage limit](#usage-limits). It may wait as long as the longest of these waits. The hourly `schedule` starts what that run missed, so `nexkit doctor` warns when it is missing.
+- A wait holds no agent runner. NexKit starts the run that waits for paused commands, and that run also resumes runs paused at the [usage limit](#usage-limits). It may wait as long as the longest of these waits. The hourly `schedule` starts what that run missed, as does a sweep for a command more than 15 minutes past its time, so `nexkit doctor` warns when the schedule is missing.
 - A new command on the same issue or pull request ends the wait, and the waiting run then starts nothing. A job that a person cancelled never runs again.
 - Runs started again count against neither `fix.max_auto_rounds` nor `conflicts.max_rounds`.
 - `[0]` runs the command again once, at once. A 0 among other waits runs it again at once at that place. `[]` waits for a person at the first such stop.

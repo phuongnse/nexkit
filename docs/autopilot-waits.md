@@ -114,7 +114,9 @@ Autopilot starts again a command that never ran, and a run that a round started,
 
 The reason names what did not run. After several starts it adds that GitHub created no job or ended its runs without a report, as in an outage of GitHub Actions. A run that autopilot started only once more, such as a round that started the next round itself, says "after autopilot started it once more". A command that `route` refused twice quotes the refusal instead of saying it did not run. A person's command says "the run ended without a report", as [A run kept ending without a report](#a-run-kept-ending-without-a-report) says. See also [Autopilot does not start an issue](troubleshooting.md#autopilot-does-not-start-an-issue).
 
-Read the dispatched run in the Actions tab, or the reply on the issue or pull request, for why it did not run. Causes include a refusal by `route`, a run cancelled in the queue, or [an outage](https://www.githubstatus.com). Once the cause is gone, post the command yourself, once.
+Read the dispatched run in the Actions tab, or the reply on the issue or pull request, for why it did not run. Causes include a refusal by `route`, a run cancelled in the queue, or [an outage](https://www.githubstatus.com). The item has failed, so NexKit refuses `/nexkit go` on it. Once the cause is gone, comment `/nexkit plan` on the issue, or `/nexkit fix <instructions>` or `/nexkit review` on its pull request.
+
+For a refusal by `route`, no outage is the cause. Read the refusal, then comment `/nexkit plan` on the issue, or `/nexkit fix <instructions>` or `/nexkit review` on its pull request.
 
 When the run that did not start continued another run or round, and nothing records what autopilot started, the state still holds that run as not started. `route` then refuses the command, and no sweep lets the run go. The reason says what to do first:
 
@@ -123,4 +125,4 @@ When the run that did not start continued another run or round, and nothing reco
 
 ### A run kept ending without a report
 
-A sweep marked the run as ended without a report and started it again, as [Runs that never end](work-without-a-command.md#runs-that-never-end) says, and each run ended the same way. Or it was a person's command, which NexKit never starts again. Read the workflow runs for why they ended, such as cancelled runs, lost runners or jobs that GitHub never created. Check [githubstatus.com](https://www.githubstatus.com) for an outage of GitHub Actions. Once Actions works again, post the same command once more. When it ends without a report again, find the cause in the Actions run before you try again.
+A sweep started the run again, as [Runs that never end](work-without-a-command.md#runs-that-never-end) says, and each run ended without a report. Or it was a person's command, which NexKit never starts again. Read the workflow runs for why they ended, such as lost runners or jobs that GitHub never created. Check [githubstatus.com](https://www.githubstatus.com) for an outage of GitHub Actions. Once Actions works again, comment `/nexkit plan` on the issue, or `/nexkit fix <instructions>` or `/nexkit review` on its pull request. The item has failed, so NexKit refuses `/nexkit go`. If it ends without a report again, find the cause first.

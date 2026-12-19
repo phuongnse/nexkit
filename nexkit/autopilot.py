@@ -1599,9 +1599,6 @@ REPEATED = person(
     "answer the questions in a comment, with what is new in them rather than the same option",
     "the round after autopilot's answers asked again, and nobody commented since",
 )
-# Why an issue waits after its pull request's round stopped without a report, or after the
-# run it continues or the round it started next did not run.
-LOST_DO = "read the workflow run in the Actions tab for why, then post the command once more"
 # The same for a run that continues another and has no record of what it started (`next`): the
 # stored state still holds that run as not started, and `route` refuses its command until the
 # state lets it go, which only these steps do.
@@ -1613,9 +1610,26 @@ UNSTARTED_PULL_DO = (
     "read the workflow run in the Actions tab for why, push a commit to pull request "
     "#{pull}'s branch, then comment `/nexkit review`"
 )
+# After an outage the engine moved the item to `failed`, which takes `plan`, and with a change
+# `fix` and `review`, but never `go` (`engine/events.py`).
 OUTAGE_DO = (
     "check githubstatus.com for an outage of GitHub Actions, and the dispatched runs for "
-    "why {command} did not run, then post it yourself once Actions works again"
+    "why they did not run or report, then, once Actions works again, comment `/nexkit plan` "
+    "on the issue, which plans it again"
+)
+OUTAGE_PULL_DO = (
+    "check githubstatus.com for an outage of GitHub Actions, and the dispatched runs for "
+    "why they did not run or report, then, once Actions works again, comment "
+    "`/nexkit fix <instructions>` or `/nexkit review` on pull request #{pull}"
+)
+# A start that `route` refused twice is no outage: waiting does not change its refusal. The
+# item is `failed` all the same, so the steps are the same ones, worded from the refusal.
+REFUSED_START_DO = (
+    "read the refusal, then comment `/nexkit plan` on the issue, which plans it again"
+)
+REFUSED_START_PULL_DO = (
+    "read the refusal, then comment `/nexkit fix <instructions>` or `/nexkit review` on "
+    "pull request #{pull}"
 )
 SPLIT_DO = (
     "split the issue by hand into parts that each fit one session, with the `request` skill, "
@@ -3300,11 +3314,14 @@ def _assess(gh, cfg, issue, open_pulls, now=None, where=None, write=False):
             # A round that carries a change of requirements keeps who changed what.
             **{key: record[key] for key in ("writer", "cause", "chain") if record.get(key)},
         }
-        what = f"the {command} that autopilot started did not run"
+        what = f"the {record['command']} command that autopilot started did not run"
         if record.get("refused"):
             # `route` refused it, which waiting does not change: it starts once more only.
-            what = f"autopilot started the {command}, and `route` refused it: {record['refused']}"
-            record = {**record, "once": True}
+            what = (
+                f"autopilot started the {record['command']} command, and `route` refused it: "
+                f"{record['refused']}"
+            )
+            record = {**record, "once": True, "open_pull": pull}
         return _again(gh, cfg, issue, record, now, what, fields, write=write)
     start = {"basis": current, "target": number, "note": "", "remember": {}}
     found = [(c, run) for c, run in run_comments(comments) if "command" in run]
@@ -6216,7 +6233,7 @@ def step_lost(gh, cfg, entry):
     `dispatches.left`: one with a note, which approves, ends a part or resumes something other
     than an agent run; one for an issue with no state comment or no run that never started,
     which the engine has no action to lose for; and one that the engine or GitHub refuses."""
-    from .host import Refused
+    from .host import Refused, outage_do
     from .host import step_lost as engine_step_lost
 
     inputs = entry["inputs"]
@@ -6232,11 +6249,6 @@ def step_lost(gh, cfg, entry):
         issue = gh.issue(number)
         pull = nexkit_pulls(gh).get(number)
         stage = action["stage"]
-        # The item is `failed`, which takes no `/nexkit go`: the engine's refusal of it names
-        # `/nexkit plan`, which plans the item again.
-        command = "plan" if stage == "implement" else UNRUN_COMMAND.get(stage, "plan")
-        where = f" on pull request #{pull}" if pull and stage in ("fix", "review") else ""
-        command = f"`/nexkit {command}`{where}"
         why = (
             f"GitHub never started the step that carries out the {stage} run `{action['id']}`, "
             "twice in a row, as in an outage of GitHub Actions"
@@ -6244,7 +6256,7 @@ def step_lost(gh, cfg, entry):
         step = _step(
             issue,
             "waits",
-            person(OUTAGE_DO.format(command=command), why),
+            person(outage_do(pull), why),
             **({"pull": pull} if pull else {}),
         )
         step["mentioned"] = mentioned_for(

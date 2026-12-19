@@ -1154,6 +1154,9 @@ class SweepTests(AutopilotCase):
         self.assertIn(refusal, step["reason"])
         self.assertIn("after autopilot started it once more", step["reason"])
         self.assertNotIn("did not run", step["reason"])
+        # No outage explains it: the step names plan, as no pull request is open.
+        self.assertTrue(step["reason"].startswith(autopilot.REFUSED_START_DO), step["reason"])
+        self.assertNotIn("githubstatus", step["reason"])
         self.assertEqual(self.started(), [("plan", 5)] * 2)
 
     def test_a_refusal_on_a_pull_request_is_stored_in_the_record_of_its_issue(self):
@@ -1255,7 +1258,7 @@ class SweepTests(AutopilotCase):
         self.run_comment(6, "go", status="running")
         self.gh.runs[self.runs] = {"status": "completed"}
         steps = {s["number"]: s for s in autopilot.preview(self.gh, self.cfg)[1]}
-        reason = autopilot.person(autopilot.LOST_DO, autopilot.REPORTLESS)
+        reason = autopilot.person(host.outage_do(None), autopilot.REPORTLESS)
         self.assertEqual((steps[6]["state"], steps[6]["reason"]), ("waits", reason))
 
     def test_a_go_whose_review_continues_on_its_pull_request_follows_the_pull_request(self):

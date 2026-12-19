@@ -116,17 +116,20 @@ CASES = {
     ("autopilot", "_handed_on", "<expr>", 1): [
         ("limited_in_route", ("post the command",)),
     ],
-    ("host", "_lost_attention", "autopilot.LOST_DO", 1): [
-        ("persons_command_lost", ("post the command",)),
-    ],
-    ("host", "_lost_attention", "autopilot.LOST_DO", 2): [
-        ("lost_after_one_more_start", ("post the command",)),
-    ],
     ("host", "_lost_attention", "do", 1): [
-        ("outage", ("check and post the command",)),
+        ("persons_command_lost", ("comment plan",)),
+    ],
+    ("host", "_lost_attention", "do", 2): [
+        ("lost_after_one_more_start", ("fix", "review")),
+        ("refused_twice", ("comment plan",)),
+        ("refused_twice_on_a_pull_request", ("fix", "review")),
+    ],
+    ("host", "_lost_attention", "do", 3): [
+        ("outage", ("comment plan",)),
+        ("go_lost_until_outage", ("comment plan",)),
     ],
     ("autopilot", "step_lost", "<expr>", 1): [
-        ("step_lost_twice", ("check and post the command",)),
+        ("step_lost_twice", ("comment plan",)),
     ],
     ("autopilot", "_unrun", "<expr>", 1): [
         ("unrun_waits_for_an_approval", ("approve it", "review it")),
@@ -706,9 +709,11 @@ class WaitCases(test_autopilot.AnswerAndSplitCase):
         progress.start(pipe.gh, decision)
         pipe.later(timedelta(hours=1))
         step = self.assessed_at(5, datetime.now(UTC))
-        self.assertEqual(step["reason"], autopilot.person(autopilot.LOST_DO, autopilot.REPORTLESS))
+        do = host.outage_do(None)
+        self.assertEqual(step["reason"], autopilot.person(do, autopilot.REPORTLESS))
         self.swept(pipe)
-        return step["reason"], autopilot.LOST_DO, self.posted("plan")
+        # The engine moved the item to `failed`: a person follows what the wait names.
+        return step["reason"], do, self.follow(step["reason"])
 
     def lost_after_one_more_start(self, option):
         pipe = self.started_once_more("review")
@@ -719,16 +724,79 @@ class WaitCases(test_autopilot.AnswerAndSplitCase):
         step = self.assessed_at(5, datetime.now(UTC), {5: 6})
         self.assertIn("after autopilot started it once more", step["reason"])
         self.swept(pipe)
-        return step["reason"], autopilot.LOST_DO, self.posted("review", pull=6)
+        return step["reason"], host.outage_do(6), self.follow(step["reason"], only=option, pull=6)
+
+    def refused_twice(self, option):
+        """A start that `route` refused twice is no outage: the wait names plan, as no pull
+        request is open, and no githubstatus.com step."""
+        text = "NexKit cannot start this."
+
+        def script(pipe, inputs):
+            return test_scenarios.plan() if inputs["command"] == "plan" else {"refused": text}
+
+        pipe = self.use(test_scenarios.Pipeline(self, test_scenarios.config(), script))
+        pipe.issue(5)
+        autopilot.request(pipe.gh, "nexkit.yml", "main")
+        pipe.drain()
+        step = self.assessed_at(5, datetime.now(UTC))
+        self.assertIn(text, step["reason"])
+        self.assertNotIn("githubstatus", step["reason"])
+        return step["reason"], autopilot.REFUSED_START_DO, self.follow(step["reason"])
+
+    def refused_twice_on_a_pull_request(self, option):
+        """The same with pull request 6 open: the wait names its steps, never `/nexkit plan`."""
+        text = "NexKit cannot start this."
+
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                return test_scenarios.plan()
+            if inputs["command"] == "go":
+                found = test_scenarios.done()
+                del found["review"]
+                return found
+            return {"refused": text}
+
+        settings = test_scenarios.config(retry={"wait_minutes": [0]})
+        pipe = self.use(test_scenarios.Pipeline(self, settings, script))
+        pipe.issue(5)
+        autopilot.request(pipe.gh, "nexkit.yml", "main")
+        pipe.drain()
+        pipe.later(timedelta(minutes=31))
+        autopilot.request(pipe.gh, "nexkit.yml", "main")
+        pipe.drain()
+        pipe.later(timedelta(minutes=31))
+        step = self.assessed_at(5, datetime.now(UTC), {5: 6})
+        self.assertIn(text, step["reason"])
+        self.assertNotIn("githubstatus", step["reason"])
+        self.assertNotIn("/nexkit plan", step["reason"])
+        do = autopilot.REFUSED_START_PULL_DO.format(pull=6)
+        return step["reason"], do, self.follow(step["reason"], only=option, pull=6)
 
     def outage(self, option):
         pipe = self.use(test_scenarios.Pipeline(self, test_scenarios.config(), lambda *_: "lost"))
         pipe.issue(5)
         pipe.play()
         step = self.assessed_at(5, datetime.now(UTC))
-        do = autopilot.OUTAGE_DO.format(command="`/nexkit plan`")
-        # Actions works again: the runs of the fake are ended, then the command is posted.
-        return step["reason"], do, self.posted("plan")
+        # Actions works again: the runs of the fake are ended, then a person follows the wait.
+        return step["reason"], host.outage_do(None), self.follow(step["reason"])
+
+    def go_lost_until_outage(self, option):
+        """A `/nexkit go` that autopilot started and GitHub never ran, until the engine stores
+        the attention `outage`. The wait does not name `/nexkit go`, which the item's state
+        `failed` refuses."""
+
+        def script(pipe, inputs):
+            return test_scenarios.plan() if inputs["command"] == "plan" else "lost"
+
+        pipe = self.use(test_scenarios.Pipeline(self, test_scenarios.config(), script))
+        pipe.issue(5)
+        pipe.play()
+        step = self.assessed_at(5, datetime.now(UTC))
+        stored = item_state.read(pipe.gh, 5)[1]
+        self.assertEqual(stored["state"], "failed")
+        self.assertEqual(stored["attention"]["reason"], "outage")
+        self.assertNotIn("`/nexkit go`", step["reason"])
+        return step["reason"], host.outage_do(None), self.follow(step["reason"])
 
     def step_lost_twice(self, option):
         def script(pipe, inputs):
@@ -751,8 +819,7 @@ class WaitCases(test_autopilot.AnswerAndSplitCase):
             pipe.drain()
         [step] = [one for one in waits if one["state"] == "waits"]
         # The item is `failed`, which takes no `/nexkit go`: a person plans it again.
-        do = autopilot.OUTAGE_DO.format(command="`/nexkit plan`")
-        return step["reason"], do, self.posted("plan")
+        return step["reason"], host.outage_do(None), self.follow(step["reason"])
 
     # The helpers of `LostAgentRunTest` that leave a fix run that never started.
     lost = test_scenarios.LostAgentRunTest.lost

@@ -3114,8 +3114,8 @@ def _unmentioned_paragraph(text):
 
 
 UNFILED_DO = (
-    "open the parts that are missing as sub-issues of it, or close it yourself once its work "
-    "is done"
+    "open the parts that are missing as sub-issues of it, or close the issue yourself once its "
+    "work is done"
 )
 
 

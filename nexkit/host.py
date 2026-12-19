@@ -810,18 +810,26 @@ def refused_parts(error, pull=None, at=None):
 
 def _reason(answer):
     """The engine's reason that `answer`, a step answer, gives for starting nothing, as
-    `{"reason", "waitFor"?}`, or None when the answer has none. It only passes the fields on."""
+    `{"reason", "waitFor"?, "attention"?, "state"?}`, or None when the answer has none. It only
+    passes the fields on. When the answer's state waits for a person (it holds an attention) and
+    is not a person's own pull request (`reviewOnly`), `attention` and that `state` come along:
+    the attention in an answer is always the wait in force, since the engine clears it on every
+    move to a new state."""
     found = {key: answer[key] for key in ("reason", "waitFor") if key in answer}
+    state = answer.get("state") or {}
+    attention = state.get("attention")
+    if "reason" in answer and attention and state.get("itemKind") != "reviewOnly":
+        found.update(attention=attention, state=state)
     return found or None
 
 
 def conflict_refusal(gh, cfg, item, pull, base, why=None):
     """Why the engine started no round for NexKit's own first dispatch of a conflict round on
     pull request `pull`, for the log of the run that ends quietly (`route._decide`). It is worded
-    only from `why`, the engine's reason for the refusal, `{reason, waitFor?}` or None
-    (`command`), and reads nothing. It says the automatic conflict rounds are used up only when
-    the engine's reason is `conflictRoundsUsed`, with `conflicts.max_rounds`, and otherwise that a
-    person decides, with the cause in words (`REFUSAL_WORDS`)."""
+    only from `why`, the engine's reason for the refusal (`_reason`) or None, and reads nothing. It
+    says the automatic conflict rounds are used up only when the engine's reason is
+    `conflictRoundsUsed`, with `conflicts.max_rounds`, and otherwise that a person decides, with
+    the cause in words (`REFUSAL_WORDS`)."""
     code = (why or {}).get("reason")
     if code == "conflictRoundsUsed":
         limit = cfg["conflicts"]["max_rounds"]
@@ -847,8 +855,8 @@ def _named_run(run):
 def command_refusal(gh, cfg, item, command, pull=None, why=None):
     """The reply to a writer's `/nexkit {command}` on work item `item` for which the engine
     started nothing. It is worded only from `why`, the engine's reason for the refusal,
-    `{reason, waitFor?}` or None (`command`), and reads no stored state. A step never names the
-    command that it replies to, since that command started nothing.
+    `{reason, waitFor?, attention?, state?}` or None (`command`), and reads no stored state. A
+    step never names the command that it replies to, since that command started nothing.
 
     When the reason is `running` or `notStarted` and `waitFor` names the run, the reply names it
     (`_named_run`): a started run is waited for, and an autopilot sweep lets an agent run that has
@@ -858,14 +866,27 @@ def command_refusal(gh, cfg, item, command, pull=None, why=None):
     none, a pull request gets merging it, or a push followed by `/nexkit review`
     (`DECLINED_MERGE_DO`). Without a pull request, a `go` gets `/nexkit plan`, which plans the
     issue again, and anything else says to report a NexKit issue (`Unfit`). The cause is in words,
-    from `REFUSAL_WORDS`, and never a stored state's name."""
+    from `REFUSAL_WORDS`, and never a stored state's name.
+
+    When the engine names no run and `why` holds an attention, the item waits for a person: the
+    reply is that wait's step and why, as `nexkit status` words it (`attention_words`, with
+    `pull`), followed by one sentence that the command started nothing, with its cause. That
+    sentence names no command. The attention comes from the engine's answer, not a stored
+    state."""
     code = (why or {}).get("reason")
+    attention = (why or {}).get("attention")
     run = (why or {}).get("waitFor") if code in ("running", "notStarted") else None
     nothing = f"it starts nothing for `/nexkit {command}`"
     found = f"{nothing}: {REFUSAL_WORDS.get(code, REFUSAL_WORDS[None])}"
     # Without a pull request, the reply names no `/nexkit` command that it did not choose.
     asked = f"`/nexkit {command}`" if pull else "this command"
     if run is None:
+        if attention:
+            cause = REFUSAL_WORDS.get(code, REFUSAL_WORDS[None])
+            return textutil.followed(
+                attention_words(attention, why.get("state") or {}, pull),
+                f"NexKit starts nothing for this command: {cause}.",
+            )
         if pull:
             return refused_reason(found, pull, at=AT_MERGE)
         if command == "go":

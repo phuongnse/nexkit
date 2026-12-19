@@ -110,7 +110,8 @@ class StoryTests(unittest.TestCase):
 # A story of a refused `go`. A hold label keeps autopilot off issue 5, so a writer's plan on issue 5
 # that the agent blocks is not planned again, and the item is left `failed`. A writer's `/nexkit go`
 # on issue 5 is then refused. Its patched reply names `/nexkit go`, which starts nothing; the real
-# reply names `/nexkit plan`, which the walk follows and which starts the plan again.
+# reply is the wait of the `blocked` attention, which names `/nexkit plan <changes>`. The walk
+# follows `plan`, which starts the plan again.
 REFUSAL_STORY = ["hold-add:5", "command-plan:5", "command-go:5"]
 REFUSAL_RESULTS = ["blocked:5"]
 REFUSAL_WALK = 0

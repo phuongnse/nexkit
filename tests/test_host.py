@@ -2302,6 +2302,50 @@ class StoredReadTest(TestCase):
                                 host.conflict_refusal(self.gh, self.CFG, 42, 43, "main", why)
                             )
 
+    SPLIT_STATE = {
+        "state": "split",
+        "attention": {"reason": "splitIncomplete", "text": "A person decides.", "ref": None},
+    }
+
+    def test_a_refusal_on_an_item_that_waits_for_a_person_words_the_attention_from_the_answer(self):
+        """The reply is that wait's step as `nexkit status` words it, from the engine's answer,
+        with no read of the state comment."""
+        refusing = AssertionError("the state was read")
+        why = {
+            "reason": "wrongState",
+            "attention": self.SPLIT_STATE["attention"],
+            "state": self.SPLIT_STATE,
+        }
+        with (
+            mock.patch.object(host, "stored", side_effect=refusing),
+            mock.patch.object(host, "stored_or_unread", side_effect=refusing),
+            mock.patch.object(item_state, "read", side_effect=refusing),
+            mock.patch.object(item_state, "find", side_effect=refusing),
+        ):
+            for command in ("go", "plan"):
+                with self.subTest(command=command):
+                    reply = host.command_refusal(self.gh, self.CFG, 42, command, None, why)
+                    words = host.attention_words(why["attention"], self.SPLIT_STATE, None)
+                    self.assertTrue(reply.startswith(words), reply)
+                    self.assertIn("NexKit starts nothing for this command", reply)
+                    self.assertNotIn("/nexkit plan", reply)
+                    self.assertNotIn(host.UNFIT_DO, reply)
+
+    def test_a_refusal_with_no_attention_in_its_reason_keeps_its_reply(self):
+        review_only = {**self.SPLIT_STATE, "itemKind": "reviewOnly"}
+        for answer in (
+            {"reason": "wrongState", "state": review_only},
+            {"reason": "wrongState", "state": {"state": "failed", "attention": None}},
+            {"state": self.SPLIT_STATE},
+        ):
+            with self.subTest(answer=answer):
+                self.assertNotIn("attention", host._reason(answer) or {})
+        why = host._reason({"reason": "wrongState", "state": self.SPLIT_STATE})
+        self.assertEqual(why["attention"]["reason"], "splitIncomplete")
+        self.assertEqual(why["state"], self.SPLIT_STATE)
+        plain = host.command_refusal(self.gh, self.CFG, 42, "go", None, {"reason": "wrongState"})
+        self.assertIn("/nexkit plan", plain)
+
     def test_a_conflict_log_line_says_used_up_only_for_the_engines_reason(self):
         rounds = self.CFG["conflicts"]["max_rounds"]
         used = host.conflict_refusal(
@@ -7438,7 +7482,12 @@ class RefusalReasonTest(HostCase):
             taken = host.take(self.gh, self.cfg, 5)
         [(event, actions, reason)] = taken
         self.assertEqual(event["id"], f"comment-{said['id']}")
-        self.assertEqual((actions, reason), ([], {"reason": "wrongState"}))
+        self.assertEqual(actions, [])
+        # The state waits for a person (`accept`), so the reason carries that wait from the answer.
+        self.assertEqual(reason["reason"], "wrongState")
+        self.assertEqual(reason["attention"]["reason"], "accept")
+        self.assertEqual(reason["state"]["attention"], reason["attention"])
+        self.assertEqual(set(reason), {"reason", "attention", "state"})
         why = []
         with mock.patch.object(host.program, "call", side_effect=AssertionError("asked again")):
             answer = host.command(
@@ -7452,7 +7501,7 @@ class RefusalReasonTest(HostCase):
                 why=why,
             )
         self.assertEqual(answer, "refused")
-        self.assertEqual(why, [{"reason": "wrongState"}])
+        self.assertEqual(why, [reason])
 
     def test_a_conflict_dispatch_with_the_rounds_used_up_is_refused_as_such(self):
         doc = item_state.read(self.gh, 5)[1]

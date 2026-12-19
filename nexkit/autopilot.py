@@ -1621,6 +1621,15 @@ OUTAGE_PULL_DO = (
     "why they did not run or report, then, once Actions works again, comment "
     "`/nexkit fix <instructions>` or `/nexkit review` on pull request #{pull}"
 )
+# A start that `route` refused twice is no outage: waiting does not change its refusal. The
+# item is `failed` all the same, so the steps are the same ones, worded from the refusal.
+REFUSED_START_DO = (
+    "read the refusal, then comment `/nexkit plan` on the issue, which plans it again"
+)
+REFUSED_START_PULL_DO = (
+    "read the refusal, then comment `/nexkit fix <instructions>` or `/nexkit review` on "
+    "pull request #{pull}"
+)
 SPLIT_DO = (
     "split the issue by hand into parts that each fit one session, with the `request` skill, "
     "then comment `/nexkit split` on it, or make it smaller and comment the change on it"
@@ -3298,8 +3307,11 @@ def _assess(gh, cfg, issue, open_pulls, now=None, where=None, write=False):
         what = f"the {record['command']} command that autopilot started did not run"
         if record.get("refused"):
             # `route` refused it, which waiting does not change: it starts once more only.
-            what = f"autopilot started the {command}, and `route` refused it: {record['refused']}"
-            record = {**record, "once": True}
+            what = (
+                f"autopilot started the {record['command']} command, and `route` refused it: "
+                f"{record['refused']}"
+            )
+            record = {**record, "once": True, "open_pull": pull}
         return _again(gh, cfg, issue, record, now, what, fields, write=write)
     start = {"basis": current, "target": number, "note": "", "remember": {}}
     found = [(c, run) for c, run in run_comments(comments) if "command" in run]

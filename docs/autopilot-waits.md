@@ -116,6 +116,8 @@ The reason names what did not run. After several starts it adds that GitHub crea
 
 Read the dispatched run in the Actions tab, or the reply on the issue or pull request, for why it did not run. Causes include a refusal by `route`, a run cancelled in the queue, or [an outage](https://www.githubstatus.com). The item has failed, so NexKit refuses `/nexkit go` on it. Once the cause is gone, comment `/nexkit plan` on the issue, or `/nexkit fix <instructions>` or `/nexkit review` on its pull request.
 
+For a refusal by `route`, no outage is the cause. Read the refusal, then comment `/nexkit plan` on the issue, or `/nexkit fix <instructions>` or `/nexkit review` on its pull request.
+
 When the run that did not start continued another run or round, and nothing records what autopilot started, the state still holds that run as not started. `route` then refuses the command, and no sweep lets the run go. The reason says what to do first:
 
 - For an issue: "read the workflow run in the Actions tab for why, delete the `### NexKit state` comment of the issue, then post the command once more".

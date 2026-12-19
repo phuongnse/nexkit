@@ -121,6 +121,8 @@ CASES = {
     ],
     ("host", "_lost_attention", "do", 2): [
         ("lost_after_one_more_start", ("fix", "review")),
+        ("refused_twice", ("comment plan",)),
+        ("refused_twice_on_a_pull_request", ("fix", "review")),
     ],
     ("host", "_lost_attention", "do", 3): [
         ("outage", ("comment plan",)),
@@ -723,6 +725,52 @@ class WaitCases(test_autopilot.AnswerAndSplitCase):
         self.assertIn("after autopilot started it once more", step["reason"])
         self.swept(pipe)
         return step["reason"], host.outage_do(6), self.follow(step["reason"], only=option, pull=6)
+
+    def refused_twice(self, option):
+        """A start that `route` refused twice is no outage: the wait names plan, as no pull
+        request is open, and no githubstatus.com step."""
+        text = "NexKit cannot start this."
+
+        def script(pipe, inputs):
+            return test_scenarios.plan() if inputs["command"] == "plan" else {"refused": text}
+
+        pipe = self.use(test_scenarios.Pipeline(self, test_scenarios.config(), script))
+        pipe.issue(5)
+        autopilot.request(pipe.gh, "nexkit.yml", "main")
+        pipe.drain()
+        step = self.assessed_at(5, datetime.now(UTC))
+        self.assertIn(text, step["reason"])
+        self.assertNotIn("githubstatus", step["reason"])
+        return step["reason"], autopilot.REFUSED_START_DO, self.follow(step["reason"])
+
+    def refused_twice_on_a_pull_request(self, option):
+        """The same with pull request 6 open: the wait names its steps, never `/nexkit plan`."""
+        text = "NexKit cannot start this."
+
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                return test_scenarios.plan()
+            if inputs["command"] == "go":
+                found = test_scenarios.done()
+                del found["review"]
+                return found
+            return {"refused": text}
+
+        settings = test_scenarios.config(retry={"wait_minutes": [0]})
+        pipe = self.use(test_scenarios.Pipeline(self, settings, script))
+        pipe.issue(5)
+        autopilot.request(pipe.gh, "nexkit.yml", "main")
+        pipe.drain()
+        pipe.later(timedelta(minutes=31))
+        autopilot.request(pipe.gh, "nexkit.yml", "main")
+        pipe.drain()
+        pipe.later(timedelta(minutes=31))
+        step = self.assessed_at(5, datetime.now(UTC), {5: 6})
+        self.assertIn(text, step["reason"])
+        self.assertNotIn("githubstatus", step["reason"])
+        self.assertNotIn("/nexkit plan", step["reason"])
+        do = autopilot.REFUSED_START_PULL_DO.format(pull=6)
+        return step["reason"], do, self.follow(step["reason"], only=option, pull=6)
 
     def outage(self, option):
         pipe = self.use(test_scenarios.Pipeline(self, test_scenarios.config(), lambda *_: "lost"))

@@ -6805,6 +6805,14 @@ def _lost_attention(issue, actions, tries, what, record, extra, person, label, p
             return autopilot._step(
                 issue, "waits", autopilot.person(do, autopilot.REPORTLESS), **extra
             )
+        if record.get("refused"):
+            # `route` refused the start twice, which no outage explains: word its steps only.
+            open_pull = record.get("open_pull")
+            do = (
+                autopilot.REFUSED_START_PULL_DO.format(pull=open_pull)
+                if open_pull
+                else autopilot.REFUSED_START_DO
+            )
         if record.get("once"):
             why = f"{what}, after autopilot started it once more"
             return autopilot._step(issue, "waits", autopilot.person(do, why), **extra)

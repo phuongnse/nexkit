@@ -1066,7 +1066,7 @@ class SweepTests(AutopilotCase):
         step = autopilot.assess(self.gh, self.cfg, self.gh.issues[5], {}, write=True)
         self.assertEqual((step["state"], step["command"]), ("start", "plan"))
         self.assertIn(refusal, step["reason"])
-        self.assertNotIn("that autopilot started did not run", step["reason"])
+        self.assertNotIn("did not run", step["reason"])
         self.gh.dispatch_runs["nexkit.yml"] = "https://github.com/acme/app/actions/runs/78"
         autopilot.start(self.gh, step, "nexkit.yml", "main")
         self.gh.runs[78] = {"status": "completed", "conclusion": "cancelled"}
@@ -1077,7 +1077,10 @@ class SweepTests(AutopilotCase):
         self.assertEqual((step["state"], step["person"]), ("waits", True))
         self.assertIn(refusal, step["reason"])
         self.assertIn("after autopilot started it once more", step["reason"])
-        self.assertNotIn("that autopilot started did not run", step["reason"])
+        self.assertNotIn("did not run", step["reason"])
+        # No outage explains it: the step names plan, as no pull request is open.
+        self.assertTrue(step["reason"].startswith(autopilot.REFUSED_START_DO), step["reason"])
+        self.assertNotIn("githubstatus", step["reason"])
         self.assertEqual(self.started(), [("plan", 5)] * 2)
 
     def test_a_refusal_on_a_pull_request_is_stored_in_the_record_of_its_issue(self):

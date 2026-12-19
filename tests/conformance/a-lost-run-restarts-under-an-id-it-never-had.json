@@ -1,0 +1,32 @@
+{
+  "note": "A host that stores several events as one revision hands the next event a state still at the revision before them, so the restart of a lost run would take the lost run's own id again, which the host names the loss event after and so would drop a later loss as one it has seen.",
+  "policies": {
+    "lostWaits": [
+      0
+    ]
+  },
+  "state": {
+    "example": "working",
+    "set": {
+      "revision": 6
+    }
+  },
+  "steps": [
+    {
+      "event": {
+        "kind": "actionLost",
+        "action": "a7.1"
+      },
+      "state": "working",
+      "changed": true,
+      "actions": [
+        "runAgent"
+      ],
+      "expect": {
+        "again.lost": 1,
+        "pending.0.id": "a7.2",
+        "pending.0.kind": "runAgent"
+      }
+    }
+  ]
+}

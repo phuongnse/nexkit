@@ -93,9 +93,11 @@ INVARIANTS = {
     "wait of `lostWaits` in turn, counting nothing, once more only when the agent ran, and a "
     "person's work (unless the host's event says `startAgain`, when it starts again as the "
     "person's) and what is past the last wait wait for a person; a hold keeps the start "
-    "back; the count starts afresh when work finishes; one that a limit stopped (its event "
-    "carries the limit's reset) waits for the reset instead, counting no loss and no round, and "
-    "the same work starts at its tick, a review asking for its checks first",
+    "back; no action the engine answers has the id of the action it took back, since the host "
+    "names the loss event after it; the count starts afresh when work finishes; one that a "
+    "limit stopped (its event carries the limit's reset) waits for the reset instead, counting "
+    "no loss and no round, and the same work starts at its tick, a review asking for its "
+    "checks first",
     "not-run": "a run that the host reports as never started fails its item with `failed`, or for "
     "a fix whose last review passed goes where `ready` leads, and stays pending no longer",
     "no-change-asked": "a round whose host found that its comments ask for no change ends as if "
@@ -1754,6 +1756,8 @@ class Walker:
         gone = None
         if event["kind"] == "actionLost" and answer["changed"]:
             gone = next((a for a in state["pending"] if a["id"] == event["action"]), None)
+        if gone and any(a["id"] == gone["id"] for a in actions):
+            flag("lost", "a lost action's id is given again", info)
         if gone and gone["kind"] in ("runAgent", "runChecks"):
             self.lost_check(
                 gone, state, new, event, actions, given, info, memory, {**self.defaults, **eff}

@@ -36,6 +36,7 @@ from .maintain import (
     is_conflicting,
     reach,
     resolve_conflicts,
+    send_queued,
     start_conflict_round,
     start_waiting,
     update_branch,
@@ -1047,7 +1048,7 @@ def _no_change(gh, cfg, decision, agent):
         return {
             "outcome": "close_failed",
             "summary": f"{message} to decide.\n\n{finding}",
-            "attention": refused_reason(exc),
+            "attention": refused_reason(exc, decision.get("pr")),
             "agents": agents_ran(agent),
         }
     try:
@@ -1081,7 +1082,8 @@ def _already_on_base(gh, cfg, decision, agent):
         # The pull request and its issue close only as the engine ends the item.
         on_base_found(gh, cfg, decision, write=True)
     except Refused as exc:
-        outcome, commit, reason = "on_base_failed", agent.get("on_base"), refused_reason(exc)
+        outcome, commit = "on_base_failed", agent.get("on_base")
+        reason = refused_reason(exc, decision.get("pr"))
         by = f", brought by {commit}" if commit else ""
         text = (
             f"`{decision['base']}` already holds the change of this pull request{by}, but "
@@ -1863,7 +1865,7 @@ def _up_to_date(gh, cfg, decision, agent, message, workflow_ref, default_branch,
         number = decision["issue"]
         why = autopilot.logged(error)
         print(f"::warning::The state of #{number} does not hold the end of the round: {why}")
-        answer, reason = None, host.refused_reason(error)
+        answer, reason = None, host.refused_reason(error, decision.get("pr"))
     if answer == "merge":
         target = {k: decision[k] for k in ("pr", "head", "issue", "base")}
         outcome, message = _merge_ending(
@@ -1922,7 +1924,7 @@ def _no_change_asked(gh, cfg, decision, agent, ran, workflow_ref, default_branch
         number = decision["issue"]
         why = autopilot.logged(error)
         print(f"::warning::The state of #{number} does not hold the end of the round: {why}")
-        answer, reason = None, host.refused_reason(error)
+        answer, reason = None, host.refused_reason(error, decision.get("pr"))
     if answer == "merge":
         target = {k: decision[k] for k in ("pr", "head", "issue", "base")}
         outcome, merged = _merge_ending(
@@ -2004,7 +2006,7 @@ def _plan_no_change_asked(gh, cfg, decision, agent, ran):
         number = decision["issue"]
         why = autopilot.logged(error)
         print(f"::warning::The state of #{number} does not hold the end of the plan run: {why}")
-        answer, reason = None, host.refused_reason(error)
+        answer, reason = None, host.refused_reason(error, decision.get("pr"))
     lines = [
         _said("**The comment asked for no change:**", agent.get("reason")),
         "No plan agent ran, and the plan stands.",
@@ -2093,7 +2095,7 @@ def _paused_agent(gh, decision, cfg, agent):
             write=True,
         )
     except host.Refused as error:
-        until, refused = None, host.refused_reason(error)
+        until, refused = None, host.refused_reason(error, decision.get("pr"))
     moved = until == host.MOVED_ON
     if moved:
         until = None
@@ -2225,8 +2227,8 @@ def merge_pull(gh, cfg, target, row, message, workflow, default_branch):
     engine decides what a merge by a person and an emptied change end (`host.change_seen`), and
     whether a parent ends once its part ended (`host.part_ended`). `target["sends"]` is the list
     that the rounds it starts go on, as `(inputs, kind)`, each also recorded in the row's `next`:
-    the caller sends them once it saved the row (`_send_queued`). It runs only in the issue's
-    concurrency group (the round's `report`, the `step` run, the approval's merge), so each
+    the caller sends them once it saved the row (`maintain.send_queued`). It runs only in the
+    issue's concurrency group (the round's `report`, the `step` run, the approval's merge), so each
     answer of the engine that it asks for is stored (`write`)."""
     pr, head = target["pr"], target["head"]
     number = pr
@@ -3285,7 +3287,7 @@ def _conflicts_after(gh, cfg, decision, pr, row, workflow, default_branch, sends
             sends=sends,
         )
     except Refused as error:
-        return f"\n\n#{pr}: {refused_reason(error)}"
+        return f"\n\n#{pr}: {refused_reason(error, pr)}"
     except GitHubError as exc:
         return f"\n\nCould not check #{pr} for conflicts with `{decision['base']}`: {exc}"
     return f"\n\nIt conflicts with `{decision['base']}`. {started}" if started else ""
@@ -3330,7 +3332,7 @@ def merge_waiting(gh, cfg, step, workflow, default_branch, now=None):
         else:
             run.pop("attention", None)
         progress.edit_run(gh, pr, comment, run, text.strip())
-        _send_queued(gh, workflow, default_branch, target["sends"])
+        send_queued(gh, workflow, default_branch, target["sends"])
         notify(gh, cfg, pr, reason)
         return f"#{pr}: {outcome}."
     return f"#{pr}: its round comment is gone."
@@ -3571,21 +3573,6 @@ def _say_change_waits(gh, decision, cfg):
         decision["changed"] = notice
 
 
-def _send_queued(gh, workflow, ref, sends):
-    """Send the rounds that a report queued as `(inputs, kind)`, once the comment that records
-    each as its `next` is saved. A dispatch that GitHub refuses is logged, not raised: the round
-    keeps its `next`, and the first sweep after `autopilot.lost_after_minutes` sends it again."""
-    for inputs, kind in sends:
-        try:
-            dispatches.send(gh, workflow, ref, inputs, kind)
-        except GitHubError as exc:
-            print(
-                f"::warning::Could not start {kind} for #{inputs['number']}: "
-                f"{autopilot.logged(exc)}. Its round keeps `next`, and a sweep sends it again "
-                "after autopilot.lost_after_minutes."
-            )
-
-
 def report(gh, decision, cfg, needs, artifacts, *, workflow_ref, default_branch):
     """Post the outcome. Returns a short machine-readable summary for logs and tests. A round
     of a pull request first marks each earlier round of it that ended without a report as lost
@@ -3634,7 +3621,7 @@ def report(gh, decision, cfg, needs, artifacts, *, workflow_ref, default_branch)
     progress.finish(gh, decision, run_status(result["outcome"]), result["summary"], **fields)
     # The last writes that can stop the report: a report run again in the same run starts each
     # round once.
-    _send_queued(gh, workflow_file(workflow_ref), default_branch, sends)
+    send_queued(gh, workflow_file(workflow_ref), default_branch, sends)
     retry = result["outcome"] == autopilot.RETRY_WAITING
     wait_for_reset(gh, cfg, result.get("resume_at"), workflow_ref, default_branch, retry=retry)
     notify(
@@ -3943,7 +3930,7 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch, s
                             updated, why = _setup_update(gh, decision)
                         answer = host.setup_updated(gh, cfg, decision, updated, why, write=True)
                 except host.Refused as exc:
-                    refused = host.refused_reason(exc)
+                    refused = host.refused_reason(exc, decision.get("pr"))
                 else:
                     moved = answer == host.MOVED_ON
                     failed = answer == ("failed",)
@@ -4019,7 +4006,8 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch, s
                 try:
                     host.stage_stopped(gh, cfg, decision, agent, agent_ran, write=True)
                 except (host.Refused, GitHubError) as exc:
-                    print(f"::warning::{autopilot.logged(host.refused_reason(exc))}")
+                    why = host.refused_reason(exc, decision.get("pr"))
+                    print(f"::warning::{autopilot.logged(why)}")
             if reason and autopilot.carries_on(gh, cfg, decision, outcome, agent, ran=agent_ran):
                 reason = None
                 message += "\n\nNexKit autopilot carries on from here."
@@ -4073,7 +4061,7 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch, s
                 )
             except host.Refused as error:
                 actions = None
-                reason = host.refused_reason(error)
+                reason = host.refused_reason(error, decision.get("pr"))
             else:
                 reason = needs_person("planned", cfg, plan=output, answer=actions)
             carried = autopilot.carries_on(
@@ -4533,7 +4521,7 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch, s
     if refused:
         from .host import refused_reason
 
-        reason = refused_reason(refused)
+        reason = refused_reason(refused, pr)
     if reason:
         row["attention"] = reason
     if outcome == "auto_fix":

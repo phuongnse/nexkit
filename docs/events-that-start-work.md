@@ -65,7 +65,13 @@ While GitHub has not worked out mergeability after the base branch moved (`merge
 
 When GitHub refuses an automatic merge because the pull request conflicts, the round that tried it starts a conflict round at once. Its own comment still says running, so it does not count as a running round.
 
-The start is recorded on the pull request's latest round, so a sweep that looks before that round posts its comment does not start it twice. A pull request is left alone while its latest round is paused at the usage limit, or while a round runs or is on its way. That includes an automatic fix round that a round started. It merges the base branch itself, and a new run would replace a command waiting behind it.
+A sweep stores the start on the pull request's latest round before it sends it, so a sweep that looks before the new round posts its comment does not start it twice. A pull request with no round comment has nowhere to record the start, so its round is sent without a record.
+
+When GitHub refuses the dispatch, the sweep logs a warning and mentions nobody. The record stays, and the base commit counts as tried. A later sweep sends the round once more, once the round's comment is older than `autopilot.lost_after_minutes` and no round followed it. That needs no move of the base branch, and it works with autopilot on or off.
+
+The round is sent again once for each base commit, so a dispatch that keeps failing does not repeat forever. With autopilot on, a round whose outcome an autopilot sweep sends itself is left to that sweep (see [Runs that never end](work-without-a-command.md#runs-that-never-end)).
+
+A pull request is left alone while its latest round is paused at the usage limit, or while a round runs or is on its way. That includes an automatic fix round that a round started. It merges the base branch itself, and a new run would replace a command waiting behind it.
 
 A round that started the next one, which has not run within six hours, holds nothing up. While the implement round that opened the pull request runs, the conflict round waits for it (see [One run at a time](how-it-works.md#one-run-at-a-time)). A sweep skips a pull request that autopilot started a command on in the same sweep. The end of the round that held it back starts the round, if still needed.
 
@@ -102,14 +108,16 @@ When the round runs only its checks or its review, NexKit asks the engine what t
 
 What follows the stop depends on the writer. When a writer's `/nexkit` comment on the pull request, or on the issue of a NexKit pull request, was posted after the round started and no run has taken it yet, that command carries on and NexKit sends nothing, because a run of NexKit's own would replace the run that waits for it. The stopped round's comment then names that command, unless it is `/nexkit review`, which reviews the new head.
 
-With no such comment, NexKit starts `/nexkit review` as an automatic round, and its run stores the new head before it checks it. The comment says which round reviews the new head and mentions nobody. When the review cannot start, such as when GitHub refuses the dispatch, the round ends as `stop_failed` and a person comments `/nexkit review` on the pull request. An automatic fix round that a person's push stops keeps its count against `fix.max_auto_rounds`.
+With no such comment, NexKit starts `/nexkit review` as an automatic round, and its run stores the new head before it checks it. The comment says which round reviews the new head and mentions nobody. When GitHub refuses the dispatch, the round stays `superseded` with the review stored, and nobody is mentioned. A sweep sends the review once more after `autopilot.lost_after_minutes`. An automatic fix round that a person's push stops keeps its count against `fix.max_auto_rounds`.
 
 When the event stops the round, NexKit cancels the run with the jobs that would follow a cancellation, so neither `report` nor `finish` runs. When `report` stops its own round, it cancels nothing, since that would cancel the report.
 
-`report` saves the stopped round's record, with the review of the new head as its `next`, before it dispatches that review. A `report` that runs again in the same run finds its round stopped, writes nothing new and sends that review once. The stopped round records the tokens of the agents that ran. A push during the checks leaves no review agent, so a review round records none, and a push during the review leaves the review agent's tokens on the round.
+The stop saves the stopped round's record before it dispatches anything: the review of the new head, the conflict round or the review after the update is its `next`. That holds when the event stops the round and when `report` does.
+
+A `report` that runs again in the same run finds its round stopped, writes nothing new and sends that review once. The stopped round records the tokens of the agents that ran. A push during the checks leaves no review agent, so a review round records none, and a push during the review leaves the review agent's tokens on the round.
 
 The round shows outcome `superseded`, checks and review `not run`, and a comment that says why it stopped and what started instead. Its commits show an error on `nexkit/checks` and `nexkit/review`. It is not a run a person cancelled, so it counts against neither `fix.max_auto_rounds`, which an automatic fix round gives back, nor `conflicts.max_rounds`. Nothing retries it. The round it starts counts against `conflicts.max_rounds`. When none is left, NexKit leaves the round to end by itself.
 
-When the next round cannot start, such as when GitHub refuses the update, the round ends as `stop_failed`, and a person starts the next round. Its result is not kept. The round could not lead to a merge, and a failure in the pull request's own code shows again on the new head.
+When the next round cannot start, such as when GitHub refuses the update of the branch, the round ends as `stop_failed`, and a person starts the next round. A dispatch that GitHub refuses after the record is saved is no such case: the round stays `superseded` with its `next`, and a sweep sends it again. The result of the stopped round is not kept. The round could not lead to a merge, and a failure in the pull request's own code shows again on the new head.
 
 With `parallel_checks`, NexKit also keeps which checks passed. It reads each finished check job's `nexkit-checks-<group>` artifact before it cancels the run, and the round's marker records each check that passed on the head it stopped. A job that checked another commit, or whose artifact cannot be read, adds nothing. Those checks get that commit in the next rounds' `NEXKIT_CHECK_VERIFIED_SHA`, so they can skip work their paths do not need (see [Skipping work that a change cannot affect](checks.md#skipping-work-that-a-change-cannot-affect)). They still run, and decide by themselves.

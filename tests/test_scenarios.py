@@ -47,7 +47,6 @@ from nexkit.checks import check_matrix
 from nexkit.context import pull_head
 from nexkit.github import GitHubError
 from nexkit.maintain import (
-    PUSH_STOP_FAILED_REASON,
     held_action,
     limited_command,
     longest_reach,
@@ -5642,6 +5641,8 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(step["state"], "waits")
         self.assertIn(text, step["reason"])
         self.assertNotIn("did not run", step["reason"])
+        self.assertTrue(step["reason"].startswith(autopilot.REFUSED_START_DO), step["reason"])
+        self.assertNotIn("githubstatus", step["reason"])
         pipe.check(quiet=True)
 
     def test_a_run_that_ends_without_a_report_moves_on_at_its_own_end(self):
@@ -6506,9 +6507,7 @@ class ScenarioTests(unittest.TestCase):
             [r["commit_id"] for r in pipe.gh.created_reviews if r["pr"] == 6][-1:], [new]
         )
 
-    def test_an_implement_round_whose_review_dispatch_is_refused_shows_one_stop_failed_record(
-        self,
-    ):
+    def test_an_implement_round_whose_review_dispatch_is_refused_is_sent_again_by_a_sweep(self):
         pushed = []
 
         def push(pipe, pull):
@@ -6531,14 +6530,24 @@ class ScenarioTests(unittest.TestCase):
 
         pipe = Pipeline(self, config(), script)
         pipe.issue(5)
-        pipe.play()
-        self.assertEqual(pipe.played[1], ("go", 5, "stop_failed"))
-        # The round's record on the pull request is saved once and then replaced: no comment
-        # still says `superseded` with a review to follow.
-        records = [r["run"] for r in pipe.gh.run_comments(6)]
-        self.assertEqual([r["outcome"] for r in records], ["stop_failed"])
-        self.assertNotIn("next", records[0])
-        self.assertEqual(records[0]["attention"], PUSH_STOP_FAILED_REASON)
+        autopilot.request(pipe.gh, "nexkit.yml", "main")
+        pipe.drain()
+        self.assertEqual(pipe.played[1], ("go", 5, "superseded"))
+        # The round stays superseded with the review it stored, and nobody is asked.
+        [record] = [r["run"] for r in pipe.gh.run_comments(6)]
+        self.assertEqual(record["outcome"], "superseded")
+        self.assertEqual(record["next"]["auto"], "true,pushed")
+        self.assertNotIn("attention", record)
+        self.assertEqual([c for c, _, _ in pipe.played if c == "review"], [])
+        self.assertFalse(pipe.gh.comments_matching(6, "a person is needed"))
+        self.assertFalse(pipe.gh.comments_matching(5, "a person is needed"))
+        # A sweep after `autopilot.lost_after_minutes` sends the review again.
+        pipe.later(timedelta(minutes=31))
+        autopilot.request(pipe.gh, "nexkit.yml", "main")
+        pipe.drain()
+        self.assertEqual([c for c, _, _ in pipe.played].count("review"), 1, pipe.played)
+        self.assertEqual(pipe.gh.issues[5]["state"], "closed")
+        pipe.check(quiet=True)
 
     def test_a_fix_round_whose_own_commit_is_the_head_is_not_stopped(self):
         def script(pipe, inputs):
@@ -9810,6 +9819,37 @@ class UpToDateConflictRoundTest(unittest.TestCase):
         pipe.drain()
         self.assertEqual(pipe.gh.merged, [(6, pipe.gh.pulls[6]["head"]["sha"], "squash")])
         self.assertEqual(pipe.gh.issues[5]["state"], "closed")
+        pipe.check(quiet=True)
+
+    def test_a_conflict_round_that_github_refuses_to_start_is_sent_again_by_a_sweep(self):
+        pipe = self.pipeline()
+        refused, dispatch = [], pipe.gh.dispatch
+
+        def refusing(workflow, ref, inputs, run_details=False):
+            if inputs["auto"] == "conflicts" and not refused:
+                held = [row["run"].get("next") for row in pipe.gh.run_comments(6)]
+                self.assertIn(inputs, held, "the round was sent before its record was stored")
+                refused.append(inputs)
+                raise GitHubError(502, "Bad gateway")
+            return dispatch(workflow, ref, inputs, run_details)
+
+        pipe.gh.dispatch = refusing
+        # The sweep's conflict step records the round and GitHub refuses its dispatch.
+        self.assertEqual(self.push(pipe), [])
+        self.assertEqual(len(refused), 1)
+        self.assertFalse([c for c, _, o in pipe.played if o == "conflict_fix"])
+        pipe.later(timedelta(minutes=31))
+        # The base branch stays where it was: only time passed.
+        autopilot.request(pipe.gh, "nexkit.yml", "main")
+        pipe.drain()
+        sent = [d for d in pipe.gh.dispatches if d["inputs"]["auto"] == "conflicts"]
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(pipe.gh.branches["main"], "e" * 40)
+        self.assertIn(("fix", 6), [(c, n) for c, n, _ in pipe.played])
+        # Nobody was asked about the refused dispatch: the only person needed is the accept.
+        for number in (5, 6):
+            for comment in pipe.gh.comments_matching(number, "a person is needed"):
+                self.assertIn("with `merge.auto` off a person decides the merge", comment["body"])
         pipe.check(quiet=True)
 
     def test_a_clean_merge_that_github_reports_as_a_conflict_is_pushed_and_checked(self):

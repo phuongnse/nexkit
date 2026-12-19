@@ -2,8 +2,10 @@
 cause, and the commands or the deletion that a reply names carry the item on instead of meeting the
 same refusal again."""
 
+import ast
 import re
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from nexkit import autopilot, host, item_state
@@ -342,6 +344,85 @@ class CommandRefusalTests(Case):
         self.assertTrue(reply.startswith(host.DECLINED_MERGE_DO.format(pull=PULL)))
         self.assertEqual(reasons.steps(reply), ["review"])
         self.assertEqual(reasons.steps(reply, actions=True), ["review", "merge", "push"])
+
+
+# The names that tell a function knows the issue's pull request.
+PULL_NAMES = ("pull", "pr", "decision")
+# The modules whose refusals of the engine are worded where the pull request is known.
+PULL_MODULES = ("report.py", "autopilot.py", "maintain.py")
+FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
+
+
+def _own(node):
+    """The nodes within `node`, apart from those of the functions and lambdas nested in it."""
+    for child in ast.iter_child_nodes(node):
+        yield child
+        if not isinstance(child, (*FUNCTIONS, ast.Lambda)):
+            yield from _own(child)
+
+
+def _bound(function):
+    """The names that `function` binds itself: its arguments and what its body assigns."""
+    args = function.args
+    given = [*args.posonlyargs, *args.args, *args.kwonlyargs, args.vararg, args.kwarg]
+    names = {arg.arg for arg in given if arg}
+    stored = (n for n in _own(function) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store))
+    names |= {n.id for n in stored}
+    return names
+
+
+def _refuses(call):
+    func = call.func
+    return (isinstance(func, ast.Name) and func.id == "refused_reason") or (
+        isinstance(func, ast.Attribute) and func.attr == "refused_reason"
+    )
+
+
+def unpassed(sources):
+    """`file:line` of each call of `refused_reason` that gives no pull request, though its own
+    function binds `pull`, `pr` or `decision`. `sources` maps a file name to its text. A pull
+    request that is `None` is passed too, as a number is: the author chooses."""
+    found = []
+    for name, text in sources.items():
+        for function in ast.walk(ast.parse(text)):
+            if not isinstance(function, FUNCTIONS) or not set(PULL_NAMES) & _bound(function):
+                continue
+            for call in _own(function):
+                if isinstance(call, ast.Call) and _refuses(call):
+                    if len(call.args) < 2 and not any(k.arg == "pull" for k in call.keywords):
+                        found.append(f"{name}:{call.lineno}")
+    return sorted(found)
+
+
+class PullPassedTests(unittest.TestCase):
+    def test_a_refusal_where_the_pull_request_is_known_names_its_steps(self):
+        root = Path(__file__).resolve().parent.parent / "nexkit"
+        sources = {f"nexkit/{name}": (root / name).read_text() for name in PULL_MODULES}
+        self.assertEqual(
+            unpassed(sources),
+            [],
+            "these calls of `refused_reason` know the issue's pull request and pass none",
+        )
+
+    def test_the_check_reports_a_call_that_passes_no_pull_request(self):
+        source = (
+            "def bad(pull):\n"
+            "    return refused_reason(e)\n"
+            "def good(pull):\n"
+            "    return host.refused_reason(e, pull)\n"
+            "def named(pr):\n"
+            "    return host.refused_reason(e, pull=pr)\n"
+            "def assigned():\n"
+            "    decision = {}\n"
+            "    return host.refused_reason(e)\n"
+            "def unaware(issue):\n"
+            "    return host.refused_reason(e)\n"
+            "def outer(issue):\n"
+            "    def inner(pull):\n"
+            "        return 1\n"
+            "    return host.refused_reason(e)\n"
+        )
+        self.assertEqual(unpassed({"small.py": source}), ["small.py:2", "small.py:9"])
 
 
 if __name__ == "__main__":

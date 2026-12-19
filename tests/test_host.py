@@ -8485,6 +8485,20 @@ class StageStopTest(RoundCase):
         self.assertNotIn(outcome["outcome"], ("retry", "retry_waiting", "retry_failed"))
         self.assertIn("refused to decide", outcome["attention"])
 
+    def test_a_paused_fix_round_the_engine_refuses_names_the_steps_of_its_pull_request(self):
+        self.gh.add_pull(6, 5, head_sha=HEAD)
+        d = decision("fix", pr=6, target=6, head=HEAD)
+        with mock.patch.object(host, "stage_limited", side_effect=host.Declined("No.")):
+            outcome, _, _ = self.stop(LIMIT, d=d)
+        self.assertEqual(outcome["outcome"], "paused")
+        row = progress.find_round(self.gh.comments(6), d)[1]
+        self.assertEqual(row["attention"], outcome["attention"])
+        for attention in (outcome["attention"], row["attention"]):
+            self.assertIn("/nexkit fix", attention)
+            self.assertIn("pull request #6", attention)
+            self.assertNotIn("/nexkit plan", attention)
+            self.assertNotIn("/nexkit go", attention)
+
     PUBLISH_ERROR = "GitHub API 403: API rate limit exceeded for installation ID 1"
 
     def report_in_run(self, run, d, cfg, needs):
@@ -10032,11 +10046,8 @@ class LostAgainTest(TestCase):
                 found, _ = self.lost("go", 5, tries)
                 self.assertEqual(found["state"], "waits")
                 self.assertIn(f"{tries + 1} times", found["reason"])
-                self.assertTrue(
-                    found["reason"].startswith(
-                        autopilot.OUTAGE_DO.format(command="`/nexkit go`")[:40]
-                    )
-                )
+                self.assertTrue(found["reason"].startswith(host.outage_do(None)))
+                self.assertNotIn("`/nexkit go`", found["reason"])
                 self.assertIn("GitHub created no job for it", found["reason"])
 
     def test_the_stored_count_decides_and_not_autopilots_record(self):
@@ -10057,7 +10068,7 @@ class LostAgainTest(TestCase):
         found, requests = self.lost("fix", 6, 1, record={"once": True})
         self.assertEqual(found["state"], "waits")
         self.assertIn("after autopilot started it once more", found["reason"])
-        self.assertTrue(found["reason"].startswith(autopilot.LOST_DO))
+        self.assertTrue(found["reason"].startswith(host.outage_do(6)))
         found, requests = self.lost("fix", 6, 0)
         self.assertEqual(requests[0][2]["lostWaits"], [0, 30, 60, 120])
 
@@ -10065,7 +10076,7 @@ class LostAgainTest(TestCase):
         stale = {"number": 6, "comment": 9}
         found, requests = self.lost("fix", 6, 0, extra={"stale": stale}, person=True)
         self.assertEqual(found["state"], "waits")
-        self.assertEqual(found["reason"], autopilot.person(autopilot.LOST_DO, self.WHAT))
+        self.assertEqual(found["reason"], autopilot.person(host.outage_do(6), self.WHAT))
         self.assertEqual(found["stale"], stale)
         self.assertEqual(requests[0][2]["lostWaits"], [])
         found, _ = self.lost("fix", 6, 0, person=True)

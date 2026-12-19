@@ -36,7 +36,7 @@ NexKit posts no reply when its own conflict round is refused for this reason. `n
 
 ### A round ended as `stop_failed`
 
-The base branch moved while the round ran its checks, so they could not lead to a merge. NexKit stopped the round, but the round that should follow did not start. The comment says why, such as an update of the branch that GitHub refused. Merge the base branch into the pull request's branch yourself, resolving any conflict, then comment `/nexkit review`.
+The base branch moved while the round ran its checks, so they could not lead to a merge. NexKit stopped the round, but the round that should follow did not start. The comment says why, such as an update of the branch that GitHub refused. A dispatch that GitHub refused is no such case, since a sweep sends it again. Merge the base branch into the pull request's branch yourself, resolving any conflict, then comment `/nexkit review`.
 
 ### A round needs a manual merge
 

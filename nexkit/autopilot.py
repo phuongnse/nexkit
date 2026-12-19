@@ -1599,9 +1599,6 @@ REPEATED = person(
     "answer the questions in a comment, with what is new in them rather than the same option",
     "the round after autopilot's answers asked again, and nobody commented since",
 )
-# Why an issue waits after its pull request's round stopped without a report, or after the
-# run it continues or the round it started next did not run.
-LOST_DO = "read the workflow run in the Actions tab for why, then post the command once more"
 # The same for a run that continues another and has no record of what it started (`next`): the
 # stored state still holds that run as not started, and `route` refuses its command until the
 # state lets it go, which only these steps do.
@@ -1613,9 +1610,26 @@ UNSTARTED_PULL_DO = (
     "read the workflow run in the Actions tab for why, push a commit to pull request "
     "#{pull}'s branch, then comment `/nexkit review`"
 )
+# After an outage the engine moved the item to `failed`, which takes `plan`, and with a change
+# `fix` and `review`, but never `go` (`engine/events.py`).
 OUTAGE_DO = (
     "check githubstatus.com for an outage of GitHub Actions, and the dispatched runs for "
-    "why {command} did not run, then post it yourself once Actions works again"
+    "why they did not run or report, then, once Actions works again, comment `/nexkit plan` "
+    "on the issue, which plans it again"
+)
+OUTAGE_PULL_DO = (
+    "check githubstatus.com for an outage of GitHub Actions, and the dispatched runs for "
+    "why they did not run or report, then, once Actions works again, comment "
+    "`/nexkit fix <instructions>` or `/nexkit review` on pull request #{pull}"
+)
+# A start that `route` refused twice is no outage: waiting does not change its refusal. The
+# item is `failed` all the same, so the steps are the same ones, worded from the refusal.
+REFUSED_START_DO = (
+    "read the refusal, then comment `/nexkit plan` on the issue, which plans it again"
+)
+REFUSED_START_PULL_DO = (
+    "read the refusal, then comment `/nexkit fix <instructions>` or `/nexkit review` on "
+    "pull request #{pull}"
 )
 SPLIT_DO = (
     "split the issue by hand into parts that each fit one session, with the `request` skill, "
@@ -2434,7 +2448,7 @@ def _unrun(gh, cfg, issue, pull, comments, rounds, start, now, standing, write=F
     try:
         found = not_run(gh, cfg, issue["number"], pull, write=write)
     except Refused as error:
-        return _step(issue, "waits", refused_reason(error))
+        return _step(issue, "waits", refused_reason(error, pull))
     if found is None:
         return None
     word, action, _ = found
@@ -2615,7 +2629,7 @@ def _released(gh, cfg, issue, pull, comment, run, pull_comments, start, now, wri
     while `fix.max_auto_rounds` has one left, and counted when it ends. An issue whose next step
     the engine refuses to decide waits for a person, alone. With `write`, which only the step run
     of the item's group passes, the engine's answer is stored."""
-    from .host import Refused, refused_reason
+    from .host import AT_MERGE, Refused, refused_reason
 
     back = run.get("held_back")
     gone = "the label that held it is gone"
@@ -2624,7 +2638,7 @@ def _released(gh, cfg, issue, pull, comment, run, pull_comments, start, now, wri
             # `_merge_step` reads the head, and reviews one that moved.
             _held_end(gh, cfg, issue, pull, run, run.get("head"), write)
         except Refused as error:
-            return _step(issue, "waits", refused_reason(error))
+            return _step(issue, "waits", refused_reason(error, pull, at=AT_MERGE))
         step = _merge_step(gh, cfg, issue, pull, comment, run, start, now, write=write)
         if step["state"] == "merge":
             step["reason"] = f"{gone}, so autopilot merges pull request #{pull}"
@@ -2638,7 +2652,7 @@ def _released(gh, cfg, issue, pull, comment, run, pull_comments, start, now, wri
     try:
         ends = _held_end(gh, cfg, issue, pull, run, head, write)
     except Refused as error:
-        return _step(issue, "waits", refused_reason(error))
+        return _step(issue, "waits", refused_reason(error, pull))
     if ends == "review":
         return _step(issue, "start", moved, command="review", **review)
     if ends == "used_up":
@@ -2675,7 +2689,7 @@ def _conflicts_released(gh, cfg, issue, pull, run, pull_comments, start, details
             write=write,
         )
     except Refused as error:
-        return _step(issue, "waits", refused_reason(error))
+        return _step(issue, "waits", refused_reason(error, pull))
     if ends == "review" and head != run.get("head"):
         reason = f"{gone}, and pull request #{pull} got the new commit `{str(head)[:7]}`"
         return _step(issue, "start", reason, command="review", **review)
@@ -2709,7 +2723,7 @@ def _refused_step(gh, cfg, issue, pull, comment, run, write=False):
     None. The engine decides (`host.refusal_cleared`), on the item's stored state: a head
     that GitHub called mergeable and still refused is not tried again. A pull request whose
     head moved is not this round's to merge."""
-    from .host import Refused, refusal_cleared, refused_reason
+    from .host import AT_MERGE, Refused, refusal_cleared, refused_reason
 
     details = gh.pull(pull)
     head = (details.get("head") or {}).get("sha")
@@ -2720,7 +2734,7 @@ def _refused_step(gh, cfg, issue, pull, comment, run, write=False):
         number = issue["number"]
         answer = refusal_cleared(gh, cfg, number, pull, head, acceptable, write=write)
     except Refused as error:
-        return _step(issue, "waits", refused_reason(error))
+        return _step(issue, "waits", refused_reason(error, pull, at=AT_MERGE))
     if answer != "merge":
         return None
     base = (details.get("base") or {}).get("ref") or ""
@@ -2739,7 +2753,7 @@ def _moved_head(gh, cfg, issue, pull, head, why, start, write=False):
     try:
         change_seen(gh, cfg, issue["number"], pull, seen, write=write)
     except Refused as error:
-        return _step(issue, "waits", refused_reason(error))
+        return _step(issue, "waits", refused_reason(error, pull))
     reason = f"pull request #{pull} got the new commit `{head[:7]}` {why}"
     fields = {**start, "target": pull, "auto": "true"}
     return _step(issue, "start", reason, command="review", **fields)
@@ -2761,14 +2775,14 @@ def _merge_step(gh, cfg, issue, pull, comment, run, start, now, write=False):
         return _moved_head(gh, cfg, issue, pull, head, why, start, write=write)
     # The six hours are the engine's (`host.checks_waited`), and so is the exception of a
     # branch behind its base, and the merge of a round with no start of its wait recorded.
-    from .host import Refused, checks_waited, refused_reason
+    from .host import AT_MERGE, Refused, checks_waited, refused_reason
 
     behind = details.get("mergeable_state") == "behind"
     try:
         number = issue["number"]
         waited = checks_waited(gh, cfg, number, pull, head, now, behind=behind, write=write)
     except Refused as error:
-        return _step(issue, "waits", refused_reason(error))
+        return _step(issue, "waits", refused_reason(error, pull, at=AT_MERGE))
     if waited == "waits":
         do = (
             "find out from their runs why the checks neither passed nor failed, remove the "
@@ -2840,7 +2854,7 @@ def _vouched(gh, cfg, issue, comment, run, record, start, pull=None, write=False
     try:
         return vouched(gh, cfg, issue, comment, run, record, start, pull, write)
     except Refused as error:
-        return _step(issue, "waits", refused_reason(error))
+        return _step(issue, "waits", refused_reason(error, pull))
 
 
 def _after_stop(
@@ -2854,7 +2868,7 @@ def _after_stop(
     try:
         return stopped(gh, cfg, issue, run, record, start, comments, pull, pull_comments, write)
     except Refused as error:
-        return _step(issue, "waits", refused_reason(error))
+        return _step(issue, "waits", refused_reason(error, pull))
 
 
 def _first_plan(gh, cfg, issue, record, start, write=False):
@@ -2904,7 +2918,7 @@ def _after_plan(gh, cfg, issue, plan, last, record, start, comments, pull=None, 
     try:
         return after_plan(gh, cfg, issue, plan, last, record, start, comments, pull, write)
     except Refused as error:
-        return _step(issue, "waits", refused_reason(error))
+        return _step(issue, "waits", refused_reason(error, pull))
 
 
 def assess(gh, cfg, issue, open_pulls, now=None, where=None, write=False):
@@ -3300,11 +3314,14 @@ def _assess(gh, cfg, issue, open_pulls, now=None, where=None, write=False):
             # A round that carries a change of requirements keeps who changed what.
             **{key: record[key] for key in ("writer", "cause", "chain") if record.get(key)},
         }
-        what = f"the {command} that autopilot started did not run"
+        what = f"the {record['command']} command that autopilot started did not run"
         if record.get("refused"):
             # `route` refused it, which waiting does not change: it starts once more only.
-            what = f"autopilot started the {command}, and `route` refused it: {record['refused']}"
-            record = {**record, "once": True}
+            what = (
+                f"autopilot started the {record['command']} command, and `route` refused it: "
+                f"{record['refused']}"
+            )
+            record = {**record, "once": True, "open_pull": pull}
         return _again(gh, cfg, issue, record, now, what, fields, write=write)
     start = {"basis": current, "target": number, "note": "", "remember": {}}
     found = [(c, run) for c, run in run_comments(comments) if "command" in run]
@@ -3779,17 +3796,18 @@ def start(gh, step, workflow, ref, now=None, cfg=None):
     # counts a round when it ends, so nothing is counted here.
     undo = _end_wait(gh, target) if step.get("count") or step.get("end_wait") else None
     record = _start_record(gh, step)
+    sends = [(inputs, dispatches.START)]
     if step.get("update"):
         try:
-            failed = _update_then_review(gh, cfg, step, workflow, ref, undo)
+            sends, failed = _update_then_review(gh, cfg, step, workflow, ref, undo)
         except GitHubError:
             if undo:
                 undo()
             raise
         if failed:
             return failed
-        _save_record(gh, step, record, _start_text(step), now)
-        return f"Started /nexkit {command} on #{target}: {logged(step['reason'])}."
+        # The record holds the review, which a sweep sends again when it never ran.
+        record["auto"] = sends[0][0]["auto"]
     try:
         stored = _save_record(gh, step, record, _start_text(step), now)
     except GitHubError:
@@ -3797,26 +3815,30 @@ def start(gh, step, workflow, ref, now=None, cfg=None):
         if undo:
             undo()
         raise
-    try:
-        started = dispatches.send(gh, workflow, ref, inputs, dispatches.START)
-    except GitHubError as exc:
-        # The record carries the work, so the end of the wait stays and a sweep sends it again.
-        return (
-            f"Could not start /nexkit {command} on #{target}: {logged(str(exc))}. Its record "
-            "stays, so a sweep starts it again after `autopilot.lost_after_minutes`."
-        )
-    if started.get("url"):
-        _link_record(gh, step["number"], stored, _start_text(step, started["url"]), started["url"])
+    for sent, kind in sends:
+        try:
+            started = dispatches.send(gh, workflow, ref, sent, kind)
+        except GitHubError as exc:
+            # The record carries the work, so the end of the wait stays and a sweep sends it again.
+            return (
+                f"Could not start /nexkit {command} on #{target}: {logged(str(exc))}. "
+                "Its record stays, so a sweep starts it again after "
+                "`autopilot.lost_after_minutes`."
+            )
+        if started.get("url"):
+            text = _start_text(step, started["url"])
+            _link_record(gh, step["number"], stored, text, started["url"])
     return f"Started /nexkit {command} on #{target}: {logged(step['reason'])}."
 
 
 def _update_then_review(gh, cfg, step, workflow, ref, undo):
     """Bring the branch of the pull request that `step` targets up to date with its base on
     GitHub and start `/nexkit review` on the new commit, as the engine asked (`updateChange`),
-    which `maintain.update_branch` carries out; the latest round's run records it. An update
-    that GitHub refuses takes the end of the wait back and goes to the engine, which hands the
-    pull request to a person (`host.update_failed`). Returns None, or a line for the log
-    saying why nothing started."""
+    which `maintain.update_branch` carries out; the latest round's comment stores the review as
+    its `next`. An update that GitHub refuses takes the end of the wait back and goes to the
+    engine, which hands the pull request to a person (`host.update_failed`). It sends nothing:
+    it returns (the review to send as `(inputs, kind)` once the records hold it, the line for
+    the log saying why nothing started, or None)."""
     # `maintain` and `host` import this module.
     from .host import Refused, update_failed
     from .maintain import update_branch
@@ -3826,7 +3848,10 @@ def _update_then_review(gh, cfg, step, workflow, ref, undo):
     rounds = [(comment, run) for comment, run in run_comments(comments) if "round" in run]
     comment, row = rounds[-1] if rounds else (None, {})
     target = {"pr": pull, "head": step["head"], "base": step["base"]}
-    why = update_branch(gh, target, row, cfg["conflicts"]["max_rounds"], workflow, ref, left=True)
+    sends = []
+    why = update_branch(
+        gh, target, row, cfg["conflicts"]["max_rounds"], workflow, ref, left=True, sends=sends
+    )
     if why:
         if undo:
             undo()
@@ -3834,10 +3859,11 @@ def _update_then_review(gh, cfg, step, workflow, ref, undo):
             update_failed(gh, cfg, step["number"], pull, why, write=True)
         except Refused as error:
             why = f"{why} {error}"
-        return f"Could not update pull request #{pull} from `{step['base']}`: {logged(why)}"
+        return [], f"Could not update pull request #{pull} from `{step['base']}`: {logged(why)}"
     if comment is not None:
+        # The latest round holds the review as its `next` before it is sent.
         edit_run(gh, pull, comment, row, comments=comments)
-    return None
+    return sends, None
 
 
 def close_pull(gh, pull, text):
@@ -6046,7 +6072,7 @@ def _ci_step(gh, cfg, issue, pull, run, start, write=False):
     try:
         ends = base_passes(gh, cfg, issue["number"], pull, run, details, write=write)
     except Refused as error:
-        return _step(issue, "waits", refused_reason(error))
+        return _step(issue, "waits", refused_reason(error, pull))
     fields = {**start, "target": pull, "auto": "true", "end_wait": True}
     if ends == "review":
         reason = f"{over}, so pull request #{pull} is checked and reviewed again"
@@ -6207,7 +6233,7 @@ def step_lost(gh, cfg, entry):
     `dispatches.left`: one with a note, which approves, ends a part or resumes something other
     than an agent run; one for an issue with no state comment or no run that never started,
     which the engine has no action to lose for; and one that the engine or GitHub refuses."""
-    from .host import Refused
+    from .host import Refused, outage_do
     from .host import step_lost as engine_step_lost
 
     inputs = entry["inputs"]
@@ -6223,11 +6249,6 @@ def step_lost(gh, cfg, entry):
         issue = gh.issue(number)
         pull = nexkit_pulls(gh).get(number)
         stage = action["stage"]
-        # The item is `failed`, which takes no `/nexkit go`: the engine's refusal of it names
-        # `/nexkit plan`, which plans the item again.
-        command = "plan" if stage == "implement" else UNRUN_COMMAND.get(stage, "plan")
-        where = f" on pull request #{pull}" if pull and stage in ("fix", "review") else ""
-        command = f"`/nexkit {command}`{where}"
         why = (
             f"GitHub never started the step that carries out the {stage} run `{action['id']}`, "
             "twice in a row, as in an outage of GitHub Actions"
@@ -6235,7 +6256,7 @@ def step_lost(gh, cfg, entry):
         step = _step(
             issue,
             "waits",
-            person(OUTAGE_DO.format(command=command), why),
+            person(outage_do(pull), why),
             **({"pull": pull} if pull else {}),
         )
         step["mentioned"] = mentioned_for(

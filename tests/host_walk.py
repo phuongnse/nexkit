@@ -129,10 +129,6 @@ NOT_FILED_UNREPORTED_PULL = (
     "that follows finds the pull request open, or its round on its way, and starts no review or "
     "round for it"
 )
-NOT_FILED_GO_PLAN = (
-    "not filed yet: a refused `/nexkit go` with nothing pending says to comment `/nexkit plan`, "
-    "which the engine refuses as unfit in that state, so the reply's step starts nothing"
-)
 NOT_FILED_REPLY_PLAN = (
     "not filed yet: a refused `/nexkit go` says to comment `/nexkit plan`, which the engine "
     "refuses in that state, and the reply to that refusal says to report a NexKit issue, so the "
@@ -154,14 +150,13 @@ NOT_FILED_LOST_TWICE = (
 )
 # The walks of seed 1657 below 200 that break a rule in today's host, grouped by their cause.
 # `--walk W --seed 1657 --show` plays one of them again.
-LOST_STARTS = (8, 17, 20, 29, 34, 40, 43, 50, 52, 54, 69, 81, 88, 92, 94, 95, 104, 108, 121)
+LOST_STARTS = (8, 17, 20, 29, 34, 36, 40, 43, 50, 52, 54, 69, 81, 88, 92, 94, 95, 104, 108, 121)
 LOST_STARTS += (124, 125, 126, 128, 130, 138, 142, 144, 148, 151, 163, 172, 173, 179, 181, 182)
 LOST_STARTS += (187, 199)
 UNREPORTED_WAITS = (9, 41, 64, 86, 140, 180)
 UNREPORTED_PULLS = (22,)
 LONG_EVENTS = (58,)
-GO_PLANS = (60,)
-REPLY_PLANS = (10, 16, 19, 135, 158, 177, 192)
+REPLY_PLANS = (10, 16, 19, 135, 158, 177, 190, 192)
 APPROVE_PUSHED = (12, 112, 122)
 APPROVE_CANCEL = (99,)
 LOST_TWICE = (168,)
@@ -170,7 +165,6 @@ KNOWN = {
     **{("stuck", 1657, w): NOT_FILED_UNREPORTED_WAIT for w in UNREPORTED_WAITS},
     **{("stuck", 1657, w): NOT_FILED_UNREPORTED_PULL for w in UNREPORTED_PULLS},
     **{("loop", 1657, w): NOT_FILED_LONG_EVENT for w in LONG_EVENTS},
-    **{("step", 1657, w): NOT_FILED_GO_PLAN for w in GO_PLANS},
     **{("step", 1657, w): NOT_FILED_REPLY_PLAN for w in REPLY_PLANS},
     **{("step", 1657, w): NOT_FILED_APPROVE_PUSHED for w in APPROVE_PUSHED},
     **{("step", 1657, w): NOT_FILED_APPROVE_CANCEL for w in APPROVE_CANCEL},

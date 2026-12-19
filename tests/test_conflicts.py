@@ -52,6 +52,7 @@ from tests.support import (
     git,
     make_config,
     play_sweep,
+    saved_before_dispatch,
     store_fields,
     store_pending,
     under_way,
@@ -1351,19 +1352,27 @@ class ConflictReportTests(RoundCase):
         self.assertEqual(stored["state"], "checking")
         self.assertEqual(self.gh.merged, [])
 
-    def test_an_up_to_date_round_asks_a_person_when_the_review_cannot_start(self):
+    def test_an_up_to_date_round_sends_its_review_only_after_its_comment_holds_it(self):
+        seen = saved_before_dispatch(self.gh, 6)
+        self.up_to_date(make_config(merge={"auto": True}), review="earlier")
+        inputs = {"command": "review", "number": "6", "note": "", "auto": "true"}
+        self.assertEqual(seen, [(inputs, True)])
+
+    def test_an_up_to_date_round_keeps_its_review_for_a_sweep_when_github_refuses_it(self):
         def refuse(*args, **kwargs):
             raise GitHubError(422, "Workflow does not have 'workflow_dispatch'")
 
         self.gh.dispatch = refuse
         outcome = self.up_to_date(make_config(merge={"auto": True}), review="earlier")
-        self.assertIn(
-            "push a commit to the pull request's branch, then comment `/nexkit review`",
-            outcome["attention"],
-        )
+        # The report raises nothing and mentions nobody: a sweep sends the review again.
+        self.assertEqual(outcome["outcome"], "up_to_date")
+        self.assertIsNone(outcome["attention"])
         [row] = self.gh.run_comments(6)
-        self.assertNotIn("next", row["run"])
-        self.assertIn("could not start a review", row["body"])
+        self.assertEqual(
+            row["run"]["next"], {"command": "review", "number": "6", "note": "", "auto": "true"}
+        )
+        self.assertNotIn("attention", row["run"])
+        self.assertIn(f"started `/nexkit review` on `{HEAD[:7]}`", row["body"])
 
     def test_an_up_to_date_round_merges_a_pull_request_that_passed_with_automatic_merging(self):
         outcome = self.up_to_date(make_config(merge={"auto": True}))
@@ -1400,6 +1409,30 @@ class ConflictReportTests(RoundCase):
         self.assertEqual(dispatch["inputs"]["auto"], "conflicts")
         [row] = self.gh.run_comments(6)
         self.assertIn("It conflicts with `main`. Started an automatic round on #6", row["body"])
+
+    def test_a_conflict_round_of_a_reporting_round_is_sent_after_its_comment_holds_it(self):
+        self.candidate()
+        self.gh.merge_error = GitHubError(405, "Pull Request is not mergeable")
+        self.gh.pulls[6]["mergeable"] = False
+        seen = saved_before_dispatch(self.gh, 6)
+        cfg = make_config(merge={"auto": True}, conflicts={"auto_resolve": True})
+        self.assertEqual(self.run_report(cfg=cfg)["outcome"], "conflict_fix")
+        [(inputs, recorded)] = seen
+        self.assertEqual(inputs["auto"], "conflicts")
+        self.assertTrue(recorded)
+
+    def test_a_conflict_round_that_github_refuses_to_start_stays_recorded_for_a_sweep(self):
+        self.candidate()
+        self.gh.merge_error = GitHubError(405, "Pull Request is not mergeable")
+        self.gh.pulls[6]["mergeable"] = False
+        self.gh.dispatch_errors["nexkit.yml"] = GitHubError(503, "Service Unavailable")
+        cfg = make_config(merge={"auto": True}, conflicts={"auto_resolve": True})
+        outcome = self.run_report(cfg=cfg)
+        self.assertEqual(outcome["outcome"], "conflict_fix")
+        self.assertIsNone(outcome.get("attention"))
+        [row] = self.gh.run_comments(6)
+        self.assertEqual(row["run"]["next"]["auto"], "conflicts")
+        self.assertTrue(row["run"]["conflicts_started"])
 
     def refused_while_running(self, *runs, max_rounds=3, d=None):
         """A merge refused for a conflict, reported by a round whose own comment still says
@@ -1630,7 +1663,7 @@ class MergeRefusalTests(RoundCase):
         from nexkit.report import merge_pull
         from tests.test_report import WORKFLOW
 
-        self.target = {"pr": 6, "head": head, "issue": 5, "base": "main"}
+        self.target = {"pr": 6, "head": head, "issue": 5, "base": "main", "sends": []}
         store_pending(self.gh, self.cfg, 5, 6, head)
         with mock.patch.object(host, "step", wraps=host.step) as step:
             outcome, text = merge_pull(self.gh, self.cfg, self.target, {}, "", WORKFLOW, "main")
@@ -1647,8 +1680,11 @@ class MergeRefusalTests(RoundCase):
         self.assertEqual([event["kind"] for event in events], ["changeObserved", "actionFinished"])
         self.assertEqual(events[0]["version"], "d" * 40)
         self.assertEqual(self.refusals(events), ["headMoved"])
-        [dispatch] = self.gh.dispatches
-        self.assertEqual(dispatch["inputs"]["command"], "review")
+        # The round that called it sends the review once its comment holds it.
+        [(inputs, kind)] = self.target["sends"]
+        self.assertEqual(inputs["command"], "review")
+        self.assertEqual(kind, "review after a branch update")
+        self.assertEqual(self.gh.dispatches, [])
 
     def test_a_moved_head_that_could_not_be_read_is_a_person_s(self):
         self.cfg = make_config(merge={"auto": True}, conflicts={"auto_resolve": False})
@@ -1682,15 +1718,32 @@ class MergeRefusalTests(RoundCase):
         self.assertIn("its head did not move", self.target["found"]["refused"][1])
         self.assertEqual(self.gh.dispatches, [])
 
-    def test_a_review_that_could_not_be_started_is_a_person_s(self):
-        from tests.test_report import WORKFLOW
-
+    def test_a_moved_head_is_reviewed_after_its_comment_holds_the_review(self):
+        self.candidate(output=IMPLEMENT_OUTPUT)
         self.gh.merge_error = GitHubError(409, "Head branch was modified.")
-        self.gh.pulls[6]["head"]["sha"] = "d" * 40
-        self.gh.dispatch_errors[WORKFLOW] = GitHubError(503, "Service Unavailable")
-        outcome, text, _ = self.merge()
-        self.assertEqual(outcome, "merge_refused")
-        self.assertIn("NexKit could not start a review: GitHub API 503", text)
+        round_stored(self.gh, self.cfg, 5, 6, head="b" * 40)
+        self.gh.pulls[6]["head"]["sha"] = "c" * 40
+        seen = saved_before_dispatch(self.gh, 6)
+        self.assertEqual(self.run_report(cfg=self.cfg, head="b" * 40)["outcome"], "head_moved")
+        inputs = {"command": "review", "number": "6", "note": "", "auto": "true"}
+        self.assertEqual(seen, [(inputs, True)])
+
+    def test_a_review_of_a_moved_head_that_could_not_be_started_asks_nobody(self):
+        self.candidate(output=IMPLEMENT_OUTPUT)
+        self.gh.merge_error = GitHubError(409, "Head branch was modified.")
+        round_stored(self.gh, self.cfg, 5, 6, head="b" * 40)
+        self.gh.pulls[6]["head"]["sha"] = "c" * 40
+        self.gh.dispatch_errors["nexkit.yml"] = GitHubError(503, "Service Unavailable")
+        outcome = self.run_report(cfg=self.cfg, head="b" * 40)
+        self.assertEqual(outcome["outcome"], "head_moved")
+        self.assertIsNone(outcome.get("attention"))
+        [row] = self.gh.run_comments(6)
+        self.assertEqual(
+            row["run"]["next"], {"command": "review", "number": "6", "note": "", "auto": "true"}
+        )
+        self.assertNotIn("attention", row["run"])
+        self.assertFalse(self.gh.comments_matching(5, "@olivia"))
+        self.assertFalse(self.gh.comments_matching(6, "@olivia"))
 
     def test_the_outcome_of_a_moved_head_follows_the_engine(self):
         from nexkit import host
@@ -1922,6 +1975,52 @@ class MergeRefusalTests(RoundCase):
         self.assertTrue(_after_failed_checks(decision, self.gh.comments(6)))
         self.assertFalse(self.gh.comments_matching(6, "@olivia"))
         self.assertFalse(self.gh.comments_matching(5, "@olivia"))
+
+    def test_a_merge_waiting_sends_its_fix_round_only_after_its_comment_holds_it(self):
+        self.waiting_merge()
+        self.e2e_fails()
+        seen = saved_before_dispatch(self.gh, 6)
+        self.assertIn("#6: auto_fix.", play_sweep(self.gh, self.cfg))
+        fix = {"command": "fix", "number": "6", "note": "", "auto": "true"}
+        self.assertEqual(seen, [(fix, True)])
+
+    def test_a_merge_waiting_whose_fix_round_github_refuses_to_start_keeps_it_recorded(self):
+        self.waiting_merge()
+        self.e2e_fails()
+        dispatch = self.gh.dispatch
+
+        def refuse_the_round(workflow, ref, inputs, run_details=False):
+            if inputs["command"] == "fix":
+                raise GitHubError(502, "Bad gateway")
+            return dispatch(workflow, ref, inputs, run_details=run_details)
+
+        self.gh.dispatch = refuse_the_round
+        self.assertIn("#6: auto_fix.", play_sweep(self.gh, self.cfg))
+        self.assertEqual(rounds_started(self.gh), [])
+        row = self.gh.run_comments(6)[-1]["run"]
+        self.assertEqual(row["outcome"], "auto_fix")
+        self.assertEqual(row["next"], {"command": "fix", "number": "6", "note": "", "auto": "true"})
+        self.assertNotIn("attention", row)
+
+    def test_a_required_check_that_failed_at_the_first_merge_sends_its_round_after_its_comment(
+        self,
+    ):
+        self.candidate(output=IMPLEMENT_OUTPUT)
+        self.e2e_fails()
+        self.gh.merge_error = [self.gh.merge_error]
+        seen = saved_before_dispatch(self.gh, 6)
+        self.assertEqual(self.run_report(cfg=self.cfg)["outcome"], "auto_fix")
+        fix = {"command": "fix", "number": "6", "note": "", "auto": "true"}
+        self.assertEqual(seen, [(fix, True)])
+
+    def test_a_branch_update_sends_its_review_only_after_its_comment_holds_it(self):
+        self.candidate(output=IMPLEMENT_OUTPUT)
+        self.gh.pulls[6]["mergeable_state"] = "behind"
+        self.gh.merge_error = GitHubError(405, "Head branch is out of date. Review and try again.")
+        seen = saved_before_dispatch(self.gh, 6)
+        self.assertEqual(self.run_report(cfg=self.cfg)["outcome"], "branch_updated")
+        review = {"command": "review", "number": "6", "note": "", "auto": "true,carry"}
+        self.assertEqual(seen, [(review, True)])
 
     def test_a_required_check_that_failed_before_the_first_merge_gets_a_fix_round(self):
         # CI failed before NexKit's review ended: the round's own merge is refused.

@@ -7242,6 +7242,9 @@ class DispatchedTest(HostCase):
     def test_a_dispatch_with_nothing_pending_keeps_the_stored_round_history(self):
         # A conflict round and a person's fix are new requests decided on the stored state: the
         # history of the rounds stays what it holds.
+        self.cfg = make_config(
+            fix={"max_auto_rounds": 3}, conflicts={"auto_resolve": True, "max_rounds": 3}
+        )
         for auto, run in (("false", "1001"), ("conflicts", "1002")):
             with self.subTest(auto=auto):
                 if auto == "conflicts":
@@ -7378,6 +7381,62 @@ class DispatchedTest(HostCase):
         self.assertNotRegex(Path(host.__file__).read_text(), r'f"command-\{')
 
 
+class PushRunUpdateTest(HostCase):
+    """`host._branch_updated` after the push run's branch update decides under the
+    configuration's `conflicts` policy: with `auto_resolve` off, no update is counted."""
+
+    OLD, NEW = "c" * 40, "d" * 40
+
+    def stored(self, auto_resolve):
+        cfg = make_config(conflicts={"auto_resolve": auto_resolve, "max_rounds": 2})
+        self.gh = gh = FakeGitHub()
+        gh.add_issue(5)
+        gh.add_pull(6, 5, head_sha=self.OLD)
+        opened(gh, 6, self.OLD)
+        round_stored(gh, cfg, 5, 6, head=self.OLD)
+        gh.comment(
+            6,
+            render_run(
+                {
+                    "round": 1,
+                    "trigger": "review",
+                    "status": "success",
+                    "url": "https://x/runs/1",
+                    "updated_branch": True,
+                    "head": self.OLD,
+                }
+            ),
+        )
+        gh.pulls[6]["head"]["sha"] = self.NEW
+        return cfg
+
+    def update(self, cfg):
+        found = item_state.read(self.gh, 5)[1]
+        why = []
+        with mock.patch.dict(os.environ, {"GITHUB_RUN_ID": "2001"}):
+            answer = host._branch_updated(
+                self.gh, cfg, 5, {"id": "6", "version": self.NEW}, found, why=why
+            )
+        return answer, item_state.read(self.gh, 5)[1]
+
+    def test_with_auto_resolve_off_no_update_is_counted_and_no_fix_round_starts(self):
+        cfg = self.stored(False)
+        before = item_state.read(self.gh, 5)[1]["rounds"].get("updates", 0)
+        answer, doc = self.update(cfg)
+        self.assertEqual(doc["rounds"].get("updates", 0), before)
+        self.assertEqual(
+            [a for a in doc["pending"] if a["kind"] == "runAgent" and a["stage"] == "fix"], []
+        )
+        self.assertEqual(answer, "review")
+
+    def test_with_auto_resolve_on_the_update_is_counted(self):
+        cfg = self.stored(True)
+        before = item_state.read(self.gh, 5)[1]["rounds"].get("updates", 0)
+        answer, doc = self.update(cfg)
+        self.assertEqual(answer, "review")
+        self.assertEqual(doc["rounds"].get("updates", 0), before + 1)
+
+
 class RefusalReasonTest(HostCase):
     """`host.command` gives the engine's reason for a refusal, `{reason, waitFor?}`, in the list
     `why` that the caller passes, and `route._decide` passes it as the last argument of the
@@ -7472,6 +7531,43 @@ class RefusalReasonTest(HostCase):
             )
         self.assertEqual(answer, "refused")
         self.assertEqual([reason["reason"] for reason in why], ["conflictRoundsUsed"])
+
+    def dispatch_conflict(self, cfg, why=None):
+        """A conflict round dispatched on pull request 6, which conflicts with its base."""
+        self.gh.pulls[6]["mergeable"] = False
+        with mock.patch.dict(os.environ, {"GITHUB_RUN_ID": "1001"}):
+            return host.command(
+                cfg,
+                5,
+                "fix",
+                gh=self.gh,
+                dispatched=True,
+                observe_conflict=True,
+                change=self.change,
+                why=why,
+            )
+
+    def test_a_conflict_dispatch_with_auto_resolve_off_is_left_to_a_person(self):
+        cfg = make_config(
+            fix={"max_auto_rounds": 3}, conflicts={"auto_resolve": False, "max_rounds": 2}
+        )
+        before = item_state.read(self.gh, 5)[1]["rounds"]["conflicts"]
+        why = []
+        answer = self.dispatch_conflict(cfg, why)
+        self.assertEqual(answer, "refused")
+        self.assertEqual([reason["reason"] for reason in why], ["conflictsToPerson"])
+        self.assertEqual(
+            [a for a in self.pending() if a["kind"] == "runAgent" and a["stage"] == "fix"], []
+        )
+        self.assertEqual(item_state.read(self.gh, 5)[1]["rounds"]["conflicts"], before)
+
+    def test_a_conflict_dispatch_with_auto_resolve_on_starts_the_round(self):
+        why = []
+        answer = self.dispatch_conflict(self.cfg, why)
+        self.assertEqual((answer, why), ("fix", []))
+        doc = item_state.read(self.gh, 5)[1]
+        self.assertTrue(doc["rounds"]["conflictRound"])
+        self.assertEqual([a["stage"] for a in doc["pending"] if a["kind"] == "runAgent"], ["fix"])
 
     def test_a_plan_on_an_issue_with_an_open_pull_request_is_refused_as_an_open_change(self):
         why = []
@@ -9598,25 +9694,25 @@ class PartEndedTest(RoundCase):
             autopilot._save_record(self.gh, step, record, "NexKit revised the split.", record_at)
         self.close(22)
 
-    REVISING = {"planApproval": "autoWhenClean", "splits": True, "reviseSplits": True}
+    def taking(self):
+        """A configuration that autopilot takes issues under, so that its policies revise splits."""
+        return make_config(autopilot={"enabled": True, "scope": None})
 
-    def hand_split(self, marker):
-        """Parent 1 in `split` with parts 20 and 21 open, as sub-issues that carry autopilot's
-        part marker when `marker` is true and that a writer made by hand otherwise."""
-        seed(self.gh, self.cfg, 1)
-        body = "<!-- nexkit:part 1 -->\nDo it." if marker else "Do it."
+    def split_stored(self, stated):
+        """Parent 1 in `split` with parts 20 and 21 open: a split that a writer made by hand when
+        `stated` (`take_stated` leaves `partsStated`), and one that the engine made otherwise."""
+        seed(self.gh, self.taking(), 1)
         for number in (20, 21):
-            self.gh.add_issue(number, body=body, user=BOT_LOGIN if marker else "alice")
+            self.gh.add_issue(number, body="Do it.", user=BOT_LOGIN)
             self.gh.parents[number] = 1
         wait = {"id": "w1.1", "for": "parts", "until": None, "on": None}
         parts = [{"item": "20", "state": None}, {"item": "21", "state": None}]
-        restate(self.gh, 1, state="split", parts=parts, waits=[wait], pending=[])
+        fields = {"partsStated": True} if stated else {}
+        restate(self.gh, 1, state="split", parts=parts, waits=[wait], pending=[], **fields)
 
-    def revising(self, found=None):
-        """The policies with `reviseSplits` on, as a host that turned it on gives them."""
-        return {**host.policies(self.cfg), **self.REVISING, **(found or {})}
-
-    def test_only_a_split_that_autopilot_filed_is_revised_by_a_writers_comment(self):
+    def test_only_a_split_that_the_engine_made_is_revised_by_a_writers_comment(self):
+        cfg = self.taking()
+        self.assertIs(host.policies(cfg)["reviseSplits"], True)
         event = {
             "protocol": 1,
             "kind": "commented",
@@ -9626,48 +9722,40 @@ class PartEndedTest(RoundCase):
             "by": {"id": "alice", "role": "writer"},
             "text": {"name": "comment", "ref": "9"},
         }
-        for marker, state in ((False, "split"), (True, "planning")):
+        for stated, state in ((True, "split"), (False, "planning")):
             for how in ("decide_all", "take"):
-                with self.subTest(marker=marker, how=how):
-                    self.hand_split(marker)
+                with self.subTest(stated=stated, how=how):
+                    self.split_stored(stated)
                     if how == "decide_all":
-                        found, _ = host.decide_all(
-                            self.gh,
-                            self.cfg,
-                            1,
-                            [event],
-                            found_policies=self.revising(),
-                            write=True,
-                        )
+                        found, _ = host.decide_all(self.gh, cfg, 1, [event], write=True)
                     else:
                         self.gh.human_comment(1, "Change it.", at="2026-01-02T00:00:00Z")
-                        revising = self.revising()
-                        with mock.patch.object(host, "policies", return_value=revising):
-                            host.take(self.gh, self.cfg, 1)
+                        host.take(self.gh, cfg, 1)
                         found = item_state.read(self.gh, 1)[1]
                     self.assertEqual(found["state"], state)
                     kinds = [a["kind"] for a in found["pending"]]
-                    self.assertEqual("runAgent" in kinds, marker)
+                    self.assertEqual("runAgent" in kinds, not stated)
                     self.setUp()
 
-    def test_the_split_policies_read_the_sub_issues_at_most_once_and_only_when_needed(self):
-        self.hand_split(False)
-        state = item_state.read(self.gh, 1)[1]
-        cache = []
-        with mock.patch.object(autopilot, "filed_split", return_value=False) as filed:
-            found = host._split_policies(self.gh, 1, self.revising(), state, cache)
-            again = host._split_policies(self.gh, 1, self.revising(), state, cache)
-        self.assertIs(found["reviseSplits"], False)
-        self.assertIs(again["reviseSplits"], False)
-        filed.assert_called_once()
-        off = {**self.revising(), "reviseSplits": False}
-        creating = {**state, "pending": [{"kind": "createParts"}]}
-        bare = {**state, "parts": []}
-        with mock.patch.object(autopilot, "filed_split") as filed:
-            for given, on in ((state, off), (creating, self.revising()), (bare, self.revising())):
-                self.assertIs(host._split_policies(self.gh, 1, on, given, []), on)
-            self.assertIs(host._split_policies(self.gh, 1, off, None, []), off)
-        filed.assert_not_called()
+    def test_a_split_that_a_writer_stated_with_a_command_is_not_planned_again_by_a_comment(self):
+        cfg = self.taking()
+        seed(self.gh, cfg, 1)
+        restate(self.gh, 1, state="awaitingApproval")
+        for number in (5, 20, 21):
+            if number != 5:
+                self.gh.add_issue(number)
+            self.gh.parents[number] = 1
+        self.gh.human_comment(1, "/nexkit split #5 #20 #21")
+        self.close(5)
+        self.assertEqual(self.ended(5, write=True, cfg=cfg), "stays")
+        _, doc = item_state.read(self.gh, 1)
+        self.assertEqual(doc["state"], "split")
+        self.assertIs(doc["partsStated"], True)
+        self.gh.human_comment(1, "Change it.", at="2026-01-02T00:00:00Z")
+        host.take(self.gh, cfg, 1)
+        _, doc = item_state.read(self.gh, 1)
+        self.assertEqual(doc["state"], "split")
+        self.assertEqual([a["kind"] for a in doc["pending"]], [])
 
     def test_a_revision_that_is_pending_but_not_carried_out_answers_stays_and_stores_nothing(self):
         # The parent's `revise` step has not run: no record of autopilot's is newer than the plan.
@@ -9974,7 +10062,8 @@ class LostAgainTest(TestCase):
         self.assertEqual((lost["kind"], lost["at"]), ("actionLost", self.AT))
         # The loss names the stored run that it ends, not a stand-in id.
         self.assertEqual((lost["tokens"], lost["action"]), (None, before["pending"][0]["id"]))
-        self.assertEqual((lost["id"], tick["id"]), ("lost-5-2", "lost-tick-5-2"))
+        ident = before["pending"][0]["id"]
+        self.assertEqual((lost["id"], tick["id"]), (f"lost-5-{ident}", f"lost-tick-5-{ident}"))
         self.assertEqual(tick["kind"], "tick")
         self.assertEqual(tick["at"], autopilot.iso(self.NOW + timedelta(hours=2)))
         # The loss is decided on the stored state: a fix round of the pull request's head.
@@ -10056,7 +10145,7 @@ class LostAgainTest(TestCase):
         # The record says four starts; the stored state counted none, so the loss starts again.
         found, requests = self.lost("go", 5, 0, record={"tries": 4})
         self.assertEqual((found["state"], found["remember"]["tries"]), ("start", 1))
-        self.assertEqual(requests[0][1]["id"], "lost-5-0")
+        self.assertEqual(requests[0][1]["id"], "lost-5-a2.1")
         # The record says none; the stored state counted four, so a person decides.
         found, _ = self.lost("go", 5, 4, record={"tries": 0})
         self.assertEqual(found["state"], "waits")
@@ -10127,26 +10216,62 @@ class LostAgainTest(TestCase):
             with self.subTest(count=before):
                 found, previewed = self.lost("go", 5, gh=gh, unstored=True, now=later)
                 self.assertEqual(item_state.read(gh, 5)[1]["again"], {"lost": before})
+                ident = host._pending_of(item_state.read(gh, 5)[1], "implement")["id"]
                 found, sent = self.lost("go", 5, gh=gh, unstored=True, now=later, write=True)
                 self.assertEqual((found["state"], found["remember"]["tries"]), ("start", after))
                 self.assertEqual(
                     [event["id"] for _, event, _ in previewed],
                     [event["id"] for _, event, _ in sent],
                 )
-                self.assertEqual(sent[0][1]["id"], f"lost-5-{before}")
-                self.assertEqual(sent[1][1]["id"], f"lost-tick-5-{before}")
+                self.assertEqual(sent[0][1]["id"], f"lost-5-{ident}")
+                self.assertEqual(sent[1][1]["id"], f"lost-tick-5-{ident}")
                 self.assertEqual(item_state.read(gh, 5)[1]["again"], {"lost": after})
         found, _ = self.lost("go", 5, gh=gh, unstored=True, now=later)
         self.assertEqual(found["state"], "waits")
+        ident = host._pending_of(item_state.read(gh, 5)[1], "implement")["id"]
         found, sent = self.lost("go", 5, gh=gh, unstored=True, now=later, write=True)
         self.assertEqual(found["state"], "waits")
         self.assertIn("5 times", found["reason"])
         doc = item_state.read(gh, 5)[1]
         self.assertEqual((doc["again"], doc["attention"]["reason"]), ({"lost": 4}, "outage"))
-        self.assertEqual(sent[-1][1]["id"], "lost-5-4")
+        self.assertEqual(sent[-1][1]["id"], f"lost-5-{ident}")
         # The next sweep finds the stored outage and sends nothing more.
         found, sent = self.lost("go", 5, gh=gh, unstored=True, now=later, write=True)
         self.assertEqual((found["state"], sent), ("waits", []))
+
+    def test_a_loss_after_work_ended_is_stored_as_a_new_loss(self):
+        gh = self.github()
+        self.stored(gh, "go")
+        later = self.NOW + timedelta(hours=5)
+        ids = []
+        for number in (1, 2):
+            found, previewed = self.lost("go", 5, gh=gh, unstored=True, now=later)
+            found, sent = self.lost("go", 5, gh=gh, unstored=True, now=later, write=True)
+            self.assertEqual((found["state"], found["remember"]["tries"]), ("start", 1))
+            self.assertEqual(
+                [event["id"] for _, event, _ in previewed], [event["id"] for _, event, _ in sent]
+            )
+            self.assertEqual(item_state.read(gh, 5)[1]["again"], {"lost": 1})
+            ids.append(sent[0][1]["id"])
+            if number == 1:
+                # The restarted run ends, which the engine takes as work that ended: the count
+                # of losses starts again, and a person's command later starts a new run.
+                result = {**host.AGENT, "error": "It broke.", "output": None}
+                end = host._event(
+                    "actionFinished", 5, None, "end-5-1", changeVersion=None, result=result
+                )
+                ended = stepped(gh, self.CFG, 5, end)
+                self.assertNotIn("lost", ended.get("again") or {})
+                restate(
+                    gh,
+                    5,
+                    state="working",
+                    attention=None,
+                    pending=[engine_run("implement", None, "a9.1")],
+                )
+        self.assertNotEqual(*ids)
+        recent = item_state.read(gh, 5)[1]["recentEvents"]
+        self.assertTrue(all(ident in recent for ident in ids), (ids, recent))
 
     def test_a_second_loss_waits_for_its_time_and_sends_only_the_tick_once_it_is_due(self):
         gh = self.github()
@@ -10173,7 +10298,7 @@ class LostAgainTest(TestCase):
         self.assertEqual((found["state"], found["command"]), ("start", "go"))
         self.assertEqual(found["remember"]["tries"], 2)
         self.assertEqual([event["kind"] for _, event, _ in sent], ["tick"])
-        self.assertEqual(sent[0][1]["id"], "lost-tick-5-1")
+        self.assertEqual(sent[0][1]["id"], "lost-wait-tick-5-2099-01-01T12:20:00Z")
         doc = item_state.read(gh, 5)[1]
         self.assertEqual((doc["waits"], doc["again"]), ([], {"lost": 2}))
 

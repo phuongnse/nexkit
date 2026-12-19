@@ -1079,8 +1079,20 @@ MUTANTS = {
     # conformance suite sees it.
     "branch-update-forgets-the-person": {
         "path": ACCEPTS,
-        "old": """if self.by == "person" or any(a.get("by") == "person" for a in stopped):""",
+        "old": """if any(a.get("by") == "person" for a in stopped):""",
         "new": """if False:""",
+    },
+    # A refused branch update leaves its version to be tried for an accept at once. The walker
+    # sees it.
+    "refused-update-is-tried-for-an-accept": {
+        "path": ACCEPTS,
+        "old": """            self.refused_acceptable()
+            self.move("ready")
+            self.need(
+                "acceptRefused", result["refused"] or "The change could not""",
+        "new": """            self.move("ready")
+            self.need(
+                "acceptRefused", result["refused"] or "The change could not""",
     },
     # An item with a change of requirements asks for its accept as if none stood
     # (`requirements`). The conformance suite and the walker see it.
@@ -1129,11 +1141,19 @@ MUTANTS = {
     # A reader's comment plans a split item again, since the writer check is dropped. The
     # conformance suite sees it (the case's first step).
     "reader-replans-a-split": {
-        "path": EVENTS,
+        "path": PLANS,
         "old": """        if not (writer and self.revises_splits()):
 """,
         "new": """        if not self.revises_splits():
 """,
+    },
+    # A split that a writer stated is planned again by a writer's comment, since the mark that
+    # `take_stated` leaves is ignored. The conformance suite sees it (the case's third step).
+    "stated-split-is-replanned": {
+        "path": PLANS,
+        "old": """            and not self.s.get("partsStated")
+""",
+        "new": "",
     },
     # A new plan of a split item skips the revision and its fallback, so it files its parts
     # again as new ones. The conformance suite sees it (the case's third step).
@@ -1184,6 +1204,15 @@ MUTANTS = {
             self.retract_notices()""",
         "new": """        elif False:
             self.retract_notices()""",
+    },
+    # A lost run's restart may take the lost run's own id when a host left the item at an older
+    # revision, so the host's loss event, named after that id, is dropped as one it has seen
+    # (`lost`). The conformance suite sees it; the walker's states always sit at their own revision,
+    # so its invariant only guards the rule.
+    "lost-run-restarts-under-its-own-id": {
+        "path": PLUMBING,
+        "old": """        taken = self.held | {""",
+        "new": """        taken = set() | {""",
     },
 }
 

@@ -61,6 +61,8 @@ When the base branch moves, NexKit checks its open pull requests for conflicts w
 
 The check runs at a push to the default branch, through the `push` trigger, in each sweep (see [What starts a sweep](work-without-a-command.md#what-starts-a-sweep)), and on the hourly schedule. NexKit's own merge starts no `push` workflow, so `report` checks right after it. The check decides from stored state alone. So a pull request whose round failed, or ended waiting for CI, gets no conflict round. A round held back while another ran starts when that round ends, unless it failed.
 
+The round decides under the settings at its own start. If `conflicts.auto_resolve` was turned off after the round was sent, it starts no agent, and a person decides.
+
 While GitHub has not worked out mergeability after the base branch moved (`mergeable` is `null` for half a minute), the check decides nothing for that pull request. The next sweep or check asks again.
 
 When GitHub refuses an automatic merge because the pull request conflicts, the round that tried it starts a conflict round at once. Its own comment still says running, so it does not count as a running round.

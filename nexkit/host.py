@@ -190,8 +190,10 @@ step starts `/nexkit plan` and sends nothing. A lost `/nexkit go` whose round pu
 request, whose stored state therefore holds a pending `runChecks` for that open pull request,
 starts `/nexkit review` on it instead, which `route` accepts where it refuses a go. So does a
 `/nexkit fix` whose report a GitHub rate limit stopped, after its round pushed its commit. The
-ids hold the stored count (`lost-<n>-<count>`, `lost-tick-<n>-<count>`), so the sweep's preview and
-the step run send the same ones and the engine counts each loss once. The host gives the waits of
+ids hold the id of the pending action that the loss ends (`lost-<n>-<action id>`,
+`lost-tick-<n>-<action id>`), which the engine never gives twice, so the sweep's preview and the
+step run send the same ones, the engine counts each loss once, and a loss after work ended is no
+repeat of an earlier one. The host gives the waits of
 each loss (`lostWaits`): the first only for a start that may run only once more (the record's
 `once`). A person's command gets the same waits: the engine's own rule fails it at once, since its
 actions carry `by: person` and the host never sends `startAgain`, so it waits for a person, with
@@ -733,7 +735,8 @@ def policies(cfg, profile=None, taken=None):
         "splitParts": cfg["autopilot"]["max_parts"],
         "splitDepth": cfg["autopilot"]["max_depth"],
         # A writer's change to a split issue plans it again, and the host carries out the
-        # revision (`autopilot.revise`). `_split_policies` turns it off for a split made by hand.
+        # revision (`autopilot.revise`). The engine never plans again a split that a writer
+        # stated (`partsStated`), so the host sends this as it is.
         "reviseSplits": taken,
         "retryWaits": list(cfg["retry"]["wait_minutes"]),
         "lostWaits": [int(wait.total_seconds() // 60) for wait in autopilot.AGAIN] if taken else [],
@@ -754,21 +757,6 @@ def parent_policies(cfg):
     with `close_parent_issues`, else `person` (docs/github-host-policies.md)."""
     end = "whenPartAccepted" if cfg["close_parent_issues"] else "person"
     return {**policies(cfg), "parentEnd": end}
-
-
-def _split_policies(gh, number, found, state, cache):
-    """`found`, the policies for the item `number`, with `reviseSplits` off when its stored
-    `state` lists parts that autopilot did not file: a split made by hand has no part that
-    NexKit may rewrite. A split whose parts are still being filed (a pending `createParts`) keeps
-    the policies. `cache` is a list that the answer of `autopilot.filed_split` fills the first
-    time it is needed, so that one call reads the sub-issues at most once."""
-    if not found.get("reviseSplits") or not (state or {}).get("parts"):
-        return found
-    if any(action.get("kind") == "createParts" for action in state.get("pending") or []):
-        return found
-    if not cache:
-        cache.append(autopilot.filed_split(gh, number))
-    return found if cache[0] else {**found, "reviseSplits": False}
 
 
 def step(state, event, found_policies):
@@ -1595,7 +1583,6 @@ def _take(gh, cfg, number, tries, sleep, changes_only=False):
             heads[on] = gh.pull(on)["head"]["sha"]
         return heads[on]
 
-    filed = []
     taken = []
     for one, event in untaken:
         if changes_only and event["kind"] not in ("commented", "textChanged"):
@@ -1624,19 +1611,13 @@ def _take(gh, cfg, number, tries, sleep, changes_only=False):
             moved = _moved_head(number, state, event, head_of)
             found = {"state": state, "actions": [], "changed": False}
             if moved:
-                found = step(
-                    state, moved, _split_policies(gh, number, found_policies, state, filed)
-                )
+                found = step(state, moved, found_policies)
             actions, changed = list(found["actions"]), found["changed"]
             # Whether a blocked `/nexkit go`'s questions wait for this event: a writer's comment
             # that picks an option that waits for an open issue then holds the round
             # (`_mark_pick`). Read here, written after the answer is stored.
             blocked = _blocked_go(state)
-            found = step(
-                found["state"],
-                event,
-                _split_policies(gh, number, found_policies, found["state"], filed),
-            )
+            found = step(found["state"], event, found_policies)
             changed = changed or found["changed"]
             stored[:] = [changed, event, blocked, _reason(found)]
             return found["state"], [*actions, *found["actions"]], changed
@@ -1939,7 +1920,7 @@ def decide_all(
     if cfg is None:
         raise Unread(NO_CONFIG)
     found_policies = policies(cfg) if found_policies is None else found_policies
-    last, filed = [], []
+    last = []
 
     def answer(state):
         if state is None:
@@ -1958,7 +1939,7 @@ def decide_all(
                 sent = {**sent, "action": pending_id(state, *named)}
             if wait is not None and event["kind"] == "tick":
                 sent = {**sent, "wait": wait_id(state, wait)}
-            found = step(state, sent, _split_policies(gh, number, found_policies, state, filed))
+            found = step(state, sent, found_policies)
             state, changed = found["state"], changed or found.get("changed", False)
             answers.append((sent, found["actions"]))
             if reasons is not None:
@@ -3955,10 +3936,11 @@ def command(
     that base commit stops: `route` drops such a repeat before the engine is asked, so it never
     reaches here and the stored state stays) is counted here, by its own run in the item's group:
     the run sends the observation that the head conflicts through `base_moved` with `write`, named
-    `dispatch-<run id>`, with the configuration's policies and `conflicts.auto_resolve` on, as the
-    push run previewed it, and stores the answer, the round marked under way and the fix round
-    pending, which the engine counts when its agent's result is stored. The round starts only
-    when the engine answers one (`fix`), and `refused` otherwise;
+    `dispatch-<run id>`, with the configuration's policies, and stores the answer, the round
+    marked under way and the fix round pending, which the engine counts when its agent's result
+    is stored. The round starts only when the engine answers one (`fix`), and `refused`
+    otherwise: with `conflicts.auto_resolve` turned off since the dispatch, the engine leaves the
+    conflict to a person (`conflictsToPerson`);
     `route` then ends the run with no reply (`conflict_refusal` gives the reason for the log).
     The review that follows a branch update (`updated`, which `route` sets for a `review`
     dispatch whose `auto` input names `carry` and neither `resumed` nor `retry`) stores that
@@ -4172,12 +4154,6 @@ def _latest_round(gh, pull):
     return rounds[-1] if rounds else {}
 
 
-def _asked(cfg):
-    """The configuration as the push run asked the engine about a base move: a conflict round
-    or an update of the branch is automatic, whatever the configuration says."""
-    return {**cfg, "conflicts": {**cfg["conflicts"], "auto_resolve": True}}
-
-
 def _conflict_round(gh, cfg, item, change, found, why=None):
     """`fix` when the engine answers a conflict round on the observation that `change`, the
     pull request's `{"id", "version"}`, conflicts with its base branch, which it stores as a
@@ -4198,7 +4174,6 @@ def _conflict_round(gh, cfg, item, change, found, why=None):
         False,
         write=True,
         name=_dispatch_id(found),
-        found_policies=policies(_asked(cfg)),
         why=why,
     )
     return "fix" if answer == "round" else "refused"
@@ -4215,11 +4190,12 @@ def _branch_updated(gh, cfg, item, change, found, empty=False, why=None):
     (`accept_answer`): only its result is sent. After the push run's update
     (`maintain.stop_superseded`) nothing is pending, so the run first tells the engine that the
     head the stopped round checked (the latest round comment's, which records the update) is behind
-    its base, as the push run previewed it, and the engine answers the update. The stopped
+    its base, and the engine answers the update under the configuration's policies. The stopped
     round's count is given back with that observation (`base_moved`). Where the engine answers no
-    update, the new head is sent as an observation and the checks run only as the engine asks for
-    them. None, so that the dispatch carries out what is pending, for a run that sent these events
-    already, and when the latest round does not record an update from another head. When it is
+    update, as it does with `conflicts.auto_resolve` off, no update is counted: the new head is
+    sent as an observation and the checks run only as the engine asks for them. None, so that
+    the dispatch carries out what is pending, for a run that sent these events already, and when
+    the latest round does not record an update from another head. When it is
     `refused`, `why`, a list, gets the engine's reason for the last answer, which it leaves out
     for these events, so the entry is None."""
     name = _dispatch_id(found)
@@ -4249,7 +4225,6 @@ def _branch_updated(gh, cfg, item, change, found, empty=False, why=None):
             True,
             write=True,
             name=name,
-            found_policies=policies(_asked(cfg)),
         )
         if answer != "update":
             seen = {**head_observed(item, pull, version), "id": f"{name}-head", "empty": empty}
@@ -6538,9 +6513,9 @@ def lost_again(
     of the command, a `time` or limit wait (`pauses.PAUSES`) and no attention that asks for a
     person, as after a loss that it counted or a transient error or limit that it waited out,
     gets only the tick of that wait once it is due, and before then the step says when autopilot
-    starts the command again and nothing is sent. Its tick has the id `lost-tick-<n>-<count>`
-    after a counted loss, and `lost-wait-tick-<n>-<until>` otherwise, since the engine takes an
-    id once. The run that the loss answers is the command's own, or the only run
+    starts the command again and nothing is sent. Its tick has the id
+    `lost-wait-tick-<n>-<until>`, counted loss or not, since the engine takes an id once and the
+    wait's end is its own. The run that the loss answers is the command's own, or the only run
     that the state holds. A review that a branch update started, whose update the state still
     holds as pending, since only that review stores its result, gets the update's result first,
     with the pull request's head now (`lost-updated-<pull>-<old head>`), so that the loss answers
@@ -6553,22 +6528,24 @@ def lost_again(
     stored state holds only a pending `runChecks` for an open pull request, which its round
     published (`_published_pull`), goes on as `/nexkit review` on that pull request, since
     `route` refuses `/nexkit go` on an issue whose pull request is open; the loss is counted and
-    the start limited as for a lost review. The ids hold the stored count:
-    `lost-<n>-<count>` and
-    `lost-tick-<n>-<count>`, so that the sweep's preview and the step run send the same ones.
+    the start limited as for a lost review. The ids hold the id of the pending action that the loss
+    ends: `lost-<n>-<action id>` and `lost-tick-<n>-<action id>`, so that the sweep's preview and
+    the step run send the same ones. The engine never gives an action id twice, so a loss after
+    work ended, when the count started again, is no repeat of an earlier one. A review that only a
+    branch update started is named after the update's id.
 
     With `limit`, an aware time, a GitHub rate limit stopped the run's report and resets then
     (`autopilot._rate_limit`). The `actionLost` then carries `limit`, with `for` `githubLimit`, so
     the engine stores a `githubLimit` wait until the reset, counting no loss and keeping a
     person's command theirs, and its tick follows
     once that wait ends (`lost-limit-<n>-<reset>` and `lost-limit-tick-<n>-<reset>`: a limit
-    leaves the count as it was, so the usual ids would match a later loss that the engine then
-    ignores). A wait still to come gives the step `pause`, built from the wait that the engine
-    stored (`until`, `for`), which `autopilot.pause_limited` shows as a paused run that resumes
-    at the reset, and a wait that ended starts the command at once. A person's `/nexkit go` that
-    published its pull request goes on as a review as well, and so does a `/nexkit fix` that
-    pushed its commit, whose checks the stored state still waits for, since `route` refuses a fix
-    while the item waits for them, since its start again is no longer
+    counts no loss and may leave the same run pending, so the usual ids would match a later loss
+    of that run that the engine then ignores). A wait still to come gives the step `pause`, built
+    from the wait that the engine stored (`until`, `for`), which `autopilot.pause_limited` shows
+    as a paused run that resumes at the reset, and a wait that ended starts the command at once.
+    A person's `/nexkit go` that published its pull request goes on as a review as well, and so
+    does a `/nexkit fix` that pushed its commit, whose checks the stored state still waits for,
+    since `route` refuses a fix while the item waits for them, since its start again is no longer
     left to them. A stored state with no pending run to lose ignores `limit` and decides as above.
     The host gives the engine the waits of this loss (`lostWaits`): all of autopilot's, only the
     first for a start that may run only once more (the record's `once`). A person's command gets the
@@ -6646,7 +6623,6 @@ def lost_again(
         sent_asked = [None]
 
         def row(state):
-            count = ((state or {}).get("again") or {}).get("lost", 0)
             asked = _pending_of(state or {}, stage)
             sent_asked[:] = [asked]
             both = (state or {}).get("pending") or []
@@ -6684,7 +6660,10 @@ def lost_again(
                 lost_id, name = f"lost-limit-{number}-{reset}", f"lost-limit-tick-{number}-{reset}"
                 found_limit = {"limit": {"reset": reset, "for": "githubLimit"}}
             else:
-                lost_id, name = f"lost-{number}-{count}", f"lost-tick-{number}-{count}"
+                # The id of the action that the loss ends, which the engine never gives twice,
+                # so a later loss, after work ended and the count started again, has its own.
+                ref = (old if updated else asked or pending or updating)["id"]
+                lost_id, name = f"lost-{number}-{ref}", f"lost-tick-{number}-{ref}"
                 found_limit = {}
             lost = _event(
                 "actionLost",
@@ -6738,11 +6717,7 @@ def lost_again(
             return _lost_waits(
                 issue, shown, what, autopilot.parse_iso(wait["until"]), extra, counted
             )
-        # Without a counted loss the count gives no id the engine has not taken, so the wait's
-        # end names the tick.
-        name = f"lost-tick-{number}-{tries}"
-        if not counted:
-            name = f"lost-wait-tick-{number}-{wait['until']}"
+        name = f"lost-wait-tick-{number}-{wait['until']}"
         tick = _event("tick", number, usage.iso(now), name, wait="w1.1")
         kept = decide_all(
             gh, cfg, number, _hold_row(number, label, tick), wait=wait["for"], **options

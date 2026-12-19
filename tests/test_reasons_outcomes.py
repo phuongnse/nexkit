@@ -570,7 +570,8 @@ class OutcomeCase(ReportCase):
     def stop_sweep(self, cfg):
         """The sweep that stops the round, and the stop that it left on the pull request."""
         with mock.patch("nexkit.maintain.time.sleep"):
-            resolve_conflicts(self.gh, "main", "nexkit.yml", "main", 3, delay=0)
+            cfg = make_config(conflicts={"auto_resolve": True, "max_rounds": 3})
+            resolve_conflicts(self.gh, "main", "nexkit.yml", "main", 3, delay=0, cfg=cfg)
         run = self.gh.run_comments(6)[-1]["run"]
         self.assertEqual((run["status"], run["outcome"]), ("failure", "stop_failed"))
         self.assertEqual(run["attention"], maintain_module.STOP_FAILED_REASON)

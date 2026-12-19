@@ -476,6 +476,51 @@ class ReviseSplitTest(unittest.TestCase):
         split, actions = self.go(planning, finished(planning, FIXTURES["planSplit"]), self.POLICIES)
         self.assertEqual((split["state"], actions), ("split", ["show", "createParts"]))
 
+    def stated(self):
+        """A new item that a writer split by hand: the end of part 20, which `/nexkit split`
+        stated with 21, takes the split."""
+        new = example("new")
+        short = {"kind": "partEnded", "part": "20", "stated": ["20", "21"], "state": "accepted"}
+        split, actions = self.go(new, short)
+        self.assertEqual((split["state"], actions), ("split", []))
+        return split
+
+    def test_a_writer_s_change_leaves_a_split_that_a_writer_stated_in_split(self):
+        split = self.stated()
+        self.assertIs(split["partsStated"], True)
+        for short in (self.comment(), {"kind": "textChanged", "by": self.WRITER}):
+            new, actions = self.go(split, short, self.POLICIES)
+            self.assertEqual((new["state"], actions), ("split", []), short)
+            self.assertEqual(new["parts"], split["parts"])
+            self.assertEqual(new["pending"], split["pending"])
+            self.assertNotIn("runAgent", [action["kind"] for action in new["pending"]])
+
+    def test_a_writer_s_change_plans_a_split_that_the_engine_made_again_under_the_same_policies(
+        self,
+    ):
+        result = {"parts": [{"key": 1, "item": "43"}, {"key": 2, "item": "44"}], "kept": []}
+        short = {"kind": "actionFinished", "action": "createParts", "result": result}
+        split, actions = self.go(self.creating(), short, self.POLICIES)
+        self.assertEqual((split["state"], actions), ("split", []))
+        self.assertNotIn("partsStated", split)
+        new, actions = self.go(split, self.comment(), self.POLICIES)
+        self.assertEqual((new["state"], actions), ("planning", ["runAgent"]))
+        self.assertEqual(new["parts"], split["parts"])
+
+    def test_the_engine_s_own_first_split_replaces_the_mark_of_an_earlier_stated_one(self):
+        state = {**self.creating(), "partsStated": True}
+        result = {"parts": [{"key": 1, "item": "43"}], "kept": []}
+        short = {"kind": "actionFinished", "action": "createParts", "result": result}
+        split, _ = self.go(state, short, self.POLICIES)
+        self.assertNotIn("partsStated", split)
+
+    def test_a_reopened_split_that_a_writer_stated_no_longer_holds_the_mark(self):
+        split = self.stated()
+        ended = {**split, "state": "accepted", "waits": []}
+        new, _ = self.go(ended, {"kind": "reopened"})
+        self.assertEqual((new["state"], new["parts"]), ("new", []))
+        self.assertNotIn("partsStated", new)
+
 
 if __name__ == "__main__":
     unittest.main()

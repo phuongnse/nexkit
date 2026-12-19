@@ -189,9 +189,10 @@ class Accepts:
         automatic fix round whose checks stop is given back."""
         issued = {action["id"] for action in self.actions}
         stopped = [a for a in self.s["pending"] if a["kind"] == "runChecks"]
-        if self.by == "person" or any(a.get("by") == "person" for a in stopped):
+        if any(a.get("by") == "person" for a in stopped):
             # The update carries no mark of its own, so the person's round keeps theirs across
-            # it, and its checks run again as theirs (`finished_updateChange`).
+            # it, and its checks run again as theirs (`finished_updateChange`). Only the stopped
+            # checks' own mark counts: `self.by` is a request's, which may be refused.
             self.s.setdefault("again", {})["person"] = True
         for action in stopped:
             if action["id"] in issued:
@@ -521,6 +522,10 @@ class Accepts:
                 # again.
                 self.transient("fix")
                 return
+            # The version that could not be updated is not tried for an accept again, as one
+            # whose accept was refused (`refusal_cleared`): that would leave `checking` for
+            # `accepting` in one step.
+            self.refused_acceptable()
             self.move("ready")
             self.need(
                 "acceptRefused", result["refused"] or "The change could not be brought up to date."

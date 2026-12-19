@@ -15,7 +15,9 @@ The parent gets a record comment that lists the parts changed, added, dropped an
 
 ## Only a split autopilot filed is revised
 
-With `reviseSplits` on, the host turns it off, before it asks the engine, for a parent whose stored state lists parts and none of whose sub-issues, open or closed, carries autopilot's part marker. A split made by hand with `/nexkit split` is such a parent: it has no part that NexKit may rewrite, so a writer's comment leaves it in `split`. A split that autopilot filed gets the policies as they are, and so does one whose parts are still being filed.
+The host sends `reviseSplits` as the configuration gives it, and the engine decides.
+
+When it takes a split that a writer stated with `/nexkit split` (`partEnded` with `stated`), it records `partsStated` in the parent's state and never plans that split again: it has no part that NexKit may rewrite, so a writer's comment leaves it in `split`. A split that the engine made is planned again as the policies say, and so is one whose parts are still being filed. The host reads no sub-issue for this. A stored state of schema version 8 that waits in `split` on its parts counts as stated, since it cannot say who made its split ([versions](engine.md#the-state-document)).
 
 ## A writer's change starts the new plan
 

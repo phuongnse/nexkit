@@ -84,10 +84,16 @@ The protocol is built for delivery at least once, in any order a host's queues g
   longer waits for, such as one it cancelled when the change moved on. A step that runs twice, a
   late result after a cancel, and a run started again after it was lost are then each harmless.
 
-  An id is never one that a pending action has, since a host that stores several events as one
-  revision hands the next event a state that is still at the revision before them. A result for an
-  action that is still pending names the version that action acts on; one that names another is an
-  error the engine refuses.
+  An id is never one that a pending action has, nor one that the item held when the step began,
+  even when the step takes that action back, such as a lost run that starts again. A host that
+  stores several events as one revision hands the next event a state that is still at the revision
+  before them, so the next id could be one of an earlier event's action.
+
+  A host may name the event of a loss after the lost action's id. A restart that took that id again
+  would make a later loss an event the engine has already seen, and it would drop it.
+
+  A result for an action that is still pending names the version that action acts on; one that
+  names another is an error the engine refuses.
 - **Leaving a state cancels its work.** An item that moves on cancels the actions of the state it
   left that still run, such as its checks when a person pushes to the change, so their late results
   find nothing pending. One it asked for earlier in the same step is withdrawn from the answer

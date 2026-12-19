@@ -195,7 +195,9 @@ ids hold the id of the pending action that the loss ends (`lost-<n>-<action id>`
 step run send the same ones, the engine counts each loss once, and a loss after work ended is no
 repeat of an earlier one. The host gives the waits of
 each loss (`lostWaits`): the first only for a start that may run only once more (the record's
-`once`), none for a person's command, so that both wait for a person, with no tokens made up.
+`once`). A person's command gets the same waits: the engine's own rule fails it at once, since its
+actions carry `by: person` and the host never sends `startAgain`, so it waits for a person, with
+no tokens made up.
 What counts as lost stays `autopilot`'s, as does the choice of autopilot's record.
 
 The three results of a merge (`required_failed`, `accept_answer`, `update_failed`) decide on
@@ -6546,8 +6548,9 @@ def lost_again(
     since `route` refuses a fix while the item waits for them, since its start again is no longer
     left to them. A stored state with no pending run to lose ignores `limit` and decides as above.
     The host gives the engine the waits of this loss (`lostWaits`): all of autopilot's, only the
-    first for a start that may run only once more (the record's `once`), none for a person's
-    command, so that both wait for a person. The agent's tokens are not sent."""
+    first for a start that may run only once more (the record's `once`). A person's command gets the
+    same waits, and the engine fails it at once, since its actions carry `by: person` and the host
+    never sends `startAgain`, so it waits for a person. The agent's tokens are not sent."""
     if cfg is None:
         raise Unread("The configuration did not load, so there is no state to decide a loss on.")
     extra = extra or {}
@@ -6578,9 +6581,9 @@ def lost_again(
     if pending is None:
         # A rate limit stopped a run that the stored state does not hold: nothing to wait for.
         limit = None
-    waits = [int(wait.total_seconds() // 60) for wait in autopilot.AGAIN]
-    waits = [] if person else waits[:1] if record.get("once") else waits
-    found = {**policies(cfg), "lostWaits": waits}
+    found = policies(cfg)
+    if record.get("once"):
+        found = {**found, "lostWaits": found["lostWaits"][:1]}
     options = {"pull": pull, "found_policies": found, "write": write}
     at = _time(record.get("at")) or usage.iso(now)
     if stage == "implement" and pending and pending["kind"] == "runAgent":

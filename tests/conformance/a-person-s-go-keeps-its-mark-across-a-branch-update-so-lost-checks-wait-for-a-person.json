@@ -1,0 +1,136 @@
+{
+  "policies": {
+    "conflicts": "resolve",
+    "conflictRounds": 2,
+    "lostWaits": [
+      0,
+      30
+    ]
+  },
+  "steps": [
+    {
+      "event": {
+        "kind": "created"
+      },
+      "state": "new",
+      "changed": true,
+      "actions": []
+    },
+    {
+      "event": {
+        "kind": "requested",
+        "what": "go"
+      },
+      "state": "working",
+      "changed": true,
+      "actions": [
+        "runAgent"
+      ]
+    },
+    {
+      "event": {
+        "kind": "actionFinished",
+        "action": "runAgent",
+        "result": "@agent:implement"
+      },
+      "state": "working",
+      "changed": true,
+      "actions": [
+        "publish"
+      ]
+    },
+    {
+      "event": {
+        "kind": "actionFinished",
+        "action": "publish",
+        "result": {
+          "change": {
+            "id": "308",
+            "version": "v1"
+          },
+          "refused": null,
+          "observed": {
+            "changeId": "308",
+            "version": "v1",
+            "conflicts": false,
+            "merged": false,
+            "empty": false
+          }
+        }
+      },
+      "state": "checking",
+      "changed": true,
+      "actions": [
+        "runChecks"
+      ]
+    },
+    {
+      "event": {
+        "kind": "changeObserved",
+        "version": "v1",
+        "behind": true
+      },
+      "state": "checking",
+      "changed": true,
+      "actions": [
+        "cancel",
+        "updateChange"
+      ],
+      "expect": {
+        "pending.1.kind": "updateChange",
+        "again.person": true
+      }
+    },
+    {
+      "event": {
+        "kind": "actionFinished",
+        "action": "updateChange",
+        "result": {
+          "change": {
+            "id": "308",
+            "version": "v2"
+          },
+          "refused": null,
+          "observed": {
+            "changeId": "308",
+            "version": "v2",
+            "conflicts": false,
+            "merged": false,
+            "empty": false
+          }
+        }
+      },
+      "state": "checking",
+      "changed": true,
+      "actions": [
+        "runChecks"
+      ],
+      "expect": {
+        "rounds.updates": 1,
+        "rounds.conflicts": 0,
+        "change.version": "v2",
+        "observed.version": "v2",
+        "pending.1.kind": "runChecks",
+        "pending.1.by": "person"
+      },
+      "absent": [
+        "again.person"
+      ]
+    },
+    {
+      "event": {
+        "kind": "actionLost",
+        "action": "runChecks"
+      },
+      "state": "failed",
+      "changed": true,
+      "actions": [
+        "needPerson"
+      ],
+      "expect": {
+        "attention.reason": "outage"
+      }
+    }
+  ],
+  "note": "A person's go keeps its mark across the update of its branch, so lost checks after it wait for a person."
+}

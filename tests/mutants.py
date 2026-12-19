@@ -616,9 +616,9 @@ MUTANTS = {
     # again. The conformance suite and the walker see it.
     "lost-count-never-resets": {
         "path": EVENTS,
-        "old": """            self.forget_lost()
+        "old": """                self.forget_lost(person=action["kind"] != "updateChange")
         # The round of a person's work""",
-        "new": """            pass
+        "new": """                pass
         # The round of a person's work""",
     },
     # A hold keeps back the restart of lost work at its tick. The conformance suite sees it.
@@ -1041,11 +1041,11 @@ MUTANTS = {
     # conformance suite and the walker see it.
     "setup-update-forgets-the-person": {
         "path": ACCEPTS,
-        "old": """            if self.s.get("again", {}).get("person"):
-                self.by = "person"
-            self.forget_again("person")
+        "old": """        if self.s.get("again", {}).get("person"):
+            self.by = "person"
+        self.forget_again("person")
 """,
-        "new": """            self.forget_again("person")
+        "new": """        self.forget_again("person")
 """,
     },
     # A refused update after a `setup` stop counts an update. The conformance suite and the
@@ -1065,8 +1065,34 @@ MUTANTS = {
     "setup-update-forgets-the-mark-when-it-ends": {
         "path": EVENTS,
         "old": """            if not (action["kind"] == "updateChange" and self.state == "fixing"):
-                self.forget_lost()""",
+                self.forget_lost(person=action["kind"] != "updateChange")""",
         "new": """            self.forget_lost()""",
+    },
+    # Finishing an update outside `fixing` forgets the person's mark, so the checks that follow
+    # it are no longer the person's. The conformance suite sees it.
+    "update-forgets-the-persons-mark": {
+        "path": EVENTS,
+        "old": """self.forget_lost(person=action["kind"] != "updateChange")""",
+        "new": """self.forget_lost()""",
+    },
+    # The branch update of checks that a person started leaves no mark of theirs. The
+    # conformance suite sees it.
+    "branch-update-forgets-the-person": {
+        "path": ACCEPTS,
+        "old": """if any(a.get("by") == "person" for a in stopped):""",
+        "new": """if False:""",
+    },
+    # A refused branch update leaves its version to be tried for an accept at once. The walker
+    # sees it.
+    "refused-update-is-tried-for-an-accept": {
+        "path": ACCEPTS,
+        "old": """            self.refused_acceptable()
+            self.move("ready")
+            self.need(
+                "acceptRefused", result["refused"] or "The change could not""",
+        "new": """            self.move("ready")
+            self.need(
+                "acceptRefused", result["refused"] or "The change could not""",
     },
     # An item with a change of requirements asks for its accept as if none stood
     # (`requirements`). The conformance suite and the walker see it.

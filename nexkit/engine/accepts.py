@@ -188,7 +188,13 @@ class Accepts:
         a round that the engine asked for in this step never started, and the count of an
         automatic fix round whose checks stop is given back."""
         issued = {action["id"] for action in self.actions}
-        for action in [a for a in self.s["pending"] if a["kind"] == "runChecks"]:
+        stopped = [a for a in self.s["pending"] if a["kind"] == "runChecks"]
+        if any(a.get("by") == "person" for a in stopped):
+            # The update carries no mark of its own, so the person's round keeps theirs across
+            # it, and its checks run again as theirs (`finished_updateChange`). Only the stopped
+            # checks' own mark counts: `self.by` is a request's, which may be refused.
+            self.s.setdefault("again", {})["person"] = True
+        for action in stopped:
             if action["id"] in issued:
                 self.withdraw(action)
             else:
@@ -505,18 +511,21 @@ class Accepts:
         (`setup_update`): the stopped fix runs again on the new version, as the person's when it
         was theirs, counting one update and its first run again. A refused update gives the first
         wait of `retryWaits` and counts no update. Elsewhere a new version goes to its checks, and
-        a refusal to a person."""
+        a refusal to a person. A person's round goes on as theirs after the update."""
         fixing = self.state == "fixing"
-        if fixing:
-            if self.s.get("again", {}).get("person"):
-                self.by = "person"
-            self.forget_again("person")
+        if self.s.get("again", {}).get("person"):
+            self.by = "person"
+        self.forget_again("person")
         if result["change"] is None:
             if fixing:
                 # No update ran, so this is the first transient stop, which marks a person's run
                 # again.
                 self.transient("fix")
                 return
+            # The version that could not be updated is not tried for an accept again, as one
+            # whose accept was refused (`refusal_cleared`): that would leave `checking` for
+            # `accepting` in one step.
+            self.refused_acceptable()
             self.move("ready")
             self.need(
                 "acceptRefused", result["refused"] or "The change could not be brought up to date."

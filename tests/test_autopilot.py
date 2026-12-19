@@ -1260,6 +1260,20 @@ class SweepTests(AutopilotCase):
         # A person's command is never started again by autopilot.
         self.issue(6)
         self.planned(6)
+        # The engine marks the work of a person's request: its pending action carries `by`.
+        read = item_state.read(self.gh, 6)
+        marked = [
+            {**a, "by": "person"} if a["kind"] == "runAgent" else a for a in read[1]["pending"]
+        ]
+        self.assertIn("person", [a.get("by") for a in marked])
+        self.assertTrue(
+            item_state.write(
+                self.gh,
+                6,
+                {**read[1], "pending": marked, "revision": read[1]["revision"] + 1},
+                read,
+            )
+        )
         self.run_comment(6, "go", status="running")
         self.gh.runs[self.runs] = {"status": "completed"}
         steps = {s["number"]: s for s in autopilot.preview(self.gh, self.cfg)[1]}

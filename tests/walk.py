@@ -148,7 +148,8 @@ INVARIANTS = {
     "behind-checks": "checks that run on a version observed behind its base, with no conflict and "
     "no hold, stop and the branch is updated when the conflict policy is not `person` and "
     "`conflictRounds` has an update left: one `updateChange`, the item staying in `checking`; "
-    "otherwise a step in `checking` asks for no update",
+    "otherwise a step in `checking` asks for no update; the checks of a person's round that the "
+    "update stopped run again as the person's after it, and no other update marks them so",
     "base-end": "the end of a wait for the base branch's failure on a due fix round checks the "
     "item again, or follows the conflict policy: it issues no fix round, counts none and marks "
     "none `toCount`, and the checks, or the update of a head observed behind, wait for a hold's "
@@ -1737,7 +1738,10 @@ class Walker:
             self.setup_updated(done, result, state, new, event, actions, eff, memory, info)
         if after > max(len({**self.defaults, **eff}["retryWaits"]), again):
             flag("retry", "the count of runs again passes the waits", info)
-        if event["kind"] == "requested" and answer["changed"] and after and not stopped:
+        # A refused request (`reason` names why) starts nothing and so keeps the count: the step
+        # may still change the item by reconciling it with what it observes.
+        taken = not answer.get("reason")
+        if event["kind"] == "requested" and answer["changed"] and after and not stopped and taken:
             flag("retry", "a request left the count of runs again", info)
         fresh = (
             "actionFinished",
@@ -2188,6 +2192,21 @@ class Walker:
             ):
                 # Checks that were lost, and wait for a hold to end, have no run to cancel.
                 flag("behind-checks", "an update in checks left their run going", info)
+        # A person's checks keep their mark across the update, and nothing else gives it.
+        before = state.get("again") or {}
+        marked = (new.get("again") or {}).get("person") and not before.get("person")
+        if marked and state["state"] == "checking" and updates:
+            theirs = any(
+                a["kind"] == "runChecks" and a.get("by") == "person" for a in state["pending"]
+            )
+            if not (theirs or (event["kind"] == "requested" and event.get("by"))):
+                flag("behind-checks", "an update marked checks as a person's that were not", info)
+        ended = [a for a in state["pending"] if a["id"] == event.get("action")]
+        if ended and ended[0]["kind"] == "updateChange" and before.get("person"):
+            if state["state"] == "checking" and (event.get("result") or {}).get("change"):
+                runs = [a for a in answer["actions"] if a["kind"] == "runChecks"]
+                if any(a.get("by") != "person" for a in runs):
+                    flag("behind-checks", "checks after a person's update lost their mark", info)
 
     def required_checks(self, state, event, answer, done, given, flag, info):
         """The invariants of the wait for required checks and its six hours."""

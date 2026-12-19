@@ -185,7 +185,7 @@ class StatusTests(unittest.TestCase):
         self.assertIn("attention", pulls[6])
         self.assertNotIn("attention", pulls[14])
         self.assertNotIn("attention", issues[5])
-        text = render(data)
+        text = render(data, now=datetime(2026, 10, 11, 4, 0, tzinfo=UTC))
         self.assertIn("#2     awaitingApproval Issue 2 (profile hard)", text)
         self.assertIn("#5     ready            Issue 5 (#6)", text)
         self.assertIn("#10    checking", text)
@@ -265,7 +265,8 @@ class StatusTests(unittest.TestCase):
         ]
         self.command(3, "go", "success", outcome="implemented")
         self.stored(3, state="fixing", waits=waits)
-        text = render(collect(self.gh, make_config(), workers=1))
+        data = collect(self.gh, make_config(), workers=1)
+        text = render(data, now=datetime(2026, 10, 11, 4, 0, tzinfo=UTC))
         for said in (
             f"resumes after {at}",
             f"waits for GitHub's rate limit until {at}",
@@ -276,6 +277,29 @@ class StatusTests(unittest.TestCase):
             "waits to start",
         ):
             self.assertIn(said, text)
+
+    def test_a_wait_whose_end_has_passed_is_due_since_then_never_runs_again_after(self):
+        at = "2026-10-11T04:40:00Z"
+        waits = [
+            {"id": "w1", "for": "time", "until": at, "on": None},
+            {"id": "w2", "for": "usageLimit", "until": at, "on": None},
+            {"id": "w3", "for": "githubLimit", "until": at, "on": None},
+        ]
+        self.command(3, "go", "success", outcome="implemented")
+        self.stored(3, state="fixing", waits=waits)
+        data = collect(self.gh, make_config(), workers=1)
+        before = render(data, now=datetime(2026, 10, 11, 4, 39, tzinfo=UTC))
+        self.assertIn(f"runs again after {at}", before)
+        self.assertNotIn("due since", before)
+        for now in (
+            datetime(2026, 10, 11, 4, 40, tzinfo=UTC),
+            datetime(2026, 10, 11, 9, 0, tzinfo=UTC),
+        ):
+            text = render(data, now=now)
+            self.assertIn(f"due since {at}", text)
+            self.assertNotIn("runs again after", text)
+            self.assertNotIn("resumes after", text)
+            self.assertNotIn("until " + at, text)
 
     def test_status_reads_no_outcome_of_a_round_comment(self):
         tree = ast.parse(inspect.getsource(status))

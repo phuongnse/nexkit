@@ -24,6 +24,14 @@ A reset further away than one run waits, such as a weekly limit, is waited for t
 
 Each `resume` run holds a runner the whole time, which is billed on private repositories, so a weekly limit can cost days of runner time. With `usage_limit.wait_minutes` at 0, a usage limit waits for the hourly `schedule` instead. The job that sent a `resume` run sends it once more when GitHub never started it. The `schedule` starts one that GitHub never started twice. The settings are in [Usage limits](merges-and-waits.md#usage-limits).
 
+A `resume` run that GitHub's rate limit or a server error stops does not end with a traceback. It waits in its job and tries once more. For a rate limit with a reset at most 45 minutes away, it waits for that reset. For a server error, or a rate limit with no known reset, it waits 5 minutes.
+
+If the second try fails too, or the reset is farther away, the job ends with a line in its log, and a sweep or the schedule carries on. Sending a step twice does no harm, since a command starts only once. Any other refusal, such as a missing permission, still fails the job.
+
+A sweep also starts a `resume` run when a paused command is more than 15 minutes past its resume time and still paused, so the hourly `schedule` is not the only safety net. A live `resume` run resumes a due command within its ten-minute look, so after 15 minutes no such run carries it. The sweep starts one run for all such commands, and it resumes them at once.
+
+The sweep's log and `nexkit status` say that the command was due at that time, and `nexkit status` shows a stored wait whose time has passed as "due since". This holds for issues in [autopilot's scope](autopilot.md), and not with `usage_limit.wait_minutes` at 0 and no `retry.wait_minutes`. A paused command that is still to come is left to its `resume` run.
+
 When NexKit cannot read the reset time, it tries again after `usage_limit.retry_minutes`, and says so. If that run stops at the limit again, it waits for a person. A limit that never resets cannot restart a run again and again.
 
 A writer's `/nexkit review`, `plan`, `go` or `fix` comment that GitHub's rate limit stops anywhere in `route`, with `usage_limit.resume` on, writes nothing, whatever the reset, and `route` ends without an error. The `maintain` job of the same run sleeps until a reset at most 45 minutes away, with no GitHub call, checks that the author can write (someone who cannot gets `route`'s usual reply) and routes the comment again. A farther or unknown reset is not slept for.

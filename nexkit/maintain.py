@@ -145,6 +145,12 @@ WAIT_INPUTS = {"command": "resume", "number": "resume", "note": "", "auto": "fal
 RESUME_SENT = "Sent a resume step to "
 # How often a waiting run looks again for runs that paused while it waits.
 POLL = timedelta(minutes=10)
+# How long after its resume time a command that is still paused counts as carried by no waiting
+# run: a live one resumes it within its `POLL`, and this leaves a margin of five minutes. A sweep
+# then starts the waiting run itself (`autopilot._resume_overdue`).
+OVERDUE = POLL + timedelta(minutes=5)
+# What the log of a waiting run that GitHub stopped twice says comes next.
+NEXT_SWEEP = "The next sweep or the schedule resumes what is due."
 # How often, and how many times in all, a sweep looks whether a run ended: the run whose
 # report did not finish that asked for it, or the `step` runs it sent, before it goes on.
 END_POLL = 10
@@ -829,6 +835,39 @@ def resume_due(gh, cfg, workflow, ref, now=None, calls=None):
             + (" and the reset of the calls." if ahead is not None else ".")
         )
     return lines
+
+
+def resume_with_waits(gh, cfg, workflow, ref, calls=None, clock=None, sleep=time.sleep):
+    """The waiting run's task (`resume_due`) with one second try. When GitHub's rate limit or a
+    server error stops it, it waits in the job, until a reset at most `route.LIMITED_WAIT` away
+    or `route.HELD_WAIT` when GitHub gave none or the error is no rate limit, and tries once
+    more. A second stop, or a reset farther away, ends the job with a line: the next sweep
+    (`autopilot.sweep`) or the schedule resumes what is due. A refusal such as a missing
+    permission still raises. Sending a step twice is safe: `resume_one` starts a command once.
+    Returns lines for the job log. `clock` (`datetime.now` when None) and `sleep` are for the
+    tests."""
+    clock = clock or datetime.now
+    try:
+        return resume_due(gh, cfg, workflow, ref, now=clock(UTC), calls=calls)
+    except GitHubError as exc:
+        if not exc.transient:
+            raise
+        now = clock(UTC)
+        error = f"The waiting run stopped at {autopilot.logged(exc)}"
+        if exc.rate_limited and exc.reset is not None:
+            until = exc.reset
+            if until - now > route.LIMITED_WAIT:
+                return [f"{error}, and the reset is too far away to wait for here. {NEXT_SWEEP}"]
+        else:
+            until = now + HELD_WAIT
+        print(f"{error}; waiting until {iso(until)}.", file=sys.stderr)
+        sleep(max(0.0, (until + timedelta(seconds=1) - now).total_seconds()))
+    try:
+        return resume_due(gh, cfg, workflow, ref, now=clock(UTC), calls=calls)
+    except GitHubError as exc:
+        if not exc.transient:
+            raise
+        return [f"The waiting run stopped again at {autopilot.logged(exc)}. {NEXT_SWEEP}"]
 
 
 def check_paused(gh, cfg, workflow, ref, now=None):
@@ -2166,7 +2205,8 @@ def maintain(gh, decision, cfg, *, workflow="", ref="", alerts=None):
         )
     if task == "resume":
         calls = decision.get("calls")
-        return resume_due(gh, cfg, workflow, ref, calls=parse_iso(calls) if calls else None)
+        reset = parse_iso(calls) if calls else None
+        return resume_with_waits(gh, cfg, workflow, ref, calls=reset, sleep=time.sleep)
     if task == "resumed":
         return resume_one(gh, cfg, decision["number"], decision["comment"], workflow, ref)
     if task == "schedule":

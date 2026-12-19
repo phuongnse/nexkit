@@ -20,6 +20,7 @@ from .github import GitHubError
 from .route import issue_from_branch
 from .snapshot import Snapshot
 from .state import is_bot, latest_plan, plan_profile, run_comments
+from .usage import parse_iso
 
 MERGES = 5
 WORKERS = 8
@@ -409,12 +410,16 @@ def _titled(prefix, title, tail="", width=50):
     return "\n".join(lines)
 
 
-def _wait_details(item):
-    """What an item's stored waits and hold say, in words."""
+def _wait_details(item, now):
+    """What an item's stored waits and hold say, in words. A timed wait whose end has passed
+    at `now` is due since then, never one that "runs again after" a time that has passed."""
     found = []
     for wait in item.get("waits") or []:
         kind, until, on = wait["for"], wait.get("until"), wait.get("on")
-        if kind == "time":
+        ends = parse_iso(until)
+        if kind in ("time", "usageLimit", "githubLimit") and ends is not None and ends <= now:
+            found.append(f"due since {until}")
+        elif kind == "time":
             found.append(f"runs again after {until}" if until else "runs again later")
         elif kind == "usageLimit":
             found.append(f"resumes after {until}" if until else "resumes after the usage limit")
@@ -444,8 +449,10 @@ def _in_brackets(details):
     return f" ({', '.join(details)})" if details else ""
 
 
-def render(data):
-    """The plain text form: one line per item, then what needs a person."""
+def render(data, now=None):
+    """The plain text form: one line per item, then what needs a person. `now` is the clock
+    that tells a wait whose end passed (`_wait_details`), the current time when None."""
+    now = now or datetime.now(UTC)
     lines = [f"NexKit status for {data['repository']}"]
     source = data.get("configuration")
     if source:
@@ -462,7 +469,7 @@ def render(data):
             details.append(f"#{item['pull']}")
         if (item.get("plan") or {}).get("profile"):
             details.append(f"profile {item['plan']['profile']}")
-        details += _wait_details(item)
+        details += _wait_details(item, now)
         lines.append(
             _titled(
                 f"  #{item['number']:<5} {item['state'] or 'no state':<16} ",
@@ -477,7 +484,7 @@ def render(data):
         details = []
         if item.get("round"):
             details.append(f"round {item['round']} ({item['trigger']})")
-        details += _wait_details(item)
+        details += _wait_details(item, now)
         if item.get("conflicting"):
             details.append("conflicts with its base branch")
         if isinstance(item.get("waits_for"), int):

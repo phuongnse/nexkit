@@ -1398,7 +1398,7 @@ def stop_superseded(gh, pull, base, conflicting, strict, workflow, ref, max_roun
             not conflicting,
         )
     except host.Refused as error:
-        return f"#{number}: {host.refused_reason(error)}"
+        return f"#{number}: {host.refused_reason(error, number)}"
     if answer == "waits":
         return ""
     cancelled, line = _cancel_round(gh, pull, stoppable, head)
@@ -1486,14 +1486,14 @@ def stop_for_push(gh, cfg, pull, stoppable, workflow, ref, own):
     try:
         old = host.head_moved(gh, cfg, issue or pr, pr, new)
     except host.Refused as error:
-        return None, f"#{pr}: {host.refused_reason(error)}"
+        return None, f"#{pr}: {host.refused_reason(error, pr)}"
     if old is None:
         return None, f"#{pr}: the round checks this head already; nothing to stop."
     try:
         # Read before the stop, so that an unreadable state leaves the round as it is.
         waiting = _waiting_command(gh, cfg, issue or pr, pr, issue, stoppable[1]["id"])
     except host.Refused as error:
-        return None, f"#{pr}: {host.refused_reason(error)}"
+        return None, f"#{pr}: {host.refused_reason(error, pr)}"
     # The version that the engine stores is the head that the round checks.
     head = own["head"]
     cancelled, line = _cancel_round(gh, pull, stoppable, head, only=True, own=own)
@@ -1610,7 +1610,7 @@ def moved_round(gh, cfg, pull, base, workflow, ref, max_rounds, settle):
             False,
         )
     except host.Refused as error:
-        return f"#{number}: {host.refused_reason(error)}"
+        return f"#{number}: {host.refused_reason(error, number)}"
     return start_conflict_round(
         gh,
         number,

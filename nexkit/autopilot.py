@@ -2434,7 +2434,7 @@ def _unrun(gh, cfg, issue, pull, comments, rounds, start, now, standing, write=F
     try:
         found = not_run(gh, cfg, issue["number"], pull, write=write)
     except Refused as error:
-        return _step(issue, "waits", refused_reason(error))
+        return _step(issue, "waits", refused_reason(error, pull))
     if found is None:
         return None
     word, action, _ = found
@@ -2615,7 +2615,7 @@ def _released(gh, cfg, issue, pull, comment, run, pull_comments, start, now, wri
     while `fix.max_auto_rounds` has one left, and counted when it ends. An issue whose next step
     the engine refuses to decide waits for a person, alone. With `write`, which only the step run
     of the item's group passes, the engine's answer is stored."""
-    from .host import Refused, refused_reason
+    from .host import AT_MERGE, Refused, refused_reason
 
     back = run.get("held_back")
     gone = "the label that held it is gone"
@@ -2624,7 +2624,7 @@ def _released(gh, cfg, issue, pull, comment, run, pull_comments, start, now, wri
             # `_merge_step` reads the head, and reviews one that moved.
             _held_end(gh, cfg, issue, pull, run, run.get("head"), write)
         except Refused as error:
-            return _step(issue, "waits", refused_reason(error))
+            return _step(issue, "waits", refused_reason(error, pull, at=AT_MERGE))
         step = _merge_step(gh, cfg, issue, pull, comment, run, start, now, write=write)
         if step["state"] == "merge":
             step["reason"] = f"{gone}, so autopilot merges pull request #{pull}"
@@ -2638,7 +2638,7 @@ def _released(gh, cfg, issue, pull, comment, run, pull_comments, start, now, wri
     try:
         ends = _held_end(gh, cfg, issue, pull, run, head, write)
     except Refused as error:
-        return _step(issue, "waits", refused_reason(error))
+        return _step(issue, "waits", refused_reason(error, pull))
     if ends == "review":
         return _step(issue, "start", moved, command="review", **review)
     if ends == "used_up":
@@ -2675,7 +2675,7 @@ def _conflicts_released(gh, cfg, issue, pull, run, pull_comments, start, details
             write=write,
         )
     except Refused as error:
-        return _step(issue, "waits", refused_reason(error))
+        return _step(issue, "waits", refused_reason(error, pull))
     if ends == "review" and head != run.get("head"):
         reason = f"{gone}, and pull request #{pull} got the new commit `{str(head)[:7]}`"
         return _step(issue, "start", reason, command="review", **review)
@@ -2709,7 +2709,7 @@ def _refused_step(gh, cfg, issue, pull, comment, run, write=False):
     None. The engine decides (`host.refusal_cleared`), on the item's stored state: a head
     that GitHub called mergeable and still refused is not tried again. A pull request whose
     head moved is not this round's to merge."""
-    from .host import Refused, refusal_cleared, refused_reason
+    from .host import AT_MERGE, Refused, refusal_cleared, refused_reason
 
     details = gh.pull(pull)
     head = (details.get("head") or {}).get("sha")
@@ -2720,7 +2720,7 @@ def _refused_step(gh, cfg, issue, pull, comment, run, write=False):
         number = issue["number"]
         answer = refusal_cleared(gh, cfg, number, pull, head, acceptable, write=write)
     except Refused as error:
-        return _step(issue, "waits", refused_reason(error))
+        return _step(issue, "waits", refused_reason(error, pull, at=AT_MERGE))
     if answer != "merge":
         return None
     base = (details.get("base") or {}).get("ref") or ""
@@ -2739,7 +2739,7 @@ def _moved_head(gh, cfg, issue, pull, head, why, start, write=False):
     try:
         change_seen(gh, cfg, issue["number"], pull, seen, write=write)
     except Refused as error:
-        return _step(issue, "waits", refused_reason(error))
+        return _step(issue, "waits", refused_reason(error, pull))
     reason = f"pull request #{pull} got the new commit `{head[:7]}` {why}"
     fields = {**start, "target": pull, "auto": "true"}
     return _step(issue, "start", reason, command="review", **fields)
@@ -2761,14 +2761,14 @@ def _merge_step(gh, cfg, issue, pull, comment, run, start, now, write=False):
         return _moved_head(gh, cfg, issue, pull, head, why, start, write=write)
     # The six hours are the engine's (`host.checks_waited`), and so is the exception of a
     # branch behind its base, and the merge of a round with no start of its wait recorded.
-    from .host import Refused, checks_waited, refused_reason
+    from .host import AT_MERGE, Refused, checks_waited, refused_reason
 
     behind = details.get("mergeable_state") == "behind"
     try:
         number = issue["number"]
         waited = checks_waited(gh, cfg, number, pull, head, now, behind=behind, write=write)
     except Refused as error:
-        return _step(issue, "waits", refused_reason(error))
+        return _step(issue, "waits", refused_reason(error, pull, at=AT_MERGE))
     if waited == "waits":
         do = (
             "find out from their runs why the checks neither passed nor failed, remove the "
@@ -2840,7 +2840,7 @@ def _vouched(gh, cfg, issue, comment, run, record, start, pull=None, write=False
     try:
         return vouched(gh, cfg, issue, comment, run, record, start, pull, write)
     except Refused as error:
-        return _step(issue, "waits", refused_reason(error))
+        return _step(issue, "waits", refused_reason(error, pull))
 
 
 def _after_stop(
@@ -2854,7 +2854,7 @@ def _after_stop(
     try:
         return stopped(gh, cfg, issue, run, record, start, comments, pull, pull_comments, write)
     except Refused as error:
-        return _step(issue, "waits", refused_reason(error))
+        return _step(issue, "waits", refused_reason(error, pull))
 
 
 def _first_plan(gh, cfg, issue, record, start, write=False):
@@ -2904,7 +2904,7 @@ def _after_plan(gh, cfg, issue, plan, last, record, start, comments, pull=None, 
     try:
         return after_plan(gh, cfg, issue, plan, last, record, start, comments, pull, write)
     except Refused as error:
-        return _step(issue, "waits", refused_reason(error))
+        return _step(issue, "waits", refused_reason(error, pull))
 
 
 def assess(gh, cfg, issue, open_pulls, now=None, where=None, write=False):
@@ -6055,7 +6055,7 @@ def _ci_step(gh, cfg, issue, pull, run, start, write=False):
     try:
         ends = base_passes(gh, cfg, issue["number"], pull, run, details, write=write)
     except Refused as error:
-        return _step(issue, "waits", refused_reason(error))
+        return _step(issue, "waits", refused_reason(error, pull))
     fields = {**start, "target": pull, "auto": "true", "end_wait": True}
     if ends == "review":
         reason = f"{over}, so pull request #{pull} is checked and reviewed again"

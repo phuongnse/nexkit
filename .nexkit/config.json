@@ -24,7 +24,7 @@
     },
     {
       "name": "walks",
-      "run": "python3 tests/walk.py --walks 1000",
+      "run": "python3 tests/walk.py --walks 1000 && python3 tests/host_walk.py --walks 200",
       "timeout_minutes": 20,
       "slow": true,
       "unaffected_by": [

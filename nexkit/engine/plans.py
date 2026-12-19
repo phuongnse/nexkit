@@ -330,6 +330,8 @@ class Plans:
                     parts.append({"item": part["item"], "state": None})
                     listed.add(part["item"])
         else:
+            # The engine's own first split replaces any parts that were stated before.
+            self.s.pop("partsStated", None)
             ended = {part["item"]: part["state"] for part in self.s["parts"]}
             self.s["parts"] = [
                 {"item": part["item"], "state": ended.get(part["item"])}
@@ -359,3 +361,54 @@ class Plans:
                     f"{', '.join(kept)}. A person decides whether to close them.",
                     kept[0],
                 )
+
+    def take_stated(self, event):
+        """Take the split that a writer stated, when the item can: it waits with no change and
+        the ended part is one of the stated parts (docs/engine-splits.md#splits-and-time-outs)."""
+        if (
+            self.review_only
+            or self.s["change"]
+            or self.state not in ("new", "awaitingApproval", "failed")
+            or event["part"] not in event["stated"]
+        ):
+            return False
+        self.move("split")
+        self.s["parts"] = [{"item": p, "state": None} for p in event["stated"][: MOST["split"]]]
+        # A split that a writer made is never planned again (`revises_splits`).
+        self.s["partsStated"] = True
+        self.wait("parts")
+        return True
+
+    def revises_splits(self):
+        """Whether a writer's change to a split item plans it again: `reviseSplits`, `splits` and
+        automatic approval are on, the item is not review-only and its parts were not stated by
+        a writer (`partsStated`, set by `take_stated`): a split made by hand has no part that
+        NexKit may rewrite."""
+        return bool(
+            self.p["reviseSplits"]
+            and self.p["splits"]
+            and self.p["planApproval"] == "autoWhenClean"
+            and not self.review_only
+            and not self.s.get("partsStated")
+        )
+
+    def creating_parts(self):
+        """Whether the host is still filing the item's parts."""
+        return any(action["kind"] == "createParts" for action in self.s["pending"])
+
+    def split_changed(self, writer):
+        """What a change does to a split item that revises splits: a `writer`'s or `decides`
+        person's change plans it again while it waits on its parts, with the parts kept. While
+        the parts are being filed, or during a hold, it is only recorded (`hold_change`), and
+        plans once when the hold is released (`plan_on_release`) or the parts are filed
+        (`finished_createParts`). Anyone else's change, or one on an item that waits on no parts,
+        changes nothing. Whether the state changed."""
+        if not (writer and self.revises_splits()):
+            return False
+        creating = self.creating_parts()
+        if not creating and not self.waiting("parts"):
+            return False
+        if creating or self.s["hold"]:
+            return self.hold_change()
+        self.start_plan()
+        return True

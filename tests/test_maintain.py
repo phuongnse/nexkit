@@ -1331,7 +1331,7 @@ class LimitedCommandTests(unittest.TestCase):
         self.assertEqual(self.gh.dispatches, [])
 
     def test_a_state_that_the_schema_refuses_gets_the_report_a_nexkit_issue_reply(self):
-        doc = {"schemaVersion": 8, "revision": 3, "item": "7", "newField": 1}
+        doc = {"schemaVersion": 9, "revision": 3, "item": "7", "newField": 1}
         data = base64.b64encode(json.dumps(doc).encode()).decode()
         self.gh.comment(7, f"### NexKit state\n\n{item_state.PREFIX}{data} -->")
         self.run_job()

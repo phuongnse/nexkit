@@ -41,9 +41,10 @@ STEPS = {
     5: "state.5.json",
     6: "state.6.json",
     7: "state.7.json",
+    8: "state.8.json",
 }
 # The state document's current schema version (`state.schema.json`).
-STATE_VERSION = 8
+STATE_VERSION = 9
 # The keys that describe a file rather than a value, which `load` leaves out.
 ANNOTATIONS = ("$comment", "$schema", "$id", "x-since")
 
@@ -125,8 +126,12 @@ def current_state(state, where="state"):
     and is checked against that version's schema in turn, until it is current: versions 2, 3, 4
     and 5 each add only an optional field, version 6 a value of `waits[].for`, version 7 the
     optional `rounds.toCount` and `rounds.conflictRound` and version 8 the value `closeRefused` of
-    `attention.cause`, so the rest of an earlier document is
-    already a later one. A broken one is returned as it was, with its problems. A document of
+    `attention.cause`, so the rest of an earlier document is already a later one. Version 9 adds
+    the optional `partsStated`, and the step from 8 sets it on a document that waits in `split`
+    on parts with none being filed: an older document cannot say who made its split, and a split
+    taken as stated is never planned again, so no agent time goes to a split that a person made.
+    A document in any other state, or one whose parts are being filed (a pending `createParts`),
+    gets no flag. A broken one is returned as it was, with its problems. A document of
     any other version, including a `schemaVersion` that is no integer (`True` is not a 1), passes
     through unchanged, for the current schema to check."""
     version = state.get("schemaVersion") if isinstance(state, dict) else None
@@ -137,4 +142,16 @@ def current_state(state, where="state"):
             return state, found
         version += 1
         stepped = {**stepped, "schemaVersion": version}
+        if version == 9 and _split_waits_on_parts(stepped):
+            stepped["partsStated"] = True
     return stepped, []
+
+
+def _split_waits_on_parts(state):
+    """Whether the version 8 `state` is in `split`, lists parts and has no `createParts` that
+    is pending: the split whose maker an older document cannot tell (`current_state`)."""
+    return (
+        state["state"] == "split"
+        and bool(state["parts"])
+        and not any(action["kind"] == "createParts" for action in state["pending"])
+    )

@@ -2,7 +2,7 @@
   "protocol": 1,
   "call": "step",
   "state": {
-    "schemaVersion": 8,
+    "schemaVersion": 9,
     "revision": 1,
     "item": "42",
     "itemKind": "change",

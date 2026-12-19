@@ -9598,25 +9598,25 @@ class PartEndedTest(RoundCase):
             autopilot._save_record(self.gh, step, record, "NexKit revised the split.", record_at)
         self.close(22)
 
-    REVISING = {"planApproval": "autoWhenClean", "splits": True, "reviseSplits": True}
+    def taking(self):
+        """A configuration that autopilot takes issues under, so that its policies revise splits."""
+        return make_config(autopilot={"enabled": True, "scope": None})
 
-    def hand_split(self, marker):
-        """Parent 1 in `split` with parts 20 and 21 open, as sub-issues that carry autopilot's
-        part marker when `marker` is true and that a writer made by hand otherwise."""
-        seed(self.gh, self.cfg, 1)
-        body = "<!-- nexkit:part 1 -->\nDo it." if marker else "Do it."
+    def split_stored(self, stated):
+        """Parent 1 in `split` with parts 20 and 21 open: a split that a writer made by hand when
+        `stated` (`take_stated` leaves `partsStated`), and one that the engine made otherwise."""
+        seed(self.gh, self.taking(), 1)
         for number in (20, 21):
-            self.gh.add_issue(number, body=body, user=BOT_LOGIN if marker else "alice")
+            self.gh.add_issue(number, body="Do it.", user=BOT_LOGIN)
             self.gh.parents[number] = 1
         wait = {"id": "w1.1", "for": "parts", "until": None, "on": None}
         parts = [{"item": "20", "state": None}, {"item": "21", "state": None}]
-        restate(self.gh, 1, state="split", parts=parts, waits=[wait], pending=[])
+        fields = {"partsStated": True} if stated else {}
+        restate(self.gh, 1, state="split", parts=parts, waits=[wait], pending=[], **fields)
 
-    def revising(self, found=None):
-        """The policies with `reviseSplits` on, as a host that turned it on gives them."""
-        return {**host.policies(self.cfg), **self.REVISING, **(found or {})}
-
-    def test_only_a_split_that_autopilot_filed_is_revised_by_a_writers_comment(self):
+    def test_only_a_split_that_the_engine_made_is_revised_by_a_writers_comment(self):
+        cfg = self.taking()
+        self.assertIs(host.policies(cfg)["reviseSplits"], True)
         event = {
             "protocol": 1,
             "kind": "commented",
@@ -9626,48 +9626,40 @@ class PartEndedTest(RoundCase):
             "by": {"id": "alice", "role": "writer"},
             "text": {"name": "comment", "ref": "9"},
         }
-        for marker, state in ((False, "split"), (True, "planning")):
+        for stated, state in ((True, "split"), (False, "planning")):
             for how in ("decide_all", "take"):
-                with self.subTest(marker=marker, how=how):
-                    self.hand_split(marker)
+                with self.subTest(stated=stated, how=how):
+                    self.split_stored(stated)
                     if how == "decide_all":
-                        found, _ = host.decide_all(
-                            self.gh,
-                            self.cfg,
-                            1,
-                            [event],
-                            found_policies=self.revising(),
-                            write=True,
-                        )
+                        found, _ = host.decide_all(self.gh, cfg, 1, [event], write=True)
                     else:
                         self.gh.human_comment(1, "Change it.", at="2026-01-02T00:00:00Z")
-                        revising = self.revising()
-                        with mock.patch.object(host, "policies", return_value=revising):
-                            host.take(self.gh, self.cfg, 1)
+                        host.take(self.gh, cfg, 1)
                         found = item_state.read(self.gh, 1)[1]
                     self.assertEqual(found["state"], state)
                     kinds = [a["kind"] for a in found["pending"]]
-                    self.assertEqual("runAgent" in kinds, marker)
+                    self.assertEqual("runAgent" in kinds, not stated)
                     self.setUp()
 
-    def test_the_split_policies_read_the_sub_issues_at_most_once_and_only_when_needed(self):
-        self.hand_split(False)
-        state = item_state.read(self.gh, 1)[1]
-        cache = []
-        with mock.patch.object(autopilot, "filed_split", return_value=False) as filed:
-            found = host._split_policies(self.gh, 1, self.revising(), state, cache)
-            again = host._split_policies(self.gh, 1, self.revising(), state, cache)
-        self.assertIs(found["reviseSplits"], False)
-        self.assertIs(again["reviseSplits"], False)
-        filed.assert_called_once()
-        off = {**self.revising(), "reviseSplits": False}
-        creating = {**state, "pending": [{"kind": "createParts"}]}
-        bare = {**state, "parts": []}
-        with mock.patch.object(autopilot, "filed_split") as filed:
-            for given, on in ((state, off), (creating, self.revising()), (bare, self.revising())):
-                self.assertIs(host._split_policies(self.gh, 1, on, given, []), on)
-            self.assertIs(host._split_policies(self.gh, 1, off, None, []), off)
-        filed.assert_not_called()
+    def test_a_split_that_a_writer_stated_with_a_command_is_not_planned_again_by_a_comment(self):
+        cfg = self.taking()
+        seed(self.gh, cfg, 1)
+        restate(self.gh, 1, state="awaitingApproval")
+        for number in (5, 20, 21):
+            if number != 5:
+                self.gh.add_issue(number)
+            self.gh.parents[number] = 1
+        self.gh.human_comment(1, "/nexkit split #5 #20 #21")
+        self.close(5)
+        self.assertEqual(self.ended(5, write=True, cfg=cfg), "stays")
+        _, doc = item_state.read(self.gh, 1)
+        self.assertEqual(doc["state"], "split")
+        self.assertIs(doc["partsStated"], True)
+        self.gh.human_comment(1, "Change it.", at="2026-01-02T00:00:00Z")
+        host.take(self.gh, cfg, 1)
+        _, doc = item_state.read(self.gh, 1)
+        self.assertEqual(doc["state"], "split")
+        self.assertEqual([a["kind"] for a in doc["pending"]], [])
 
     def test_a_revision_that_is_pending_but_not_carried_out_answers_stays_and_stores_nothing(self):
         # The parent's `revise` step has not run: no record of autopilot's is newer than the plan.

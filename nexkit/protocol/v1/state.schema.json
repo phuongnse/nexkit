@@ -5,7 +5,7 @@
   "type": "object",
   "properties": {
     "schemaVersion": {
-      "const": 8
+      "const": 9
     },
     "revision": {
       "type": "integer"
@@ -820,6 +820,10 @@
         "additionalProperties": false
       },
       "maxItems": 10
+    },
+    "partsStated": {
+      "$comment": "True when a writer stated the parts with a split made by hand (`partEnded` `stated`). The engine never plans such a split again. Left out otherwise.",
+      "type": "boolean"
     },
     "policies": {
       "$comment": "The policies the running round started with, so that a change of the host's configuration applies from the next round. Empty while no round runs. Only the policies of policies.schema.json, each as it has it.",

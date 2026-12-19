@@ -21,7 +21,7 @@ The GitHub host sets each policy and its own settings as follows. The first colu
 | Agents (`agents`) | `agent`, `model`, `effort` and `stages`, with the profile triage chose; plan null when there are profiles |
 | Splits (`splits`, `splitParts`, `splitDepth`) | Off; on for an issue that autopilot takes, at most `autopilot.max_parts` parts and `autopilot.max_depth` levels. The `prompt` call's policies carry `splitParts` for every stage, which the plan prompt names |
 | A parent's end (`parentEnd`) | `whenPartAccepted` with `close_parent_issues`, else `person`: the engine's default differs from GitHub's, where `close_parent_issues` is off by default |
-| Revised splits (`reviseSplits`) | On for an item that autopilot takes, so a writer's change to an issue that autopilot split plans it again and [revises its split](github-host-splits.md). Off for a split made by hand with `/nexkit split`, which has no part that NexKit may rewrite |
+| Revised splits (`reviseSplits`) | On for an item that autopilot takes, so a writer's change to an issue that autopilot split plans it again and [revises its split](github-host-splits.md). The engine never plans again a split that a writer stated with `/nexkit split`, which has no part that NexKit may rewrite, and the host sends this value as it is |
 | After a failure (`afterFailure`) | `person`; `replan` on an issue that autopilot takes |
 | Start | On a request, and by the sweep with autopilot |
 | Checklist (`checklist`) | `review.checklist` |

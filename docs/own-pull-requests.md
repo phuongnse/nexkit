@@ -10,7 +10,7 @@ account with write access. NexKit runs its checks and its review on the head and
 `nexkit/checks` and `nexkit/review`, and reviews the protected paths like any other code.
 See [A person's pull request](a-persons-pull-request.md#a-persons-pull-request).
 
-A repository whose default-branch rules require those statuses needs no admin bypass: comment the command, read the review, and merge. A new commit needs the command again. The run never pushes, starts a fix round or merges, also with `merge.auto` on.
+A repository whose default-branch rules require those statuses needs no admin bypass: comment the command, read the review, and merge. A new commit needs the command again. A commit pushed while the run checks or reviews stops that round, with no review of the old head, and a review of the new head follows. The run never pushes, starts a fix round or merges, also with `merge.auto` on.
 
 ### CI that runs the same checks
 

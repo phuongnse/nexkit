@@ -255,8 +255,9 @@ def edit_run(gh, number, comment, run, line="", comments=None):
 
 
 def save_round(gh, pr, comment_id, row, text="", comments=None):
-    """Edit the round's comment, or post it when there is none (for example, deleted)."""
-    save_run(gh, pr, comment_id, render_run(row, text), comments)
+    """Edit the round's comment, or post it when there is none (for example, deleted). Returns
+    the id of the round's comment."""
+    return save_run(gh, pr, comment_id, render_run(row, text), comments)
 
 
 # What `fit_state` shortens, in this order, until the state comment fits, once it has

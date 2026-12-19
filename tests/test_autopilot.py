@@ -1014,6 +1014,81 @@ class SweepTests(AutopilotCase):
         record = autopilot.find_record(self.gh.comments(5))[1]
         self.assertEqual((record["command"], record.get("tries")), ("go", None))
 
+    def one_step(self, note=""):
+        """A step that starts `/nexkit plan` on the issue 5 makes."""
+        self.issue(5)
+        fields = {"command": "plan", "target": 5, "note": note, "basis": [0, 0], "remember": {}}
+        return autopilot._step(self.gh.issues[5], "start", "it is ready", **fields)
+
+    def test_a_start_stores_its_record_before_it_dispatches_and_links_the_run_after(self):
+        url = "https://github.com/acme/app/actions/runs/77"
+        self.gh.dispatch_runs["nexkit.yml"] = url
+        step = self.one_step()
+        dispatch = self.gh.dispatch
+        seen = []
+
+        def reading(workflow, ref, inputs, run_details=False):
+            comment, record = autopilot.find_record(self.gh.comments(5))
+            seen.append((comment["body"], record))
+            return dispatch(workflow, ref, inputs, run_details)
+
+        self.gh.dispatch = reading
+        at = datetime.now(UTC)
+        autopilot.start(self.gh, step, "nexkit.yml", "main", now=at)
+        [(text, during)] = seen
+        self.assertEqual((during["command"], during["target"]), ("plan", 5))
+        self.assertEqual(during["at"], iso(at))
+        self.assertNotIn("url", during)
+        self.assertNotIn(url, text)
+        comment, after = autopilot.find_record(self.gh.comments(5))
+        self.assertEqual(after, {**during, "url": url})
+        self.assertIn(f"[a new run]({url})", comment["body"])
+        self.assertEqual(len(self.gh.comments(5)), 1)
+
+    def test_a_start_that_github_gives_no_link_keeps_its_record_as_it_was_written(self):
+        step = self.one_step()
+        autopilot.start(self.gh, step, "nexkit.yml", "main")
+        comment, record = autopilot.find_record(self.gh.comments(5))
+        self.assertNotIn("url", record)
+        self.assertNotIn("a new run", comment["body"])
+
+    def test_a_link_never_goes_on_a_newer_start(self):
+        step = self.one_step()
+        stored = autopilot._save_record(self.gh, step, {"command": "plan", "target": 5}, "a")
+        newer = {**step, "command": "go"}
+        autopilot._save_record(self.gh, newer, {"command": "go", "target": 5}, "b")
+        autopilot._link_record(self.gh, 5, stored, "linked", "https://x/runs/1")
+        comment, record = autopilot.find_record(self.gh.comments(5))
+        self.assertEqual((record["command"], "url" in record), ("go", False))
+        self.assertNotIn("linked", comment["body"])
+
+    def test_a_start_whose_dispatch_fails_leaves_its_record_and_the_wait_ended(self):
+        step = self.one_step("n")
+        # The engine knows the plan as started, so a loss of it has something to count.
+        self.sweep()
+        self.plan_started(5)
+        self.gh.dispatches.clear()
+        at = datetime.now(UTC) + timedelta(hours=7)
+        self.gh.dispatch_errors["nexkit.yml"] = GitHubError(502, "Bad gateway")
+        line = autopilot.start(self.gh, step, "nexkit.yml", "main", now=at)
+        self.assertTrue(line.startswith("Could not start /nexkit plan on #5"), line)
+        _, record = autopilot.find_record(self.gh.comments(5))
+        self.assertEqual((record["command"], record["note"]), ("plan", "n"))
+        self.assertNotIn("url", record)
+        self.assertEqual(self.gh.dispatches, [])
+        # A sweep starts the same command again once `lost_after_minutes` have passed.
+        self.gh.dispatch_errors.pop("nexkit.yml")
+        issue = self.gh.issues[5]
+        soon = autopilot.assess(self.gh, self.cfg, issue, {}, now=at + timedelta(minutes=29))
+        self.assertEqual(soon["state"], "active")
+        again = autopilot.assess(
+            self.gh, self.cfg, issue, {}, now=at + timedelta(minutes=31), write=True
+        )
+        self.assertEqual((again["state"], again["command"], again["note"]), ("start", "plan", "n"))
+        autopilot.start(self.gh, again, "nexkit.yml", "main", now=at + timedelta(minutes=31))
+        [sent] = self.gh.dispatches
+        self.assertEqual((sent["inputs"]["command"], sent["inputs"]["note"]), ("plan", "n"))
+
     def test_a_record_from_before_tries_were_counted_counts_one(self):
         self.assertEqual(autopilot._tries({"retried": True}), 1)
         self.assertEqual(autopilot._tries({}), 0)
@@ -1239,6 +1314,31 @@ class SweepTests(AutopilotCase):
         step = autopilot.assess(self.gh, self.cfg, self.gh.issues[5], {5: 6}, now=later)
         self.assertEqual((step["state"], step["person"]), ("waits", True))
         self.assertIn("after autopilot started it once more", step["reason"])
+
+    def test_a_round_that_found_nothing_to_do_and_recorded_its_review_starts_it_once_more(self):
+        self.issue(5)
+        self.planned(5)
+        self.run_comment(5, "go", outcome="ready")
+        self.gh.add_pull(6, 5)
+        self.reviewing(5, 6)
+        row = {"round": 2, "trigger": "fix (auto, conflicts)", "url": "u", "status": "success"}
+        nxt = {"command": "review", "number": "6", "note": "", "auto": "true"}
+        found = {**row, "outcome": "up_to_date", "up_to_date": True, "next": nxt}
+        comment = self.gh.comment(6, render_run(found))
+        comment["updated_at"] = "2026-01-01T00:00:00Z"
+        soon = datetime(2026, 1, 1, 0, 29, tzinfo=UTC)
+        step = autopilot.assess(self.gh, self.cfg, self.gh.issues[5], {5: 6}, now=soon)
+        self.assertNotEqual(step["state"], "start")
+        late = datetime(2026, 1, 1, 0, 31, tzinfo=UTC)
+        step = autopilot.assess(self.gh, self.cfg, self.gh.issues[5], {5: 6}, now=late, write=True)
+        self.assertEqual((step["state"], step["command"], step["target"]), ("start", "review", 6))
+        self.assertIn("the review that pull request #6 started next", step["reason"])
+        self.assertIn("did not start within 30 minutes", step["reason"])
+        # A round that ran after it is the latest: nothing is sent again.
+        later = {"round": 3, "trigger": "review", "url": "v", "status": "success"}
+        self.gh.comment(6, render_run({**later, "outcome": "ready"}))
+        step = autopilot.assess(self.gh, self.cfg, self.gh.issues[5], {5: 6}, now=late)
+        self.assertNotEqual(step["state"], "start")
 
     def test_a_reportless_round_whose_agent_ran_starts_once_more_only(self):
         self.issue(5)
@@ -4895,7 +4995,6 @@ class CITests(AutopilotCase):
         self.assertEqual(self.gh.reruns, [50])  # what a sweep does for a first failure
         # Runs a sweep has nothing to do for start none.
         quiet = [
-            ({**run, "conclusion": "success"}, "ci.yml"),
             ({**run, "head_branch": "feature"}, "ci.yml"),
             ({**run, "event": "pull_request"}, "ci.yml"),
             (run, "lint.yml"),
@@ -4904,9 +5003,9 @@ class CITests(AutopilotCase):
             self.gh.runs[50] = found
             maintain_({"action": "maintain", "task": "ci", "workflow": workflow, "run": 50})
             self.assertEqual(self.sweeps(), [], (found, workflow))
-        # A pass while a bug issue about the workflow is open ends the waits on it.
+        # A run that passed requests one too, with no bug issue open: a workflow may have
+        # opened an issue with the Actions token, which sends no issues event.
         self.gh.runs[50] = {**run, "conclusion": "success"}
-        self.gh.add_issue(8, body="<!-- nexkit:ci ci.yml -->\nRed.", user=BOT_LOGIN)
         maintain_({"action": "maintain", "task": "ci", "workflow": "ci.yml", "run": 50})
         self.assertEqual(len(self.sweeps()), 1)
 
@@ -5585,7 +5684,9 @@ class CIWaitTests(AutopilotCase):
 
         data = collect(self.gh, self.cfg, workers=1)
         [item] = data["pull_requests"]
-        self.assertEqual((item["state"], item["waits_for"]), ("waiting", self.bug))
+        self.assertEqual(
+            [(w["for"], w["on"]) for w in item["waits"]], [("baseFailure", str(self.bug))]
+        )
         self.assertIn(f"waits for #{self.bug}", render(data))
         self.assertNotIn(pull, [n["number"] for n in data["needs_person"]])
         self.assertNotIn(5, [n["number"] for n in data["needs_person"]])
@@ -5755,7 +5856,7 @@ class CIWaitTests(AutopilotCase):
         self.assertEqual((self.fixes(), self.reviews()), ([], []))
         self.assertTrue(any("GitHub refused the automatic merge" in line for line in lines), lines)
 
-    def test_a_failed_dispatch_of_the_review_takes_the_end_of_the_wait_back(self):
+    def test_a_failed_dispatch_of_the_review_keeps_the_wait_ended_and_the_record_for_a_sweep(self):
         pull = self.open_pull(5, 10)
         self.assertEqual(self.report_round(5, pull)["outcome"], "ci_waiting")
         self.ci_run("success", 52)
@@ -5770,12 +5871,20 @@ class CIWaitTests(AutopilotCase):
         self.gh.dispatch = refusing
         lines = self.sweep(self.cfg)
         self.assertTrue(any("Could not start /nexkit review on #10" in line for line in lines))
-        state = self.state(pull)
-        # The engine counts nothing, and the pull request's wait stands until the review starts.
-        self.assertEqual((counted(self.gh, 5), state["ci_wait"]["bug"]), (0, self.bug))
-        # The next sweep starts it.
+        # The engine counts nothing. The wait stays ended, since the record carries the review.
+        self.assertEqual(counted(self.gh, 5), 0)
+        self.assertNotIn("ci_wait", self.state(pull))
+        _, record = autopilot.find_record(self.gh.comments(5))
+        self.assertEqual((record["command"], record["target"]), ("review", 10))
+        self.assertNotIn("url", record)
+        # The next sweep starts nothing, and one after `lost_after_minutes` starts the review.
         self.gh.dispatch = dispatch
         self.sweep(self.cfg)
+        self.assertEqual(self.reviews(), [])
+        later = datetime.now(UTC) + timedelta(minutes=31)
+        with mock.patch.object(autopilot, "datetime", wraps=datetime) as clock:
+            clock.now.return_value = later
+            self.sweep(self.cfg)
         self.assertEqual([f["number"] for f in self.reviews()], ["10"])
         self.assertEqual((counted(self.gh, 5), under_way(self.gh, 5)), (0, False))
         # An end of the wait that fails starts nothing, so the next sweep cannot start it twice.

@@ -2303,6 +2303,21 @@ class AgentLogTests(StageCase):
         self.assertEqual(stdout, "· Working on it\n▸ Bash make test\n")
 
 
+class HeadMovedResultTests(unittest.TestCase):
+    def test_a_head_other_than_the_checkout_gives_a_moved_result_that_names_both(self):
+        result = agent.head_moved_result("a" * 40, "b" * 40)
+        self.assertEqual((result["stage"], result["status"]), ("review", "moved"))
+        self.assertEqual(result["tokens"], {"input": 0, "cached": 0, "output": 0})
+        self.assertIn("a" * 40, result["error"])
+        self.assertIn("b" * 40, result["error"])
+
+    def test_the_same_head_an_unknown_head_or_no_checkout_gives_none(self):
+        cases = (("a" * 40, "a" * 40), ("a" * 40, None), ("a" * 40, ""), ("", "b" * 40))
+        for checked, head in cases:
+            with self.subTest(checked=checked, head=head):
+                self.assertIsNone(agent.head_moved_result(checked, head))
+
+
 class CarriedReviewTests(unittest.TestCase):
     """After NexKit merged the base branch into an approved pull request, the approval
     holds only for a clean merge of a base commit that leaves the change as it was."""

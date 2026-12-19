@@ -9,7 +9,8 @@ import re
 import unittest
 from unittest import mock
 
-from nexkit import snapshot
+from nexkit import item_state, snapshot
+from nexkit.engine.machine import blank
 from nexkit.github import GitHub, GitHubError
 from nexkit.state import PLAN_MARKER, render_run
 from nexkit.status import collect, render
@@ -207,6 +208,8 @@ class Recorded:
             if item is None:
                 raise GitHubError(404, "Not Found")
             return self.issue_path(item, match.group(2) or "", paged)
+        if rest.startswith(("/actions/workflows/", "/contents/")):
+            raise GitHubError(404, "Not Found")
         if rest == "/rate_limit":
             return {"resources": {"core": {"remaining": 5000, "reset": 1_796_565_720}}}
         raise AssertionError(f"no answer for {method} {path}")
@@ -506,6 +509,7 @@ def repository(issues):
     repo.items[base + 3]["blocked_by"] = [base + 2]
     # A pull request NexKit merged, and one it closed because its base branch held it.
     for pull, issue, outcome in ((950, 951, "merged"), (952, 953, "already_on_base")):
+        stored = "accepted" if outcome == "merged" else "noChange"
         repo.issue(issue, state="closed")
         item = repo.pull(pull, issue)
         merged = outcome == "merged"
@@ -523,6 +527,9 @@ def repository(issues):
             "outcome": outcome,
         }
         repo.comment(pull, render_run(row, "Done."))
+        repo.comment(
+            issue, item_state.render({**blank(str(issue)), "state": stored, "revision": 1})
+        )
     return repo
 
 

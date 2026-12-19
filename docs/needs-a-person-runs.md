@@ -35,7 +35,7 @@ NexKit already ran the command again after each wait of [`retry.wait_minutes`](m
 
 When the stops were results that did not fit the schema, the cause is the model: post the command once more, and if it stops the same way, use a stronger model for that stage. When a service that the repository's `setup` downloads from has outages longer than the waits, add longer waits, such as `[15, 30, 60, 120, 240]`.
 
-While the command waits, its comment shows ⏸️ with the time, and `nexkit status` lists it as `retrying`. Nobody needs to act. A command posted meanwhile replaces the wait.
+While the command waits, its comment shows ⏸️ with the time, and `nexkit status` lists it with a `time` wait and that time. Nobody needs to act. A command posted meanwhile replaces the wait.
 
 ### A checklist item waits for a person's decision
 

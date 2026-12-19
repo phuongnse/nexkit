@@ -110,7 +110,7 @@ The order decides which ready issue starts first. The settings below can change 
     An issue never waits for an issue above it, or for one that a person marked as *blocked by* it, an issue above it, or an issue of its wave or a higher one, so nothing waits in a circle. An issue with a wave and no milestone waits for a person under `null` or with a `priority` label. Otherwise it is outside the scope. `nexkit status` says what each waiting issue waits for.
   - **`hold`** makes autopilot start nothing for an issue with the label: no plan, no `/nexkit go`, no automatic fix or conflict round, and no merge of its pull request. A round already running finishes, also after a transient error or the usage limit, and ends as `held`, with what it kept back. A round that cannot read the label holds too.
 
-    Removing the label starts a sweep, which takes the issue again and starts what was kept back: the automatic fix round within `fix.max_auto_rounds`, the merge, the conflict round, or `/nexkit review` when the pull request got a new commit or stopped conflicting. A held issue takes no place within `max_parallel` once no run on it is under way, and a person's own commands still run. `nexkit status` shows it as `held`.
+    Removing the label starts a sweep, which takes the issue again and starts what was kept back: the automatic fix round within `fix.max_auto_rounds`, the merge, the conflict round, or `/nexkit review` when the pull request got a new commit or stopped conflicting. A held issue takes no place within `max_parallel` once no run on it is under way, and a person's own commands still run. `nexkit status` shows the pull request as held by a label.
 
     Releasing a hold needs autopilot to take the issue. The pull request NexKit opens for the issue does not get the label.
   - **Labels never grant trust.** Anyone with triage access can add one, so trust stays with markers, authors and [`/nexkit trust`](#vouching-for-an-issue).
@@ -204,7 +204,7 @@ on:
     branches: [main]
 ```
 
-The `nexkit` job's `if` must let `"workflow_run"` through, as `nexkit init` writes it. A run that passed at once starts no sweep, unless a `bug` issue about its workflow is open. GitHub sends this event also for the runs that NexKit starts, since it starts them as its App. Without the trigger, the end of the next NexKit run notices a finished run, and failing that, the hourly schedule does.
+The `nexkit` job's `if` must let `"workflow_run"` through, as `nexkit init` writes it. Every finished run requests a sweep, so an issue the workflow opened with the Actions token, which sends no `issues` event, is planned within minutes. The group `nexkit-autopilot` merges them. GitHub sends it for NexKit's own runs too. Without it, the end of the next NexKit run notices a finished run, or else the hourly schedule.
 
 ### Parts of a split
 

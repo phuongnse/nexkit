@@ -44,7 +44,22 @@ The agent holds no GitHub token, so it cannot open a link. NexKit reads the link
 
 Links count outside code only, as GitHub links them, on the server the workflow runs on. NexKit tries at most 20 linked comments and 10 linked issues or pull requests, in the order they were linked, each once. Only texts of collaborators count, and so do NexKit's own plans and issues, which the agents read without NexKit's markers and the records for people.
 
-Every link NexKit did not read is listed under *Links NexKit did not read*, with why, up to 30 of them and then how many more. The reasons are another repository, a review comment or a discussion, which NexKit does not read, a text a person outside the collaborators wrote, a NexKit plan whose continuation is missing or was changed, a link past the limits, or a text that could not be read. A plan split over several comments is read whole or not at all, because a part alone would give the agent an incomplete plan.
+Every link NexKit did not read is listed under *Links NexKit did not read*, with why, up to 30 of them and then how many more.
+
+NexKit gives one of these reasons:
+
+- a link to another repository
+- a review comment, which NexKit does not read
+- a discussion, which NexKit does not read
+- a comment, issue or pull request that no collaborator wrote
+- an issue above this one whose text no collaborator wrote and no writer vouched for
+- a NexKit plan whose continuation is missing or was changed
+- a parent issue that does not have this issue as a part that NexKit or a writer opened
+- an issue that this issue's text names as the one it was split from, when NexKit did not make that split
+- a link past the limits
+- a text that could not be read
+
+A plan split over several comments is read whole or not at all, because a part alone would give the agent an incomplete plan.
 
 When the work depends on one of them and nothing the agent has settles it, the plan asks a question with no recommended option. An implement or fix round stops blocked with one, so a person answers and autopilot does not.
 
@@ -96,7 +111,11 @@ A fix round that carries only writers' plain comments onto an open pull request 
 
 With profiles, the check runs on the `stages.triage` agent, model and effort. Without profiles, it runs on the top-level `agent`, `model` and `effort`, so that agent's runtime is installed and its secret is asked for even when no stage uses it. Either way it has triage's time-out, 5 minutes by default. Only a round of these kinds gets the check agent's secrets and minutes, and no job may need more than 8 secrets with them. Any failure of the check lets the fix round or the plan run.
 
-When the check lets a fix round run, its fix agent may still find that the comments ask for no change, such as a question. It answers in `summary`, changes no files and returns `no_change_asked: true` in its result. The round then ends as when the check finds no change: it counts no round and drops the carried change. The run comment quotes the agent's summary. Any other fix round that changes no files still fails, except one that [finds the branch already does the change](change-a-plan.md#change-a-plan).
+When the check lets a fix round run, its fix agent may still find that the comments ask for no change, such as a question. It answers in `summary`, changes no files and returns `no_change_asked: true` in its result. The round then ends as when the check finds no change: it counts no round and drops the carried change. The run comment quotes the agent's summary. Any other fix round that changes no files still fails, with three exceptions:
+
+- A round that merged the base branch publishes the merge alone, as [failing checks the base branch fixed](base-branch.md#failing-checks-the-base-branch-fixed) explains.
+- An automatic round after failing checks that merged nothing and names a cause outside the code (`cause_outside`) runs the checks and the review once more on the same commit.
+- A round that [finds the branch already does the change](change-a-plan.md#change-a-plan) ends without an error.
 
 NexKit gives every runtime the result schema without `$schema`, `$id`, `$comment` and `x-since`, which Claude Code's `--json-schema` refuses.
 

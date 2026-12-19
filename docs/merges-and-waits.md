@@ -38,7 +38,7 @@ A part that autopilot filed does not merge while a split issue above it is being
 
 A closed issue above a part holds nothing, whatever a writer wrote on it after its plan, since autopilot never plans a closed issue again. The walk up ends at the first closed issue, and the issues above it are not looked at.
 
-The round ends as `split_waiting`, and its comment names the open issue above that is moving, or quotes GitHub's error when a stop of the read made it wait (see below). Nobody is mentioned. `nexkit status` names the same issue. A sweep tries the merge again once nothing above is moving. The six hours that required checks may wait do not count here. A new commit on the branch gets `/nexkit review`, as for a merge that waits for checks.
+The round ends as `split_waiting`, and its comment names the open issue above that is moving, or quotes GitHub's error when a stop of the read made it wait (see below). Nobody is mentioned. With autopilot on, `nexkit status` names the same issue. A sweep tries the merge again once nothing above is moving. The six hours that required checks may wait do not count here. A new commit on the branch gets `/nexkit review`, as for a merge that waits for checks.
 
 A part that the revised split did not change then merges with its checks and review. A split made by hand, or a repository without autopilot, merges as before. NexKit never merges before it has read what is above. If GitHub's rate limit or a server error stops that read at a round's end, `report` fails and runs again after the wait, and the merge goes on with no person. Any other error ends the round as `merge_refused`: comment `/nexkit review`.
 
@@ -70,7 +70,7 @@ GitHub's *Require branches to be up to date before merging* keeps two pull reque
 
 - When the base branch moved while a round's agent worked, `publish` merges its tip after the round's commit, if the merge is clean. The checks then run on a head that can merge. See [A base branch that moved while the agent worked](base-branch.md#a-base-branch-that-moved-while-the-agent-worked).
 - When the base branch moves while a round runs its checks or its review, that round cannot lead to a merge. With `conflicts.auto_resolve`, NexKit stops that round, brings the pull request up to date and runs its checks again. A move after the checks, which GitHub refuses at the merge, is handled the same way. See [Stopping a round in its checks or review](events-that-start-work.md#stopping-a-round-in-its-checks-or-review).
-- When a push moves the branch of a pull request while a round runs its checks or its review on the old head, NexKit stops that round too, and the review of the new head carries on as the writer's waiting command or as NexKit's own `/nexkit review`. A fix round's own push does not stop it. See [Stopping a round in its checks or review](events-that-start-work.md#stopping-a-round-in-its-checks-or-review).
+- **A push to the branch of a pull request.** When a push moves the branch while a round runs its checks or its review on the old head, the round's `report` notices it and stops that round too. No review of the old head is posted, and the review of the new head carries on as the writer's waiting command or as NexKit's own `/nexkit review`. A fix round's own push does not stop it. A push after that read is caught by the merge. See [Stopping a round in its checks or review](events-that-start-work.md#stopping-a-round-in-its-checks-or-review).
 - When the update adds no conflict and the pull request's own change is the one the review approved, the approval carries over. The rule then costs a run of the checks, not a second AI review. See [A pull request brought up to date](base-branch.md#a-pull-request-brought-up-to-date).
 
 ### Run workflows after a merge
@@ -207,6 +207,8 @@ The job that sent a waiting run checks that GitHub started it, and sends it once
 
 `nexkit init` writes the schedule, and `nexkit doctor` warns when it is missing. GitHub runs scheduled workflows when it can, so a scheduled run can come hours late. A schedule run with nothing to resume runs only the workflow's `item` job and the pipeline's `route` and `maintain`. It takes well under a minute and runs no agent. To check less often, change the `cron` line, for example to `"23 */3 * * *"`.
 
+`nexkit doctor` and `nexkit status` report a workflow that GitHub or a person disabled, and a schedule that has not run for three of its own intervals: three hours for the hourly line, nine for `"23 */3 * * *"`, three days for a daily one. See [A scheduled run does not come](troubleshooting.md#no-scheduled-run-of-nexkityml-since).
+
 ## Transient errors
 
 Transient errors covers a run that stops for a reason outside the work, such as an overloaded API or a lost runner. [Failure handling](failure-handling.md#failure-handling) says what counts. A key that the API itself refuses is not transient: that stop waits for a person at once.
@@ -224,7 +226,7 @@ A `setup` failure during implement or fix that repeats the command, exit code an
 A fix round whose `setup` fails on a head that is behind its base branch gets the base branch merged in first, since the base branch may have fixed what `setup` needs and an agent that never starts cannot merge it. NexKit updates the branch through GitHub's update-branch call and runs the same command again at once on the new head, with the same note. That run is the first of the waits above, so the update happens once per command, and a `setup` failure that repeats on the new head asks a person at once.
 
 - While it waits, the run's comment shows ⏸️ with the time the command runs again. It also shows which run this is out of how many, and from the second on, the errors so far. `nexkit/checks` and `nexkit/review` stay as the round left them, except that a review waiting to run again is pending. A review that runs again runs the checks again first, and the round is decided on them.
-- `nexkit status` lists the issue or pull request as `retrying`, with that time, not under *Needs a person*. The run that starts the command is shown as `(retry N)`. Once it starts, the run's comment shows ⏭️ `continued`.
+- `nexkit status` lists the issue or pull request with its stored state and a `time` wait that says when the command runs again, not under *Needs a person*. The run that starts the command is shown as `(retry N)`. Once it starts, the run's comment shows ⏭️ `continued`.
 - A wait holds no agent runner. NexKit starts the run that waits for paused commands, and that run also resumes runs paused at the [usage limit](#usage-limits). It may wait as long as the longest of these waits. The hourly `schedule` starts what that run missed, so `nexkit doctor` warns when it is missing.
 - A new command on the same issue or pull request ends the wait, and the waiting run then starts nothing. A job that a person cancelled never runs again.
 - Runs started again count against neither `fix.max_auto_rounds` nor `conflicts.max_rounds`.

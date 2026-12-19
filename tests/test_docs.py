@@ -12,6 +12,7 @@ import io
 import json
 import re
 import tempfile
+import textwrap
 import tokenize
 import tomllib
 import unittest
@@ -46,7 +47,7 @@ from nexkit import (
     textutil,
     usage,
 )
-from nexkit.engine import MAX_DEPTH, machine, prompt, serve
+from nexkit.engine import MAX_DEPTH, accepts, machine, prompt, serve
 from nexkit.github import GitHubError
 from nexkit.protocol import LIMIT, size
 from nexkit.runtimes import claude_code
@@ -195,6 +196,8 @@ MAINTAIN_RUNS_FOR = {
     "a command on a pull request whose base branch already holds its change": ("on_base",),
     "a command NexKit started that `route` refused": ("lost",),
     "a writer's comment command that GitHub's rate limit stopped in `route`": (route.LIMITED,),
+    "an approval, a confirmation of criteria or a plan edit that a transient GitHub error stopped "
+    "in `route`": (route.HELD,),
 }
 REPORT_ARTIFACTS_HEADER = "| Command | Artifacts `report` reads |"
 # An `if:` that tests the action, as a list of actions or as one action.
@@ -297,6 +300,10 @@ ENGINE_PAGE = DOCS / "engine.md"
 # whitespace is collapsed first, since the list wraps across lines.
 # The section of docs/engine-events.md that lists the reason codes of the step answer.
 REASON_SECTION = re.compile(r"\n## Why the engine starts nothing\n(.*?)(?=\n## |\Z)", re.S)
+# The section of docs/engine-events.md that lists why the engine starts no branch update.
+WITHHELD_SECTION = re.compile(
+    r"\n## Why the engine starts no branch update\n(.*?)(?=\n## |\Z)", re.S
+)
 ENGINE_WORK = re.compile(
     r"every item that is not final has an action that works on it "
     r"\(((?:`\w+`(?:, | or )?)+)\)"
@@ -657,6 +664,44 @@ class ReasonCodeTests(unittest.TestCase):
                 self.fail(f"docs/engine-events.md lists {name!r}, which the schema lacks")
         for field in ("`reason`", "`waitFor`"):
             self.assertIn(field, found.group(1))
+
+    def test_the_page_lists_each_update_withheld_code_in_the_code_s_order_and_no_other(self):
+        page = DOCS / "engine-events.md"
+        found = WITHHELD_SECTION.search(page.read_text())
+        if found is None:
+            self.fail("docs/engine-events.md has no section on why the engine starts no update")
+        # The header row starts with a code too, so only the rows after the separator count.
+        table = found.group(1).partition("| --- | --- |")[2]
+        listed = re.findall(r"^\| `(\w+)` \|", table, re.M)
+        schema_codes = protocol.load("calls/step.answer.schema.json")["properties"][
+            "updateWithheld"
+        ]["enum"]
+        # setup_update returns each code as a string literal, in the order it checks them.
+        source = textwrap.dedent(inspect.getsource(accepts.Accepts.setup_update))
+        returns = [n for n in ast.walk(ast.parse(source)) if isinstance(n, ast.Return)]
+        coded = [
+            n.value.value
+            for n in sorted(returns, key=lambda n: n.lineno)
+            if isinstance(n.value, ast.Constant) and isinstance(n.value.value, str)
+        ]
+        for name in sorted({n for n in listed if listed.count(n) > 1}):
+            with self.subTest(code=name):
+                self.fail(f"docs/engine-events.md lists {name!r} more than once")
+        for name in sorted(set(schema_codes) - set(listed)):
+            with self.subTest(code=name):
+                self.fail(f"docs/engine-events.md does not list {name!r}, which the schema has")
+        for name in sorted(set(listed) - set(schema_codes)):
+            with self.subTest(code=name):
+                self.fail(f"docs/engine-events.md lists {name!r}, which the schema lacks")
+        self.assertEqual(
+            coded, schema_codes, "setup_update does not check the codes in the schema's order"
+        )
+        self.assertEqual(
+            listed,
+            coded,
+            "docs/engine-events.md does not list the updateWithheld codes in the order "
+            "setup_update checks them",
+        )
 
 
 class DocsMapTests(unittest.TestCase):
@@ -3266,6 +3311,9 @@ ACCESS_PAGE = DOCS / "agents-and-profiles.md"
 # The sentence of the agents page that lists the fields of a result that take their empty value
 # when the result leaves them out.
 OPTIONAL_FIELDS = re.compile(r"takes that empty value instead: ((?:`\w+`(?:, |,? or )?)+)")
+# The sentence of the agents page that lists the keys NexKit leaves out of the result schema it
+# gives a runtime: protocol.ANNOTATIONS.
+ANNOTATION_LIST = re.compile(r"result schema without ((?:`[^`]+`(?:, |,? and )?)+)")
 READ_ACCESS_ROW = "| plan, review |"
 # The status skill's list of issue states: the `issues` bullet names them after "a `state` (". The
 # lookahead keeps the match inside that bullet, so a bullet without the list is not read as another.
@@ -3715,6 +3763,81 @@ class ReadOnlyToolsTests(unittest.TestCase):
                 )
 
 
+# The lead-in of the list on the agents page of the reasons a link is not read. Each reason as the
+# page words it, with its key in context.NOT_READ, which the code words for the log.
+NOT_READ_LEAD = "NexKit gives one of these reasons:"
+NOT_READ_REASONS = [
+    ("a link to another repository", "repository"),
+    ("a review comment, which NexKit does not read", "review"),
+    ("a discussion, which NexKit does not read", "discussion"),
+    ("a comment, issue or pull request that no collaborator wrote", "outsider"),
+    (
+        "an issue above this one whose text no collaborator wrote and no writer vouched for",
+        "unvouched",
+    ),
+    ("a NexKit plan whose continuation is missing or was changed", "plan"),
+    (
+        "a parent issue that does not have this issue as a part that NexKit or a writer opened",
+        "no part",
+    ),
+    (
+        "an issue that this issue's text names as the one it was split from, "
+        "when NexKit did not make that split",
+        "not split",
+    ),
+    ("a link past the limits", "limit"),
+    ("a text that could not be read", "unread"),
+]
+# The functions of nexkit/context.py that write a line of *Links NexKit did not read*, and the
+# lists they write to. Each line they add, and each reason they return, takes its text from
+# context.NOT_READ.
+NOT_READ_FUNCTIONS = ("ancestors", "_references", "_linked_comment", "_linked_issue", "linked")
+NOT_READ_LISTS = ("skipped", "lines", "beyond")
+
+
+def not_read_entries():
+    """The entries of the list under NOT_READ_LEAD on docs/agents-and-profiles.md, without `- `."""
+    lines = ACCESS_PAGE.read_text().splitlines()
+    start = next((i + 1 for i, line in enumerate(lines) if line == NOT_READ_LEAD), len(lines))
+    entries = []
+    for line in lines[start:]:
+        if not entries and not line:
+            continue  # the blank line that comes between the lead-in and the list
+        if not line.startswith("- "):
+            break
+        entries.append(line[2:])
+    return entries
+
+
+def not_read_arguments(function):
+    """The arguments of the lines a function of nexkit/context.py adds to a list of
+    NOT_READ_LISTS, and the reasons it returns with `None`."""
+    tree = ast.parse(inspect.getsource(function))
+    found = []
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "append"
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id in NOT_READ_LISTS
+            and len(node.args) == 1
+        ):
+            found.append(node.args[0])
+        elif (
+            isinstance(node, ast.Return)
+            and isinstance(node.value, ast.Tuple)
+            and len(node.value.elts) == 2
+            and isinstance(node.value.elts[0], ast.Constant)
+            and node.value.elts[0].value is None
+        ):
+            reason = node.value.elts[1]
+            # `return None, []` says that nothing was read, which is no reason.
+            if not (isinstance(reason, ast.List) and not reason.elts):
+                found.append(reason)
+    return found
+
+
 class OptionalFieldsTests(unittest.TestCase):
     def test_the_page_lists_each_optional_result_field_and_no_other(self):
         # Lines are wrapped, so the page is searched with its spaces made one each.
@@ -3735,6 +3858,60 @@ class OptionalFieldsTests(unittest.TestCase):
             with self.subTest(field=field):
                 self.fail(f"{page} lists {field!r}, which agent.OPTIONAL does not define")
 
+    def test_the_page_lists_each_reason_a_link_is_not_read_and_no_other(self):
+        page = f"docs/{ACCESS_PAGE.name}"
+        entries = not_read_entries()
+        if not entries:
+            self.fail(f"{page} has no list under {NOT_READ_LEAD!r}")
+        pairs = [words for words, _ in NOT_READ_REASONS]
+        keys = [key for _, key in NOT_READ_REASONS]
+        for entry in sorted({e for e in entries if entries.count(e) > 1}):
+            with self.subTest(entry=entry):
+                self.fail(f"{page} lists {entry!r} more than once")
+        for entry in entries:
+            with self.subTest(entry=entry):
+                self.assertIn(entry, pairs, f"{page} lists {entry!r}, which NOT_READ_REASONS lacks")
+        for entry in pairs:
+            with self.subTest(entry=entry):
+                self.assertIn(entry, entries, f"{page} does not list {entry!r}")
+        for key in sorted(set(context.NOT_READ) - set(keys)):
+            with self.subTest(key=key):
+                self.fail(f"context.NOT_READ has {key!r}, which NOT_READ_REASONS does not pair")
+        for key in sorted(set(keys) - set(context.NOT_READ)):
+            with self.subTest(key=key):
+                self.fail(f"NOT_READ_REASONS pairs {key!r}, which context.NOT_READ does not have")
+        # Each line that the code writes as not read takes its reason from context.NOT_READ, so
+        # a new reason cannot skip the list above.
+        for name in NOT_READ_FUNCTIONS:
+            for arg in not_read_arguments(getattr(context, name)):
+                source = ast.unparse(arg)
+                with self.subTest(function=name, argument=source):
+                    self.assertTrue(
+                        isinstance(arg, ast.Name) or "NOT_READ[" in source,
+                        f"context.{name} gives {source} as a reason a link is not read, "
+                        "which context.NOT_READ does not give",
+                    )
+
+
+class AnnotationsTests(unittest.TestCase):
+    def test_the_page_lists_each_key_the_runtime_schema_drops_and_no_other(self):
+        # Lines are wrapped, so the page is searched with its spaces made one each.
+        text = " ".join(ACCESS_PAGE.read_text().split())
+        page = f"docs/{ACCESS_PAGE.name}"
+        match = ANNOTATION_LIST.search(text)
+        if match is None:
+            self.fail(f"{page} has no list of the keys left out of the result schema")
+        listed = re.findall(r"`([^`]+)`", match.group(1))
+        for key in sorted({k for k in listed if listed.count(k) > 1}):
+            with self.subTest(key=key):
+                self.fail(f"{page} lists {key!r} more than once")
+        for key in sorted(set(protocol.ANNOTATIONS) - set(listed)):
+            with self.subTest(key=key):
+                self.fail(f"{page} does not list {key!r}, which protocol.ANNOTATIONS holds")
+        for key in sorted(set(listed) - set(protocol.ANNOTATIONS)):
+            with self.subTest(key=key):
+                self.fail(f"{page} lists {key!r}, which protocol.ANNOTATIONS does not hold")
+
 
 def state_values(node):
     """The strings that a value can be: the branches of a conditional, or the string itself.
@@ -3744,28 +3921,6 @@ def state_values(node):
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         return [node.value]
     return []
-
-
-def states_set_in(function):
-    """The states that a function sets: the value of each `state` key, subscript assignment or
-    keyword in its source."""
-    states = set()
-    for node in ast.walk(ast.parse(inspect.getsource(function))):
-        if isinstance(node, ast.Assign):
-            for target in node.targets:
-                if (
-                    isinstance(target, ast.Subscript)
-                    and isinstance(target.slice, ast.Constant)
-                    and target.slice.value == "state"
-                ):
-                    states.update(state_values(node.value))
-        elif isinstance(node, ast.keyword) and node.arg == "state":
-            states.update(state_values(node.value))
-        elif isinstance(node, ast.Dict):
-            for key, value in zip(node.keys, node.values, strict=True):
-                if isinstance(key, ast.Constant) and key.value == "state":
-                    states.update(state_values(value))
-    return states
 
 
 def autopilot_states_of_code():
@@ -3794,55 +3949,9 @@ def autopilot_states_of_code():
     return states
 
 
-def _allowed_by_enclosing_if(node, name, parents):
-    """The strings of the tuple in the nearest `if name in (...)` whose body holds the return
-    `node`, or [] when that tuple holds a value the test cannot read."""
-    child, parent = node, parents.get(node)
-    while parent is not None:
-        test = parent.test if isinstance(parent, ast.If) else None
-        if (
-            isinstance(test, ast.Compare)
-            and len(test.ops) == 1
-            and isinstance(test.ops[0], ast.In)
-            and isinstance(test.left, ast.Name)
-            and test.left.id == name
-            and isinstance(test.comparators[0], ast.Tuple)
-            and child in parent.body
-        ):
-            elts = test.comparators[0].elts
-            if all(isinstance(e, ast.Constant) and isinstance(e.value, str) for e in elts):
-                return [e.value for e in elts]
-            return []
-        child, parent = parent, parents.get(parent)
-    return []
-
-
-def _returned_states(node, value, parents):
-    """The states that a return's value can be: the strings of a conditional's branches, and
-    the strings that the `if` around the return allows for a name. Any other value fails."""
-    if isinstance(value, ast.IfExp):
-        return _returned_states(node, value.body, parents) | _returned_states(
-            node, value.orelse, parents
-        )
-    if isinstance(value, ast.Constant) and isinstance(value.value, str):
-        return {value.value}
-    if isinstance(value, ast.Name):
-        allowed = _allowed_by_enclosing_if(node, value.id, parents)
-        if allowed:
-            return set(allowed)
-    raise AssertionError(f"pull_state returns something the test cannot read at line {node.lineno}")
-
-
-def pull_states_of_code():
-    """The states that `status.pull_state` returns, and those that `status.pull_item` sets when
-    a pull request has no rounds."""
-    tree = ast.parse(inspect.getsource(status.pull_state))
-    parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
-    states = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Return):
-            states.update(_returned_states(node, node.value, parents))
-    return states | states_set_in(status.pull_item)
+def engine_states_of_code():
+    """The states of an item that status shows: the engine's, which the protocol's schema lists."""
+    return set(protocol.load("common.schema.json")["$defs"]["state"]["enum"])
 
 
 def status_keys_of_code():
@@ -3884,20 +3993,20 @@ class StatusSkillTests(unittest.TestCase):
         listed = set(LISTED_STATE.findall(match.group(1)))
         if not listed:
             self.fail("skills/status/SKILL.md lists no issue state")
-        code = states_set_in(status.issue_item)
+        code = engine_states_of_code()
         if not code:
-            self.fail("status.issue_item sets no issue state that the test can read")
+            self.fail("common.schema.json lists no state that the test can read")
         for issue_state in sorted(code - listed):
             with self.subTest(state=issue_state):
                 self.fail(
                     f"skills/status/SKILL.md does not list {issue_state!r}, "
-                    "which status.issue_item sets"
+                    "which common.schema.json gives an issue"
                 )
         for issue_state in sorted(listed - code):
             with self.subTest(state=issue_state):
                 self.fail(
                     f"skills/status/SKILL.md lists {issue_state!r}, "
-                    "which status.issue_item does not set"
+                    "which common.schema.json does not give an issue"
                 )
 
     def test_the_skill_lists_each_autopilot_state_the_code_gives_and_no_other(self):
@@ -3937,20 +4046,20 @@ class StatusSkillTests(unittest.TestCase):
         listed = set(LISTED_STATE.findall(match.group(1)))
         if not listed:
             self.fail("skills/status/SKILL.md lists no pull request state")
-        code = pull_states_of_code()
+        code = engine_states_of_code()
         if not code:
-            self.fail("status.pull_state gives no pull request state that the test can read")
+            self.fail("common.schema.json lists no state that the test can read")
         for pull_state in sorted(code - listed):
             with self.subTest(state=pull_state):
                 self.fail(
                     f"skills/status/SKILL.md does not list {pull_state!r}, "
-                    "which status.pull_state or status.pull_item gives"
+                    "which common.schema.json gives a pull request"
                 )
         for pull_state in sorted(listed - code):
             with self.subTest(state=pull_state):
                 self.fail(
                     f"skills/status/SKILL.md lists {pull_state!r}, "
-                    "which status.pull_state or status.pull_item does not give"
+                    "which common.schema.json does not give a pull request"
                 )
 
     def test_the_skill_lists_each_key_status_returns_and_no_other(self):

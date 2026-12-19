@@ -123,6 +123,8 @@ fails. Download one with `gh run download <id> -n <name>`. What each holds:
 
 Whenever the review job checks whether an approval [carries over](base-branch.md#a-pull-request-brought-up-to-date), `nexkit-review` also holds `carry.json`. It has `from` (the approved commit), `carried` (`true` or `false`) and `why` (the reason the review runs again, empty when it carries over). When the review carries over, `nexkit-review` holds only `carry.json` and a `result.json` with status `carried` and zero tokens.
 
+When the pull request's head moved on after the review job checked out its commit, no review agent runs ([the review job's read](events-that-start-work.md#stopping-a-round-in-its-checks-or-review)). `nexkit-review` then holds `context.json` and a `result.json` with status `moved`, zero tokens and both shas, and no `run.json`.
+
 `report` downloads only the artifacts of stages that ran, so each command reads:
 
 | Command | Artifacts `report` reads |

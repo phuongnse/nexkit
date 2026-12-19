@@ -19,7 +19,7 @@ A sweep starts at each of these:
 - The end of every NexKit run, except one that waits for a usage limit or waits to run again after a transient error. A run that started the next automatic round itself starts none, while no finished run on the default branch needs one (see [CI on the default branch](ci-on-the-default-branch.md)). A run whose `report` did not finish starts one from its `finish` job. A run whose `route` refused a command NexKit started itself starts one from its `maintain` job. Both wait for the run to end.
 - A closed issue, whether a person or NexKit closed it. An issue that opens, is reopened or gets a milestone. A closed milestone: for the milestone scope, the issue comes into scope, or the next milestone becomes the scope.
 - An issue that gets or loses a label, and a writer's `/nexkit trust` on an issue, whose `maintain` run starts one.
-- A finished run on the default branch of a workflow in `merge.after_workflows` or `autopilot.watch_workflows`, through a `workflow_run` trigger, when it failed or was run again, or passed while a `bug` issue about its workflow is open (see [When a finished run is noticed](autopilot.md#when-a-finished-run-is-noticed)).
+- A finished run on the default branch of a workflow in `merge.after_workflows` or `autopilot.watch_workflows`, through a `workflow_run` trigger, whatever its conclusion (see [When a finished run is noticed](autopilot.md#when-a-finished-run-is-noticed)).
 - The hourly schedule, which catches anything the others missed.
 
 No sweep waits for new work: with nothing to start, a sweep ends.
@@ -32,13 +32,17 @@ The engine still decides each start, and an engine that refuses one leaves the i
 
 ### A command starts once
 
-The issue's record holds the command, the issue or pull request it runs on, and the newest NexKit run comment on both when it started. A run that starts posts a new run comment, and the `step` run that starts a command records it. The sweep waits for its `step` runs to end, so the next sweep sends no second `step`, which would replace a command waiting in the issue's queue. Until then the issue counts as in progress, and nothing else starts on it.
+The issue's record holds the command, the issue or pull request it runs on, and the newest NexKit run comment on both when it started. A run that starts posts a new run comment. The `step` run that starts a command stores that record before it dispatches the command, and adds the run's link after. The sweep waits for its `step` runs to end, so the next sweep sends no second `step`, which would replace a command waiting in the issue's queue. Until then the issue counts as in progress, and nothing else starts on it.
 
 A command that posted no run comment starts again when its workflow run ended without running it. That happens when `route` refused it, a newer run in its group replaced it, or GitHub created no job for it.
+
+A command whose dispatch failed after its record was stored starts again too, once `autopilot.lost_after_minutes` have passed, since its record holds no link. The base-branch wait that its start ended stays ended.
 
 It starts again with the same note: at once, then 30, 60 and 120 minutes after its last start. An outage wastes nothing. When the fifth start does not run either, the issue waits for a person, with a reason that names the outage. A sweep notices a refused or replaced command at once (see [What starts a sweep](#what-starts-a-sweep)).
 
 A command that `route` refused starts once more. If that start is refused too, the issue waits for a person, with the refusal quoted.
+
+A round that starts the next one as it reports stores the command in its own comment before it sends it. That holds for a run again after a transient error, a fix round for failed required checks, a conflict round, and a review after a branch update, a moved head or a round that found nothing to do. When GitHub refuses the dispatch, nobody is mentioned, and the first sweep after `autopilot.lost_after_minutes` sends the command from that comment. Only a refused dispatch is sent again: an agent's error or `blocked` result still starts nothing by itself.
 
 ### Runs that never end
 
@@ -49,7 +53,7 @@ A command that autopilot started, or an automatic round, starts again as the sam
 - A `/nexkit go` whose round opened its pull request starts `/nexkit review` on it instead, since `route` refuses a second go.
 - A `/nexkit go` that a collaborator's comment replaced with a plan before its run began is not started again. Autopilot starts `/nexkit plan`.
 - With autopilot off and `conflicts.auto_resolve` on, a sweep, the schedule or a push to the default branch ends such a comment too, when it is the latest round of a conflicting pull request. It then starts that pull request's conflict round.
-- A continued run, or a round that started the next one by itself, records the command it started. When that command's run has posted nothing after `autopilot.lost_after_minutes`, a sweep starts it once more. If that start does not run, the issue waits for a person.
+- A continued run, or a round that started the next one by itself, records the command it started, as does a round that found nothing to do (`up_to_date`, `no_change_asked`) and started a review. When that command's run has posted nothing after `autopilot.lost_after_minutes`, a sweep starts it once more. If that start does not run, the issue waits for a person.
 - A round whose comment records no command it started waits for a person after six hours.
 - A run whose stored state already holds a wait for a time, such as after a transient error or a usage limit, starts its command again when that wait ends, with no person, even when its report was lost. Before then the issue shows as active.
 - A run that GitHub's rate limit stopped is paused, not lost: see [Failure handling](failure-handling.md#failure-handling).

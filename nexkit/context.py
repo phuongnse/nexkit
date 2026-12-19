@@ -31,7 +31,7 @@ from .checks import RESULTS_DIR, failing_signatures, results_limit
 from .config import NAME
 from .evidence import EVIDENCE_LIMIT, collect, named_runs, since_text, summary_lines
 from .github import TRUSTED_ASSOCIATIONS, GitHubError
-from .maintain import is_conflicting
+from .maintain import is_conflicting, unstoppable
 from .protocol.size import HISTORY, MOST, clip
 from .redact import Redactor
 from .route import branch_for, parse_command
@@ -429,6 +429,14 @@ def outside_section(pull):
     return match.group(1) if match else None
 
 
+def pull_head(gh, pull):
+    """The head of `pull` that a review job compares with its checkout (`record`'s `pull_head`):
+    its sha for an open pull request of the repository, None for a closed one and a fork. `report`
+    stops only the rounds of those (`maintain.unstoppable`), so a skipped review of any other
+    would be followed by no stop."""
+    return None if unstoppable(gh, pull) else pull["head"]["sha"]
+
+
 def _fixed(decision, fix_result):
     return decision["action"] == "fix" and (fix_result or {}).get("status") == "done"
 
@@ -546,6 +554,20 @@ HTML_COMMENT = re.compile(r"<!--.*?-->", re.S)
 MAX_LINKED = 20
 MAX_LINKED_ISSUES = 10
 MAX_SKIPPED = 30
+# Why a link was not read, as each line under *Links NexKit did not read* ends. Each value is a
+# `str.format` template where it has `{}` fields.
+NOT_READ = {
+    "repository": "not this repository",
+    "review": "NexKit reads no review comments",
+    "discussion": "NexKit reads no discussions",
+    "outsider": "not written by a collaborator",
+    "unvouched": "not written by a collaborator, and no writer vouched for it",
+    "plan": "a NexKit plan whose continuation is missing or was changed",
+    "no part": "#{child} is no part of it that NexKit or a writer opened",
+    "not split": "NexKit did not split this issue from it",
+    "limit": "past the {most} a round reads",
+    "unread": "could not be read ({status})",
+}
 
 
 def _links():
@@ -580,22 +602,21 @@ def ancestors(gh, issue):
                 break
             if not part_of_parent(gh, child, parent):
                 where = f"#{parent['number']}, which #{child['number']} is a sub-issue of"
-                lines.append(
-                    f"{where}: #{child['number']} is no part of it that NexKit or a writer opened"
-                )
+                lines.append(f"{where}: {NOT_READ['no part'].format(child=child['number'])}")
                 break
             found.append(parent)
             seen.add(parent["number"])
             child = parent
     except GitHubError as exc:
         lines.append(
-            f"the issue #{child['number']} is a sub-issue of: could not be read ({exc.status})"
+            f"the issue #{child['number']} is a sub-issue of: "
+            f"{NOT_READ['unread'].format(status=exc.status)}"
         )
     claimed = _part_of(issue)
     if claimed is not None and not found and not lines:
         lines.append(
             f"#{claimed}, which this issue's text names as the issue it was split from: "
-            "NexKit did not split this issue from it"
+            f"{NOT_READ['not split']}"
         )
     return found, lines
 
@@ -639,11 +660,11 @@ def _references(gh, texts, own, skip):
                     if kind == "comment"
                     else (f"{repository}#{number}")
                 )
-                skipped.append(f"{what}: not this repository")
+                skipped.append(f"{what}: {NOT_READ['repository']}")
             elif kind == "review":
-                skipped.append(f"a review comment on #{number}: NexKit reads no review comments")
+                skipped.append(f"a review comment on #{number}: {NOT_READ['review']}")
             elif kind == "discussion":
-                skipped.append(f"discussion {number}: NexKit reads no discussions")
+                skipped.append(f"discussion {number}: {NOT_READ['discussion']}")
             elif kind == "comment" and number not in own:
                 found.append(("comment", number))
             elif kind == "issue" and number not in skip:
@@ -663,18 +684,16 @@ def _linked_comment(gh, comment_id):
     try:
         comment = gh.issue_comment(comment_id)
     except GitHubError as exc:
-        return None, f"comment {comment_id}: could not be read ({exc.status})"
+        return None, f"comment {comment_id}: {NOT_READ['unread'].format(status=exc.status)}"
     plan = bot_record(comment) and (comment.get("body") or "").startswith(PLAN_MARKER)
     if not (_trusted(comment) or plan):
-        return None, f"comment {comment_id}: not written by a collaborator"
+        return None, f"comment {comment_id}: {NOT_READ['outsider']}"
     number = _issue_number(comment)
     if plan:
         # A plan that continues in more comments is read whole, or not at all.
         comment = joined_plan(gh.comments(number), comment) if number else comment
         if not comment:
-            return None, (
-                f"comment {comment_id}: a NexKit plan whose continuation is missing or was changed"
-            )
+            return None, f"comment {comment_id}: {NOT_READ['plan']}"
     where = f" on #{number}" if number else ""
     found = {
         "kind": "plan" if plan else "comment",
@@ -700,9 +719,9 @@ def _linked_issue(gh, number):
     try:
         item = gh.issue(number)
     except GitHubError as exc:
-        return None, f"#{number}: could not be read ({exc.status})"
+        return None, f"#{number}: {NOT_READ['unread'].format(status=exc.status)}"
     if not (_trusted(item) or by_bot(item)):
-        return None, f"#{number}: not written by a collaborator"
+        return None, f"#{number}: {NOT_READ['outsider']}"
     found = {
         "kind": "item",
         "id": number,
@@ -743,12 +762,13 @@ def linked(gh, issue, comments, chain=(), problems=(), skip=(), own=None):
         try:
             talks[number] = gh.comments(number)
         except GitHubError as exc:
-            skipped.append(f"the discussion of #{number}: could not be read ({exc.status})")
+            skipped.append(
+                f"the discussion of #{number}: {NOT_READ['unread'].format(status=exc.status)}"
+            )
             talks[number] = []
         counts[number] = _vouched_text(gh, above)
         if not counts[number]:
-            why = "not written by a collaborator, and no writer vouched for it"
-            skipped.append(f"the text of #{number}: {why}")
+            skipped.append(f"the text of #{number}: {NOT_READ['unvouched']}")
     texts = [issue.get("body") or ""] + [c.get("body") or "" for c in comments if _trusted(c)]
     for above in chain:
         if counts[above["number"]]:
@@ -775,7 +795,9 @@ def linked(gh, issue, comments, chain=(), problems=(), skip=(), own=None):
     for kind, label in (("comment", "comments"), ("issue", "issues or pull requests")):
         left_over = sum(1 for ref in refs if ref[0] == kind) - tried[kind]
         if left_over:
-            beyond.append(f"{left_over} more linked {label}: past the {most[kind]} a round reads")
+            beyond.append(
+                f"{left_over} more linked {label}: {NOT_READ['limit'].format(most=most[kind])}"
+            )
     above = []
     for issue_above in chain:
         number = issue_above["number"]
@@ -911,7 +933,24 @@ def fetch(gh, decision, stage, fix_result=None, results=None, ci=None, cfg=None,
             inputs["diff"] = {"merged": merged}
         if not decision.get("person"):
             inputs["discussion"]["change"] = entries(gh.comments(decision["pr"]))
-            inputs["item"]["outside_plan"] = outside_section(gh.pull(decision["pr"]))
+        if stage == "review":
+            # One read of the pull request serves the outside-plan section and the head that the
+            # agent step compares with its checkout.
+            pull = None
+            try:
+                pull = gh.pull(decision["pr"])
+            except GitHubError as exc:
+                if not decision.get("person"):
+                    raise
+                print(
+                    f"::warning::Could not read the head of #{decision['pr']}, so the review "
+                    f"does not check it before its agent starts: {exc}"
+                )
+            if not decision.get("person"):
+                inputs["item"]["outside_plan"] = outside_section(pull)
+            head = pull_head(gh, pull) if pull else None
+            if head:
+                host["pull_head"] = head
     elif stage == "fix":
         pr_comments = gh.comments(decision["pr"])
         saved = _saved_feedback(pr_comments)
@@ -1254,8 +1293,9 @@ def record(stage, inputs, host):
     requirements onto the pull request), `merge_moved_base`,
     `reported_conflict` (a conflict round: whether GitHub reports the pull request as conflicting),
     `linked.read`, `ci_evidence`, `diagnose`, `previous_head` (the version the last review
-    read, for a person's pull request or a review of one) and `merged` (a review's merge of
-    the base branch)."""
+    read, for a person's pull request or a review of one), `merged` (a review's merge of
+    the base branch) and `pull_head` (the review's read of the pull request's head, for an open
+    pull request of the repository, which the agent step compares with its checkout)."""
     item = inputs["item"]
     state = host.get("state")
     found = {
@@ -1286,6 +1326,8 @@ def record(stage, inputs, host):
     last = ((state or {}).get("rounds") or {}).get("lastReview")
     if last and (item.get("person") or (stage == "review" and item.get("change"))):
         found["previous_head"] = last["version"]
+    if host.get("pull_head"):
+        found["pull_head"] = host["pull_head"]
     merged = (inputs.get("diff") or {}).get("merged") or {}
     if stage == "review" and item.get("change") and not item.get("person") and merged.get("base"):
         found["merged"] = {

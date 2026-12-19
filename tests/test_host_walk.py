@@ -171,6 +171,102 @@ class RefusalStoryTests(unittest.TestCase):
         self.assertIsNone(rule, text)
 
 
+# A story of a writer's approval. Walk 0 plays it: a writer's plan on issue 5 is done, autopilot
+# starts `go`, whose review could not verify the plan's criterion, and the pull request waits for a
+# person. The writer then approves it, and the approval's `step` run is the one GitHub stops.
+APPROVAL_RESULTS = ["done:5", "unverified:5"]
+APPROVAL_WALK = 0
+
+
+def person_lines(trail, name):
+    """The trail's lines of the person's actions `name`, `approve` or `confirm`."""
+    return [line for line in trail if line.startswith(f"{name} #")]
+
+
+class ApprovalStoryTests(unittest.TestCase):
+    def play(self, *events):
+        return host_walk.walk(
+            APPROVAL_WALK, SEED, 10, kinds=["command-plan:5", *events], results=APPROVAL_RESULTS
+        )
+
+    def test_a_rate_limit_that_stops_an_approvals_step_run_leaves_the_pull_request_unmerged(self):
+        rule, _, text, trail, counts = self.play("approve:5:rate-limit")
+        self.assertIn("  result of go #5: unverified", trail)
+        self.assertEqual(
+            person_lines(trail, "approve"), ["approve #7 of #5: rate-limit stop, #7 open"]
+        )
+        self.assertEqual((counts["approve"], counts["stopped-approval"]), (1, 1))
+        self.assertEqual(counts["unverified"], 1)
+        # The walk has no rule yet that fails a stop that nothing shows to the person.
+        self.assertIsNone(rule, text)
+
+    def test_a_server_error_stops_the_same_run_the_same_way(self):
+        _, _, _, trail, counts = self.play("approve:5:server-error")
+        self.assertEqual(
+            person_lines(trail, "approve"), ["approve #7 of #5: server-error stop, #7 open"]
+        )
+        self.assertEqual(counts["stopped-approval"], 1)
+
+    def test_the_same_story_with_no_stop_merges_the_pull_request(self):
+        rule, _, text, trail, counts = self.play("approve:5")
+        self.assertEqual(person_lines(trail, "approve"), ["approve #7 of #5: no stop, #7 merged"])
+        self.assertEqual((counts["approve"], counts["stopped-approval"]), (1, 0))
+        self.assertIsNone(rule, text)
+
+    def test_a_writers_tick_of_the_unverified_criterion_merges_the_pull_request(self):
+        rule, _, text, trail, counts = self.play("confirm:5")
+        self.assertEqual(person_lines(trail, "confirm"), ["confirm #7 of #5: no stop, #7 merged"])
+        self.assertEqual(counts["confirm"], 1)
+        self.assertEqual(sum(counts[kind] for kind in host_walk.STOPS), 0)
+        self.assertIsNone(rule, text)
+
+    def test_a_stop_of_the_edit_or_of_the_confirmations_step_run_leaves_it_unmerged(self):
+        for event, stop in (
+            ("confirm:5:edit", "stopped-plan-edit"),
+            ("confirm:5:step", "stopped-confirmation"),
+            ("confirm:5:step:server-error", "stopped-confirmation"),
+        ):
+            with self.subTest(event=event):
+                rule, _, text, trail, counts = self.play(event)
+                [line] = person_lines(trail, "confirm")
+                self.assertTrue(line.endswith("stop, #7 open"), trail)
+                self.assertEqual([kind for kind in host_walk.STOPS if counts[kind]], [stop], counts)
+                self.assertIsNone(rule, text)
+
+    def test_a_stop_that_is_never_reached_is_not_counted(self):
+        # An approval of a pull request whose review found problems sends no `step` run, so GitHub
+        # has no run to stop.
+        _, _, _, trail, counts = host_walk.walk(
+            APPROVAL_WALK,
+            SEED,
+            10,
+            kinds=["command-plan:5", "approve:5:rate-limit"],
+            results=["done:5", "findings:5"],
+        )
+        self.assertEqual(
+            person_lines(trail, "approve"), ["approve #7 of #5: stop not reached, #7 open"]
+        )
+        self.assertEqual((counts["approve"], counts["stopped-approval"]), (1, 0))
+
+    def test_a_story_names_its_action_and_its_stop(self):
+        one = host_walk.Walk(self, 0, SEED)
+        self.assertEqual(one.story_of("approve", "5"), (5, None, None))
+        self.assertEqual(one.story_of("approve", "5:server-error"), (5, "step", "server-error"))
+        self.assertEqual(one.story_of("confirm", "5:edit"), (5, "edit", "rate-limit"))
+        self.assertEqual(one.story_of("confirm", "5:server-error"), (5, "step", "server-error"))
+        self.assertEqual(
+            one.story_of("confirm", "5:edit:server-error"), (5, "edit", "server-error")
+        )
+        for name, target in (("approve", "5:edit"), ("confirm", "x"), ("confirm", "5:soon")):
+            with self.subTest(target=target), self.assertRaises(ValueError):
+                one.story_of(name, target)
+
+    def test_a_walk_with_no_person_acting_plays_no_person_action(self):
+        _, _, _, trail, counts = host_walk.walk(3, SEED, 12, kinds=["sweep", "command-plan:5"])
+        self.assertEqual(person_lines(trail, "approve") + person_lines(trail, "confirm"), [])
+        self.assertEqual((counts["approve"], counts["confirm"]), (0, 0))
+
+
 class WalkerTests(unittest.TestCase):
     def test_a_walks_clock_starts_fixed_and_moves_on_when_later_lets_time_pass(self):
         with support.frozen_clock(host_walk.CLOCK, host_walk.__name__):

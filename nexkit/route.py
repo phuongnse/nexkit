@@ -5,6 +5,7 @@ from __future__ import annotations
 import posixpath
 import re
 from datetime import UTC, datetime, timedelta
+from typing import NamedTuple
 
 from . import config as configuration
 from . import pauses
@@ -322,35 +323,118 @@ def _none(reason, reply_to=None):
 
 
 # What a GitHub error stops, where a person's action other than a command is read back in
-# `route`, and the step that carries the action on: `(what NexKit could not read, step)`, filled
-# from the names that `_person_stopped` gets. A login is always in a code span (`inline`).
+# `route`: the text of what NexKit could not read, the step that carries the action on, the
+# subject of the waiting line when the stop ends by itself (`held_line`) and the `task` of the
+# decision that the retry leads to. Each is filled from the names that `_person_stopped` gets.
+# A login is always in a code span (`inline`).
+class Stop(NamedTuple):
+    what: str
+    step: str
+    waiting: str
+    task: str
+
+
+_APPROVE_AGAIN = "Approve pull request #{pr} again once GitHub answers, and NexKit merges it."
 STOPPED = {
-    "approval": (
-        "the approval of #{pr}",
-        "Approve pull request #{pr} again once GitHub answers, and NexKit merges it.",
+    "approval": Stop(
+        "the approval of #{pr}", _APPROVE_AGAIN, "An approval of pull request #{pr}", "approved"
     ),
-    "role": (
+    "role": Stop(
         "the role of {login}, who approved #{pr}",
-        "Approve pull request #{pr} again once GitHub answers, and NexKit merges it.",
+        _APPROVE_AGAIN,
+        "An approval of pull request #{pr}",
+        "approved",
     ),
-    "confirmation": (
+    "confirmation": Stop(
         "pull request #{pr} for a confirmation of criteria",
-        "Approve pull request #{pr} again once GitHub answers, and NexKit merges it.",
+        _APPROVE_AGAIN,
+        "A confirmation of criteria on pull request #{pr}",
+        "confirmed",
     ),
-    "edit": (
+    "edit": Stop(
         "#{issue} for the edit of its plan",
         "Approve the NexKit pull request of #{issue} once GitHub answers, and NexKit merges it.",
+        "An edit of the plan of #{issue}",
+        "criteria",
     ),
 }
+# The `task` of the decision that hands a person's action, which a transient GitHub error stopped
+# in `route`, to the `maintain` job of the same run (`held_action`): the job says that it waits,
+# sleeps and routes the action again once (`held_again`). A reset farther than `LIMITED_WAIT`
+# is not slept for, so it gets the reply at once.
+HELD = "held"
+# How long that job sleeps when GitHub gave no reset, or the error is no rate limit.
+HELD_WAIT = timedelta(minutes=5)
 
 
-def _person_stopped(kind, error, place, **names):
-    """The decision for a person's action that a GitHub error stopped in `route`: a reply at
+def _person_stopped(kind, error, place, retried=False, retry=None, **names):
+    """The decision for a person's action that a GitHub error stopped in `route`. An error that
+    ends by itself (`GitHubError.transient`) on the first try, with no reset farther than
+    `LIMITED_WAIT` away, gives the hand-over to the `maintain` job of this run (`HELD`), which
+    shows a waiting line at `place`, sleeps and routes the action again once with `retried`:
+    `retry` holds what that needs, and `names` what the texts of `STOPPED` need, both read from
+    GitHub's own answers before the stop. Any other stop, and a second one, gives a reply at
     `place`, where the person acted, with what NexKit could not read, GitHub's answer shown
-    inert and the step that carries the action on (`STOPPED`). It mentions nobody."""
-    what, step = STOPPED[kind]
-    reason = f"NexKit could not read {what.format(**names)}. GitHub answered: " + shown(str(error))
-    return _none(followed(reason, step.format(**names)), place)
+    inert, the reset when GitHub gave one and the step that carries the action on. It mentions
+    nobody."""
+    now = datetime.now(UTC)
+    reset = error.reset
+    if error.transient and not retried and (reset is None or reset - now <= LIMITED_WAIT):
+        return {
+            "action": "maintain",
+            "task": HELD,
+            "kind": kind,
+            "place": place,
+            "retry": retry,
+            "names": names,
+            "reset": iso(reset) if reset is not None else None,
+            "rate_limited": error.rate_limited,
+            "at": iso(now),
+            "error": str(error),
+        }
+    stop = STOPPED[kind]
+    reason = f"NexKit could not read {stop.what.format(**names)}. GitHub answered: " + shown(
+        str(error)
+    )
+    if reset is not None:
+        reason += f" GitHub's API rate limit resets at {reset:%H:%M} UTC."
+    return _none(followed(reason, stop.step.format(**names)), place)
+
+
+def held_line(decision):
+    """The waiting line that the `maintain` job posts where the person acted, for the hand-over
+    `decision` (`_person_stopped`): what waits, why and when it goes on. GitHub's answer is
+    shown inert, and it mentions nobody."""
+    subject = STOPPED[decision["kind"]].waiting.format(**decision["names"])
+    reset = parse_iso(decision["reset"]) if decision["rate_limited"] else None
+    if reset is not None:
+        return (
+            f"{subject} waits for GitHub's API rate limit, which resets at {reset:%H:%M} UTC. "
+            "NexKit carries it on then. Nothing to do."
+        )
+    again = parse_iso(decision["at"]) + HELD_WAIT
+    return (
+        f"{subject} waits for GitHub, which answered: {shown(decision['error'])}. "
+        f"NexKit tries it again at {again:%H:%M} UTC. Nothing to do."
+    )
+
+
+def held_again(gh, decision):
+    """The decision for the action that the hand-over `decision` holds (`_person_stopped`), made
+    again once: a second stop gets the reply and never a hand-over (`retried`). The plan edit's
+    event is rebuilt from the hand-over alone, as `maintain.limited_event` does for a command."""
+    retry, kind = decision["retry"], decision["kind"]
+    if kind in ("approval", "role"):
+        return _approval_step(gh, retry["issue"], retry["pr"], retry["review"], retried=True)
+    if kind == "confirmation":
+        return _criteria_step(gh, retry["issue"], retry["pr"], retry["head"], retried=True)
+    event = {
+        "action": "edited",
+        "issue": {"number": retry["issue"]},
+        "comment": {"id": retry["comment"], "user": {"login": retry["author"]}},
+        "sender": {"login": retry["actor"], "type": "User"},
+    }
+    return _criteria_edit(gh, event, retried=True)
 
 
 # The reply to a person without write access who comments a command.
@@ -654,7 +738,8 @@ def _route(gh, event_name, event, inputs, cfg, taken, problem=None, stored=False
     if event_name == "pull_request_target":
         # A push to the branch of a pull request: `maintain` stops the round that checks or
         # reviews the old head, and the review of the new head follows. The workflow that
-        # `nexkit init` installs does not send this event yet.
+        # `nexkit init` installs sends no such event (D25); only an older workflow that kept
+        # the `pull_request_target` trigger does.
         pull = event.get("pull_request") or {}
         if event.get("action") != "synchronize":
             return _none("Only a push to a pull request's branch (`synchronize`) is handled")
@@ -677,7 +762,7 @@ def _route(gh, event_name, event, inputs, cfg, taken, problem=None, stored=False
     if event_name == "workflow_run":
         # A run of another workflow finished. Maintain starts a sweep when it is a run of a
         # workflow in merge.after_workflows or autopilot.watch_workflows on the default
-        # branch that a sweep acts on.
+        # branch.
         run = event.get("workflow_run") or {}
         if event.get("action") != "completed" or not isinstance(run.get("id"), int):
             return _none("Only finished workflow runs are handled")
@@ -850,18 +935,20 @@ def moved_head(pr, commit, head):
     )
 
 
-def _approval_step(gh, issue, pr, review_id):
+def _approval_step(gh, issue, pr, review_id, retried=False):
     """The `step` dispatch of a writer's approval, which runs in the issue's queue: read the
     approving review back from GitHub, and check again that a writer approved a NexKit pull
     request of this issue. The dispatch's text is two numbers; the approved commit comes from
     the review. The `maintain` job merges it (see `maintain.merge_approved`), unless the pull
-    request's head is another commit by now. A GitHub error that stops a read gets a reply on
-    the pull request (`STOPPED`)."""
+    request's head is another commit by now. A GitHub error that stops a read waits and runs
+    again once when it ends by itself, and gets a reply on the pull request when it does not or
+    when `retried` (`_person_stopped`)."""
+    retry = {"issue": issue, "pr": pr, "review": review_id}
     try:
         pull = gh.pull(pr)
         found = [r for r in gh.reviews(pr) if r.get("id") == review_id]
     except GitHubError as exc:
-        return _person_stopped("approval", exc, pr, pr=pr)
+        return _person_stopped("approval", exc, pr, retried, retry, pr=pr)
     head = pull.get("head") or {}
     if issue_from_branch(head.get("ref")) != issue or (
         (head.get("repo") or {}).get("full_name") != gh.repository
@@ -879,7 +966,7 @@ def _approval_step(gh, issue, pr, review_id):
     try:
         writes = gh.can_write(login)
     except GitHubError as exc:
-        return _person_stopped("role", exc, pr, pr=pr, login=inline(login))
+        return _person_stopped("role", exc, pr, retried, retry, pr=pr, login=inline(login))
     if not writes:
         return _none(f"Review by @{login} cannot start anything")
     commit, now = review.get("commit_id"), head.get("sha")
@@ -897,7 +984,7 @@ def _approval_step(gh, issue, pr, review_id):
     }
 
 
-def _criteria_edit(gh, event):
+def _criteria_edit(gh, event, retried=False):
     """A person's edit of a comment of an issue's latest plan, while the issue's NexKit pull
     request is open: the `maintain` job checks whether the edit confirms the criteria that the
     review could not verify, and sends a `step` into the issue's queue when it does (see
@@ -907,8 +994,9 @@ def _criteria_edit(gh, event):
     access, one of an older plan or of a comment that is not a plan's, and one with no open
     NexKit pull request. The event's body is outside text and is not read: who ticked what
     comes from the comment's edit history on GitHub (`maintain`). The sender and the comment's
-    id are a first filter, and the plan is read from GitHub. A GitHub error that stops a read gets
-    a reply on the issue (`STOPPED`)."""
+    id are a first filter, and the plan is read from GitHub. A GitHub error that stops a read waits
+    and runs again once when it ends by itself, and gets a reply on the issue when it does not or
+    when `retried` (`_person_stopped`)."""
     sender = event.get("sender") or {}
     actor = sender.get("login")
     comment = event.get("comment") or {}
@@ -918,6 +1006,12 @@ def _criteria_edit(gh, event):
     if "pull_request" in issue or not comment.get("id") or not by_bot(comment):
         return _none("Only an edit of a plan comment of an issue can confirm criteria")
     number = issue["number"]
+    retry = {
+        "issue": number,
+        "comment": comment["id"],
+        "author": (comment.get("user") or {}).get("login"),
+        "actor": actor,
+    }
     try:
         if not gh.can_write(actor):
             return _none(f"@{actor} needs write access to confirm criteria")
@@ -933,7 +1027,7 @@ def _criteria_edit(gh, event):
             if ((pull.get("head") or {}).get("repo") or {}).get("full_name") == gh.repository
         ]
     except GitHubError as exc:
-        return _person_stopped("edit", exc, number, issue=number)
+        return _person_stopped("edit", exc, number, retried, retry, issue=number)
     if not pulls:
         return _none(f"#{number} has no open NexKit pull request")
     return {
@@ -945,16 +1039,18 @@ def _criteria_edit(gh, event):
     }
 
 
-def _criteria_step(gh, issue, pr, head):
+def _criteria_step(gh, issue, pr, head, retried=False):
     """The `step` dispatch of a writer's confirmation of criteria, which runs in the issue's
     queue: check again that `pr` is a NexKit pull request of this issue whose head is still
     `head`. The `maintain` job checks the confirmations again and merges it (see
-    `maintain.merge_confirmed`). A GitHub error that stops a read gets a reply on the pull
-    request (`STOPPED`)."""
+    `maintain.merge_confirmed`). A GitHub error that stops a read waits and runs again once when it
+    ends by itself, and gets a reply on the pull request when it does not or when `retried`
+    (`_person_stopped`)."""
     try:
         pull = gh.pull(pr)
     except GitHubError as exc:
-        return _person_stopped("confirmation", exc, pr, pr=pr)
+        retry = {"issue": issue, "pr": pr, "head": head}
+        return _person_stopped("confirmation", exc, pr, retried, retry, pr=pr)
     now = pull.get("head") or {}
     if issue_from_branch(now.get("ref")) != issue or (
         (now.get("repo") or {}).get("full_name") != gh.repository

@@ -6560,36 +6560,6 @@ class ScenarioTests(unittest.TestCase):
         rounds = [run for _, run in run_comments(pipe.gh.comments(6)) if "round" in run]
         self.assertNotIn("superseded", [run["outcome"] for run in rounds])
 
-    def test_a_fix_round_that_gets_the_push_event_of_its_own_commit_is_not_stopped(self):
-        lines = []
-
-        def own_push(pipe, pull):
-            # The commit that the round published, as GitHub reports it: the engine holds this
-            # head already, so nothing is stopped and nothing is sent.
-            event = {"action": "synchronize", "pull_request": pipe.gh.pulls[pull]}
-            decision = route(pipe.gh, "pull_request_target", event)
-            lines.extend(maintain(pipe.gh, decision, pipe.cfg, workflow="nexkit.yml", ref="main"))
-
-        def script(pipe, inputs):
-            if inputs["command"] == "plan":
-                return plan()
-            if inputs["command"] == "go":
-                return done(checks=False)
-            return {**done(), "checking": own_push}
-
-        pipe = Pipeline(self, config(fix={"max_auto_rounds": 3}), script)
-        pipe.issue(5)
-        pipe.play()
-        self.assertEqual(
-            [outcome for *_, outcome in pipe.played], ["planned", "auto_fix", "merged"]
-        )
-        [line] = lines
-        self.assertIn("nothing to stop", line)
-        self.assertEqual(pipe.gh.cancelled, [])
-        self.assertFalse([d for d in pipe.gh.dispatches if "pushed" in d["inputs"].get("auto", "")])
-        rounds = [run for _, run in run_comments(pipe.gh.comments(6)) if "round" in run]
-        self.assertNotIn("superseded", [run["outcome"] for run in rounds])
-
     def test_checks_that_passed_in_a_stopped_round_get_their_commit_in_the_next_round(self):
         unit, e2e = "scripts/unit.sh", "scripts/e2e.sh"
 

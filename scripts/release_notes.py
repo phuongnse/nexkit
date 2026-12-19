@@ -1,24 +1,34 @@
 #!/usr/bin/env python3
 """Print the GitHub release notes of a NexKit version.
 
-    release_notes.py [VERSION]              default: the version in nexkit/__init__.py
-    release_notes.py X.Y.Z-rc.N             a prerelease's notes: the entry of X.Y.Z, at its tag
-    release_notes.py --missing [VERSION]    the commits the entry leaves out
+    release_notes.py [VERSION] [--at COMMIT]            default: the version in nexkit/__init__.py
+    release_notes.py X.Y.Z-rc.N --at COMMIT             a prerelease's notes: the entry of X.Y.Z
+    release_notes.py --missing [VERSION] [--at COMMIT]  the commits the entry leaves out
 
 The notes are the version's CHANGELOG.md entry, with links made absolute at the tag, then
-`## Upgrade` and `## Install`. Upgrade always changes the three refs of the caller workflow and
+`## Upgrade` and `## Install`. HTML comments of the entry are left out of them.
+
+With `--at`, the script fetches from `origin`, then reads CHANGELOG.md and the version of
+nexkit/__init__.py at COMMIT through git, so the notes do not depend on the checkout. Without
+`--at` it uses the commit of the existing tag `vVERSION`, and asks for `--at` when there is none.
+It refuses when the version at the commit is not X.Y.Z, and while `--missing` at the commit lists
+any commit. Upgrade always changes the three refs of the caller workflow and
 ends with `nexkit doctor`; the steps in between come from the entry's `### Upgrade`
 subsection, a list. An entry without one changes neither the configuration nor the
 caller's permissions.
 
-`--missing` prints `<short sha> <subject>` for each commit on `origin/main`, oldest first, since
-the highest release tag below VERSION, when the entry cites none of the `#N` numbers in the
-commit's subject or body. A squash merge often names its issue only in its body. A commit with no
-number in either is always listed. It reads the entry from the working tree and fetches nothing.
+`--missing` prints `<short sha> <subject>` for each commit on `origin/main` (or at COMMIT), oldest
+first, since the highest release tag below VERSION, when the entry cites none of the `#N` numbers in
+the commit's subject or body. A squash merge often names its issue only in its body. A commit that
+the entry's comment `<!-- Left out: #1685, cc1093e -->` names by number or by short sha is not
+listed, and neither is a commit that changes CHANGELOG.md, which only a release pull request does.
+A commit with no number in either, and not named by its sha, is always listed. Without `--at` it
+reads the entry from the working tree and fetches nothing.
 """
 
 from __future__ import annotations
 
+import argparse
 import re
 import subprocess
 import sys
@@ -46,6 +56,12 @@ ITEM = re.compile(r"^(?:[-*]|\d+\.) ")
 TAG = re.compile(r"v(\d+)\.(\d+)\.(\d+)")
 # A prerelease of a version, whose notes are that version's entry at the prerelease's tag.
 PRERELEASE = re.compile(r"(\d+\.\d+\.\d+)-rc\.[1-9]\d*")
+# An HTML comment of an entry, with the blank space around it on its line, which the notes omit.
+COMMENT = re.compile(r"[ \t]*<!--.*?-->[ \t]*\n?", re.S)
+# The comment that lists the commits an entry leaves out.
+LEFT_OUT = re.compile(r"<!--\s*Left out:(.*?)-->", re.S)
+SHA = re.compile(r"\b[0-9a-f]{7,40}\b")
+VERSION_LINE = re.compile(r'^__version__ = "([^"]+)"', re.M)
 NUMBER = re.compile(r"#(\d+)")
 RANGE = re.compile(r"#(\d+) to #(\d+)")
 
@@ -91,12 +107,18 @@ def absolute(text, tag, repo=KIT_REPOSITORY):
     )
 
 
+def base_version(version):
+    """X.Y.Z of VERSION, which may be a prerelease `X.Y.Z-rc.N`."""
+    prerelease = PRERELEASE.fullmatch(version)
+    return prerelease.group(1) if prerelease else version
+
+
 def notes(version, text):
     """The notes of VERSION, or of the prerelease VERSION `X.Y.Z-rc.N`: the entry of X.Y.Z, with
     its links and refs at the prerelease's own tag, which exists while `vX.Y.Z` does not yet."""
     tag = f"v{version}"
-    prerelease = PRERELEASE.fullmatch(version)
-    changes, steps = upgrade_steps(entry(text, prerelease.group(1) if prerelease else version))
+    section = re.sub(r"\n{3,}", "\n\n", COMMENT.sub("", entry(text, base_version(version))))
+    changes, steps = upgrade_steps(section)
     refs = (
         f"In `{WORKFLOW_PATH}`, change each ref of NexKit to `{tag}`: the `uses:` refs of the "
         f"`nexkit` and `item` jobs, and `nexkit_ref`. "
@@ -144,31 +166,92 @@ def previous_tag(version, cwd=ROOT):
     return max(below)[1]
 
 
+def left_out_shas(section):
+    """The commit hashes that the entry's `<!-- Left out: ... -->` comments name."""
+    return {sha for comment in LEFT_OUT.findall(section) for sha in SHA.findall(comment)}
+
+
 def missing(version, text, cwd=ROOT, ref="origin/main"):
     """`<short sha> <subject>` of each commit since the previous release that the entry of
     VERSION does not cite, oldest first. A commit counts as cited when the entry cites any `#N`
-    number in its subject or its body. A commit with no number in either is always listed."""
-    numbers = cited(entry(text, version))
+    number in its subject or its body, or when its `Left out` comment names its sha. A commit that
+    changes CHANGELOG.md is never listed. A commit with no number in either is always listed."""
+    version = base_version(version)
+    section = entry(text, version)
+    numbers = cited(section)
+    prefixes = left_out_shas(section)
     tag = previous_tag(version, cwd)
-    out = git(cwd, "log", "-z", "--reverse", "--format=%h%x1f%s%x1f%b", f"{tag}..{ref}")
+    span = f"{tag}..{ref}"
+    changelog = set(git(cwd, "log", "--format=%H", span, "--", "CHANGELOG.md").split())
+    out = git(cwd, "log", "-z", "--reverse", "--format=%H%x1f%h%x1f%s%x1f%b", span)
     left = []
     for record in filter(None, out.split("\0")):
-        sha, subject, body = record.lstrip("\n").split("\x1f", 2)
+        full, sha, subject, body = record.lstrip("\n").split("\x1f", 3)
+        if full in changelog or any(full.startswith(prefix) for prefix in prefixes):
+            continue
         found = {int(n) for n in NUMBER.findall(subject + "\n" + body)}
         if not found & numbers:
             left.append(f"{sha} {subject}")
     return left
 
 
-def main(argv):
+def fetch(cwd=ROOT):
+    git(cwd, "fetch", "--quiet", "--tags", "origin")
+
+
+def show(cwd, commit, path):
+    return git(cwd, "show", f"{commit}:{path}")
+
+
+def resolve(version, at, cwd=ROOT):
+    """The full sha of AT, or of the tag of VERSION, after a fetch from `origin`."""
+    fetch(cwd)
+    name = at or f"refs/tags/v{version}"
     try:
-        if argv[:1] == ["--missing"]:
-            version = argv[1] if len(argv) > 1 else __version__
-            lines = missing(version, CHANGELOG.read_text())
+        return git(cwd, "rev-parse", "--verify", f"{name}^{{commit}}").strip()
+    except NotesError:
+        if at:
+            raise
+        raise NotesError(f"No tag v{version}; pass --at <commit>.") from None
+
+
+def notes_at(version, at=None, cwd=ROOT):
+    """The notes of VERSION, from the entry and the version at the commit AT or the tag of
+    VERSION. They are refused while a commit since the last release is missing from the entry."""
+    sha = resolve(version, at, cwd)
+    text = show(cwd, sha, "CHANGELOG.md")
+    found = VERSION_LINE.search(show(cwd, sha, "nexkit/__init__.py"))
+    wanted = base_version(version)
+    if not found or found.group(1) != wanted:
+        raise NotesError(
+            f"nexkit/__init__.py at {sha[:7]} has version {found and found.group(1)}, not {wanted}."
+        )
+    left = missing(version, text, cwd, ref=sha)
+    if left:
+        lines = "".join(f"\n{line}" for line in left)
+        raise NotesError(
+            f"At {sha[:7]}, the entry of {wanted} leaves out {len(left)} commit(s):{lines}\n"
+            "Add each to the entry, or to its `<!-- Left out: ... -->` comment."
+        )
+    return notes(version, text)
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(description="Print the release notes of a NexKit version.")
+    parser.add_argument("version", nargs="?", default=__version__)
+    parser.add_argument("--missing", action="store_true", help="list commits the entry leaves out")
+    parser.add_argument("--at", metavar="COMMIT", help="read the entry and the version at COMMIT")
+    args = parser.parse_args(argv)
+    try:
+        if args.missing:
+            if args.at:
+                sha = resolve(args.version, args.at, ROOT)
+                lines = missing(args.version, show(ROOT, sha, "CHANGELOG.md"), ROOT, ref=sha)
+            else:
+                lines = missing(args.version, (ROOT / "CHANGELOG.md").read_text())
             sys.stdout.write("".join(f"{line}\n" for line in lines))
             return 0
-        version = argv[0] if argv else __version__
-        sys.stdout.write(notes(version, CHANGELOG.read_text()))
+        sys.stdout.write(notes_at(args.version, args.at, ROOT))
     except NotesError as exc:
         raise SystemExit(str(exc)) from None
     return 0

@@ -204,7 +204,7 @@ on:
     branches: [main]
 ```
 
-The `nexkit` job's `if` must let `"workflow_run"` through, as `nexkit init` writes it. A run that passed at once starts no sweep, unless a `bug` issue about its workflow is open. GitHub sends this event also for the runs that NexKit starts, since it starts them as its App. Without the trigger, the end of the next NexKit run notices a finished run, and failing that, the hourly schedule does.
+The `nexkit` job's `if` must let `"workflow_run"` through, as `nexkit init` writes it. Every finished run requests a sweep, so an issue the workflow opened with the Actions token, which sends no `issues` event, is planned within minutes. The group `nexkit-autopilot` merges them. GitHub sends it also for the runs that NexKit starts as its App. Without it, the end of the next NexKit run notices a finished run, or else the hourly schedule.
 
 ### Parts of a split
 

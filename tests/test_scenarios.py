@@ -1927,6 +1927,49 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(pipe.play(), [("plan", 5), ("go", 5)])
         self.assertEqual(pipe.gh.issues[5]["state"], "closed")
 
+    def test_an_issue_a_watched_workflow_opened_is_planned_after_its_run_passes(self):
+        def script(pipe, inputs):
+            return plan() if inputs["command"] == "plan" else done()
+
+        cfg = config(
+            autopilot={"trusted_workflows": ["audit.yml"], "watch_workflows": ["audit.yml"]}
+        )
+        pipe = Pipeline(self, cfg, script)
+        run = {
+            "id": 900,
+            "path": ".github/workflows/audit.yml",
+            "head_branch": "main",
+            "head_repository": {"full_name": "acme/app"},
+            "event": "schedule",
+            "status": "completed",
+            "conclusion": "success",
+            "run_attempt": 1,
+            "head_sha": "e" * 40,
+            "html_url": "https://github.com/acme/app/actions/runs/900",
+            "created_at": "2026-11-01T10:00:00Z",
+            "updated_at": "2026-11-01T10:10:00Z",
+        }
+        pipe.gh.runs[900] = run
+        pipe.gh.workflow_history["audit.yml"] = [run]
+        body = "<!-- nexkit:workflow audit.yml 900 -->\nStale docs."
+        # The Actions token sends no issues event, so nothing starts a sweep yet.
+        pipe.issue(5, body=body, user=ACTIONS_BOT)["created_at"] = "2026-11-01T10:05:00Z"
+        self.assertEqual(pipe.gh.dispatches, [])
+        # The end of the audit's run does.
+        event = {
+            "action": "completed",
+            "workflow_run": {"id": 900, "path": ".github/workflows/audit.yml"},
+        }
+        decision = route(pipe.gh, "workflow_run", event)
+        lines = pipe.job(
+            lambda: maintain(pipe.gh, decision, pipe.cfg, workflow="nexkit.yml", ref="main")
+        )
+        self.assertEqual(lines, ["Started an autopilot sweep."])
+        pipe.drain()
+        self.assertEqual(pipe.played[0][:2], ("plan", 5))
+        pipe.play()
+        self.assertEqual(pipe.gh.issues[5]["state"], "closed")
+
     def test_an_issue_whose_marker_fails_waits_for_a_person_and_says_why(self):
         cfg = config(autopilot={"trusted_workflows": ["audit.yml"]})
         pipe = Pipeline(self, cfg, lambda pipe, inputs: plan())

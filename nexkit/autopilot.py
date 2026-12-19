@@ -396,10 +396,12 @@ def after_unreported(gh, cfg, workflow, ref, run_id):
 
 
 def after_ci_run(gh, cfg, decision, workflow, ref):
-    """Start a sweep after a run of another workflow finished, when it is a run of a
-    workflow that sweeps watch (`watched_workflows`) on the default branch `ref` that a
-    sweep acts on. A run whose event never came is noticed at the end of the next NexKit
-    run (`after_run`)."""
+    """Request a sweep after a run of another workflow finished, whatever its conclusion,
+    when it is a run of a workflow that sweeps watch (`watched_workflows`) on the default
+    branch `ref`. A workflow may open issues with the Actions token, which sends no
+    `issues` event, so a run that passed needs a sweep too. The `nexkit-autopilot` group
+    merges the requests that wait. A run whose event never came is noticed at the end of
+    the next NexKit run (`after_run`)."""
     name = decision.get("workflow")
     if name not in watched_workflows(cfg):
         return [f"`{name}` is in neither merge.after_workflows nor autopilot.watch_workflows."]
@@ -407,8 +409,6 @@ def after_ci_run(gh, cfg, decision, workflow, ref):
         run = gh.workflow_run(int(decision["run"]))
         if run.get("head_branch") != ref or not on_default_branch(gh, run):
             return [f"The run of `{name}` did not test `{ref}`."]
-        if not _acts_on(run, lambda: name in open_bugs(gh)):
-            return [f"`{name}` passed on `{ref}`; a sweep has nothing to do for it."]
     except (GitHubError, KeyError, TypeError, ValueError) as exc:
         return [f"Could not read the run of `{name}`: {exc}"]
     return request_safely(gh, cfg, workflow, ref)

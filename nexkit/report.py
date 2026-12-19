@@ -1467,14 +1467,15 @@ def _automatic(decision):
     return bool(decision.get("auto") or decision.get("autopilot"))
 
 
-def _retry(gh, decision, command, number, workflow_ref, default_branch, answer, send=True):
+def _retry(gh, decision, command, number, workflow_ref, default_branch, answer, sends=None):
     """Start `command` again after a transient error, with the same note for the same
     command, as the engine answers (`answer`, from `host.stage_transient` or
     `host.round_ended`, never `("failed",)`): at once, or later after the next wait of
     `retry.wait_minutes`, by `maintain.resume_paused`. Returns the inputs of the run it
-    started, for the run's `next` (see `autopilot._handed_on`), or for one that waits, its
-    resume record with `at` and `retry`, its number. None when the run could not start. With
-    `send` false, a run at once is not started: the inputs say what the first try started."""
+    starts, for the run's `next` (see `autopilot._handed_on`), or for one that waits, its
+    resume record with `at` and `retry`, its number. A run at once is not sent here: its inputs
+    go on `sends`, which `report` sends once the round's comment holds them as `next`. With no
+    `sends`, a run at once is not started: the inputs say what the first try started."""
     count, until = answer[-1], answer[1] if answer[0] == "later" else None
     same = command == progress.COMMANDS[decision["action"]]
     note = (decision.get("note") or "") if same else ""
@@ -1485,13 +1486,8 @@ def _retry(gh, decision, command, number, workflow_ref, default_branch, answer, 
     inputs = {"command": command, "number": str(number), "note": note, "auto": auto}
     if until:
         return {**inputs, "at": until, "retry": count}
-    if not send:
-        return inputs
-    try:
-        dispatches.send(gh, workflow_file(workflow_ref), default_branch, inputs, dispatches.ROUND)
-    except GitHubError as exc:
-        print(f"warning: could not start the command again: {exc}", file=sys.stderr)
-        return None
+    if sends is not None:
+        sends.append((inputs, dispatches.ROUND))
     return inputs
 
 
@@ -1787,41 +1783,31 @@ def _stop_round(gh, cfg, decision, agent, outcome, message, reason=None, **field
     progress.save_round(gh, decision["pr"], comment_id, row, message)
 
 
-def _start_review(gh, decision, fields, message, found, workflow_ref, default_branch):
-    """(message, reason) after a round that found nothing to do (`found`, as a clause) while
-    the last checks and review did not pass its head: `/nexkit review` starts on the same head,
-    as after a head that moved (`_head_moved`), and the start is recorded in `fields["next"]`.
-    When GitHub refuses the dispatch, a person is needed, and `reason` says so; it is None
-    otherwise."""
+def _start_review(decision, fields, message, sends):
+    """The message after a round that found nothing to do while the last checks and review did
+    not pass its head: `/nexkit review` starts on the same head, as after a head that moved
+    (`_head_moved`). The start is recorded in `fields["next"]` and queued on `sends`, which
+    `report` sends once the round's comment holds it. When GitHub refuses the dispatch, nobody
+    is asked: the round keeps `next`, and a sweep sends the review again."""
     head = str(decision["head"])
     inputs = {"command": "review", "number": str(decision["pr"]), "note": "", "auto": "true"}
-    try:
-        dispatches.send(
-            gh, workflow_file(workflow_ref), default_branch, inputs, dispatches.UPDATE_REVIEW
-        )
-    except GitHubError as error:
-        message += f"\n\nNexKit could not start a review: {error}"
-        why = (
-            f"{found} and its checks and review did not pass this commit, and NexKit could "
-            f"not start a review: {autopilot.quoted(error)}"
-        )
-        return message, autopilot.person(PUSH_REVIEW, why)
     fields["next"] = inputs
-    message += (
+    sends.append((inputs, dispatches.UPDATE_REVIEW))
+    return message + (
         f"\n\nNexKit started `/nexkit review` on `{head[:7]}`, since its last checks "
         "and review did not pass on it."
     )
-    return message, None
 
 
-def _merge_ending(gh, cfg, decision, target, fields, message, workflow_ref, default_branch):
+def _merge_ending(gh, cfg, decision, target, fields, message, workflow_ref, default_branch, sends):
     """`merge_pull` for a round that ends without a change of its own (`_up_to_date`,
     `_no_change_asked`). It gets the ending round's row, so that a conflict round started by a
     refused merge sees that round as ending (`start_conflict_round`), and what the merge writes
     on the row (`on_base`, `after_merge`, `conflicts_started`, `next`) is copied into `fields`,
-    which `_stop_round` saves. Returns (outcome, message)."""
+    which `_stop_round` saves. The rounds it starts go on `sends`. Returns (outcome, message)."""
     _, row = progress.find_round(gh.comments(decision["pr"]), decision)
     before = dict(row)
+    target["sends"] = sends
     outcome, text = merge_pull(
         gh, cfg, target, row, message, workflow_file(workflow_ref), default_branch
     )
@@ -1829,15 +1815,16 @@ def _merge_ending(gh, cfg, decision, target, fields, message, workflow_ref, defa
     return outcome, text
 
 
-def _up_to_date(gh, cfg, decision, agent, message, workflow_ref, default_branch):
+def _up_to_date(gh, cfg, decision, agent, message, workflow_ref, default_branch, sends):
     """End a conflict round whose agent job found that the base branch merges cleanly into the
     pull request already. The engine hears it as the pending fix run's result and decides what
     follows (`host.conflict_up_to_date`), and the round carries it out: nothing for `ready`, the
     merge for `merge` (a conflict at that merge starts the conflict round, recorded on the
     round's row), and `/nexkit review` on the same head for `review`, as after a head that
-    moved (`_head_moved`). When the engine refuses, a person is needed. The round counts no
-    automatic fix round and no conflict round: the engine gives the conflict round back, and the
-    row keeps `up_to_date` whatever the outcome becomes (`_stop_round`)."""
+    moved (`_head_moved`). The review is queued on `sends`, as `_start_review` says. When the
+    engine refuses, a person is needed. The round counts no automatic fix round and no conflict
+    round: the engine gives the conflict round back, and the row keeps `up_to_date` whatever the
+    outcome becomes (`_stop_round`)."""
     from . import host
 
     outcome, reason, fields = "up_to_date", None, {"up_to_date": True}
@@ -1851,20 +1838,12 @@ def _up_to_date(gh, cfg, decision, agent, message, workflow_ref, default_branch)
     if answer == "merge":
         target = {k: decision[k] for k in ("pr", "head", "issue", "base")}
         outcome, message = _merge_ending(
-            gh, cfg, decision, target, fields, message, workflow_ref, default_branch
+            gh, cfg, decision, target, fields, message, workflow_ref, default_branch, sends
         )
         found = {"pull": True, **target.get("found", {})}
         reason = needs_person(outcome, cfg, found=found)
     elif answer == "review":
-        message, reason = _start_review(
-            gh,
-            decision,
-            fields,
-            message,
-            "the round found nothing to merge",
-            workflow_ref,
-            default_branch,
-        )
+        message = _start_review(decision, fields, message, sends)
     _stop_round(gh, cfg, decision, agent, outcome, message, reason, **fields)
     return {
         "outcome": outcome,
@@ -1875,7 +1854,7 @@ def _up_to_date(gh, cfg, decision, agent, message, workflow_ref, default_branch)
     }
 
 
-def _no_change_asked(gh, cfg, decision, agent, ran, workflow_ref, default_branch):
+def _no_change_asked(gh, cfg, decision, agent, ran, workflow_ref, default_branch, sends):
     """End a fix round whose agent job found that the comments it carries ask for no change: the
     change check before setup and any fix agent (`change_check`), or the fix agent, which changed
     no files and said so (`agent.asked_no_change`, `fix_agent`). The engine hears it as the
@@ -1918,22 +1897,14 @@ def _no_change_asked(gh, cfg, decision, agent, ran, workflow_ref, default_branch
     if answer == "merge":
         target = {k: decision[k] for k in ("pr", "head", "issue", "base")}
         outcome, merged = _merge_ending(
-            gh, cfg, decision, target, fields, message, workflow_ref, default_branch
+            gh, cfg, decision, target, fields, message, workflow_ref, default_branch, sends
         )
         # A merge that went through starts its text over: the reason stays above it.
         message = merged if message in merged else f"{message}\n\n{merged}"
         found = {"pull": True, **target.get("found", {})}
         reason = needs_person(outcome, cfg, found=found)
     elif answer == "review":
-        message, reason = _start_review(
-            gh,
-            decision,
-            fields,
-            message,
-            "the comment asked for no change",
-            workflow_ref,
-            default_branch,
-        )
+        message = _start_review(decision, fields, message, sends)
     elif answer == "round":
         base = decision["base"]
         try:
@@ -1947,6 +1918,7 @@ def _no_change_asked(gh, cfg, decision, agent, ran, workflow_ref, default_branch
                 cfg["conflicts"]["max_rounds"],
                 row=row,
                 left=True,
+                sends=sends,
             )
             # The start is recorded on the round's row, which `_stop_round` saves.
             fields.update({k: row[k] for k in ("conflicts_started", "next") if k in row})
@@ -2222,7 +2194,9 @@ def merge_pull(gh, cfg, target, row, message, workflow, default_branch):
     (see `maintain.close_on_base`). One that a person merged or closed first ends the round
     as `pull_closed`, before its issue counts, since that merge closes the issue too. The
     engine decides what a merge by a person and an emptied change end (`host.change_seen`), and
-    whether a parent ends once its part ended (`host.part_ended`). It runs only in the issue's
+    whether a parent ends once its part ended (`host.part_ended`). `target["sends"]` is the list
+    that the rounds it starts go on, as `(inputs, kind)`, each also recorded in the row's `next`:
+    the caller sends them once it saved the row (`_send_queued`). It runs only in the issue's
     concurrency group (the round's `report`, the `step` run, the approval's merge), so each
     answer of the engine that it asks for is stored (`write`)."""
     pr, head = target["pr"], target["head"]
@@ -2722,7 +2696,15 @@ def _refused(gh, cfg, target, row, message, exc, workflow, default_branch, after
             unblocks = autopilot.person(do, why)
             return "merge_refused", f"{message}\n\n**What unblocks it:** {textutil.ended(unblocks)}"
         started = start_conflict_round(
-            gh, pr, base, workflow, default_branch, limit, row=row, left=end == "fix"
+            gh,
+            pr,
+            base,
+            workflow,
+            default_branch,
+            limit,
+            row=row,
+            left=end == "fix",
+            sends=target["sends"],
         )
         if started.startswith("Started"):
             return "conflict_fix", f"{message}\n\nIt conflicts with `{base}`. {started}"
@@ -2997,9 +2979,10 @@ def _required_failed(gh, cfg, target, row, message, names, workflow, default_bra
         line = autopilot.ci_wait_message(wait, [item["name"] for item in failed])
         return autopilot.CI_WAITING, f"{message}\n\n{what} {line}"
     if reporting is None:
+        # The round that waited for its checks sends the fix round once its comment holds it.
         inputs = {"command": "fix", "number": str(pr), "note": "", "auto": "true"}
-        dispatches.send(gh, workflow, default_branch, inputs, dispatches.ROUND)
         row["next"] = inputs
+        target["sends"].append((inputs, dispatches.ROUND))
     save()
     line = f"Starting automatic fix round {seen['counted']} of {limit}."
     return "auto_fix", f"{message}\n\n{what} {line}"
@@ -3021,7 +3004,8 @@ def _head_moved(gh, cfg, target, row, message, workflow, default_branch):
     """Check and review the new head of a pull request whose branch moved after the round
     checked it: the round's approval is for a commit that is no longer its head. The engine
     hears the new head as an observation first and checks it (`host.accept_answer`); with
-    none read, or none newer, a person decides."""
+    none read, or none newer, a person decides. The review is queued on `target["sends"]` and
+    recorded in the round's `next`, as `_start_review` does."""
     from .host import Refused, Unfit, head_observed
 
     pr = target["pr"]
@@ -3039,13 +3023,11 @@ def _head_moved(gh, cfg, target, row, message, workflow, default_branch):
     except Refused as error:
         return _engine_refused(target, message, error)
     if end == "review":
+        # Sent once the round's comment holds it. When GitHub refuses it, nobody is asked: a
+        # sweep sends the review again.
         inputs = {"command": "review", "number": str(pr), "note": "", "auto": "true"}
-        try:
-            dispatches.send(gh, workflow, default_branch, inputs, dispatches.UPDATE_REVIEW)
-        except GitHubError as error:
-            unread = str(error)
-        else:
-            row["next"] = inputs
+        row["next"] = inputs
+        target["sends"].append((inputs, dispatches.UPDATE_REVIEW))
     elif unread is None:
         unread = "its head did not move"
     if unread is not None:
@@ -3106,7 +3088,15 @@ def _update_branch(gh, cfg, target, row, message, limit, workflow, default_branc
         )
     updating = end == "update"
     why = update_branch(
-        gh, target, row, limit, workflow, default_branch, before_review=save, left=updating
+        gh,
+        target,
+        row,
+        limit,
+        workflow,
+        default_branch,
+        before_review=save,
+        left=updating,
+        sends=target["sends"],
     )
     if why and updating:
         # An update that GitHub refused goes back to the engine, which hands it to a person.
@@ -3162,11 +3152,15 @@ def _held_line(issue, label, held, later):
     )
 
 
-def _skipped_conflicting(gh, cfg, decision, pr, head, files, row, workflow_ref, default_branch):
+def _skipped_conflicting(
+    gh, cfg, decision, pr, head, files, row, workflow_ref, default_branch, sends
+):
     """(outcome, message) for a round whose commit conflicts with the base branch's tip as
     `publish` saw it: such a head cannot merge, so its checks and review did not run, and
     the conflict round starts at once, within `conflicts.max_rounds`, unless a label holds
-    its issue, as the engine decides (`host.conflicting`). Raises `host.Refused`."""
+    its issue, as the engine decides (`host.conflicting`). The round goes on `sends` and into
+    the row's `next`, as `start_conflict_round` does for the round that reports. Raises
+    `host.Refused`."""
     base = decision["base"]
     listed = ", ".join(f"`{name}`" for name in files)
     message = (
@@ -3192,6 +3186,7 @@ def _skipped_conflicting(gh, cfg, decision, pr, head, files, row, workflow_ref, 
             cfg["conflicts"]["max_rounds"],
             row=row,
             left=ends == "round",
+            sends=sends,
         )
     except GitHubError as exc:
         started = f"NexKit could not start a round to merge `{base}`: {exc}"
@@ -3207,10 +3202,10 @@ def _skipped_conflicting(gh, cfg, decision, pr, head, files, row, workflow_ref, 
 IMPLEMENT_LEFT = {"ready", "needs_human", "review_failed", "retry_failed", autopilot.CI_WAITING}
 
 
-def _conflicts_after(gh, cfg, decision, pr, row, workflow, default_branch):
+def _conflicts_after(gh, cfg, decision, pr, row, workflow, default_branch, sends):
     """Start the conflict round that NexKit left out while this implement round ran, when
-    the pull request conflicts with its base branch now and no label holds its issue.
-    Returns text for the round."""
+    the pull request conflicts with its base branch now and no label holds its issue. The round
+    goes on `sends`. Returns text for the round."""
     if _held(gh, cfg, decision["issue"]):
         return ""
     from .host import Refused, base_moved, refused_reason
@@ -3238,6 +3233,7 @@ def _conflicts_after(gh, cfg, decision, pr, row, workflow, default_branch):
             cfg["conflicts"]["max_rounds"],
             row=row,
             left=answer == "round",
+            sends=sends,
         )
     except Refused as error:
         return f"\n\n#{pr}: {refused_reason(error)}"
@@ -3263,6 +3259,8 @@ def merge_waiting(gh, cfg, step, workflow, default_branch, now=None):
         target["waiting"] = waited
         target["clean"] = bool(step.get("clean"))
         target["tried_again"] = True
+        # The rounds the merge starts, sent once the round's comment holds them.
+        target["sends"] = []
         intro = step.get("intro", "")
         outcome, text = merge_pull(gh, cfg, target, run, intro, workflow, default_branch)
         if outcome == "merge_waiting" and waited:
@@ -3283,6 +3281,7 @@ def merge_waiting(gh, cfg, step, workflow, default_branch, now=None):
         else:
             run.pop("attention", None)
         progress.edit_run(gh, pr, comment, run, text.strip())
+        _send_queued(gh, workflow, default_branch, target["sends"])
         notify(gh, cfg, pr, reason)
         return f"#{pr}: {outcome}."
     return f"#{pr}: its round comment is gone."
@@ -3525,12 +3524,31 @@ def _say_change_waits(gh, decision, cfg):
         decision["changed"] = notice
 
 
+def _send_queued(gh, workflow, ref, sends):
+    """Send the rounds that a report queued as `(inputs, kind)`, once the comment that records
+    each as its `next` is saved. A dispatch that GitHub refuses is logged, not raised: the round
+    keeps its `next`, and the first sweep after `autopilot.lost_after_minutes` sends it again."""
+    for inputs, kind in sends:
+        try:
+            dispatches.send(gh, workflow, ref, inputs, kind)
+        except GitHubError as exc:
+            print(
+                f"::warning::Could not start {kind} for #{inputs['number']}: "
+                f"{autopilot.logged(exc)}. Its round keeps `next`, and a sweep sends it again "
+                "after autopilot.lost_after_minutes."
+            )
+
+
 def report(gh, decision, cfg, needs, artifacts, *, workflow_ref, default_branch):
     """Post the outcome. Returns a short machine-readable summary for logs and tests. A round
     of a pull request first marks each earlier round of it that ended without a report as lost
     (`autopilot.settle_earlier`); a GitHub error there is logged and never stops the report.
-    The automatic fix round it ends with is dispatched after every other write that can stop the
-    report, so a report that GitHub stops and that runs again in the same run starts it once."""
+    The rounds it starts as it ends (the automatic fix round, a run again after a transient
+    error, a review, a conflict round, the review after a branch update) are queued on `sends`
+    with their inputs, which each round also stores as its `next`. They are sent after every
+    other write that can stop the report, so a report that GitHub stops and that runs again in
+    the same run starts each once. A dispatch that GitHub refuses is logged and does not stop the
+    report: the round keeps its `next`, and a sweep sends it again (`autopilot._handed_on`)."""
     if decision.get("pr"):
         try:
             autopilot.settle_earlier(gh, decision["pr"], run_url())
@@ -3539,8 +3557,8 @@ def report(gh, decision, cfg, needs, artifacts, *, workflow_ref, default_branch)
     if decision.get("pr"):
         # The round's report saves the round's comment, which says what changed meanwhile.
         _say_change_waits(gh, decision, cfg)
-    result = _report(gh, decision, cfg, needs, Path(artifacts), workflow_ref, default_branch)
-    start = result.pop("start", None)
+    sends = []
+    result = _report(gh, decision, cfg, needs, Path(artifacts), workflow_ref, default_branch, sends)
     fields = {"outcome": result["outcome"]}
     kept = (
         "resume",
@@ -3562,10 +3580,9 @@ def report(gh, decision, cfg, needs, artifacts, *, workflow_ref, default_branch)
     if not decision.get("pr"):
         _say_change_waits(gh, decision, cfg)
     progress.finish(gh, decision, run_status(result["outcome"]), result["summary"], **fields)
-    if start:
-        # The last write that can stop the report: a report run again in the same run starts the
-        # round once.
-        dispatches.send(gh, workflow_file(workflow_ref), default_branch, start, dispatches.ROUND)
+    # The last writes that can stop the report: a report run again in the same run starts each
+    # round once.
+    _send_queued(gh, workflow_file(workflow_ref), default_branch, sends)
     retry = result["outcome"] == autopilot.RETRY_WAITING
     wait_for_reset(gh, cfg, result.get("resume_at"), workflow_ref, default_branch, retry=retry)
     notify(
@@ -3694,7 +3711,7 @@ def linked_line(*results):
     return "\n".join(lines)
 
 
-def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
+def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch, sends):
     action = decision["action"]
     agent = _load(artifacts / "nexkit-agent" / "result.json")
     agent_ran = _ran(artifacts / "nexkit-agent" / "run.json")
@@ -3713,12 +3730,16 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
             message = (
                 f"`{decision['base']}` merges cleanly into this pull request now; nothing to do."
             )
-            return _up_to_date(gh, cfg, decision, agent, message, workflow_ref, default_branch)
+            return _up_to_date(
+                gh, cfg, decision, agent, message, workflow_ref, default_branch, sends
+            )
         if agent and agent.get("status") == "no_change_asked":
             ran = _ran(artifacts / "nexkit-agent" / "run.json")
             if action == "plan":
                 return _plan_no_change_asked(gh, cfg, decision, agent, ran)
-            return _no_change_asked(gh, cfg, decision, agent, ran, workflow_ref, default_branch)
+            return _no_change_asked(
+                gh, cfg, decision, agent, ran, workflow_ref, default_branch, sends
+            )
         if agent and agent.get("status") == "already_on_base":
             return _already_on_base(gh, cfg, decision, agent)
         failure = _stage_failure(decision, agent, publish)
@@ -3785,7 +3806,8 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
                             workflow_ref,
                             default_branch,
                             answer,
-                            send=not replayed,
+                            # A first try that stored the update started the run already.
+                            None if replayed else sends,
                         )
             before = None
             if behind is not None and not moved and not (again and updated):
@@ -4087,6 +4109,7 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
                 row,
                 workflow_ref,
                 default_branch,
+                sends,
             )
         except Refused as error:
             outcome, refused = "needs_human", error
@@ -4134,10 +4157,9 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
                 answer = ended(("transient", error), datetime.now(UTC))
                 failed = answer == ("failed",)
                 if not failed:
-                    again = _retry(gh, decision, "review", pr, workflow_ref, default_branch, answer)
-                if not again and not failed:
-                    # A review whose run again GitHub refused to start waits for a person.
-                    ended(("failed", found["error"]))
+                    again = _retry(
+                        gh, decision, "review", pr, workflow_ref, default_branch, answer, sends
+                    )
             else:
                 # A review that failed otherwise waits for a person.
                 ended(("failed", found["error"]))
@@ -4209,7 +4231,7 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
         elif ends == "merge":
             target = {"pr": pr, "head": head, "issue": decision["issue"], "base": decision["base"]}
             # A required check that failed gets its fix round through this round's state.
-            target.update(state=state, state_comment=comment_id, state_read=read)
+            target.update(state=state, state_comment=comment_id, state_read=read, sends=sends)
             # A report that ran again after NexKit's merge went through: the merge is not new.
             target["merged"] = bool(seen.get("merged"))
             outcome, message = merge_pull(
@@ -4326,7 +4348,7 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
         message = f"{config_line(config_error, head)}\n\n{message}"
     if action == "implement" and outcome in IMPLEMENT_LEFT and cfg["conflicts"]["auto_resolve"]:
         message += _conflicts_after(
-            gh, cfg, decision, pr, row, workflow_file(workflow_ref), default_branch
+            gh, cfg, decision, pr, row, workflow_file(workflow_ref), default_branch, sends
         )
     if shortened:
         message = f"{message}\n\n{shortened}"
@@ -4351,17 +4373,16 @@ def _report(gh, decision, cfg, needs, artifacts, workflow_ref, default_branch):
         reason = refused_reason(refused)
     if reason:
         row["attention"] = reason
-    fix = {"command": "fix", "number": str(pr), "note": "", "auto": "true"}
     if outcome == "auto_fix":
         # The round this one starts, so a sweep starts it once more when it never runs.
+        fix = {"command": "fix", "number": str(pr), "note": "", "auto": "true"}
         row["next"] = fix
+        sends.append((fix, dispatches.ROUND))
     progress.save_state(gh, pr, comment_id, state, read)
     progress.save_round(gh, pr, round_id, row, message)
     summary = f"Pull request #{pr}: {message}" if action == "implement" else message
     return {
         "outcome": outcome,
-        # The fix round `report` dispatches as its last write that can fail.
-        "start": fix if outcome == "auto_fix" else None,
         "pr": pr,
         "head": head,
         "summary": summary,

@@ -38,6 +38,8 @@ A command that posted no run comment starts again when its workflow run ended wi
 
 A command whose dispatch failed after its record was stored starts again too, once `autopilot.lost_after_minutes` have passed, since its record holds no link. The base-branch wait that its start ended stays ended.
 
+A round that starts the next one as it reports stores the command in its own comment before it sends it. That holds for a run again after a transient error, a fix round for failed required checks, a conflict round, and a review after a branch update, a moved head or a round that found nothing to do. When GitHub refuses the dispatch, nobody is mentioned, and the first sweep after `autopilot.lost_after_minutes` sends the command from that comment. Only a refused dispatch is sent again: an agent's error or `blocked` result still starts nothing by itself.
+
 It starts again with the same note: at once, then 30, 60 and 120 minutes after its last start. An outage wastes nothing. When the fifth start does not run either, the issue waits for a person, with a reason that names the outage. A sweep notices a refused or replaced command at once (see [What starts a sweep](#what-starts-a-sweep)).
 
 A command that `route` refused starts once more. If that start is refused too, the issue waits for a person, with the refusal quoted.
@@ -51,7 +53,7 @@ A command that autopilot started, or an automatic round, starts again as the sam
 - A `/nexkit go` whose round opened its pull request starts `/nexkit review` on it instead, since `route` refuses a second go.
 - A `/nexkit go` that a collaborator's comment replaced with a plan before its run began is not started again. Autopilot starts `/nexkit plan`.
 - With autopilot off and `conflicts.auto_resolve` on, a sweep, the schedule or a push to the default branch ends such a comment too, when it is the latest round of a conflicting pull request. It then starts that pull request's conflict round.
-- A continued run, or a round that started the next one by itself, records the command it started. When that command's run has posted nothing after `autopilot.lost_after_minutes`, a sweep starts it once more. If that start does not run, the issue waits for a person.
+- A continued run, or a round that started the next one by itself, records the command it started, as does a round that found nothing to do (`up_to_date`, `no_change_asked`) and started a review. When that command's run has posted nothing after `autopilot.lost_after_minutes`, a sweep starts it once more. If that start does not run, the issue waits for a person.
 - A round whose comment records no command it started waits for a person after six hours.
 - A run whose stored state already holds a wait for a time, such as after a transient error or a usage limit, starts its command again when that wait ends, with no person, even when its report was lost. Before then the issue shows as active.
 - A run that GitHub's rate limit stopped is paused, not lost: see [Failure handling](failure-handling.md#failure-handling).

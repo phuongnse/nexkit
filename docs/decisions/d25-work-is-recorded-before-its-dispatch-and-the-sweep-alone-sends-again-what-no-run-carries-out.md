@@ -16,11 +16,13 @@ how Actions works, not as rare faults:
   public repositories, and its runs end in `startup_failure` without one.
 
 Since 7.0, 19 issues were about a dispatched run that GitHub never ran, or that ended without its
-report. Only 3 were about the schedule itself. Each kind of dispatch got its own way to notice a
-loss: the sender's watch of about 3 minutes, the sweep that follows its sender,
-`autopilot.lost_after_minutes`, a rule per kind for a second loss, and the hourly schedule as the
-last resort. Events and jobs of many kinds start a sweep, each its own way. Each new loss was fixed where it
-showed, and the next loss came from a path the fix did not cover.
+report. Only 3 were about the schedule itself.
+
+Each kind of dispatch got its own way to notice a loss: the sender's watch of about 3 minutes, the
+sweep that follows its sender, `autopilot.lost_after_minutes`, a rule per kind for a second loss,
+and the hourly schedule as the last resort. Events and jobs of many kinds start a sweep, each its
+own way. Each new loss was fixed where it showed, and the next loss came from a path the fix did not
+cover.
 
 The owner wants every piece of work to run, never to be lost and never to wait long. A run need not
 start at an exact time. NexKit stays on Actions alone, with no service outside it.

@@ -4963,6 +4963,44 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(pipe.gh.issues[5]["state"], "closed")
         pipe.check(quiet=True)
 
+    def test_an_automatic_fix_round_that_github_refuses_to_start_is_sent_again_by_a_sweep(self):
+        # The go's review requests changes, and GitHub refuses the dispatch of the fix round after
+        # the go's comment stored it. The report does not fail, nobody is asked, and the first
+        # sweep after `lost_after_minutes` sends the round again.
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                return plan()
+            if inputs["command"] == "go":
+                return done(verdict="request_changes")
+            return done()
+
+        pipe = Pipeline(self, config(fix={"max_auto_rounds": 3}), script)
+        pipe.issue(5)
+        refused, dispatch = [], pipe.gh.dispatch
+
+        def refusing(workflow, ref, inputs, run_details=False):
+            if inputs["command"] == "fix" and inputs["auto"] == "true" and not refused:
+                held = [row["run"].get("next") for row in pipe.gh.run_comments(6)]
+                self.assertIn(inputs, held, "the round was sent before its record was stored")
+                refused.append(inputs)
+                raise GitHubError(502, "Bad gateway")
+            return dispatch(workflow, ref, inputs, run_details)
+
+        pipe.gh.dispatch = refusing
+        autopilot.request(pipe.gh, "nexkit.yml", "main")
+        pipe.drain()
+        self.assertEqual(len(refused), 1)
+        self.assertEqual([c for c, _, _ in pipe.played if c == "fix"], [])
+        self.assertEqual(pipe.gh.issues[5]["state"], "open")
+        self.assertFalse(pipe.gh.comments_matching(6, "a person is needed"))
+        self.assertFalse(pipe.gh.comments_matching(5, "a person is needed"))
+        pipe.later(timedelta(minutes=31))
+        autopilot.request(pipe.gh, "nexkit.yml", "main")
+        pipe.drain()
+        self.assertEqual([c for c, _, _ in pipe.played].count("fix"), 1, pipe.played)
+        self.assertEqual(pipe.gh.issues[5]["state"], "closed")
+        pipe.check(quiet=True)
+
     def test_a_refused_command_starts_once_more_at_the_end_of_its_own_run(self):
         # `route` refuses the plan that autopilot started on `#5`, and no other run ends
         # after it: its own run starts the sweep that starts it once more, at once.

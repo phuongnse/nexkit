@@ -7,7 +7,7 @@ follows. This module follows the others, which `LOCAL` lists as cases: NexKit co
 issue, the requirements changed since the review, no conflict round started, required checks
 that have not passed on an issue that autopilot's sweeps do not look at, a conflict or a branch
 that is behind with `conflicts.auto_resolve` off or a conflict that GitHub could not report, a
-moved head whose review could not start, and a branch that NexKit did not update.
+moved head that could not be read, and a branch that NexKit did not update.
 
 Each case sets up its cause on the fake GitHub, runs the round's report, which gives the
 `merge_refused` mention, and checks that the mention starts with the step of its site. It then
@@ -20,6 +20,7 @@ for a stored site with no entry, and for an entry, a call, a pair or a case that
 table no longer has.
 """
 
+import contextlib
 import unittest
 from datetime import UTC, datetime, timedelta
 from unittest import mock
@@ -145,15 +146,27 @@ class MergeWaitCase(OutcomeCase):
         with sleeping[0], sleeping[1]:
             return self.waited(cfg)
 
-    def moved_unstarted(self):
-        """A branch that moved after the checks, and a review that GitHub refused to dispatch."""
+    def moved_unread(self):
+        """A branch that moved after the checks, whose new head GitHub did not let NexKit read.
+        A review that GitHub refuses to dispatch is no case: a sweep sends it again."""
         self.candidate()
         self.gh.merge_error = GitHubError(409, "Head branch was modified.")
-        self.gh.pulls[PULL]["head"]["sha"] = MOVED
-        self.gh.dispatch_errors["nexkit.yml"] = GitHubError(503, "Service Unavailable")
-        return self.waited(
-            config(merge={"auto": True}), lambda: self.gh.dispatch_errors.pop("nexkit.yml")
-        )
+        pull, tried = self.gh.pull, []
+
+        def read(number):
+            if tried:
+                raise GitHubError(502, "Bad Gateway")
+            return pull(number)
+
+        def merge(number, sha, method="squash"):
+            tried.append(number)
+            raise self.gh.merge_error
+
+        cfg = config(merge={"auto": True}, conflicts={"auto_resolve": False})
+        with contextlib.ExitStack() as patched:
+            patched.enter_context(mock.patch.object(self.gh, "pull", side_effect=read))
+            patched.enter_context(mock.patch.object(self.gh, "merge", side_effect=merge))
+            return self.waited(cfg, patched=contextlib.nullcontext())
 
     def moved_not(self):
         """A 409 for a head that did not move."""
@@ -229,8 +242,8 @@ LOCAL = {
         [["fix"]],
         _pair("_not_up_to_date", 0),
     ),
-    "a moved head whose review could not start": (
-        "moved_unstarted",
+    "a moved head that could not be read": (
+        "moved_unread",
         report.PUSH_REVIEW,
         [["push", "review"]],
         None,
@@ -265,7 +278,7 @@ WHY = {
     "a conflict, with auto_resolve off": "with `conflicts.auto_resolve` off NexKit starts no",
     "a branch behind, with auto_resolve off": "NexKit does not update the branch",
     "a conflict that GitHub could not report, with auto_resolve on": "could not say before",
-    "a moved head whose review could not start": "NexKit could not start a review: ",
+    "a moved head that could not be read": "NexKit could not start a review: ",
     "a 409 for a head that did not move": "its head did not move",
     "an update that GitHub refused": "NexKit did not update it: ",
     "no update left": "NexKit did not update it: ",
@@ -307,7 +320,7 @@ SITES = {
         "calls": [_call("_required_failed", "refused_parts", 0)]
     },
     ("report", "_head_moved", *_STORED, 0): {
-        "cases": ["a moved head whose review could not start", "a 409 for a head that did not move"]
+        "cases": ["a moved head that could not be read", "a 409 for a head that did not move"]
     },
     ("report", "_update_branch", *_STORED, 0): {
         "calls": [_call("_update_branch", "refused_parts", 0)]

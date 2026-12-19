@@ -1128,6 +1128,22 @@ class FakeGitHub:
         return found
 
 
+def saved_before_dispatch(gh, number):
+    """Make each `gh.dispatch` of a round record whether the run comments of `number` already
+    hold a `next` equal to its inputs, as D25 wants: the record first. A sweep's or a step's
+    dispatch is left out. Returns the list it fills with `(inputs, recorded)`."""
+    seen, real = [], gh.dispatch
+
+    def dispatch(workflow, ref, inputs, run_details=False):
+        if inputs["command"] not in ("autopilot", "step"):
+            held = [row["run"].get("next") for row in gh.run_comments(number)]
+            seen.append((dict(inputs), inputs in held))
+        return real(workflow, ref, inputs, run_details=run_details)
+
+    gh.dispatch = dispatch
+    return seen
+
+
 def store_fields(gh, number, **fields):
     """Write `fields` over the stored state of item `number`, at the next revision, as a test
     leaves the state that an earlier decision of the run would have stored. `rounds` adds to

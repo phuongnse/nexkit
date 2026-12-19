@@ -21,7 +21,7 @@ import unittest
 from datetime import UTC, datetime, timedelta
 from unittest import mock
 
-from nexkit import agent, autopilot, host, item_state, progress, refusal, report, status
+from nexkit import autopilot, host, item_state, progress, refusal, report, status
 from nexkit import maintain as maintain_module
 from nexkit.github import GitHubError
 from nexkit.maintain import maintain, resolve_conflicts
@@ -29,7 +29,7 @@ from nexkit.state import empty_state, render_run, render_state, setup_fingerprin
 from tests import reasons
 from tests.support import FIX_OUTPUT, FakeGitHub, make_config, play_steps, store_fields
 from tests.test_conflicts import CHECKED, NEW_BASE
-from tests.test_host import engine_run, restate, round_stored
+from tests.test_host import restate, round_stored
 from tests.test_report import (
     HEAD,
     TOKENS,
@@ -531,32 +531,6 @@ class OutcomeCase(ReportCase):
         self.assertEqual(stop.reply, report.PAUSED_REASON)
         return stop
 
-    def up_to_date_review(self):
-        """A conflict round that found nothing to do, whose review of the head could not start:
-        the review is of an earlier version, and the dispatch fails."""
-        cfg = config(merge={"auto": True})
-        last = {"round": 1, "version": "b" * 40, "verdict": "approve", "findings": []}
-        rounds = {"lastReview": last, "criteria": ["met"], "conflicts": 1}
-        round_stored(
-            self.gh,
-            cfg,
-            5,
-            6,
-            HEAD,
-            state="fixing",
-            pending=[engine_run("fix", HEAD)],
-            rounds=rounds,
-        )
-        self.write("nexkit-agent", "result.json", agent.up_to_date("main"))
-        d = decision("fix", pr=6, target=6, head=HEAD, auto=True, conflicts=True)
-        refused = mock.patch.object(self.gh, "dispatch", side_effect=GitHubError(503, "down"))
-        with refused:
-            outcome = self.run_report(d=d, cfg=cfg, published=False)
-        stop = Stop(outcome, d, cfg, pull=6)
-        stop.clear = lambda: None
-        self.assertTrue(stop.reply.startswith(report.PUSH_REVIEW))
-        return stop
-
     # The reasons of `maintain`: a stop whose next round could not start, and a close that
     # GitHub refused.
 
@@ -837,7 +811,6 @@ REASONS = {
     "ready, items to decide, merge.auto on": "ready_decide_auto",
     "ready, items to decide, merge.auto off": "ready_decide_by_hand",
     "paused, not resumed": "paused",
-    "up to date, review not started": "up_to_date_review",
     "stop failed, behind the base branch": "stop_failed_behind",
     "stop failed, conflicting": "stop_failed_conflicting",
     "stop failed, branch moved": "stop_failed_pushed",
@@ -847,8 +820,6 @@ REASONS = {
 GROUPS = {
     # With `merge.auto` off, an approval accepts the items and the person merges after it.
     "ready, items to decide, merge.auto off": [["approve", "merge"], ["fix"]],
-    # `/nexkit review` checks the commit that a person pushed, and starts nothing before it.
-    "up to date, review not started": [["push", "review"]],
     # `/nexkit fix` is refused while the stopped round's checks are pending, so the reply names the
     # merge of the base branch, which a person pushes, and then the review of that head.
     "stop failed, behind the base branch": [["merge-base", "review"]],
@@ -882,7 +853,6 @@ SITES = {
     ("report", "READY", "person", "<expr>", 0): ["ready, merge.auto off"],
     ("report", "TOO_LARGE", "person", "TOO_LARGE_DO", 0): ["plan too large"],
     ("report", "_planned", "person", "<expr>", 0): ["plan with questions"],
-    ("report", "_start_review", "person", "PUSH_REVIEW", 0): ["up to date, review not started"],
     ("report", "needs_person", "person", "<expr>", 0): list(READY_ITEMS),
     ("report", "needs_person", "person", "<expr>", 1): list(READY_CRITERIA),
     ("report", "needs_person", "person", "<expr>", 2): [

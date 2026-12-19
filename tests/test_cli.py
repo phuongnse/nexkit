@@ -3149,8 +3149,10 @@ class InstallAgentsTests(unittest.TestCase):
 
 class SupportedVersionTests(unittest.TestCase):
     """The workflows, NexKit's composite actions and the caller template use the tested versions.
-    They repeat the runner and Python as copies of the pins, and the Claude Code pin has one
-    source. Comments count too: any runner or Python version written in a file must be the pin."""
+    The workflows and actions repeat the runner and Python as copies of the pins. The caller
+    template repeats only the runner: its `item` job gets Python from the `item` action. The
+    Claude Code pin has one source. Comments count too: any runner or Python version written in
+    a file must be the pin."""
 
     def test_workflows_use_the_tested_versions(self):
         wanted_python = ".".join(map(str, nexkit.PYTHON))
@@ -3180,7 +3182,7 @@ class SupportedVersionTests(unittest.TestCase):
             # Runtime versions are read from nexkit/__init__.py, never repeated.
             for runtime in RUNTIMES.values():
                 self.assertNotIn(runtime.version, text, name)
-        # The template is what `nexkit init` installs, so it must name the runner and Python.
+        # The template is what `nexkit init` installs, so it must name the runner.
         text = template.read_text()
         self.assertEqual(set(re.findall(r"runs-on: (\S+)", text)), {nexkit.RUNNER})
         # Its `item` job runs NexKit through the item action, which names the Python.

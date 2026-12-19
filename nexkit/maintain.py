@@ -102,10 +102,6 @@ TASKS = {
     "lost": ("autopilot.enabled",),
     # A round on a pull request whose base branch already holds its change.
     "on_base": (),
-    # A push to a pull request's branch: it stops a round that checks or reviews the old head,
-    # and no setting gates it, since it only stops what a person or NexKit already started
-    # and starts the review that the same request needs.
-    "pushed": (),
     # A writer's `/nexkit plan` or `/nexkit go` that picks the option that only closes
     # the issue.
     "close_answer": (),
@@ -1369,8 +1365,8 @@ def stop_superseded(gh, pull, base, conflicting, strict, workflow, ref, max_roun
       its tip: an update of the branch and `/nexkit review`, which carries an approval
       over when the change is the same.
 
-    A push to the pull request's branch stops a round the same way (`stop_for_push`, which `pushed`
-    and `report` call), through the same steps (`_cancel_round`, `_end_round`). The stopped round's
+    A push to the pull request's branch stops a round the same way (`stop_for_push`, which `report`
+    calls), through the same steps (`_cancel_round`, `_end_round`). The stopped round's
     outcome is `superseded`: it counts against neither `fix.max_auto_rounds` nor
     `conflicts.max_rounds`, and its run is cancelled with the jobs that would follow a
     cancellation, so no `report` or `finish` runs for it. The round it starts counts as usual; when
@@ -1465,12 +1461,12 @@ def unstoppable(gh, pull):
     return ""
 
 
-def stop_for_push(gh, cfg, pull, stoppable, workflow, ref, own=None):
+def stop_for_push(gh, cfg, pull, stoppable, workflow, ref, own):
     """Stop the round `stoppable` (`_stoppable`) of `pull` when its head moved on from what the
-    round checks, and let the review of the new head follow: the steps that `pushed` and `report`
-    share. The engine is asked first, and the round stops only when it cancels the work on the old
-    version (`host.head_moved`): a fix round's own push, whose head the stored state holds
-    already, stops nothing. A writer's `/nexkit` comment that waits for its run carries on, since
+    round checks, and let the review of the new head follow: the steps that `report` uses. The
+    engine is asked first, and the round stops only when it cancels the work on the old version
+    (`host.head_moved`): a fix round's own push, whose head the stored state holds already, stops
+    nothing. A writer's `/nexkit` comment that waits for its run carries on, since
     a dispatch of NexKit's own would replace that run (`_waiting_command`); otherwise `/nexkit
     review` is dispatched, whose run stores the observation of the head.
 
@@ -1481,7 +1477,7 @@ def stop_for_push(gh, cfg, pull, stoppable, workflow, ref, own=None):
 
     `own` is the round of the caller, which ends it itself: `{"head": the round's head, "passed":
     the checks that passed on it, "fields": what its record holds besides, such as its tokens}`.
-    Nothing is cancelled then (`_cancel_round`). Returns (the stopped round's record, the line for
+    Nothing is ever cancelled (`_cancel_round`). Returns (the stopped round's record, the line for
     the log) or (None, the line that says why nothing stopped). A GitHub error goes through."""
     from . import host
 
@@ -1499,13 +1495,12 @@ def stop_for_push(gh, cfg, pull, stoppable, workflow, ref, own=None):
     except host.Refused as error:
         return None, f"#{pr}: {host.refused_reason(error)}"
     # The version that the engine stores is the head that the round checks.
-    head = own["head"] if own else old
+    head = own["head"]
     cancelled, line = _cancel_round(gh, pull, stoppable, head, only=True, own=own)
     if line:
         return None, line
     run = cancelled[0]
-    if own:
-        run.update(own["fields"])
+    run.update(own["fields"])
     seen = new[:7]
     inputs = None
     if not waiting:
@@ -1534,30 +1529,11 @@ def stop_for_push(gh, cfg, pull, stoppable, workflow, ref, own=None):
         "",
         STOP_FAILED_REASON,
         status,
-        own=bool(own),
+        own=True,
     )
     if inputs:
         send_queued(gh, workflow, ref, [(inputs, dispatches.PUSH_REVIEW)])
     return run, text
-
-
-def pushed(gh, cfg, pr, workflow, ref):
-    """Stop the round of pull request `pr` that checks or reviews an old head, as `stop_superseded`
-    stops one after a move of the base branch, and let the review of the new head follow
-    (`stop_for_push`). `report` stops its own round the same way, without this run, which no
-    event starts any more. A closed pull request and a fork start nothing. Returns lines for the
-    log."""
-    pull = gh.pull(pr)
-    line = unstoppable(gh, pull)
-    if line:
-        return [line]
-    try:
-        stoppable = _stoppable(gh, pull)
-        if not stoppable:
-            return [f"#{pr}: no round runs only its checks or its review; nothing to stop."]
-        return [stop_for_push(gh, cfg, pull, stoppable, workflow, ref)[1]]
-    except GitHubError as exc:
-        return [f"Could not stop the round of #{pr}: {exc}"]
 
 
 def resolve_conflicts(
@@ -2107,8 +2083,6 @@ def maintain(gh, decision, cfg, *, workflow="", ref="", alerts=None):
     """Run the decision's task. Returns lines for the job log. `alerts` is the client whose
     token may read Dependabot alerts, or None: see `autopilot.check_dependabot`."""
     task = decision["task"]
-    if task == "pushed":
-        return pushed(gh, cfg, decision["pr"], workflow, ref)
     if task == LIMITED:
         return limited_command(gh, cfg, decision, workflow, ref)
     if task == HELD:

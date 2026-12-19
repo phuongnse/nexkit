@@ -3311,7 +3311,15 @@ class SupportedVersionTests(unittest.TestCase):
                 len(re.findall(rf'python-version: "{re.escape(wanted_python)}"', text)),
                 name,
             )
-            self.assertNotIn("python3 ", text, name)
+            # `python3` runs the pinned Python only in a job whose setup-python step comes first
+            # and puts its Python on the PATH, as ci.yml's jobs do to run the checks' commands.
+            jobs = jobs_of(text).values() if "\njobs:\n" in text else [text]
+            for job in jobs:
+                if "python3 " not in job:
+                    continue
+                setup = job.find("actions/setup-python@")
+                self.assertTrue(0 <= setup < job.index("python3 "), name)
+                self.assertNotIn("update-environment: false", job, name)
             # Runtime versions are read from nexkit/__init__.py, never repeated.
             for runtime in RUNTIMES.values():
                 self.assertNotIn(runtime.version, text, name)
@@ -4680,15 +4688,27 @@ class UpdateImageWorkflowTests(unittest.TestCase):
 
 
 class PullRequestWorkflowTests(unittest.TestCase):
-    """NexKit's checks run once on a pull request, as `nexkit/checks`: ci.yml runs them on a
-    pull request only when it changes ci.yml, and live.yml runs there only what no check job
-    can, with no command of a check."""
+    """NexKit's checks run once on a pull request, as `nexkit/checks`: ci.yml runs them, with
+    the checks' own commands, on a pull request only when it changes ci.yml, and live.yml runs
+    there only what no check job can, with no command of a check."""
 
     def test_ci_runs_on_a_pull_request_only_when_it_changes(self):
         ci = (ROOT / ".github/workflows/ci.yml").read_text()
         triggers = ci.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
         self.assertIn("  pull_request:\n    paths: [.github/workflows/ci.yml]\n", triggers)
         self.assertIn("  push:\n    branches: [main]\n", triggers)
+
+    def test_ci_runs_exactly_the_commands_of_the_checks(self):
+        """Autopilot matches a pull request's failing check with a failure of ci.yml on `main`
+        by its command (`autopilot.command_line`), so ci.yml runs each check's command as
+        .nexkit/config.json writes it, and nothing else."""
+        cfg = nexkit.config.load(ROOT)
+        ci = (ROOT / ".github/workflows/ci.yml").read_text()
+        scripts = [script for job in jobs_of(ci).values() for script in run_scripts(job)]
+        self.assertEqual(
+            sorted(autopilot.command_line(script) for script in scripts),
+            sorted(autopilot.command_line(check["run"]) for check in cfg["checks"]),
+        )
 
     def test_live_runs_no_command_of_a_check(self):
         cfg = nexkit.config.load(ROOT)

@@ -282,6 +282,13 @@ class Pipeline:
         # The commands that each run that waits for paused commands dispatched, in its order.
         self.waits = []
         self.paused = []  # the ⏸️ lines that `stop_split` showed
+        # A GitHub error that stops the read of the next approval's or confirmation's `step` run
+        # (`play_step`): a pair of the note's prefix, `approval ` or `criteria `, and the error.
+        # `stopped_step` says whether that read raised it; `stopped_edit` says the same for the
+        # edit's own run (`tick`).
+        self.stop_step = None
+        self.stopped_step = False
+        self.stopped_edit = False
         self.reviews = 0  # review agents that ran
         self.tmp = tempfile.TemporaryDirectory()
         test.addCleanup(self.tmp.cleanup)
@@ -513,7 +520,7 @@ class Pipeline:
         self.test.assertLess(self.steps, MAX_STEPS, f"a loop: {self.played}")
         before = len(self.gh.dispatches)
         self.take_group_run(dispatch["inputs"])
-        decision = route(self.gh, "workflow_dispatch", {}, dispatch["inputs"])
+        decision = self.route_step(dispatch["inputs"])
         if decision["action"] == "none":
             # As `nexkit route` ends it: a step with nothing to do, such as an approval of a
             # commit that is no longer the head. It replies where the decision names a place.
@@ -531,6 +538,18 @@ class Pipeline:
                 if self.gh.dispatches[place]["inputs"].get("command") == "autopilot"
             )
         self.gh.runs[run_id] = {"status": "completed"}
+
+    def route_step(self, inputs):
+        """The decision of a `step` run's `route`. When `stop_step` names the prefix of this
+        step's note, GitHub's error stops its first read, the pull request's, once: both
+        `_approval_step` and `_criteria_step` read it first."""
+        if self.stop_step and inputs.get("note", "").startswith(self.stop_step[0]):
+            stopper = support.Stopping(self.gh, at=("pull", 0), error=self.stop_step[1])
+            self.stop_step = None
+            decision = route(stopper, "workflow_dispatch", {}, inputs)
+            self.stopped_step = stopper.calls.count("pull") > 0
+            return decision
+        return route(self.gh, "workflow_dispatch", {}, inputs)
 
     def wait_for_ends(self, gh, run_ids, tries=0, delay=0):
         """The sweep job's wait for its `step` runs: they run while it waits."""
@@ -575,16 +594,20 @@ class Pipeline:
             lambda: maintain(self.gh, decision, self.cfg, workflow="nexkit.yml", ref="main")
         )
 
-    def tick(self, *indexes, login="olivia", at=None):
-        """A writer's tick of the criteria `indexes` (0-based) in the plan comment of issue 5,
-        made at `at`, a minute after the pull request's latest round comment by default: the
-        comment as GitHub holds it, with the two revisions of its edit history, the `edited`
-        event, and the run of the edit (`maintain`). Returns the lines of that run."""
+    def tick(self, *indexes, login="olivia", at=None, issue=5, pull=6, stop=None):
+        """A writer's tick of the criteria `indexes` (0-based) in the latest plan comment of issue
+        `issue` (5 by default), whose pull request is `pull` (6 by default), made at `at`, a
+        minute after the pull request's latest round comment by default: the comment as GitHub
+        holds it, with the two revisions of its edit history, the `edited` event, and the run of
+        the edit (`maintain`). With `stop`, a GitHub error that stops the edit's own run at its
+        first read of the issue's comments; `stopped_edit` says whether it did. Returns the lines
+        of that run."""
         if at is None:
-            [round_comment] = self.gh.comments_matching(6, "NexKit round 1:")
+            round_comment = self.gh.comments_matching(pull, "NexKit round ")[-1]
             started = datetime.fromisoformat(round_comment["created_at"].replace("Z", "+00:00"))
             at = (started + timedelta(minutes=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
-        [comment] = self.gh.comments_matching(5, "nexkit:plan")
+        latest = state.latest_plan(self.gh.comments(issue))["id"]
+        [comment] = [c for c in self.gh.comments(issue) if c["id"] == latest]
         before = comment["body"]
         lines = {
             box[1]: True for i, box in enumerate(state.criteria_boxes([before])) if i in indexes
@@ -599,11 +622,16 @@ class Pipeline:
         )
         event = {
             "action": "edited",
-            "issue": {"number": 5},
+            "issue": {"number": issue},
             "comment": comment,
             "sender": {"login": login, "type": "User"},
         }
-        decision = route(self.gh, "issue_comment", event, cfg=self.cfg)
+        gh = self.gh
+        if stop:
+            gh = support.Stopping(self.gh, at=("comments", 0), error=stop)
+        decision = route(gh, "issue_comment", event, cfg=self.cfg)
+        if stop:
+            self.stopped_edit = gh.calls.count("comments") > 0
         if decision["action"] != "maintain":
             # `nexkit route` replies where the decision names a place.
             if decision.get("reply_to"):
@@ -3873,7 +3901,7 @@ class ScenarioTests(unittest.TestCase):
         data = collect(pipe.gh, pipe.cfg, workers=1)
         self.assertEqual(data["needs_person"], [])
         [pull] = data["pull_requests"]
-        self.assertEqual(pull["state"], "held")
+        self.assertTrue(pull["hold"])
         # Without the label, the next sweep starts what it held back, and `#5` runs.
         pipe.gh.issues[5]["labels"] = pipe.gh.issues[6]["labels"] = []
         self.assertEqual(pipe.play(), [("plan", 6), ("go", 6), ("plan", 5), ("fix", 7), ("go", 5)])
@@ -4456,9 +4484,13 @@ class ScenarioTests(unittest.TestCase):
         data = collect(pipe.gh, pipe.cfg)
         self.assertEqual(data["needs_person"], [])
         [issue] = data["issues"]
-        self.assertEqual((issue["state"], issue["pull"]), ("in_pull_request", 6))
+        self.assertEqual((issue["state"], issue["pull"]), ("reviewing", 6))
         [pull] = data["pull_requests"]
-        self.assertEqual(pull["state"], "retrying")
+        self.assertEqual(pull["state"], "reviewing")
+        [wait] = pull["waits"]
+        self.assertEqual(wait["for"], "time")
+        self.assertTrue(wait["until"])
+        self.assertEqual(issue["waits"], pull["waits"])
         self.assertFalse(pipe.gh.comments_matching(5, "a person is needed"))
         pipe.play()
         self.assertEqual(pipe.played[-1][::2], ("review", "merged"))
@@ -6530,36 +6562,6 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(
             [outcome for *_, outcome in pipe.played], ["planned", "auto_fix", "merged"]
         )
-        self.assertEqual(pipe.gh.cancelled, [])
-        self.assertFalse([d for d in pipe.gh.dispatches if "pushed" in d["inputs"].get("auto", "")])
-        rounds = [run for _, run in run_comments(pipe.gh.comments(6)) if "round" in run]
-        self.assertNotIn("superseded", [run["outcome"] for run in rounds])
-
-    def test_a_fix_round_that_gets_the_push_event_of_its_own_commit_is_not_stopped(self):
-        lines = []
-
-        def own_push(pipe, pull):
-            # The commit that the round published, as GitHub reports it: the engine holds this
-            # head already, so nothing is stopped and nothing is sent.
-            event = {"action": "synchronize", "pull_request": pipe.gh.pulls[pull]}
-            decision = route(pipe.gh, "pull_request_target", event)
-            lines.extend(maintain(pipe.gh, decision, pipe.cfg, workflow="nexkit.yml", ref="main"))
-
-        def script(pipe, inputs):
-            if inputs["command"] == "plan":
-                return plan()
-            if inputs["command"] == "go":
-                return done(checks=False)
-            return {**done(), "checking": own_push}
-
-        pipe = Pipeline(self, config(fix={"max_auto_rounds": 3}), script)
-        pipe.issue(5)
-        pipe.play()
-        self.assertEqual(
-            [outcome for *_, outcome in pipe.played], ["planned", "auto_fix", "merged"]
-        )
-        [line] = lines
-        self.assertIn("nothing to stop", line)
         self.assertEqual(pipe.gh.cancelled, [])
         self.assertFalse([d for d in pipe.gh.dispatches if "pushed" in d["inputs"].get("auto", "")])
         rounds = [run for _, run in run_comments(pipe.gh.comments(6)) if "round" in run]

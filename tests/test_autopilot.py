@@ -5682,7 +5682,9 @@ class CIWaitTests(AutopilotCase):
 
         data = collect(self.gh, self.cfg, workers=1)
         [item] = data["pull_requests"]
-        self.assertEqual((item["state"], item["waits_for"]), ("waiting", self.bug))
+        self.assertEqual(
+            [(w["for"], w["on"]) for w in item["waits"]], [("baseFailure", str(self.bug))]
+        )
         self.assertIn(f"waits for #{self.bug}", render(data))
         self.assertNotIn(pull, [n["number"] for n in data["needs_person"]])
         self.assertNotIn(5, [n["number"] for n in data["needs_person"]])

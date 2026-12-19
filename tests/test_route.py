@@ -1543,24 +1543,16 @@ class RouteTests(unittest.TestCase):
     def test_schedule_is_maintenance(self):
         self.assertEqual(route(self.gh, "schedule", {}), {"action": "maintain", "task": "schedule"})
 
-    def pushed(self, action="synchronize", repo="acme/app", state="open"):
+    def test_a_pull_request_target_event_runs_nothing(self):
+        """An older workflow that kept the trigger still sends the event, with the App's secrets:
+        `route` answers it as an event it does not handle."""
         self.gh.add_pull(9, 5, head_sha="e" * 40)
-        pull = {**self.gh.pulls[9], "state": state}
-        pull["head"] = {**pull["head"], "repo": {"full_name": repo}}
-        return route(self.gh, "pull_request_target", {"action": action, "pull_request": pull})
-
-    def test_a_push_to_the_branch_of_an_open_pull_request_of_the_repository_is_maintenance(self):
-        self.assertEqual(self.pushed(), {"action": "maintain", "task": "pushed", "pr": 9})
-
-    def test_a_push_to_a_fork_a_closed_pull_request_or_another_action_starts_nothing(self):
-        for found, reason in (
-            (self.pushed(repo="someone/app"), "comes from a fork"),
-            (self.pushed(state="closed"), "The pull request is closed"),
-            (self.pushed(action="opened"), "Only a push to a pull request's branch"),
-        ):
-            with self.subTest(reason=reason):
-                self.assertEqual(found["action"], "none")
-                self.assertIn(reason, found["reason"])
+        pull = {**self.gh.pulls[9], "state": "open"}
+        pull["head"] = {**pull["head"], "repo": {"full_name": "acme/app"}}
+        event = {"action": "synchronize", "pull_request": pull}
+        found = route(self.gh, "pull_request_target", event)
+        self.assertEqual(found["action"], "none")
+        self.assertIn("'pull_request_target' is not handled", found["reason"])
 
     def test_other_events_are_ignored(self):
         self.assertEqual(route(self.gh, "push", {})["action"], "none")

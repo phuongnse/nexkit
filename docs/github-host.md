@@ -198,7 +198,7 @@ reply that `route` words from the engine's reason.
 
 A `/nexkit review` on a pull request whose head is not the version of the stored change is sent after an observation of that head, and both are stored as one revision, the one read plus one. The engine checks a new version as soon as it observes one, so the checks that it starts are on the head that the run checks, and the run's result is for the version that the stored action names. A `/nexkit fix` and a *Request changes* review are sent without one, because their results follow the head that the round publishes.
 
-The review that NexKit dispatches after a push stopped a round (its `auto` input names `pushed`) stores that observation first, named `dispatch-<run id>-moved`, before it carries out a pending action, since the stored state still holds the pending checks of the old head. The push run only previews the engine's answer and stores nothing.
+The review that NexKit dispatches after a push stopped a round (its `auto` input names `pushed`) stores that observation first, named `dispatch-<run id>-moved`, before it carries out a pending action, since the stored state still holds the pending checks of the old head. `report` only previews the engine's answer (`host.head_moved`) and stores nothing.
 
 A host check refuses a command on a closed issue or pull request before the engine is asked ("The issue is closed", "The pull request is closed"). A state comment stays after an item closes, and `take` only moves the cursor past it, so no command changes a closed item's stored state.
 

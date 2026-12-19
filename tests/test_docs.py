@@ -177,7 +177,6 @@ COMMAND_OF_ACTION = {
 MAINTAIN_RUNS_FOR = {
     "issue and milestone events": ("parents", "autopilot"),
     "pushes to the default branch": ("conflicts",),
-    "pushes to a pull request's branch": ("pushed",),
     "finished runs of other workflows": ("ci",),
     "the schedule": ("schedule",),
     "a part's end": ("part_ended",),
@@ -3342,7 +3341,6 @@ EVENT_TASKS = {
     "An issue closes": "parents",
     "A writer approves a NexKit pull request": "approval",
     "The base branch moves": "conflicts",
-    "A push to a pull request's branch": "pushed",
     "A sweep runs": "sweep",
     "A usage limit or a transient error pauses a command": "resume",
 }

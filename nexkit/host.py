@@ -5166,7 +5166,7 @@ def base_moved(
 def head_moved(gh, cfg, issue, pr, head):
     """The version that the pull request `pr` of work item `issue` is stored at, when its new head
     `head` supersedes it: the engine answers a `cancel` to the observation of `head`
-    (`maintain.stop_for_push`, which `maintain.pushed` and `report` call). None when it answers
+    (`maintain.stop_for_push`, which `report` calls). None when it answers
     none, as after a fix round's own push, which the stored state holds already, or when the item
     has no stored state to ask. It is a preview and writes nothing, also when `report` asks, which
     is in the item's group: the review that follows (`command`, whose `moved` is set for the

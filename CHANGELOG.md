@@ -5,10 +5,9 @@
 Fixes for runs that GitHub's API rate limit, a lost dispatch or a report run again left waiting for
 a person, found while NexKit 7.4.0 ran on its own repository. Sweeps spend fewer API calls, budgets
 count only rounds that ran, and a plan can name the issues it waits for. The engine names the reason
-of each refusal and each wait for a person, and replies word it. A push to a pull request's branch
-stops the round of its old head: see *Upgrade*. The protocol is 1.10, and the state document's schema
-version is 8, which a pin moved back to an earlier release refuses. NexKit's releases now ship first
-as prereleases.
+of each refusal and each wait for a person, and replies word it. The protocol is 1.10, and the state
+document's schema version is 8, which a pin moved back to an earlier release refuses. NexKit's
+releases now ship first as prereleases.
 
 - A `report` that GitHub stops at any of its calls, and that `report-wait` runs again in the same
   run, ends as one that nothing stopped (#1686, #1726, #1687, #1725, #1688, #1731, #1722, #1741,
@@ -83,23 +82,19 @@ as prereleases.
   to the plan and implement results. The reply to a refused command, and the log line of a refused
   conflict round, are worded from the engine's reason alone and read no stored state (#1672, #1856,
   #1673, #1858). See [Local commands](docs/commands.md#local-commands).
-- A push to the branch of an open pull request of this repository stops the round that checks or
-  reviews its old head, through a `maintain` task, and the new head's round starts at once, whether
-  the pull request is NexKit's or a person's (#1814, #1823, #1815, #1853). A fork's push starts
-  nothing. See
+- `nexkit doctor` asks to remove a `pull_request_target` trigger from the caller workflow, such as
+  the one that the 7.5.0 prereleases asked for. GitHub refuses that trigger on public repositories
+  unless an Actions policy allows it, so its runs never start (#1903, #1912). See
   [Stopping a round in its checks or review](docs/events-that-start-work.md#stopping-a-round-in-its-checks-or-review).
-- Each release ships first as the prerelease `vX.Y.Z-rc.N`, which NexKit's own repository runs
-  before the release is published on the same commit (#1837, #1838). `nexkit status` and
-  `nexkit doctor` fetch a pinned prerelease as a release. See
+- Each release ships first as the prerelease `vX.Y.Z-rc.N`, and the release is published on the
+  same commit once the sandbox's scenarios passed on the prerelease (#1837, #1838, #1893, #1895).
+  `nexkit status` and `nexkit doctor` fetch a pinned prerelease as a release. See
   [Which release a local command runs](docs/commands.md#which-release-a-local-command-runs).
 
-### Upgrade
-
-- Take the `pull_request_target` trigger (`types: [synchronize]`, `branches:` the default branch),
-  the `item` job's `if:` clause for it and the `nexkit` job's concurrency group, with its
-  `pushed-<number>` part, from the workflow that `nexkit init` writes. With them, a push to a pull
-  request's branch stops the round of its old head. `nexkit doctor` reports a workflow without
-  them. Without them, NexKit works as before, and the old round runs to its end.
+<!-- Left out: #1691, #1692, cc1093e, #1720, #1751, #1693, #1759, #1781, #1786, #1800, #1812, #1828,
+#1825, #1842, #1843, #1845, #1847, #1848, #1852, #1854, #1880, #1881, #1882, #1883, #1885, #1884,
+#1887, #1890, #1889, #1891, #1892, #1897, #1898, #1899, #1901, #1902, #1814, #1823, #1815,
+#1853 -->
 
 ## 7.4.0
 

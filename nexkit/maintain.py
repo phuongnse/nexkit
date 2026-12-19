@@ -951,14 +951,27 @@ def _conflict_rounds_stored(gh, issue):
 
 
 def start_conflict_round(
-    gh, number, base, workflow, ref, max_rounds, *, left, row=None, now=None, settle=False
+    gh,
+    number,
+    base,
+    workflow,
+    ref,
+    max_rounds,
+    *,
+    left,
+    row=None,
+    now=None,
+    settle=False,
+    sends=None,
 ):
     """Start an automatic fix round that merges `base` into the pull request, unless one
     started since the base branch last moved and since the pull request's last round
     ended, its limit is used up, or a round is on its way: its latest round, or the
     implement round that opened it, is paused or still running, or started the next round
     by itself. `row` is the round that calls this while it reports: its comment still says
-    running, but it is ending, and it records the start as it saves.
+    running, but it is ending, and it records the start as it saves. With `sends`, that
+    round does not dispatch: it adds `(inputs, kind)` to the list, and its caller sends it once
+    the row is saved with `next` (`report._send_queued`). Any other start dispatches at once.
 
     A start is recorded on the pull request's latest round (`conflicts_started`), so a
     sweep that looks before the new round posts its comment does not start it twice.
@@ -1014,7 +1027,10 @@ def start_conflict_round(
         )
     inputs = {"command": "fix", "number": str(number), "note": conflict_note(base)}
     inputs["auto"] = "conflicts"
-    dispatches.send(gh, workflow, ref, inputs, dispatches.CONFLICTS)
+    if ending and sends is not None:
+        sends.append((inputs, dispatches.CONFLICTS))
+    else:
+        dispatches.send(gh, workflow, ref, inputs, dispatches.CONFLICTS)
     if ending:
         row.update(conflicts_started=sha, next=inputs)
     elif comment.get("id"):
@@ -1023,14 +1039,16 @@ def start_conflict_round(
     return f"Started an automatic round on #{number} to merge `{base}`."
 
 
-def update_branch(gh, target, row, limit, workflow, ref, *, left, before_review=None):
+def update_branch(gh, target, row, limit, workflow, ref, *, left, before_review=None, sends=None):
     """Bring the branch of pull request `target["pr"]`, at `target["head"]`, up to date
     with its base branch on GitHub, and start `/nexkit review` on the new commit, which
     carries an earlier approval over when the pull request's own change is the same. At
     most `limit` updates per pull request (`conflicts.max_rounds`): `row`, the round that
     asks, records this one. `before_review` runs once the branch is updated. Whether an
-    update is left is the engine's answer `left` (`host.accept_answer`), not counted here.
-    Returns None, or why nothing started."""
+    update is left is the engine's answer `left` (`host.accept_answer`), not counted here. With
+    `sends`, the review is not dispatched: it is added to the list as `(inputs, kind)` and
+    recorded in `row["next"]`, and the caller sends it once it saved the row
+    (`report._send_queued`). Returns None, or why nothing started."""
     pr, head, base = target["pr"], target["head"], target["base"]
     if not left:
         return f"Its {limit} automatic updates of the branch from `{base}` are used up."
@@ -1044,7 +1062,10 @@ def update_branch(gh, target, row, limit, workflow, ref, *, left, before_review=
             time.sleep(UPDATE_WAIT)
         # The review carries an earlier approval over when the change is the same.
         inputs = {"command": "review", "number": str(pr), "note": "", "auto": "true,carry"}
-        dispatches.send(gh, workflow, ref, inputs, dispatches.UPDATE_REVIEW)
+        if sends is None:
+            dispatches.send(gh, workflow, ref, inputs, dispatches.UPDATE_REVIEW)
+        else:
+            sends.append((inputs, dispatches.UPDATE_REVIEW))
     except GitHubError as error:
         return f"NexKit could not update the branch: {error}"
     row.update(updated_branch=True, next=inputs)

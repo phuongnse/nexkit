@@ -241,7 +241,7 @@ A check runs in full in implement and fix rounds. It also runs in full in a `/ne
 
 ### A pull request waits for a bug issue
 
-Its checks fail only in commands, and tests, that also fail on the default branch. The commands run in a workflow of `merge.after_workflows` or `autopilot.watch_workflows` whose `bug` issue autopilot opened. The outcome is `ci_waiting`, and `nexkit status` shows the state `waiting`.
+Its checks fail only in commands, and tests, that also fail on the default branch. The commands run in a workflow of `merge.after_workflows` or `autopilot.watch_workflows` whose `bug` issue autopilot opened. The outcome is `ci_waiting`, and `nexkit status` shows the item's stored state with a wait that names the `bug` issue.
 
 NexKit waits instead of fixing the same failure in every pull request. The wait ends once the workflow passes on the default branch again, or the `bug` issue is closed. Then the next sweep checks and reviews the pull request again, with no fix round counted, after it updates a head that is behind from the default branch. If the failure is the pull request's own after all, comment `/nexkit fix <instructions>` on it.
 
@@ -258,7 +258,7 @@ GitHub refused the merge, and the comment gives its reason. NexKit handles the r
 - A base branch that moved is tried again.
 - Required checks that have not passed yet are waited for by autopilot's sweeps (`merge_waiting`). Without those sweeps, the outcome is `merge_refused`.
 - A branch that must be up to date is updated and checked again with `conflicts.auto_resolve`. This also holds when GitHub says the required checks are "expected" while the pull request is behind its base branch. The pull request is reviewed again only when its own change differs.
-- A branch that someone pushed to after the round checked it ("Head branch was modified") gets `/nexkit review` on its new head. When NexKit could not start that review, or the pull request still shows the checked head, the mention says to push a commit to the branch, then comment `/nexkit review`.
+- A branch that someone pushed to after the round checked it ("Head branch was modified") gets `/nexkit review` on its new head, and a sweep sends that review again when GitHub refuses to start it. When NexKit could not read the new head, or the pull request still shows the checked head, the mention says to push a commit to the branch, then comment `/nexkit review`.
 - A required check that failed gets an automatic fix round within `fix.max_auto_rounds`. While the merge waits, a new commit on the branch gets `/nexkit review`.
 
 What is left needs a person: a required approval, required checks that neither passed nor failed in the time [autopilot gives each issue](autopilot.md#what-autopilot-does-with-each-issue), or a required check that failed with no automatic fix round left. Merge the pull request yourself, comment `/nexkit fix` on it, or change the rule (see [rules that block a merge](merges-and-waits.md#rules-that-block-a-merge)).

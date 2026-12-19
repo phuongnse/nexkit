@@ -31,7 +31,7 @@ from .checks import RESULTS_DIR, failing_signatures, results_limit
 from .config import NAME
 from .evidence import EVIDENCE_LIMIT, collect, named_runs, since_text, summary_lines
 from .github import TRUSTED_ASSOCIATIONS, GitHubError
-from .maintain import is_conflicting
+from .maintain import is_conflicting, unstoppable
 from .protocol.size import HISTORY, MOST, clip
 from .redact import Redactor
 from .route import branch_for, parse_command
@@ -427,6 +427,14 @@ def outside_section(pull):
     body = ((pull or {}).get("body") or "").replace("\r\n", "\n")
     match = OUTSIDE_PLAN.search(body)
     return match.group(1) if match else None
+
+
+def pull_head(gh, pull):
+    """The head of `pull` that a review job compares with its checkout (`record`'s `pull_head`):
+    its sha for an open pull request of the repository, None for a closed one and a fork. `report`
+    stops only the rounds of those (`maintain.unstoppable`), so a skipped review of any other
+    would be followed by no stop."""
+    return None if unstoppable(gh, pull) else pull["head"]["sha"]
 
 
 def _fixed(decision, fix_result):
@@ -925,7 +933,24 @@ def fetch(gh, decision, stage, fix_result=None, results=None, ci=None, cfg=None,
             inputs["diff"] = {"merged": merged}
         if not decision.get("person"):
             inputs["discussion"]["change"] = entries(gh.comments(decision["pr"]))
-            inputs["item"]["outside_plan"] = outside_section(gh.pull(decision["pr"]))
+        if stage == "review":
+            # One read of the pull request serves the outside-plan section and the head that the
+            # agent step compares with its checkout.
+            pull = None
+            try:
+                pull = gh.pull(decision["pr"])
+            except GitHubError as exc:
+                if not decision.get("person"):
+                    raise
+                print(
+                    f"::warning::Could not read the head of #{decision['pr']}, so the review "
+                    f"does not check it before its agent starts: {exc}"
+                )
+            if not decision.get("person"):
+                inputs["item"]["outside_plan"] = outside_section(pull)
+            head = pull_head(gh, pull) if pull else None
+            if head:
+                host["pull_head"] = head
     elif stage == "fix":
         pr_comments = gh.comments(decision["pr"])
         saved = _saved_feedback(pr_comments)
@@ -1268,8 +1293,9 @@ def record(stage, inputs, host):
     requirements onto the pull request), `merge_moved_base`,
     `reported_conflict` (a conflict round: whether GitHub reports the pull request as conflicting),
     `linked.read`, `ci_evidence`, `diagnose`, `previous_head` (the version the last review
-    read, for a person's pull request or a review of one) and `merged` (a review's merge of
-    the base branch)."""
+    read, for a person's pull request or a review of one), `merged` (a review's merge of
+    the base branch) and `pull_head` (the review's read of the pull request's head, for an open
+    pull request of the repository, which the agent step compares with its checkout)."""
     item = inputs["item"]
     state = host.get("state")
     found = {
@@ -1300,6 +1326,8 @@ def record(stage, inputs, host):
     last = ((state or {}).get("rounds") or {}).get("lastReview")
     if last and (item.get("person") or (stage == "review" and item.get("change"))):
         found["previous_head"] = last["version"]
+    if host.get("pull_head"):
+        found["pull_head"] = host["pull_head"]
     merged = (inputs.get("diff") or {}).get("merged") or {}
     if stage == "review" and item.get("change") and not item.get("person") and merged.get("base"):
         found["merged"] = {

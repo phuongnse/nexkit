@@ -39,6 +39,20 @@ unchanged after the step and the runs that it started. A push, a blocker mark an
 reach NexKit only at its next sweep, so no mention is checked until a sweep runs (`UNSEEN`). A
 followed push does the same.
 
+After each event a person sometimes acts too (`PERSON`), from a generator of its own: a writer
+approves an open NexKit pull request, or ticks the plan's criterion that the review could not
+verify, which is the plan edit, and the `step` run it sends is the confirmation. A go or fix
+round's review leaves that criterion unverifiable sometimes (`unverified`, at `UNVERIFIED`), so
+that a tick has something to confirm, and the pull request then waits for a person. GitHub's rate
+limit (a 403 with a reset) or a server error (500) may stop the run that carries each action, at
+`STOP`: the approval's `step` run (`stopped-approval`), the edit's own run
+(`stopped-plan-edit`) or the confirmation's `step` run (`stopped-confirmation`). A stop counts
+only when its error was raised. A walk where no person acts plays the same events as before. A
+story names these as `approve:N[:error]` and `confirm:N[:edit|step][:error]`, where N is the
+issue, and the error is `rate-limit` or `server-error`: a place with no error stops with the rate
+limit, and neither plays no stop. The walk checks no rule for these actions yet beyond the ones
+above.
+
 Walk W of seed S plays the same events whatever else runs. Every walk's clock starts at one fixed
 time (`CLOCK`) and moves on only as `Pipeline.later` lets time pass in the walk, so the same seed
 also plays the same events in every run. A broken rule
@@ -66,7 +80,8 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from nexkit import autopilot, item_state  # noqa: E402
+from nexkit import autopilot, item_state, state  # noqa: E402
+from nexkit.github import GitHubError  # noqa: E402
 from nexkit.maintain import maintain, paused_runs  # noqa: E402
 from nexkit.route import route, work_item  # noqa: E402
 from tests import reasons, support  # noqa: E402
@@ -127,23 +142,33 @@ NOT_FILED_REPLY_PLAN = (
     "refuses in that state, and the reply to that refusal says to report a NexKit issue, so the "
     "step starts nothing"
 )
-NOT_FILED_REFUSED_RESUME = (
-    "not filed yet: the engine refuses the result of a paused fix round whose branch head moved, "
-    "and the reply names `/nexkit fix` on the pull request, but the round's run stays stored "
-    "unstarted, so that command and the sweep that it waits for start nothing"
+NOT_FILED_APPROVE_PUSHED = (
+    "not filed yet: a person pushed to a pull request that waits for a confirmation of criteria, "
+    "and the mention still asks for its approval, but an approval of the pushed head starts "
+    "nothing while that head's review waits, so the issue waits for the same reason"
+)
+NOT_FILED_APPROVE_CANCEL = (
+    "not filed yet: a writer's approval of a pull request whose issue a hold label was put on and "
+    "then removed meets the engine's answer `cancel`, which the host cannot carry out, so the "
+    "approval starts nothing and the issue waits for the same reason"
+)
+NOT_FILED_LOST_TWICE = (
+    "not filed yet: a `/nexkit fix` that autopilot started was lost, and started once more and "
+    "lost again, so its issue waits for a person to post the command, and nobody is mentioned"
 )
 # The walks of seed 1657 below 200 that break a rule in today's host, grouped by their cause.
 # `--walk W --seed 1657 --show` plays one of them again.
-LOST_STARTS = (8, 17, 20, 22, 40, 43, 52, 54, 69, 81, 95, 104, 108, 121, 126, 128, 134)
-LOST_STARTS += (138, 144, 148, 151, 172, 173, 182, 187, 188, 199)
-LOST_STARTS += (34, 50, 92, 94, 124, 125, 130, 163, 181)
+LOST_STARTS = (8, 17, 20, 29, 34, 40, 43, 50, 52, 54, 69, 81, 92, 94, 95, 104, 108, 121, 124)
+LOST_STARTS += (125, 126, 128, 130, 138, 144, 148, 151, 163, 172, 173, 181, 182, 187, 188, 199)
 UNREPORTED_WAITS = (9, 41, 64, 140, 180)
-UNREPORTED_PULLS = (53, 167)
+UNREPORTED_PULLS = (22, 53, 167)
 LONG_EVENTS = (58,)
 STARTED_RUNS = (70, 142, 196)
-GO_PLANS = (60, 192)
-REPLY_PLANS = (10, 16, 19, 87, 105, 158, 177, 192)
-REFUSED_RESUMES = (195,)
+GO_PLANS = (60,)
+REPLY_PLANS = (10, 19, 111, 135, 158, 177, 192)
+APPROVE_PUSHED = (2, 12, 71, 112, 122, 149, 162, 178)
+APPROVE_CANCEL = (99,)
+LOST_TWICE = (168,)
 KNOWN = {
     **{("stuck", 1657, w): NOT_FILED_LOST_START for w in LOST_STARTS},
     **{("stuck", 1657, w): NOT_FILED_UNREPORTED_WAIT for w in UNREPORTED_WAITS},
@@ -152,7 +177,9 @@ KNOWN = {
     **{("step", 1657, w): NOT_FILED_STARTED_RUN for w in STARTED_RUNS},
     **{("step", 1657, w): NOT_FILED_GO_PLAN for w in GO_PLANS},
     **{("step", 1657, w): NOT_FILED_REPLY_PLAN for w in REPLY_PLANS},
-    **{("step", 1657, w): NOT_FILED_REFUSED_RESUME for w in REFUSED_RESUMES},
+    **{("step", 1657, w): NOT_FILED_APPROVE_PUSHED for w in APPROVE_PUSHED},
+    **{("step", 1657, w): NOT_FILED_APPROVE_CANCEL for w in APPROVE_CANCEL},
+    **{("not-mentioned", 1657, w): NOT_FILED_LOST_TWICE for w in LOST_TWICE},
 }
 
 # The events of a walk, which the sample of the unit tests must play at least once each.
@@ -180,6 +207,7 @@ RESULTS = (
     "questions",
     "failing-checks",
     "findings",
+    "unverified",
     "lost",
     "replaced",
     "cancelled-after-start",
@@ -188,7 +216,12 @@ RESULTS = (
     "paused-reset",
     "paused-no-reset",
 )
-KINDS = (*EVENTS, *RESULTS, "follow")
+# What a person does after an event (`Walk.act`), and the three places where GitHub may stop the
+# run that carries it: an approval's `step` run, the edit of a tick, and its confirmation's `step`
+# run. The walk counts a stop only when its error was raised.
+PERSON_ACTIONS = ("approve", "confirm")
+STOPS = ("stopped-approval", "stopped-plan-edit", "stopped-confirmation")
+KINDS = (*EVENTS, *RESULTS, "follow", *PERSON_ACTIONS, *STOPS)
 # The dispatches that `dispatch-lost` may make GitHub drop, and the commands that run an agent.
 LOSABLE = ("resume", "step", "autopilot")
 AGENT_COMMANDS = ("plan", "go", "fix", "review")
@@ -209,6 +242,26 @@ RESETS = (20, 50, 200, 400, 600)
 # A followed step still changes the state that later events see, so following one changes the
 # events that the walk plays after it.
 FOLLOW = 0.3
+# How likely a person acts after an event: a writer approves an open NexKit pull request, or ticks
+# the plan's criterion that the review could not verify. How likely GitHub stops the run that
+# carries that action, and how likely a go or fix round's review leaves the plan's criterion
+# unverifiable. Each draw comes from `person_rng`, a generator of its own, so a walk where no
+# person acts and no review is unverifiable plays the events it played before.
+PERSON = 0.6
+STOP = 0.6
+UNVERIFIED = 0.4
+# How likely a person who acts, while a pull request waits for a confirmation, ticks the criterion
+# instead of approving.
+CONFIRM = 0.6
+# The errors that stop a person's action, as a story names them. A rate limit has a reset, 10 to
+# 60 minutes away.
+ERRORS = ("rate-limit", "server-error")
+# Where GitHub stops a confirmation: the edit's own run, or the `step` run that follows it.
+PLACES = ("edit", "step")
+# The criterion that an unverified review lists, which is the one that the walk's plans list.
+UNVERIFIED_CRITERIA = [
+    {"criterion": "A test shows it.", "status": "unverifiable", "test": "", "evidence": "It does."}
+]
 # The actions of `reasons.ACTIONS` that need a pull request, and the commands that act on one. A
 # step that needs a pull request is followed only when the item has an open one.
 NEEDS_PULL = ("merge", "close-pull", "approve", "push", "merge-base", "fix", "review")
@@ -300,6 +353,16 @@ class Walk:
         # `rng`. The walk's later events still change with a followed step (see `FOLLOW`).
         self.follow_rng = random.Random(seed * 100003 + w + 7919)
         self.follows = {"waits": FOLLOW, "replies": FOLLOW}
+        # Its own generator for a person's actions and the stops that GitHub makes of them, and
+        # for turning a review's result unverifiable, for the same reason.
+        self.person_rng = random.Random(seed * 100003 + w + 104729)
+        self.persons = PERSON
+        # The issues whose latest go or fix result was `unverified`: a pull request of one waits
+        # for a writer's confirmation.
+        self.unverified = set()
+        # The pull requests whose merge by NexKit, in the run of a person's action, the walk
+        # played the events of already.
+        self.merges = set()
         self.counts = collections.Counter()
         self.trail = []
         # How many of `pipe.lost_dispatches` the walk counted and noted already.
@@ -336,16 +399,34 @@ class Walk:
         """The scripted outcome of a run: the next forced one of a story, `done` once a story has
         no more, or one drawn from the walk's generator."""
         command = inputs["command"]
-        taken = self.take_forced(str(inputs.get("number") or ""))
+        number = str(inputs.get("number") or "")
+        taken = self.take_forced(number)
         if taken is not None:
             kind = taken
         elif self.forced_kinds is not None:
             kind = "done"
         else:
             kind = self.draw_kind(command, inputs)
+            if (
+                kind == "done"
+                and command in ("go", "fix")
+                and self.person_rng.random() < UNVERIFIED
+            ):
+                kind = "unverified"
         self.counts[kind] += 1
         self.note(f"  result of {command} #{inputs['number']}: {kind}")
+        if issue := self.issue_of(number):
+            (self.unverified.add if kind == "unverified" else self.unverified.discard)(issue)
         return self.outcome(kind, command, inputs)
+
+    def issue_of(self, number):
+        """The issue that a run's `number` names: the number itself, or the issue of the NexKit
+        pull request that it names, which a review's number is. None when it names neither."""
+        if not str(number).isdigit():
+            return None
+        pull = self.gh.pulls.get(int(number))
+        match = re.fullmatch(r"nexkit/issue-(\d+)", pull["head"]["ref"]) if pull else None
+        return int(match[1]) if match else int(number)
 
     def take_forced(self, number):
         """The first forced result that the run of issue `number` takes, removed from the story's
@@ -466,6 +547,10 @@ class Walk:
             found = scenarios.done(checks=False)
         elif kind == "findings":
             found = scenarios.done(verdict="request_changes")
+        elif kind == "unverified":
+            # The review could not verify the plan's criterion, so a writer has to confirm it.
+            found = scenarios.done()
+            found["review"]["output"]["criteria"] = [dict(one) for one in UNVERIFIED_CRITERIA]
         else:
             found = scenarios.done()
         if command == "review" and kind in ("blocked", "error"):
@@ -671,6 +756,9 @@ class Walk:
             self.note(f"  the next {command} dispatch is lost")
             self.counts[name] += 1
             return
+        if name in PERSON_ACTIONS:
+            self.person(name, *self.story_of(name, target))
+            return
         if name.startswith("command-"):
             # A story may name the issue of its command, as `command-go:5` does.
             self.command(name.removeprefix("command-"), int(target) if target else None)
@@ -822,6 +910,8 @@ class Walk:
             elif isinstance(result, dict) and "action" in result:
                 self.carry_out(result)
         self.drain()
+        if "approve" in chosen and pull is not None:
+            self.after_merge(pull)
         self.pipe.check()
         if (
             self.gh.issues[number]["state"] == "open"
@@ -832,6 +922,111 @@ class Walk:
                 f"step: #{number} waits for the same reason after {chosen}, its state "
                 f"unchanged: {before[1]}"
             )
+
+    # -- a person's approval and tick of criteria -------------------------------------------
+
+    def github_error(self, name):
+        """The error that stops a person's action: GitHub's rate limit, with a reset 10 to 60
+        minutes away, or a server error."""
+        if name == "rate-limit":
+            minutes = self.person_rng.randint(10, 60)
+            reset = datetime.now(UTC) + timedelta(minutes=minutes)
+            return GitHubError(403, "API rate limit exceeded for installation ID 1.", reset)
+        return GitHubError(500, "Server Error")
+
+    def story_of(self, name, target):
+        """(issue, place, error) of a story's `approve:N[:error]` or `confirm:N[:place][:error]`.
+        A place with no error stops with the rate limit, an error with no place stops the
+        `step` run, and neither plays no stop."""
+        number, *rest = target.split(":")
+        place = next((one for one in rest if one in PLACES), None)
+        error = next((one for one in rest if one in ERRORS), None)
+        if not number.isdigit() or set(rest) - {*PLACES, *ERRORS} or len(rest) > 2:
+            raise ValueError(f"`{name}:{target}` is not `{name}:N[:place][:error]`")
+        if name == "approve" and place == "edit":
+            raise ValueError("an approval has no plan edit to stop")
+        if place or error:
+            place, error = place or "step", error or "rate-limit"
+        return int(number), place, error
+
+    def after_merge(self, pull):
+        """What GitHub sends after NexKit merged pull request `pull` in the run of a person's
+        approval or tick, once: the push to the base branch, the close of its issue by the
+        closing keyword, and the event of that close, which NexKit's `parents` task answers. The
+        walk's own `merge` event and a followed merge play the same."""
+        if pull in self.merges or not any(one[0] == pull for one in self.gh.merged):
+            return
+        self.merges.add(pull)
+        issue = self.issue_of(pull)
+        self.push_to_base()
+        if self.gh.issues[issue]["state"] == "open":
+            self.gh.close_issue(issue)
+        self.issue_event(issue, "closed")
+        self.drain()
+
+    def ticks(self, pull, issue):
+        """Whether a writer can tick a criterion for pull request `pull` of `issue`: the issue has
+        a plan, which a go with no plan leaves out, and the pull request has a round."""
+        plan = state.latest_plan(self.gh.comments(issue))
+        return bool(plan and self.gh.comments_matching(pull, "NexKit round "))
+
+    def act(self):
+        """After an event, sometimes a person acts, from `person_rng`: a writer approves an open
+        NexKit pull request, or ticks the plan's criterion of a pull request whose latest go or
+        fix result was unverified (`confirm`, at `CONFIRM` while one waits). GitHub then stops
+        the run that carries the action at `STOP`: an approval's `step` run, or a tick's edit run
+        or its `step` run, at even odds."""
+        rng = self.person_rng
+        pulls = self.open_pulls()
+        if not self.persons or rng.random() >= self.persons or not pulls:
+            return
+        waiting = [
+            (n, issue) for n, issue in pulls if issue in self.unverified and self.ticks(n, issue)
+        ]
+        confirm = bool(waiting) and rng.random() < CONFIRM
+        pull, issue = rng.choice(waiting if confirm else pulls)
+        place, error = None, None
+        if rng.random() < STOP:
+            place = rng.choice(PLACES) if confirm else "step"
+            error = rng.choice(ERRORS)
+        self.person("confirm" if confirm else "approve", issue, place, error, pull)
+
+    def person(self, name, issue, place, error, pull=None):
+        """A writer's approval of the open NexKit pull request of `issue`, or tick of its plan's
+        criterion, with GitHub's `error` stopping the run at `place`, or no stop. The runs that it
+        starts play, and the rules are checked. A stop counts only when its error was raised."""
+        pipe = self.pipe
+        if pull is None:
+            pull = next((n for n, one in self.open_pulls() if one == issue), None)
+        if pull is None:
+            self.note(f"{name} #{issue}: no open pull request")
+            return
+        if name == "confirm" and not self.ticks(pull, issue):
+            self.note(f"confirm #{pull} of #{issue}: no plan and round to tick")
+            return
+        failure = self.github_error(error) if error else None
+        pipe.stop_step, pipe.stopped_step, pipe.stopped_edit = None, False, False
+        self.counts[name] += 1
+        if name == "approve":
+            pipe.stop_step = ("approval ", failure) if failure else None
+            self.carry_out(reasons.approve(self.gh, pipe.cfg, pull))
+        else:
+            pipe.stop_step = ("criteria ", failure) if failure and place == "step" else None
+            pipe.tick(0, issue=issue, pull=pull, stop=failure if place == "edit" else None)
+        self.drain()
+        self.after_merge(pull)
+        pipe.stop_step = None
+        if name == "approve":
+            stop = STOPS[0] if pipe.stopped_step else None
+        else:
+            stop = STOPS[2] if pipe.stopped_step else STOPS[1] if pipe.stopped_edit else None
+        if stop:
+            self.counts[stop] += 1
+        merged = any(one[0] == pull for one in self.gh.merged)
+        shown = "merged" if merged else self.gh.pulls[pull]["state"]
+        said = f"{error} stop" if stop else "stop not reached" if error else "no stop"
+        self.note(f"{name} #{pull} of #{issue}: {said}, #{pull} {shown}")
+        pipe.check()
 
     # -- the walk ---------------------------------------------------------------------------
 
@@ -877,6 +1072,9 @@ class Walk:
         if follows is None:
             follows = {} if kinds is not None else {"waits": FOLLOW, "replies": FOLLOW}
         self.follows = follows
+        if kinds is not None:
+            # A story plays the persons it names, and no other.
+            self.persons = 0
         pipe, step = self.pipe, 0
         try:
             for step in range(1, steps + 1):
@@ -904,6 +1102,7 @@ class Walk:
                     if scheduled or (self.sweeps(before) and not paused):
                         pipe.check(quiet=True)
                 self.follow_wait()
+                self.act()
             step += 1
             self.note("the end: a scheduled run, then time moves on")
             pipe.lose.clear()

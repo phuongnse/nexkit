@@ -1,7 +1,9 @@
 """`nexkit status`: the open NexKit work in a repository and what each item waits for.
 
-Read-only. States come from the hidden markers in NexKit's comments (run comments, plan
-comments) and from GitHub's own pull request data, never from the text shown to people.
+Read-only. Each item's state, hold and waits come from the state comment of its issue, as the
+engine stored it (`### NexKit state`); status words them and decides nothing. GitHub's own pull
+request data adds what the engine cannot hold, such as a conflict. The round and run comments give
+only links, round numbers and the after-merge workflows, never a state or a reason.
 """
 
 from __future__ import annotations
@@ -15,31 +17,14 @@ from datetime import UTC, datetime
 from . import autopilot, host, item_state, scaffold
 from .config import DEFAULTS
 from .github import GitHubError
-from .maintain import is_retry
 from .route import issue_from_branch
 from .snapshot import Snapshot
-from .state import (
-    CONTINUED,
-    FAILURE,
-    NOTHING_DONE,
-    PAUSED,
-    RUNNING,
-    SUCCESS,
-    ci_wait_reason,
-    is_bot,
-    latest_plan,
-    plan_profile,
-    run_comments,
-)
+from .state import is_bot, latest_plan, plan_profile, run_comments
 
 MERGES = 5
-# Why a pull request waits as `split_waiting`, until `_split_waits_for` finds the issue above.
-SPLIT_WAIT = "its merge waits for the re-plan of a split issue above it"
 WORKERS = 8
 # The outcome of a pull request closed because its base branch already held its change.
 ON_BASE = "already_on_base"
-# The round started the next one by itself, which is queued or running.
-QUEUED = {"auto_fix", "conflict_fix", "retry", "branch_updated", "head_moved", "superseded"}
 
 
 def _runs(comments):
@@ -51,8 +36,24 @@ def _link(comment):
     return comment.get("html_url") or ""
 
 
-def issue_item(issue, comments, open_pulls):
-    """The status of an open issue that NexKit worked on, or None."""
+def _shown(doc):
+    """The state, hold and waits that the engine stored in `doc`, copied as they are. An item with
+    no state document has no state, no hold and no waits."""
+    if doc is None:
+        return {"state": None, "hold": False, "waits": []}
+    return {
+        "state": doc["state"],
+        "hold": bool(doc.get("hold")),
+        "waits": [
+            {"for": w["for"], "until": w.get("until"), "on": w.get("on")}
+            for w in doc.get("waits") or []
+        ],
+    }
+
+
+def issue_item(issue, comments, open_pulls, doc=None):
+    """The status of an open issue that NexKit worked on, or None. Its state comes from `doc`,
+    the issue's stored state document."""
     number = issue["number"]
     runs = [(c, run) for c, run in _runs(comments) if "command" in run]
     plan = latest_plan(comments)
@@ -60,128 +61,57 @@ def issue_item(issue, comments, open_pulls):
     if plan:
         record = plan_profile(plan) or {}
         item["plan"] = {"url": _link(plan), "profile": record.get("profile")}
-    if not runs:
-        if not plan:
-            return None
-        return {**item, "state": "planned", "link": _link(plan)}
-    comment, run = runs[-1]
-    item.update(link=_link(comment), run=run.get("url"), command=run.get("command"))
-    status, command = run.get("status"), run.get("command")
-    handed_on = number in open_pulls and autopilot.in_pull_request(run)
-    if handed_on:
-        # `/nexkit go` paused on its pull request's review, or waits to run it again, or
-        # carries on there: the pull request's own item says what it needs.
-        item.update(state="in_pull_request", pull=open_pulls[number])
-    elif status in (RUNNING, CONTINUED):
-        # A continued run's command runs again in a run that has not posted yet.
-        item["state"] = "planning" if command == "plan" else "implementing"
-    elif is_retry(run):
-        # Its command runs again after a transient error, once its wait has passed.
-        item.update(state="retrying", retry_at=run["resume"].get("at"))
-    elif status == PAUSED:
-        item["state"] = "paused"
-        item["resume_at"] = (run.get("resume") or {}).get("at")
-    elif status != SUCCESS:
-        item["state"] = "failed"
-    elif command == "plan":
-        item.update(state="planned", link=(item.get("plan") or {}).get("url") or item["link"])
-    elif number in open_pulls:
-        item.update(state="in_pull_request", pull=open_pulls[number])
+    if not runs and not plan:
+        return None
+    if runs:
+        comment, run = runs[-1]
+        item.update(link=_link(comment), run=run.get("url"), command=run.get("command"))
     else:
-        item["state"] = "implemented"
-    return item
+        item["link"] = _link(plan)
+    if number in open_pulls:
+        item["pull"] = open_pulls[number]
+    return {**item, **_shown(doc)}
 
 
-def _meaningful(rounds):
-    """The latest round that says something about the pull request: a round that found
-    nothing to merge does not."""
-    for comment, run in reversed(rounds):
-        if run.get("outcome") not in NOTHING_DONE:
-            return comment, run
-    return rounds[-1]
-
-
-def pull_state(run, conflicting):
-    """A pull request's state from its latest round and GitHub's mergeability."""
-    status, outcome = run.get("status"), run.get("outcome")
-    if is_retry(run):
-        return "retrying"
-    if status in (RUNNING, CONTINUED) or outcome in QUEUED:
-        return "running"
-    if status == PAUSED:
-        return "paused"
-    if conflicting:
-        return "conflicting"
-    if status == FAILURE:
-        return "blocked" if outcome == "agent_blocked" else "failed"
-    if outcome in ("ready", "merge_refused", "merge_waiting"):
-        return outcome
-    if outcome in ("merge_issue_closed", autopilot.UNTRUSTED_MERGE, autopilot.PULL_CLOSED):
-        # Checks and review passed, and a person decides the merge.
-        return "ready"
-    if outcome in (autopilot.CI_WAITING, autopilot.SPLIT_WAITING):
-        return "waiting"
-    if outcome == autopilot.HELD:
-        return "held"
-    if outcome is None:
-        # Rounds from releases before outcomes were recorded.
-        passed = run.get("checks") == "passed" and run.get("verdict") == "approve"
-        return "ready" if passed else "failing"
-    return "failing"
-
-
-def pull_item(pull, comments):
-    """The status of an open NexKit pull request. What it needs from a person is not here: it
-    comes from the stored state (`collect`)."""
-    number = pull["number"]
+def pull_item(pull, comments, doc=None):
+    """The status of an open NexKit pull request. Its state comes from `doc`, the stored state
+    document of its issue, and what it needs from a person from the stored attention
+    (`collect`). Its round comment gives the round's number, trigger and links."""
     rounds = [(c, run) for c, run in _runs(comments) if "round" in run]
-    mergeable = pull.get("mergeable")
     item = {
-        "number": number,
+        "number": pull["number"],
         "issue": issue_from_branch(pull["head"]["ref"]),
         "title": pull.get("title", ""),
         "url": pull.get("html_url", ""),
-        "conflicting": mergeable is False,
+        "conflicting": pull.get("mergeable") is False,
+        **_shown(doc),
     }
-    if not rounds:
-        item["state"] = "conflicting" if mergeable is False else "failing"
-        return item
-    comment, run = rounds[-1]
-    _, meaningful = _meaningful(rounds)
-    state = pull_state(meaningful if run.get("status") == SUCCESS else run, mergeable is False)
-    item.update(
-        state=state,
-        round=run.get("round"),
-        trigger=run.get("trigger"),
-        link=_link(comment),
-        run=run.get("url"),
-    )
-    if state == "paused":
-        item["resume_at"] = (run.get("resume") or {}).get("at")
-    if state == "retrying":
-        item["retry_at"] = run["resume"].get("at")
-    if state == "waiting" and meaningful.get("outcome") == autopilot.SPLIT_WAITING:
-        item.update(waits_for=None, reason=SPLIT_WAIT)
-    elif state == "waiting":
-        wait = meaningful.get("ci_wait") or {}
-        item.update(waits_for=wait.get("bug"), reason=ci_wait_reason(wait))
+    if rounds:
+        comment, run = rounds[-1]
+        item.update(
+            round=run.get("round"),
+            trigger=run.get("trigger"),
+            link=_link(comment),
+            run=run.get("url"),
+        )
     return item
 
 
-def _split_waits_for(gh, cfg, item):
+def _split_waits_for(gh, cfg, item, doc, attended):
     """Names the open issue above whose re-plan the pull request `item` waits for, by the walk
-    that the merge makes (`autopilot.split_above`). With none moving, the next sweep merges it.
-    A read that fails leaves the reason in words, and without autopilot, which alone retries
-    a split wait, nothing is read."""
-    if not autopilot.takes(cfg) or item.get("issue") is None:
+    that the merge makes (`autopilot.split_above`), when its stored state is `ready` or
+    `accepting` with no reason for a person (`attended` is false). It sets nothing when nothing
+    above moves. A read that fails sets nothing, and without autopilot, which alone retries a
+    split wait, nothing is read."""
+    if not autopilot.takes(cfg) or doc is None or attended or item.get("issue") is None:
+        return
+    if doc["state"] not in ("ready", "accepting"):
         return
     try:
         above = autopilot.split_above(gh, cfg, gh.issue(item["issue"]))
     except GitHubError:
         return
-    if above is None:
-        item["reason"] = "nothing above it moves now, so the next autopilot sweep merges it"
-    else:
+    if above is not None:
         why = f"its merge waits until the re-plan of #{above} above it has ended"
         item.update(waits_for=above, reason=why)
 
@@ -198,13 +128,15 @@ def _workflow_state(gh, record):
     return run.get("conclusion") or run.get("status") or "unknown"
 
 
-def merge_item(gh, pull, comments):
-    """A pull request NexKit merged, with the state of each after-merge workflow."""
-    rounds = [run for _, run in _runs(comments) if "round" in run]
-    merged = next((run for run in reversed(rounds) if run.get("outcome") == "merged"), None)
-    by_nexkit = merged is not None or is_bot((pull.get("merged_by") or {}).get("login"))
-    if not by_nexkit:
+def merge_item(gh, pull, comments, doc=None):
+    """A pull request that the App merged, whose issue is stored as `accepted`, with the state of
+    each after-merge workflow that its round recorded."""
+    if doc is None or doc["state"] != "accepted":
         return None
+    if not is_bot((pull.get("merged_by") or {}).get("login")):
+        return None
+    rounds = [run for _, run in _runs(comments) if "round" in run]
+    merged = next((run for run in reversed(rounds) if "after_merge" in run), None)
     workflows = [
         {"workflow": r.get("workflow"), "url": r.get("url"), "state": _workflow_state(gh, r)}
         for r in (merged or {}).get("after_merge") or []
@@ -219,13 +151,13 @@ def merge_item(gh, pull, comments):
     }
 
 
-def closed_item(pull, comments):
-    """A pull request NexKit closed without merging because its base branch already held
-    its change, or None for one closed otherwise."""
-    rounds = [run for _, run in _runs(comments) if "round" in run]
-    closing = next((run for run in reversed(rounds) if run.get("outcome") == ON_BASE), None)
-    if closing is None:
+def closed_item(pull, comments, doc=None):
+    """A pull request closed without merging whose issue is stored as `noChange`, because its
+    base branch already held its change, or None for one closed otherwise."""
+    if doc is None or doc["state"] != "noChange":
         return None
+    rounds = [run for _, run in _runs(comments) if "round" in run]
+    closing = next((run for run in reversed(rounds) if "on_base" in run), None)
     return {
         "number": pull["number"],
         "issue": issue_from_branch(pull["head"]["ref"]),
@@ -233,7 +165,7 @@ def closed_item(pull, comments):
         "url": pull.get("html_url", ""),
         "closed_at": pull.get("closed_at"),
         "outcome": ON_BASE,
-        "commit": closing.get("on_base"),
+        "commit": (closing or {}).get("on_base"),
     }
 
 
@@ -297,33 +229,41 @@ def collect(gh, cfg=None, merges=MERGES, workers=WORKERS, progress=None, batch=T
         pull_comments = pool.map(lambda p: gh.comments(p["number"]), pulls)
         issue_comments = list(pool.map(lambda i: gh.comments(i["number"]), issues))
         pull_states = list(pool.map(lambda p: _stored_state(gh, p), pulls))
-        pull_items = [pull_item(p, c) for p, c in zip(details, pull_comments, strict=True)]
+        issue_states = [_issue_state(c) for c in issue_comments]
+        pull_items = [
+            pull_item(p, c, d) for p, c, d in zip(details, pull_comments, pull_states, strict=True)
+        ]
         issue_items = [
-            issue_item(i, c, open_pulls) for i, c in zip(issues, issue_comments, strict=True)
+            issue_item(i, c, open_pulls, d)
+            for i, c, d in zip(issues, issue_comments, issue_states, strict=True)
         ]
         # The state document of each item that waits where a person acts: a pull request's
         # issue on the pull request, any other issue on itself.
         documents = [
             (("pull_request", p["number"]), d, p) for p, d in zip(details, pull_states, strict=True)
         ] + [
-            (("issue", i["number"]), _issue_state(c), None)
-            for i, c in zip(issues, issue_comments, strict=True)
+            (("issue", i["number"]), d, None)
+            for i, d in zip(issues, issue_states, strict=True)
             if i["number"] not in open_pulls
         ]
         candidates = closed[: merges * 2]
         if isinstance(gh, Snapshot):
             gh.read_comments(p["number"] for p in [*candidates, *unmerged])
+            gh.read_comments(issue_from_branch(p["head"]["ref"]) for p in [*candidates, *unmerged])
         merge_details = pool.map(lambda p: {**p, **gh.pull(p["number"])}, candidates)
         merge_comments = pool.map(lambda p: gh.comments(p["number"]), candidates)
+        merge_states = pool.map(lambda p: _stored_state(gh, p), candidates)
         merge_items = [
-            merge_item(gh, p, c) for p, c in zip(merge_details, merge_comments, strict=True)
+            merge_item(gh, p, c, d)
+            for p, c, d in zip(merge_details, merge_comments, merge_states, strict=True)
         ]
         closed_comments = pool.map(lambda p: gh.comments(p["number"]), unmerged)
-        closed_items = [closed_item(p, c) for p, c in zip(unmerged, closed_comments, strict=True)]
+        closed_states = pool.map(lambda p: _stored_state(gh, p), unmerged)
+        closed_items = [
+            closed_item(p, c, d)
+            for p, c, d in zip(unmerged, closed_comments, closed_states, strict=True)
+        ]
         say(f"read {len(candidates) + len(unmerged)} closed pull requests")
-    for item in pull_items:
-        if item["state"] == "waiting" and item.get("reason") == SPLIT_WAIT:
-            _split_waits_for(gh, cfg, item)
     issue_items = sorted((i for i in issue_items if i), key=lambda i: i["number"])
     pull_items.sort(key=lambda p: p["number"])
     words = {}
@@ -343,6 +283,11 @@ def collect(gh, cfg=None, merges=MERGES, workers=WORKERS, progress=None, batch=T
         for item in items:
             if (kind, item["number"]) in words:
                 item["attention"] = words[kind, item["number"]]
+    stored = {p["number"]: d for p, d in zip(details, pull_states, strict=True)}
+    for item in pull_items:
+        _split_waits_for(
+            gh, cfg, item, stored[item["number"]], ("pull_request", item["number"]) in words
+        )
     needs = [
         {"number": number, "kind": kind, "reason": reason}
         for (kind, number), reason in sorted(
@@ -464,6 +409,41 @@ def _titled(prefix, title, tail="", width=50):
     return "\n".join(lines)
 
 
+def _wait_details(item):
+    """What an item's stored waits and hold say, in words."""
+    found = []
+    for wait in item.get("waits") or []:
+        kind, until, on = wait["for"], wait.get("until"), wait.get("on")
+        if kind == "time":
+            found.append(f"runs again after {until}" if until else "runs again later")
+        elif kind == "usageLimit":
+            found.append(f"resumes after {until}" if until else "resumes after the usage limit")
+        elif kind == "githubLimit":
+            found.append(
+                f"waits for GitHub's rate limit until {until}"
+                if until
+                else "waits for GitHub's rate limit"
+            )
+        elif kind in ("baseFailure", "blocker"):
+            found.append(f"waits for #{on}" if on else "waits for another issue")
+        elif kind == "parts":
+            found.append("waits for its parts")
+        elif kind == "requiredChecks":
+            found.append(
+                f"waits for required checks until {until}" if until else "waits for required checks"
+            )
+        else:
+            found.append("waits to start")
+    if item.get("hold"):
+        found.append("held by a label")
+    return found
+
+
+def _in_brackets(details):
+    """The details of an issue line, in brackets, or nothing."""
+    return f" ({', '.join(details)})" if details else ""
+
+
 def render(data):
     """The plain text form: one line per item, then what needs a person."""
     lines = [f"NexKit status for {data['repository']}"]
@@ -477,40 +457,36 @@ def render(data):
         lines.append(f"Configuration: {source['path']} {where}")
     lines += ["", "Issues"]
     for item in data["issues"]:
-        detail = ""
-        if item["state"] == "planned" and (item.get("plan") or {}).get("profile"):
-            detail = f" (profile {item['plan']['profile']})"
-        elif item["state"] == "in_pull_request":
-            detail = f" (#{item['pull']})"
-        elif item["state"] == "paused" and item.get("resume_at"):
-            detail = f" (resumes after {item['resume_at']})"
-        elif item["state"] == "retrying" and item.get("retry_at"):
-            detail = f" (runs again after {item['retry_at']})"
+        details = []
+        if item.get("pull"):
+            details.append(f"#{item['pull']}")
+        if (item.get("plan") or {}).get("profile"):
+            details.append(f"profile {item['plan']['profile']}")
+        details += _wait_details(item)
         lines.append(
             _titled(
-                f"  #{item['number']:<5} {item['state']:<16} ",
+                f"  #{item['number']:<5} {item['state'] or 'no state':<16} ",
                 item["title"],
-                f"{detail}  {item.get('link') or item['url']}",
+                f"{_in_brackets(details)}  {item.get('link') or item['url']}",
             )
         )
     if not data["issues"]:
         lines.append("  none")
     lines += ["", "Pull requests"]
     for item in data["pull_requests"]:
-        detail = f" round {item['round']} ({item['trigger']})" if item.get("round") else ""
-        if item["state"] == "paused" and item.get("resume_at"):
-            detail += f", resumes after {item['resume_at']}"
-        if item["state"] == "retrying" and item.get("retry_at"):
-            detail += f", runs again after {item['retry_at']}"
-        if item["state"] == "waiting" and isinstance(item.get("waits_for"), int):
-            detail += f", waits for #{item['waits_for']}"
-        elif item["state"] == "waiting" and item.get("reason"):
-            detail += f", {item['reason']}"
+        details = []
+        if item.get("round"):
+            details.append(f"round {item['round']} ({item['trigger']})")
+        details += _wait_details(item)
+        if item.get("conflicting"):
+            details.append("conflicts with its base branch")
+        if isinstance(item.get("waits_for"), int):
+            details.append(f"waits for #{item['waits_for']}")
         lines.append(
             _titled(
-                f"  #{item['number']:<5} {item['state']:<16} ",
+                f"  #{item['number']:<5} {item['state'] or 'no state':<16} ",
                 item["title"],
-                f"{detail}  {item.get('link') or item['url']}",
+                f"{' ' + ', '.join(details) if details else ''}  {item.get('link') or item['url']}",
             )
         )
     if not data["pull_requests"]:
@@ -533,7 +509,7 @@ def render(data):
             commit = f", brought by {item['commit'][:7]}" if item.get("commit") else ""
             lines.append(
                 _titled(
-                    f"  #{item['number']:<5} {item['outcome']:<16} ",
+                    f"  #{item['number']:<5} {ON_BASE:<16} ",
                     item["title"],
                     f"  (the base branch already holds its change{commit})  {item['url']}",
                 )

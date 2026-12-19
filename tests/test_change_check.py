@@ -702,11 +702,10 @@ class PlanReportTests(AutopilotCase):
 
 class OutcomeTests(unittest.TestCase):
     def test_a_round_that_asked_for_no_change_says_nothing_about_the_pull_request(self):
-        from nexkit import autopilot, report, state, status
+        from nexkit import autopilot, report, state
 
         earlier, found = ("a", {"outcome": "ready"}), ("b", {"outcome": "no_change_asked"})
         self.assertEqual(autopilot._meaningful([earlier, found]), earlier)
-        self.assertEqual(status._meaningful([earlier, found]), earlier)
         self.assertIn("no_change_asked", state.UNCOUNTED)
         self.assertIn("no_change_asked", report.COMPLETED)
         self.assertIn("no_change_asked", autopilot.UNCHANGED)

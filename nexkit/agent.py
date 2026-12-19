@@ -335,6 +335,23 @@ def up_to_date(base):
     }
 
 
+def head_moved_result(checked, pull_head):
+    """The review result when the pull request's head `pull_head` differs from the checked-out
+    commit `checked`, so no agent runs; None when it does not, or when `pull_head` is unknown.
+    `report` never trusts it: it decides from its own read of the head."""
+    if not pull_head or not checked or pull_head == checked:
+        return None
+    return {
+        "stage": "review",
+        "status": "moved",
+        "error": (
+            f"The pull request's head moved to {pull_head} after the job checked out "
+            f"{checked}, so the review agent did not run."
+        ),
+        "tokens": {"input": 0, "cached": 0, "output": 0},
+    }
+
+
 def on_base(repo, base):
     """The result of a fix round whose branch, merged with `origin/<base>`, would change no
     file against it, because the base branch already holds its change: nothing to do, so

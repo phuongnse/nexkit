@@ -4162,10 +4162,9 @@ class ScenarioTests(unittest.TestCase):
     def test_a_plan_edit_that_the_rate_limit_stops_waits_and_merges(self):
         pipe = reviewed_with(self, ("met", "unverifiable"))
         before = self.comment_counts(pipe)
-        pipe.gh.comments_errors[5] = self.stopped_by_the_limit()
-        pipe.on_sleep = lambda seconds: pipe.gh.comments_errors.clear()
+        # The limit stops NexKit's own first read of the issue's comments, as the edit's run.
         # The edit's own run waits for the reset and sends the step, which merges.
-        pipe.tick(1)
+        pipe.tick(1, stop=self.stopped_by_the_limit())
         self.assertEqual(len(pipe.slept), 1)
         self.assertGreater(pipe.slept[0], 4 * 60)
         # The line shows where the person edited: on the issue.

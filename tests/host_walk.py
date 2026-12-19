@@ -129,10 +129,6 @@ NOT_FILED_UNREPORTED_PULL = (
     "that follows finds the pull request open, or its round on its way, and starts no review or "
     "round for it"
 )
-NOT_FILED_STARTED_RUN = (
-    "not filed yet: a run that has ended still holds its agent run as started, so a reply says to "
-    "wait for that run to end, and no run is left to end, so the command is refused again"
-)
 NOT_FILED_HELD_SPLIT = (
     "not filed yet: a refused `/nexkit go` on a split parent that a hold label keeps from filing "
     "its parts says to comment `/nexkit plan`, which the engine refuses in `split`, and the item "
@@ -154,12 +150,12 @@ NOT_FILED_LOST_TWICE = (
 )
 # The walks of seed 1657 below 200 that break a rule in today's host, grouped by their cause.
 # `--walk W --seed 1657 --show` plays one of them again.
-LOST_STARTS = (8, 17, 20, 29, 34, 40, 43, 50, 52, 54, 69, 81, 92, 94, 95, 104, 108, 121, 124)
-LOST_STARTS += (125, 126, 128, 130, 138, 144, 148, 151, 163, 172, 173, 181, 182, 187, 188, 199)
-UNREPORTED_WAITS = (9, 41, 64, 140, 180)
-UNREPORTED_PULLS = (22, 53, 167)
+LOST_STARTS = (8, 17, 20, 29, 34, 36, 40, 43, 50, 52, 54, 69, 81, 88, 92, 94, 95, 104, 108, 121)
+LOST_STARTS += (124, 125, 126, 128, 130, 138, 142, 144, 148, 151, 163, 172, 173, 179, 181, 182)
+LOST_STARTS += (187, 199)
+UNREPORTED_WAITS = (9, 41, 64, 86, 140, 180)
+UNREPORTED_PULLS = (22,)
 LONG_EVENTS = (58,)
-STARTED_RUNS = (70, 196)
 HELD_SPLITS = (158,)
 APPROVE_PUSHED = (12, 112, 122)
 APPROVE_CANCEL = (99,)
@@ -169,7 +165,6 @@ KNOWN = {
     **{("stuck", 1657, w): NOT_FILED_UNREPORTED_WAIT for w in UNREPORTED_WAITS},
     **{("stuck", 1657, w): NOT_FILED_UNREPORTED_PULL for w in UNREPORTED_PULLS},
     **{("loop", 1657, w): NOT_FILED_LONG_EVENT for w in LONG_EVENTS},
-    **{("step", 1657, w): NOT_FILED_STARTED_RUN for w in STARTED_RUNS},
     **{("step", 1657, w): NOT_FILED_HELD_SPLIT for w in HELD_SPLITS},
     **{("step", 1657, w): NOT_FILED_APPROVE_PUSHED for w in APPROVE_PUSHED},
     **{("step", 1657, w): NOT_FILED_APPROVE_CANCEL for w in APPROVE_CANCEL},

@@ -18,7 +18,7 @@ from nexkit import autopilot, checks, host, item_state, progress, state
 from nexkit import evidence as evidence_module
 from nexkit import maintain as maintain_module
 from nexkit.github import GitHubError
-from nexkit.maintain import maintain
+from nexkit.maintain import WAIT_INPUTS, maintain
 from nexkit.progress import StateMoved
 from nexkit.protocol.size import LONGEST
 from nexkit.report import report
@@ -60,6 +60,11 @@ NOW = datetime(2026, 11, 26, 12, 0, tzinfo=UTC)
 
 def pilot(**settings):
     return make_config(autopilot={"enabled": True, **settings})
+
+
+def pilot_with(**settings):
+    """A configuration with autopilot on and other `settings`."""
+    return make_config(autopilot={"enabled": True}, **settings)
 
 
 AUDIT_RUN = {
@@ -1669,6 +1674,87 @@ class SweepTests(AutopilotCase):
         step = autopilot.assess(self.gh, self.cfg, self.gh.issues[5], {}, now=late)
         self.assertEqual(step["state"], "waits")
         self.assertIn("longer ago than NexKit resumes runs", step["reason"])
+
+    def paused_for(self, number, minutes, command="plan"):
+        """Issue `number` with a plan that a usage limit paused, to resume `minutes` ago."""
+        self.issue(number)
+        at = (datetime.now(UTC) - timedelta(minutes=minutes)).replace(microsecond=0)
+        resume = {"command": command, "number": number, "note": "", "auto": "resume", "at": iso(at)}
+        comment = self.run_comment(number, "plan", status="paused", resume=resume)
+        comment["created_at"] = iso(at - timedelta(minutes=5))
+        self.paused(number, iso(at))
+        return at
+
+    def test_a_sweep_starts_the_waiting_run_for_a_command_more_than_15_minutes_past_its_time(self):
+        at = self.paused_for(5, 16)
+        _, [step] = autopilot.preview(self.gh, self.cfg)
+        self.assertEqual((step["state"], step["resume_overdue"]), ("active", True))
+        self.assertNotIn("person", step)
+        self.assertEqual(
+            step["reason"],
+            f"`/nexkit plan` was due at {at:%H:%M} UTC and no run has resumed it, so the sweep "
+            "starts the run that waits for paused commands",
+        )
+        lines = self.sweep()
+        self.assertEqual(self.waiting(), [""])
+        self.assertEqual([d["inputs"] for d in self.gh.dispatches], [WAIT_INPUTS])
+        self.assertEqual(
+            [line for line in lines if line.startswith("Started a run that resumes")],
+            [f"Started a run that resumes paused commands. #5: {step['reason']}."],
+        )
+        # The command stays paused, which only the waiting run changes.
+        self.assertEqual(self.started(), [])
+
+    def test_a_sweep_starts_one_waiting_run_for_every_overdue_command(self):
+        self.paused_for(5, 16)
+        self.paused_for(6, 40)
+        self.sweep()
+        self.assertEqual(self.waiting(), [""])
+
+    def test_a_sweep_starts_no_waiting_run_for_a_command_less_than_15_minutes_past_its_time(self):
+        self.paused_for(5, 14)
+        [step] = autopilot.preview(self.gh, self.cfg)[1]
+        self.assertEqual(step["state"], "active")
+        self.assertNotIn("resume_overdue", step)
+        self.sweep()
+        self.assertEqual(self.gh.dispatches, [])
+
+    def test_a_sweep_starts_no_waiting_run_for_a_command_still_to_come(self):
+        self.paused_for(5, -30)
+        self.sweep()
+        self.assertEqual(self.gh.dispatches, [])
+
+    def test_a_sweep_starts_no_waiting_run_when_the_settings_leave_the_resume_to_the_schedule(self):
+        self.paused_for(5, 20)
+        for name, cfg in (
+            (
+                "no wait",
+                pilot_with(usage_limit={"wait_minutes": 0}, retry={"wait_minutes": [0]}),
+            ),
+            ("resume off", pilot_with(usage_limit={"resume": False})),
+        ):
+            with self.subTest(name):
+                self.sweep(cfg)
+                self.assertEqual(self.gh.dispatches, [])
+                [step] = autopilot.preview(self.gh, cfg)[1]
+                self.assertNotIn("resume_overdue", step)
+
+    def test_a_sweep_starts_no_second_waiting_run_after_the_one_for_the_calls_reset(self):
+        self.paused_for(5, 20)
+        self.issue(6)
+        reset = (datetime.now(UTC) + timedelta(minutes=20)).replace(microsecond=0)
+        self.gh.rate = (autopilot.ROUND_CALLS - 1, reset)
+        self.sweep()
+        self.assertEqual(self.waiting(), [f"calls {iso(reset)}"])
+
+    def test_a_waiting_run_that_cannot_be_started_for_an_overdue_command_is_a_line_of_the_log(self):
+        self.paused_for(5, 20)
+        self.gh.dispatch_errors["nexkit.yml"] = GitHubError(403, "API rate limit exceeded")
+        lines = self.sweep()
+        self.assertTrue(
+            [line for line in lines if line.startswith("Could not start the run that resumes")]
+        )
+        self.assertEqual(self.gh.dispatches, [])
 
     def test_a_continued_run_whose_new_run_never_started_waits(self):
         self.issue(5)

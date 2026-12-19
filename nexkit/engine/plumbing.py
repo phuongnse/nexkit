@@ -43,6 +43,10 @@ class Plumbing:
         # it, by the round's action, so that a round the step takes back leaves it as it was.
         self.carried = {}
         self.issued = 0
+        # The actions that the item held when the step began, which it never gives again, even
+        # when it takes one back (a lost run): a host that stores several events as one revision
+        # leaves ids ahead of the revision, and a loss names its event after the action's id.
+        self.held = {action["id"] for action in state.get("pending") or []}
         self.waits = 0
         # The time of the event being handled: the engine reads no clock.
         self.at = None
@@ -76,9 +80,9 @@ class Plumbing:
 
     def next_action(self):
         """The id of the next action: one a withdrawn action had is never given again, nor one
-        that a pending action has, which a host that stores several events as one revision can
-        leave behind."""
-        taken = {action["id"] for action in self.s.get("pending") or []}
+        that a pending action has, nor one that the item held when the step began, which a host
+        that stores several events as one revision can leave behind."""
+        taken = self.held | {action["id"] for action in self.s.get("pending") or []}
         while True:
             self.issued += 1
             found = self.number("a", self.issued)

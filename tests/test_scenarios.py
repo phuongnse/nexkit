@@ -4605,6 +4605,62 @@ class ScenarioTests(unittest.TestCase):
         self.assertLess(pipe.elapsed, timedelta(hours=8, minutes=10))
         pipe.check(quiet=True)
 
+    def test_a_sweep_starts_the_waiting_run_that_died_and_the_command_resumes_once(self):
+        # The waiting run dies, as when GitHub's rate limit stops its job, and no schedule runs.
+        # A sweep more than 15 minutes after the due time starts the waiting run, which resumes
+        # the command. Nobody is mentioned.
+        pauses = itertools.count()
+
+        def script(pipe, inputs):
+            if inputs["command"] == "plan":
+                return plan()
+            if inputs["command"] == "go" and next(pauses) < 1:
+                at = autopilot.iso(datetime.now(UTC) + timedelta(minutes=30))
+                limit = "You've hit your session limit"
+                return {
+                    "agent": {
+                        "status": "paused",
+                        "error": f"Claude hit the account's usage limit: {limit}",
+                        "limit": limit,
+                        "resume_at": at,
+                        "reset_known": True,
+                    }
+                }
+            return done()
+
+        pipe = Pipeline(self, config(), script)
+        pipe.issue(5)
+        autopilot.request(pipe.gh, "nexkit.yml", "main")
+        while pipe.gh.dispatches[pipe.handled]["inputs"]["command"] != "resume":
+            pipe.drain_one()
+        # The waiting run never carries out its task.
+        pipe.handled += 1
+        pipe.drain()
+        self.assertEqual(pipe.gh.run_comments(5)[-1]["run"]["status"], "paused")
+        self.assertEqual([c for c, _, _ in pipe.played].count("go"), 1)
+        # A sweep 10 minutes after the time starts nothing: a waiting run may still carry it.
+        before = len(pipe.gh.dispatches)
+        pipe.later(timedelta(minutes=40))
+        autopilot.request(pipe.gh, "nexkit.yml", "main")
+        pipe.drain()
+        self.assertEqual(
+            [d["inputs"]["command"] for d in pipe.gh.dispatches[before:]], ["autopilot"]
+        )
+        self.assertEqual([c for c, _, _ in pipe.played].count("go"), 1)
+        # A sweep 20 minutes after the time starts the waiting run, which resumes the command.
+        pipe.later(timedelta(minutes=10))
+        autopilot.request(pipe.gh, "nexkit.yml", "main")
+        pipe.drain()
+        self.assertEqual(pipe.waits, [["step"]])
+        self.assertEqual([c for c, _, _ in pipe.played].count("go"), 2, pipe.played)
+        self.assertEqual(pipe.gh.run_comments(5)[1]["run"]["status"], "continued")
+        self.assertEqual(pipe.gh.issues[5]["state"], "closed")
+        # Only the notice that the milestone is done mentions the owner.
+        mentions = [c["body"] for c in pipe.gh.comments(5) if "@" in c["body"]]
+        self.assertEqual(len(mentions), 1)
+        self.assertIn("nexkit:autopilot-done", mentions[0])
+        pipe.check(quiet=True)
+
     def test_a_new_command_ends_the_chain_of_waiting_runs_for_a_far_reset(self):
         pauses = itertools.count()
 

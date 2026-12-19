@@ -190,8 +190,10 @@ step starts `/nexkit plan` and sends nothing. A lost `/nexkit go` whose round pu
 request, whose stored state therefore holds a pending `runChecks` for that open pull request,
 starts `/nexkit review` on it instead, which `route` accepts where it refuses a go. So does a
 `/nexkit fix` whose report a GitHub rate limit stopped, after its round pushed its commit. The
-ids hold the stored count (`lost-<n>-<count>`, `lost-tick-<n>-<count>`), so the sweep's preview and
-the step run send the same ones and the engine counts each loss once. The host gives the waits of
+ids hold the id of the pending action that the loss ends (`lost-<n>-<action id>`,
+`lost-tick-<n>-<action id>`), which the engine never gives twice, so the sweep's preview and the
+step run send the same ones, the engine counts each loss once, and a loss after work ended is no
+repeat of an earlier one. The host gives the waits of
 each loss (`lostWaits`): the first only for a start that may run only once more (the record's
 `once`), none for a person's command, so that both wait for a person, with no tokens made up.
 What counts as lost stays `autopilot`'s, as does the choice of autopilot's record.
@@ -6557,9 +6559,9 @@ def lost_again(
     of the command, a `time` or limit wait (`pauses.PAUSES`) and no attention that asks for a
     person, as after a loss that it counted or a transient error or limit that it waited out,
     gets only the tick of that wait once it is due, and before then the step says when autopilot
-    starts the command again and nothing is sent. Its tick has the id `lost-tick-<n>-<count>`
-    after a counted loss, and `lost-wait-tick-<n>-<until>` otherwise, since the engine takes an
-    id once. The run that the loss answers is the command's own, or the only run
+    starts the command again and nothing is sent. Its tick has the id
+    `lost-wait-tick-<n>-<until>`, counted loss or not, since the engine takes an id once and the
+    wait's end is its own. The run that the loss answers is the command's own, or the only run
     that the state holds. A review that a branch update started, whose update the state still
     holds as pending, since only that review stores its result, gets the update's result first,
     with the pull request's head now (`lost-updated-<pull>-<old head>`), so that the loss answers
@@ -6572,22 +6574,24 @@ def lost_again(
     stored state holds only a pending `runChecks` for an open pull request, which its round
     published (`_published_pull`), goes on as `/nexkit review` on that pull request, since
     `route` refuses `/nexkit go` on an issue whose pull request is open; the loss is counted and
-    the start limited as for a lost review. The ids hold the stored count:
-    `lost-<n>-<count>` and
-    `lost-tick-<n>-<count>`, so that the sweep's preview and the step run send the same ones.
+    the start limited as for a lost review. The ids hold the id of the pending action that the loss
+    ends: `lost-<n>-<action id>` and `lost-tick-<n>-<action id>`, so that the sweep's preview and
+    the step run send the same ones. The engine never gives an action id twice, so a loss after
+    work ended, when the count started again, is no repeat of an earlier one. A review that only a
+    branch update started is named after the update's id.
 
     With `limit`, an aware time, a GitHub rate limit stopped the run's report and resets then
     (`autopilot._rate_limit`). The `actionLost` then carries `limit`, with `for` `githubLimit`, so
     the engine stores a `githubLimit` wait until the reset, counting no loss and keeping a
     person's command theirs, and its tick follows
     once that wait ends (`lost-limit-<n>-<reset>` and `lost-limit-tick-<n>-<reset>`: a limit
-    leaves the count as it was, so the usual ids would match a later loss that the engine then
-    ignores). A wait still to come gives the step `pause`, built from the wait that the engine
-    stored (`until`, `for`), which `autopilot.pause_limited` shows as a paused run that resumes
-    at the reset, and a wait that ended starts the command at once. A person's `/nexkit go` that
-    published its pull request goes on as a review as well, and so does a `/nexkit fix` that
-    pushed its commit, whose checks the stored state still waits for, since `route` refuses a fix
-    while the item waits for them, since its start again is no longer
+    counts no loss and may leave the same run pending, so the usual ids would match a later loss
+    of that run that the engine then ignores). A wait still to come gives the step `pause`, built
+    from the wait that the engine stored (`until`, `for`), which `autopilot.pause_limited` shows
+    as a paused run that resumes at the reset, and a wait that ended starts the command at once.
+    A person's `/nexkit go` that published its pull request goes on as a review as well, and so
+    does a `/nexkit fix` that pushed its commit, whose checks the stored state still waits for,
+    since `route` refuses a fix while the item waits for them, since its start again is no longer
     left to them. A stored state with no pending run to lose ignores `limit` and decides as above.
     The host gives the engine the waits of this loss (`lostWaits`): all of autopilot's, only the
     first for a start that may run only once more (the record's `once`), none for a person's
@@ -6664,7 +6668,6 @@ def lost_again(
         sent_asked = [None]
 
         def row(state):
-            count = ((state or {}).get("again") or {}).get("lost", 0)
             asked = _pending_of(state or {}, stage)
             sent_asked[:] = [asked]
             both = (state or {}).get("pending") or []
@@ -6702,7 +6705,10 @@ def lost_again(
                 lost_id, name = f"lost-limit-{number}-{reset}", f"lost-limit-tick-{number}-{reset}"
                 found_limit = {"limit": {"reset": reset, "for": "githubLimit"}}
             else:
-                lost_id, name = f"lost-{number}-{count}", f"lost-tick-{number}-{count}"
+                # The id of the action that the loss ends, which the engine never gives twice,
+                # so a later loss, after work ended and the count started again, has its own.
+                ref = (old if updated else asked or pending or updating)["id"]
+                lost_id, name = f"lost-{number}-{ref}", f"lost-tick-{number}-{ref}"
                 found_limit = {}
             lost = _event(
                 "actionLost",
@@ -6756,11 +6762,7 @@ def lost_again(
             return _lost_waits(
                 issue, shown, what, autopilot.parse_iso(wait["until"]), extra, counted
             )
-        # Without a counted loss the count gives no id the engine has not taken, so the wait's
-        # end names the tick.
-        name = f"lost-tick-{number}-{tries}"
-        if not counted:
-            name = f"lost-wait-tick-{number}-{wait['until']}"
+        name = f"lost-wait-tick-{number}-{wait['until']}"
         tick = _event("tick", number, usage.iso(now), name, wait="w1.1")
         kept = decide_all(
             gh, cfg, number, _hold_row(number, label, tick), wait=wait["for"], **options

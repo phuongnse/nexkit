@@ -23,6 +23,7 @@ from nexkit.maintain import (
     resume_due,
     resume_one,
     resume_paused,
+    resume_with_waits,
     wait_for_paused,
     waited_for,
 )
@@ -1117,6 +1118,100 @@ class PausedRunTests(unittest.TestCase):
         lines = resume_due(self.gh, cfg, "nexkit.yml", "main", now)
         self.assertEqual(lines, ["Started a run that waits for the next paused command."])
         self.assertEqual([d["inputs"] for d in self.gh.dispatches], [WAIT_INPUTS])
+
+    def stopped_reads(self, *errors):
+        """Make the first GitHub reads of the waiting run raise `errors`, one for each call,
+        and the ones after them pass."""
+        failures = list(errors)
+        read = self.gh.recent_comments
+
+        def recent(since):
+            if failures:
+                raise failures.pop(0)
+            return read(since)
+
+        self.gh.recent_comments = recent
+
+    def waiting_run(self, **options):
+        """Run `resume_with_waits` at 04:41 on a clock that `sleep` moves; the waits it slept."""
+        clock = [datetime(2026, 10, 11, 4, 41, tzinfo=UTC)]
+        slept = []
+
+        def sleep(seconds):
+            slept.append(seconds)
+            clock[0] += timedelta(seconds=seconds)
+
+        lines = resume_with_waits(
+            self.gh, make_config(), "nexkit.yml", "main", clock=lambda tz: clock[0], sleep=sleep
+        )
+        return lines, slept
+
+    def test_a_waiting_run_that_a_rate_limit_stops_waits_for_the_reset_and_resumes(self):
+        self.paused(5, 1)  # due at 04:40
+        reset = datetime(2026, 10, 11, 4, 46, tzinfo=UTC)
+        self.stopped_reads(GitHubError(403, "API rate limit exceeded", reset=reset))
+        with redirect_stderr(io.StringIO()) as err:
+            lines, slept = self.waiting_run()
+        self.assertEqual(slept, [301])
+        self.assertIn("API rate limit exceeded", err.getvalue())
+        self.assertEqual(lines, ["Sent a resume step to #5: /nexkit plan is due."])
+        self.assertEqual([d["inputs"]["command"] for d in self.gh.dispatches], ["step"])
+
+    def test_a_waiting_run_that_a_server_error_stops_waits_five_minutes_and_resumes(self):
+        self.paused(5, 1)
+        self.stopped_reads(GitHubError(502, "Bad gateway"))
+        with redirect_stderr(io.StringIO()):
+            lines, slept = self.waiting_run()
+        self.assertEqual(slept, [301])
+        self.assertEqual(lines, ["Sent a resume step to #5: /nexkit plan is due."])
+        self.assertEqual([d["inputs"]["command"] for d in self.gh.dispatches], ["step"])
+        # A rate limit that gave no reset waits as long.
+        self.gh.dispatches.clear()
+        self.stopped_reads(GitHubError(429, "slow down"))
+        with redirect_stderr(io.StringIO()):
+            self.assertEqual(self.waiting_run()[1], [301])
+
+    def test_a_waiting_run_that_is_stopped_twice_ends_with_a_line_and_no_exception(self):
+        self.paused(5, 1)
+        self.stopped_reads(GitHubError(502, "Bad gateway"), GitHubError(403, "rate limit hit"))
+        with redirect_stderr(io.StringIO()):
+            lines, slept = self.waiting_run()
+        self.assertEqual(slept, [301])
+        self.assertEqual(len(lines), 1)
+        self.assertIn("stopped again at GitHub API 403: rate limit hit", lines[0])
+        self.assertIn("next sweep", lines[0])
+        self.assertFalse(self.gh.dispatches)
+
+    def test_a_reset_too_far_away_is_not_waited_for_in_the_job(self):
+        self.paused(5, 1)
+        reset = datetime(2026, 10, 11, 5, 27, tzinfo=UTC)  # 46 minutes after 04:41
+        self.stopped_reads(GitHubError(403, "API rate limit exceeded", reset=reset))
+        lines, slept = self.waiting_run()
+        self.assertEqual(slept, [])
+        self.assertEqual(len(lines), 1)
+        self.assertIn("too far away", lines[0])
+        self.assertFalse(self.gh.dispatches)
+
+    def test_a_refusal_that_is_no_rate_limit_still_fails_the_waiting_run(self):
+        self.paused(5, 1)
+        self.stopped_reads(GitHubError(403, "Resource not accessible by integration"))
+        with self.assertRaises(GitHubError):
+            self.waiting_run()
+        self.stopped_reads(GitHubError(502, "Bad gateway"), GitHubError(404, "Not found"))
+        with redirect_stderr(io.StringIO()), self.assertRaises(GitHubError):
+            self.waiting_run()
+
+    def test_the_resume_task_of_maintain_waits_after_a_stop_too(self):
+        self.paused(5, 1)
+        self.stopped_reads(GitHubError(500, "Server error"))
+        task = {"action": "maintain", "task": "resume"}
+        with (
+            mock.patch("nexkit.maintain.time.sleep") as sleep,
+            redirect_stderr(io.StringIO()),
+        ):
+            lines = maintain(self.gh, task, make_config(), workflow="n.yml", ref="main")
+        sleep.assert_called_once()
+        self.assertEqual(lines, ["Sent a resume step to #5: /nexkit plan is due."])
 
     def test_the_chain_of_waiting_runs_ends_with_the_last_paused_run(self):
         now = datetime(2026, 10, 11, 0, 0, tzinfo=UTC)

@@ -64,7 +64,9 @@ from .state import (
     plan_comments,
     read_state,
     render_run,
+    run_body,
     run_comments,
+    with_run,
 )
 from .usage import PAUSE_WINDOW, iso, parse_iso
 
@@ -684,25 +686,42 @@ def _resume(gh, cfg, comment, number, run, now, workflow, ref):
     }
     if not _engine_resumes(gh, cfg, run, number, now, comment, lines, inputs):
         return lines
+    # The record comes first: the comment shows the run as continued, with the command it is
+    # about to start, so a job that dies before the dispatch leaves it for a sweep (`_handed_on`).
+    comments = gh.comments(number)
+    base = run_body(comments, comment)
+    continued = {k: v for k, v in run.items() if k != "resume"}
+    continued.update(status=CONTINUED, next=inputs)
+    target = "" if inputs["number"] == str(number) else f" on #{inputs['number']}"
+
+    def note(link):
+        if resume.get("retry"):
+            return (
+                f"Started `/nexkit {inputs['command']}`{target} again in {link}: run again "
+                f"{resume['retry']} after a transient error."
+            )
+        return pauses.resumed_note(key, f"`/nexkit {inputs['command']}`{target}", link)
+
+    unlinked = with_run(base, continued, note("a new run"))
+    progress.save_run(gh, number, comment["id"], unlinked, comments)
     try:
         started = dispatches.send(gh, workflow, ref, inputs, dispatches.RESUME)
     except GitHubError as exc:
-        # The record stays, so the next resume or scheduled run tries again.
         lines.append(f"Could not resume /nexkit {inputs['command']} on #{number}: {exc}")
+        try:
+            # The paused comment goes back as it was, so a later resume tries again.
+            progress.save_run(gh, number, comment["id"], base)
+        except GitHubError as error:
+            lines.append(
+                f"Could not put the paused run of #{number} back: {error}. It stays continued "
+                "with the command, which a sweep starts again."
+            )
         return lines
-    del run["resume"]
-    # The run that continues it, which a sweep starts once more when it never starts.
-    run.update(status=CONTINUED, next=inputs)
-    link = f"[a new run]({started['url']})" if started.get("url") else "a new run"
-    target = "" if inputs["number"] == str(number) else f" on #{inputs['number']}"
-    if resume.get("retry"):
-        note = (
-            f"Started `/nexkit {inputs['command']}`{target} again in {link}: run again "
-            f"{resume['retry']} after a transient error."
-        )
-    else:
-        note = pauses.resumed_note(key, f"`/nexkit {inputs['command']}`{target}", link)
-    progress.edit_run(gh, number, comment, run, note)
+    run.clear()
+    run.update(continued)
+    if started.get("url"):
+        link = f"[a new run]({started['url']})"
+        progress.save_run(gh, number, comment["id"], with_run(base, continued, note(link)))
     lines.append(f"Resumed /nexkit {inputs['command']} on #{inputs['number']}.")
     return lines
 

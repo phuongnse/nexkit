@@ -32,9 +32,11 @@ The engine still decides each start, and an engine that refuses one leaves the i
 
 ### A command starts once
 
-The issue's record holds the command, the issue or pull request it runs on, and the newest NexKit run comment on both when it started. A run that starts posts a new run comment, and the `step` run that starts a command records it. The sweep waits for its `step` runs to end, so the next sweep sends no second `step`, which would replace a command waiting in the issue's queue. Until then the issue counts as in progress, and nothing else starts on it.
+The issue's record holds the command, the issue or pull request it runs on, and the newest NexKit run comment on both when it started. A run that starts posts a new run comment. The `step` run that starts a command stores that record before it dispatches the command, and adds the run's link after. The sweep waits for its `step` runs to end, so the next sweep sends no second `step`, which would replace a command waiting in the issue's queue. Until then the issue counts as in progress, and nothing else starts on it.
 
 A command that posted no run comment starts again when its workflow run ended without running it. That happens when `route` refused it, a newer run in its group replaced it, or GitHub created no job for it.
+
+A command whose dispatch failed after its record was stored starts again too, once `autopilot.lost_after_minutes` have passed, since its record holds no link. The base-branch wait that its start ended stays ended.
 
 It starts again with the same note: at once, then 30, 60 and 120 minutes after its last start. An outage wastes nothing. When the fifth start does not run either, the issue waits for a person, with a reason that names the outage. A sweep notices a refused or replaced command at once (see [What starts a sweep](#what-starts-a-sweep)).
 

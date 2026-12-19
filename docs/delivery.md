@@ -171,9 +171,9 @@ over the version or the changelog.
   Then the session moves this repository's pin to the release, and its pull request lists the
   commands that close the milestones above. The owner runs them after the merge, which ends the
   release.
-- A failure that a release shows in real use, here or in another repository, is fixed on `main`
-  and ships as a patch release through the same steps. The fix adds the scenario or walk that
-  shows its kind, so the sandbox shows the next case before a release.
+- A failure that a release shows in real use, here or in another repository, ships its fix in a
+  patch release, through a release pull request and its prereleases like any other. That fix
+  comes with a sandbox scenario or a walk that plays its kind of failure.
 - Publishing a release or a prerelease runs `release.yml`, which builds `Dockerfile`, publishes the
   engine's image `ghcr.io/phuongnse/nexkit-engine:X.Y.Z`, or `X.Y.Z-rc.N` for a prerelease, and
   attaches the [conformance suite](engine.md#conformance) that the image passed. It refuses a tag

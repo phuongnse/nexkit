@@ -1,6 +1,6 @@
 # D24. A release ships after its prerelease passed the sandbox, and NexKit's own repository pins releases only
 
-Status: **Proposed**
+Status: **Agreed**
 
 ## Context
 

@@ -10,8 +10,9 @@ import copy
 import json
 import textwrap
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
 
-from . import autopilot, host, item_state
+from . import autopilot, host, item_state, scaffold
 from .config import DEFAULTS
 from .github import GitHubError
 from .maintain import is_retry
@@ -356,6 +357,12 @@ def collect(gh, cfg=None, merges=MERGES, workers=WORKERS, progress=None, batch=T
         "recent_closed": [c for c in closed_items if c][:merges],
         "needs_person": needs,
     }
+    schedule = schedule_item(gh)
+    if schedule:
+        data["schedule"] = schedule
+        if schedule["problem"]:
+            reason = schedule["problem"]
+            data["needs_person"].append({"number": None, "kind": "workflow", "reason": reason})
     if cfg.get("autopilot", {}).get("enabled"):
         say("looking at what the next autopilot sweep does")
         data["autopilot"] = autopilot_item(gh, cfg)
@@ -365,6 +372,36 @@ def collect(gh, cfg=None, merges=MERGES, workers=WORKERS, progress=None, batch=T
             reason = f"autopilot.dependabot opens no issues: {problem}"
             data["needs_person"].append({"number": None, "kind": "setting", "reason": reason})
     return data
+
+
+def schedule_item(gh, now=None):
+    """The state of the NexKit workflow and of its newest scheduled run, with the problem
+    when there is one, or None when GitHub cannot say."""
+    name = scaffold.WORKFLOW_NAME
+    try:
+        found = gh.workflow(name)
+        branch = gh.default_branch()
+        text = gh.file_text(scaffold.WORKFLOW_PATH, branch)
+        runs = gh.workflow_runs(name, branch, 1, event="schedule")
+    except GitHubError:
+        return None
+    if not isinstance(found, dict):
+        return None
+    last = scaffold.github_time(runs[0].get("created_at")) if runs else None
+    ok, message = scaffold.schedule_finding(
+        gh.repository,
+        found.get("state"),
+        last,
+        scaffold.github_time(found.get("created_at")),
+        scaffold.schedule_every(text or ""),
+        now or datetime.now(UTC),
+    )
+    return {
+        "workflow": name,
+        "state": found.get("state"),
+        "last_scheduled_run": runs[0].get("created_at") if runs else None,
+        "problem": None if ok else message,
+    }
 
 
 def _autopilot_needs(data):

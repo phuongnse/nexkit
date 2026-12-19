@@ -207,6 +207,8 @@ The job that sent a waiting run checks that GitHub started it, and sends it once
 
 `nexkit init` writes the schedule, and `nexkit doctor` warns when it is missing. GitHub runs scheduled workflows when it can, so a scheduled run can come hours late. A schedule run with nothing to resume runs only the workflow's `item` job and the pipeline's `route` and `maintain`. It takes well under a minute and runs no agent. To check less often, change the `cron` line, for example to `"23 */3 * * *"`.
 
+`nexkit doctor` and `nexkit status` report a workflow that GitHub or a person disabled, and a schedule that has not run for three of its own intervals: three hours for the hourly line, nine for `"23 */3 * * *"`, three days for a daily one. See [A scheduled run does not come](troubleshooting.md#no-scheduled-run-of-nexkityml-since).
+
 ## Transient errors
 
 Transient errors covers a run that stops for a reason outside the work, such as an overloaded API or a lost runner. [Failure handling](failure-handling.md#failure-handling) says what counts. A key that the API itself refuses is not transient: that stop waits for a person at once.

@@ -404,6 +404,7 @@ class FakeGitHub:
         self.blockers = defaultdict(list)  # issue number -> numbers of issues that block it
         self.open_milestones = []
         self.workflow_history = {}  # workflow file -> its runs, oldest first
+        self.workflow_states = {}  # workflow file -> GitHub's workflow object
         self.jobs = {}  # run id, or (run id, attempt) -> jobs
         self.attempts = {}  # (run id, attempt) -> conclusion; others: the run's own
         self.annotations = {}  # job id -> its annotations
@@ -846,6 +847,11 @@ class FakeGitHub:
         if run_id not in self.runs:
             raise GitHubError(404, "Not Found")
         return self.runs[run_id]
+
+    def workflow(self, name):
+        if name not in self.workflow_states:
+            raise GitHubError(404, "Not Found")
+        return self.workflow_states[name]
 
     def workflow_runs(self, workflow, branch, limit=5, event=None):
         found = [r for r in self.workflow_history.get(workflow, []) if r["head_branch"] == branch]

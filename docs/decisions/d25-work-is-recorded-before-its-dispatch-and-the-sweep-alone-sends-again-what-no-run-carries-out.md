@@ -1,6 +1,6 @@
 # D25. Work is recorded before its dispatch, and the sweep alone sends again what no run carries out
 
-Status: **Proposed**
+Status: **Agreed**
 
 ## Context
 

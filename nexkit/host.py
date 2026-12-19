@@ -3955,10 +3955,11 @@ def command(
     that base commit stops: `route` drops such a repeat before the engine is asked, so it never
     reaches here and the stored state stays) is counted here, by its own run in the item's group:
     the run sends the observation that the head conflicts through `base_moved` with `write`, named
-    `dispatch-<run id>`, with the configuration's policies and `conflicts.auto_resolve` on, as the
-    push run previewed it, and stores the answer, the round marked under way and the fix round
-    pending, which the engine counts when its agent's result is stored. The round starts only
-    when the engine answers one (`fix`), and `refused` otherwise;
+    `dispatch-<run id>`, with the configuration's policies, and stores the answer, the round
+    marked under way and the fix round pending, which the engine counts when its agent's result
+    is stored. The round starts only when the engine answers one (`fix`), and `refused`
+    otherwise: with `conflicts.auto_resolve` turned off since the dispatch, the engine leaves the
+    conflict to a person (`conflictsToPerson`);
     `route` then ends the run with no reply (`conflict_refusal` gives the reason for the log).
     The review that follows a branch update (`updated`, which `route` sets for a `review`
     dispatch whose `auto` input names `carry` and neither `resumed` nor `retry`) stores that
@@ -4172,12 +4173,6 @@ def _latest_round(gh, pull):
     return rounds[-1] if rounds else {}
 
 
-def _asked(cfg):
-    """The configuration as the push run asked the engine about a base move: a conflict round
-    or an update of the branch is automatic, whatever the configuration says."""
-    return {**cfg, "conflicts": {**cfg["conflicts"], "auto_resolve": True}}
-
-
 def _conflict_round(gh, cfg, item, change, found, why=None):
     """`fix` when the engine answers a conflict round on the observation that `change`, the
     pull request's `{"id", "version"}`, conflicts with its base branch, which it stores as a
@@ -4198,7 +4193,6 @@ def _conflict_round(gh, cfg, item, change, found, why=None):
         False,
         write=True,
         name=_dispatch_id(found),
-        found_policies=policies(_asked(cfg)),
         why=why,
     )
     return "fix" if answer == "round" else "refused"
@@ -4215,11 +4209,12 @@ def _branch_updated(gh, cfg, item, change, found, empty=False, why=None):
     (`accept_answer`): only its result is sent. After the push run's update
     (`maintain.stop_superseded`) nothing is pending, so the run first tells the engine that the
     head the stopped round checked (the latest round comment's, which records the update) is behind
-    its base, as the push run previewed it, and the engine answers the update. The stopped
+    its base, and the engine answers the update under the configuration's policies. The stopped
     round's count is given back with that observation (`base_moved`). Where the engine answers no
-    update, the new head is sent as an observation and the checks run only as the engine asks for
-    them. None, so that the dispatch carries out what is pending, for a run that sent these events
-    already, and when the latest round does not record an update from another head. When it is
+    update, as it does with `conflicts.auto_resolve` off, no update is counted: the new head is
+    sent as an observation and the checks run only as the engine asks for them. None, so that
+    the dispatch carries out what is pending, for a run that sent these events already, and when
+    the latest round does not record an update from another head. When it is
     `refused`, `why`, a list, gets the engine's reason for the last answer, which it leaves out
     for these events, so the entry is None."""
     name = _dispatch_id(found)
@@ -4249,7 +4244,6 @@ def _branch_updated(gh, cfg, item, change, found, empty=False, why=None):
             True,
             write=True,
             name=name,
-            found_policies=policies(_asked(cfg)),
         )
         if answer != "update":
             seen = {**head_observed(item, pull, version), "id": f"{name}-head", "empty": empty}

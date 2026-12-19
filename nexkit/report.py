@@ -2675,6 +2675,12 @@ def _engine_refused(target, message, error):
     return "merge_refused", f"{message}\n\n**What unblocks it:** {textutil.ended(unblocks)}"
 
 
+UNSWEPT_CHECKS_TEXT = (
+    "Required checks have not passed yet, and no autopilot sweep looks at this issue to merge "
+    "the pull request once they pass."
+)
+
+
 def _refused(gh, cfg, target, row, message, exc, workflow, default_branch, after_move=False):
     """(outcome, message) after GitHub refused the merge: a conflict round for a conflict,
     or a person once the rounds are used up, as the engine decides (`host.accept_answer`),
@@ -2682,8 +2688,9 @@ def _refused(gh, cfg, target, row, message, exc, workflow, default_branch, after
     at the first try or while the merge waits (see `_required_failed`), an update of a
     branch that is behind with a review of the new commit, `merge_waiting` for required
     checks that have not passed yet on a head that is not behind, which autopilot's next
-    sweeps merge, and otherwise `merge_refused` for a person, also for a branch that is behind
-    with `conflicts.auto_resolve` off. GitHub's data decides: the response's status, the pull
+    sweeps merge, or a person as the engine decides when no sweep looks at the issue, and
+    otherwise `merge_refused` for a person, also for a branch that is behind with
+    `conflicts.auto_resolve` off. GitHub's data decides: the response's status, the pull
     request, the base branch's required checks and the head's checks. The error's text
     counts only for required checks that have not reported on a `blocked` pull request, when
     the data cannot say. What
@@ -2768,6 +2775,19 @@ def _refused(gh, cfg, target, row, message, exc, workflow, default_branch, after
     unreported = not complete and state == "blocked" and CHECKS_PENDING.search(str(exc))
     if state != "behind" and (pending or unreported):
         if not _swept(gh, cfg, target["issue"]):
+            # Only a person clears this wait, and the engine stores it (`acceptRefused`).
+            from .host import Refused, Unfit
+
+            try:
+                end = _engine_accept(
+                    gh, cfg, target, "needsPerson", UNSWEPT_CHECKS_TEXT, before, at
+                )
+                if end != "person":
+                    raise Unfit(
+                        f"The engine answers {end!r} to required checks that no sweep looks at."
+                    )
+            except Refused as error:
+                return _engine_refused(target, message, error)
             line = "Required checks have not passed yet. Merge it once they pass."
             names = ", ".join(textutil.inline(name) for name in pending[:5])
             target["found"] = {

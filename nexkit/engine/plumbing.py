@@ -392,9 +392,10 @@ class Plumbing:
         """Start the count of runs again after a transient stop afresh."""
         self.forget_again("transient")
 
-    def forget_lost(self):
-        """Start the count of starts again of lost work afresh, with what goes with it."""
-        self.forget_again("lost", "once", "person")
+    def forget_lost(self, person=True):
+        """Start the count of starts again of lost work afresh, with what goes with it: the
+        person's mark too, unless `person` is false."""
+        self.forget_again("lost", "once", *(["person"] if person else []))
 
     def keep_person(self):
         """A person's run that waits keeps its mark, which the action alone would lose across

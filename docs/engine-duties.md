@@ -109,6 +109,8 @@ The protocol is built for delivery at least once, in any order a host's queues g
   Work that a person started, and the rest of that round, which carries `by: "person"` on its
   actions, waits for a person at once when lost, and so does a run of a person's that waits after a
   usage limit or a transient stop, unless the event carries a limit's reset (below) or `startAgain`.
+  A branch update of a person's round carries no `by` of its own, and keeps the round a person's:
+  the checks that follow it carry `by: "person"` again.
 
   A host may send `startAgain: true` on `actionLost` (protocol 1.4) when it wants a person's lost
   agent run or lost checks of the state that runs them to start again. They start again as the same

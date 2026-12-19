@@ -9891,11 +9891,12 @@ class LostAgainTest(TestCase):
         gh.add_pull(6, 5)
         return gh
 
-    def stored(self, gh, command, count=0):
+    def stored(self, gh, command, count=0, by=None):
         """Store the state that comes before the loss of `command`: the item waits for the run
         that it started, with `count` earlier losses of it counted, as the engine leaves it. A
         fix or review round is on pull request 6's head, and its agent run is the engine's
-        pending action of the command's stage (`engine_run`)."""
+        pending action of the command's stage (`engine_run`). With `by`, the pending action
+        carries it, as the engine marks a person's work."""
         seed(gh, self.CFG, 5, now=self.NOW)
         stage = {"plan": "plan", "go": "implement", "fix": "fix"}.get(command)
         version = gh.pull(6)["head"]["sha"] if command in ("fix", "review") else None
@@ -9911,6 +9912,8 @@ class LostAgainTest(TestCase):
         else:
             run = {"id": "a2.1", "next": None, "kind": "runChecks"}
             fields["pending"] = [{**run, "changeVersion": version}]
+        if by:
+            fields["pending"] = [{**a, "by": by} for a in fields["pending"]]
         return restate(gh, 5, **fields)
 
     def lost(self, command="plan", target=5, tries=0, now=None, at=None, **kwargs):
@@ -9918,7 +9921,7 @@ class LostAgainTest(TestCase):
         policies) that reached `step`."""
         gh = kwargs.pop("gh", None) or self.github()
         if not kwargs.pop("unstored", False):
-            self.stored(gh, command, tries)
+            self.stored(gh, command, tries, by=kwargs.pop("by", None))
         record = {"command": command, "target": target, "at": at or self.AT}
         record.update(kwargs.pop("record", {}))
         fields = {"command": command, "target": target, "note": "", "remember": {}}
@@ -10073,12 +10076,13 @@ class LostAgainTest(TestCase):
 
     def test_a_persons_command_waits_for_that_person_at_its_first_loss(self):
         stale = {"number": 6, "comment": 9}
-        found, requests = self.lost("fix", 6, 0, extra={"stale": stale}, person=True)
+        found, requests = self.lost("fix", 6, 0, extra={"stale": stale}, person=True, by="person")
         self.assertEqual(found["state"], "waits")
         self.assertEqual(found["reason"], autopilot.person(host.outage_do(6), self.WHAT))
         self.assertEqual(found["stale"], stale)
-        self.assertEqual(requests[0][2]["lostWaits"], [])
-        found, _ = self.lost("fix", 6, 0, person=True)
+        # The engine fails the person's action itself: the host sends the configuration's waits.
+        self.assertEqual(requests[0][2]["lostWaits"], [0, 30, 60, 120])
+        found, _ = self.lost("fix", 6, 0, person=True, by="person")
         self.assertIsNone(found)
 
     def test_a_hold_label_is_sent_and_a_held_restart_answers_held(self):
@@ -10235,6 +10239,215 @@ class LostAgainTest(TestCase):
         found = autopilot._again(self.github(), None, self.ISSUE, {}, self.NOW, self.WHAT, fields)
         self.assertEqual(found["state"], "waits")
         self.assertIn("refused to decide", found["reason"])
+
+
+class PersonLostAgainTest(TestCase):
+    """A person's command that was lost waits for that person, as the engine's own rule decides:
+    the host sends the configuration's `lostWaits`, and the engine fails the lost action since it
+    carries `by: "person"` and no `startAgain` comes (`Again.restarts`). Each state is built by
+    the engine's events, from a writer's request, so the pending actions carry `by` as they do in a
+    real run. A branch update of the round, which carries no `by` of its own, keeps the person's
+    mark (`again.person`), so the checks after it are still the person's."""
+
+    CFG = make_config(autopilot={"enabled": True})
+    NOW = datetime(2099, 1, 1, 12, 0, tzinfo=UTC)
+    AT = "2099-01-01T11:50:00Z"
+    ISSUE = {"number": 5, "title": "Add it"}
+    WHAT = "the run ended without a report"
+    WRITER = {"id": "octocat", "role": "decides"}
+    VERSION = "a" * 40
+
+    @staticmethod
+    def example(kind, name):
+        return json.loads((host.protocol.ROOT / "examples" / kind / name).read_text())
+
+    def github(self, pull):
+        gh = FakeGitHub()
+        gh.add_issue(5, title="Add it")
+        if pull:
+            gh.add_pull(6, 5)
+        seed(gh, self.CFG, 5)
+        return gh
+
+    def request(self, what):
+        return host._event(
+            "requested",
+            5,
+            None,
+            f"request-{what}",
+            what=what,
+            by=self.WRITER,
+            note="",
+            plan=None,
+            automatic=False,
+        )
+
+    def finished(self, ident, result, version=None):
+        return host._event(
+            "actionFinished", 5, None, ident, action=None, changeVersion=version, result=result
+        )
+
+    def agent(self, stage, version=None):
+        output = self.example("results", f"{stage}.json")
+        result = {**host.AGENT, "changeVersion": version, "output": output}
+        return self.finished(f"{stage}-done", result, version)
+
+    def published(self, ident, version, acts=None):
+        done = self.example("actions", "publish.result.json")
+        done["change"] = {"id": "6", "version": version}
+        done["observed"] = {**done["observed"], "changeId": "6", "version": version}
+        return self.finished(ident, done, acts)
+
+    def passed(self, version):
+        checks = self.example("actions", "runChecks.result.json")
+        checks["checks"][0].update(passed=True, signature=None)
+        return self.finished("checks-done", checks, version)
+
+    def go_published(self):
+        """A person's `/nexkit go` whose round published its pull request: its checks are
+        pending."""
+        gh = self.github(False)
+        stepped(gh, self.CFG, 5, self.request("go"))
+        stepped(gh, self.CFG, 5, self.agent("implement"))
+        gh.add_pull(6, 5)
+        stepped(gh, self.CFG, 5, self.published("published", self.VERSION), kind="publish")
+        return gh
+
+    def fix_pushed(self):
+        """A person's `/nexkit fix` whose round pushed its commit: its checks are pending."""
+        gh = self.github(True)
+        version = stepped(gh, self.CFG, 5, self.request("fix"))["change"]["version"]
+        stepped(gh, self.CFG, 5, self.agent("fix", version))
+        stepped(gh, self.CFG, 5, self.published("pushed", version), kind="publish")
+        return gh
+
+    def review_run(self):
+        """A person's `/nexkit review` whose checks passed: its review run is pending."""
+        gh = self.github(True)
+        version = stepped(gh, self.CFG, 5, self.request("review"))["change"]["version"]
+        stepped(gh, self.CFG, 5, self.passed(version), kind="runChecks")
+        return gh
+
+    def pending(self, gh):
+        """The pending agent run or checks of item 5, which a loss ends."""
+        doc = item_state.read(gh, 5)[1]
+        [action] = [a for a in doc["pending"] if a["kind"] in ("runAgent", "runChecks")]
+        return action
+
+    def lost(self, gh, command, target, limit=None, now=None, **kwargs):
+        """The step of the person's loss of `command`, and the (state, event, policies) that
+        reached `step`."""
+        record = {"command": command, "target": target, "at": self.AT}
+        fields = {"command": command, "target": target, "note": "", "remember": {}}
+        with mock.patch.object(host, "step", wraps=host.step) as sent:
+            found = host.lost_again(
+                gh,
+                self.CFG,
+                self.ISSUE,
+                record,
+                now or self.NOW,
+                self.WHAT,
+                fields,
+                person=True,
+                write=True,
+                limit=limit,
+                **kwargs,
+            )
+        return found, [call.args for call in sent.call_args_list]
+
+    def assert_waits_for_the_person(self, gh, command, target):
+        """The pending run carries `by: "person"`, and its loss, decided under the configuration's
+        own waits, fails the item with the reason `outage`, so that it waits for the person."""
+        self.assertEqual(self.pending(gh).get("by"), "person")
+        found, requests = self.lost(gh, command, target, extra={"stale": {"number": 6}})
+        waits = host.policies(self.CFG)["lostWaits"]
+        self.assertEqual(waits, [0, 30, 60, 120])
+        self.assertEqual([sent["lostWaits"] for _, _, sent in requests], [waits])
+        self.assertEqual(requests[0][1]["kind"], "actionLost")
+        doc = item_state.read(gh, 5)[1]
+        self.assertEqual(doc["state"], "failed")
+        self.assertEqual(doc["attention"]["reason"], "outage")
+        self.assertIsNone(doc.get("again"))
+        pull = target if command in ("fix", "review") else None
+        self.assertEqual(found["state"], "waits")
+        self.assertEqual(found["reason"], autopilot.person(host.outage_do(pull), self.WHAT))
+
+    def test_a_lost_plan_waits_for_the_person(self):
+        gh = self.github(False)
+        stepped(gh, self.CFG, 5, self.request("plan"))
+        self.assert_waits_for_the_person(gh, "plan", 5)
+
+    def test_a_lost_go_waits_for_the_person(self):
+        gh = self.github(False)
+        stepped(gh, self.CFG, 5, self.request("go"))
+        self.assert_waits_for_the_person(gh, "go", 5)
+
+    def test_a_lost_go_whose_checks_wait_waits_for_the_person(self):
+        gh = self.go_published()
+        self.assertEqual(self.pending(gh)["kind"], "runChecks")
+        self.assert_waits_for_the_person(gh, "go", 5)
+
+    def test_a_lost_go_whose_checks_a_rate_limit_stopped_goes_on_as_the_persons_review(self):
+        gh = self.go_published()
+        reset = self.NOW + timedelta(hours=1)
+        found, _ = self.lost(gh, "go", 5, limit=reset)
+        self.assertEqual(found["state"], "active")
+        self.assertIn("`/nexkit review`", found["reason"])
+        doc = item_state.read(gh, 5)[1]
+        self.assertEqual(doc["state"], "checking")
+        self.assertEqual(doc["again"], {"person": True})
+        [wait] = [w for w in doc["waits"] if w["for"] == "githubLimit"]
+        self.assertEqual(wait["until"], autopilot.iso(reset))
+        # At the reset the review that the pause names starts, and its checks run again as the
+        # person's.
+        found, _ = self.lost(gh, "review", 6, limit=reset, now=reset + timedelta(minutes=1))
+        self.assertEqual((found["state"], found["command"]), ("start", "review"))
+        self.assertEqual(self.pending(gh).get("by"), "person")
+
+    def test_a_lost_fix_waits_for_the_person(self):
+        gh = self.github(True)
+        stepped(gh, self.CFG, 5, self.request("fix"))
+        self.assert_waits_for_the_person(gh, "fix", 6)
+
+    def test_a_lost_fix_whose_checks_wait_waits_for_the_person(self):
+        gh = self.fix_pushed()
+        self.assertEqual(self.pending(gh)["kind"], "runChecks")
+        self.assert_waits_for_the_person(gh, "fix", 6)
+
+    def test_a_lost_review_waits_for_the_person(self):
+        gh = self.github(True)
+        stepped(gh, self.CFG, 5, self.request("review"))
+        self.assertEqual(self.pending(gh)["kind"], "runChecks")
+        self.assert_waits_for_the_person(gh, "review", 6)
+
+    def test_a_lost_review_run_waits_for_the_person(self):
+        gh = self.review_run()
+        self.assertEqual(self.pending(gh)["kind"], "runAgent")
+        self.assert_waits_for_the_person(gh, "review", 6)
+
+    def test_checks_after_a_branch_update_of_a_persons_go_are_still_the_persons(self):
+        self.CFG = make_config(autopilot={"enabled": True}, conflicts={"auto_resolve": True})
+        gh = self.go_published()
+        behind = host._event(
+            "changeObserved",
+            5,
+            None,
+            "behind",
+            changeId="6",
+            version=self.VERSION,
+            conflicts=False,
+            merged=False,
+            empty=False,
+            behind=True,
+            base="main",
+        )
+        stepped(gh, self.CFG, 5, behind, kind="runChecks")
+        pending = item_state.read(gh, 5)[1]["pending"]
+        [update] = [a for a in pending if a["kind"] == "updateChange"]
+        self.assertNotIn("by", update)
+        updated = self.published("updated", "b" * 40, self.VERSION)
+        stepped(gh, self.CFG, 5, updated, kind="updateChange")
+        self.assert_waits_for_the_person(gh, "go", 5)
 
 
 class StoredStopsTest(HostCase):

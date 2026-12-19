@@ -39,6 +39,7 @@ from tests.support import (
     play_steps,
     play_sweep,
     prompt_texts,
+    saved_before_dispatch,
     store_steps,
     under_way,
 )
@@ -5801,6 +5802,55 @@ class CIWaitTests(AutopilotCase):
         # The engine holds the update as pending until the review's run reports its result.
         doc = item_state.read(self.gh, 5)[1]
         self.assertIn("updateChange", [a["kind"] for a in doc["pending"]])
+
+    def test_the_review_after_an_update_is_sent_only_after_its_records_hold_it(self):
+        pull = self.open_pull(5, 10)
+        self.assertEqual(self.report_round(5, pull)["outcome"], "ci_waiting")
+        self.ci_run("success", 52)
+        self.gh.compares[(self.gh.branch_sha("main"), self.HEAD)] = {"behind_by": 1}
+        seen = saved_before_dispatch(self.gh, pull)
+        records = []
+        dispatch = self.gh.dispatch
+
+        def looking(workflow, ref, inputs, run_details=False):
+            if inputs["command"] == "review":
+                records.append(autopilot.find_record(self.gh.comments(5))[1])
+            return dispatch(workflow, ref, inputs, run_details=run_details)
+
+        self.gh.dispatch = looking
+        self.sweep(self.resolving())
+        review = {"command": "review", "number": str(pull), "note": "", "auto": "true,carry"}
+        # The latest round holds the review, and the issue's record names it without a link.
+        self.assertEqual(seen, [(review, True)])
+        [record] = records
+        self.assertEqual((record["command"], record["target"]), ("review", pull))
+        self.assertEqual(record["auto"], "true,carry")
+
+    def test_a_review_after_an_update_that_github_refuses_stays_recorded_for_a_sweep(self):
+        pull = self.open_pull(5, 10)
+        self.assertEqual(self.report_round(5, pull)["outcome"], "ci_waiting")
+        self.ci_run("success", 52)
+        self.gh.compares[(self.gh.branch_sha("main"), self.HEAD)] = {"behind_by": 1}
+        dispatch = self.gh.dispatch
+
+        def refusing(workflow, ref, inputs, run_details=False):
+            if inputs["command"] == "review":
+                raise GitHubError(502, "Bad gateway")
+            return dispatch(workflow, ref, inputs, run_details=run_details)
+
+        self.gh.dispatch = refusing
+        lines = self.sweep(self.resolving())
+        self.assertEqual(self.gh.updated, [(pull, self.HEAD)])
+        self.assertTrue(any("Its record stays" in line for line in lines), lines)
+        self.assertEqual(self.reviews(), [])
+        # The issue's record holds `/nexkit review` on the pull request, with no link.
+        record = autopilot.find_record(self.gh.comments(5))[1]
+        self.assertEqual((record["command"], record["target"]), ("review", pull))
+        self.assertNotIn("url", record)
+        # The latest round holds the review too, and nobody is asked.
+        [round_] = self.gh.run_comments(pull)
+        self.assertEqual(round_["run"]["next"]["command"], "review")
+        self.assertNotIn("attention", round_["run"])
 
     def test_a_head_that_conflicts_when_the_wait_ends_follows_the_conflict_policy(self):
         pull = self.open_pull(5, 10)

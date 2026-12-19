@@ -11,14 +11,13 @@ import subprocess
 import tempfile
 import unittest
 import zipfile
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
 from nexkit import agent, autopilot, cli, host, item_state, protocol, status
 from nexkit.github import GitHubError, run_url
 from nexkit.maintain import (
-    PUSH_STOP_FAILED_REASON,
     is_conflicting,
     maintain,
     resolve_conflicts,
@@ -226,6 +225,33 @@ class SweepTests(unittest.TestCase):
         # The base branch moves: a new round.
         self.gh.branches["main"] = "e" * 40
         self.assertEqual(self.swept(), ["6"])
+
+    def test_a_sweeps_conflict_round_is_sent_only_after_its_comment_holds_it(self):
+        self.round(6, 1, status="success", outcome="ready")
+        seen = saved_before_dispatch(self.gh, 6)
+        self.assertEqual(self.swept(), ["6"])
+        [(inputs, recorded)] = seen
+        self.assertEqual(inputs["auto"], "conflicts")
+        self.assertTrue(recorded)
+
+    def test_a_sweeps_conflict_round_that_github_refuses_is_logged_and_sent_again_once(self):
+        self.round(6, 1, status="success", outcome="ready")
+        self.gh.dispatch_errors["nexkit.yml"] = GitHubError(503, "Service Unavailable")
+        self.assertEqual(self.swept(), [])
+        run = self.gh.run_comments(6)[-1]["run"]
+        self.assertEqual((run["conflicts_started"], run["next"]["auto"]), (BASE_SHA, "conflicts"))
+        del self.gh.dispatch_errors["nexkit.yml"]
+        # Within `autopilot.lost_after_minutes` the round may still be on its way.
+        self.assertEqual(self.swept(), [])
+        self.assertEqual(self.gh.dispatches, [])
+        # Once the comment is older, the same base commit is sent again, and only once.
+        self.gh.issue_comments[6][-1]["updated_at"] = iso(datetime.now(UTC) - timedelta(minutes=31))
+        self.assertEqual(self.swept(), ["6"])
+        self.assertEqual(self.gh.run_comments(6)[-1]["run"]["conflicts_resent"], BASE_SHA)
+        self.assertEqual(self.gh.branch_sha("main"), BASE_SHA)
+        self.gh.issue_comments[6][-1]["updated_at"] = iso(datetime.now(UTC) - timedelta(minutes=31))
+        self.assertEqual(self.swept(), [])
+        self.assertEqual(len(self.gh.dispatches), 1)
 
     def test_a_failed_round_gets_no_conflict_round_from_a_sweep(self):
         # The engine's rule: an item whose round failed waits for
@@ -556,6 +582,23 @@ class SupersededTests(unittest.TestCase):
         self.assertEqual(self.sweep(), [])
         self.assertEqual(len(rounds_started(self.gh)), 1)
 
+    def test_a_stopped_round_sends_its_conflict_round_only_after_its_comment_holds_it(self):
+        self.gh.pulls[6]["mergeable"] = False
+        seen = saved_before_dispatch(self.gh, 6)
+        self.sweep()
+        [(inputs, recorded)] = seen
+        self.assertEqual(inputs["auto"], "conflicts")
+        self.assertTrue(recorded)
+
+    def test_a_stopped_round_keeps_its_conflict_round_for_a_sweep_when_github_refuses_it(self):
+        self.gh.pulls[6]["mergeable"] = False
+        self.gh.dispatch_errors["nexkit.yml"] = GitHubError(503, "Service Unavailable")
+        [line] = self.sweep()
+        self.assertIn("Started an automatic round on #6", line)
+        run = self.latest()["run"]
+        self.assertEqual((run["outcome"], run["next"]["auto"]), ("superseded", "conflicts"))
+        self.assertNotIn("attention", run)
+
     def push(self, sha=NEW_HEAD):
         """A push to the pull request's branch, as the run that `route` sends to `maintain`
         handles it."""
@@ -610,6 +653,16 @@ class SupersededTests(unittest.TestCase):
         run = self.latest()["run"]
         self.assertEqual((run["status"], run["outcome"]), ("success", "superseded"))
         self.assertEqual(counted(self.gh, 5), 1)
+
+    def test_a_stopped_round_sends_the_review_after_its_update_only_after_its_comment_holds_it(
+        self,
+    ):
+        self.in_job(50, "review")
+        self.behind()
+        seen = saved_before_dispatch(self.gh, 6)
+        self.sweep()
+        review = {"command": "review", "number": "6", "note": "", "auto": "true,carry"}
+        self.assertEqual(seen, [(review, True)])
 
     def test_a_push_during_the_checks_stops_the_round_and_starts_the_review_of_the_new_head(self):
         [line] = self.push()
@@ -680,14 +733,25 @@ class SupersededTests(unittest.TestCase):
         )
         self.assertEqual(self.latest()["run"]["status"], "running")
 
-    def test_a_push_that_finds_no_review_to_start_ends_the_round_as_stop_failed(self):
+    def test_a_push_that_finds_no_review_to_start_keeps_the_round_superseded_for_a_sweep(self):
         with mock.patch.object(self.gh, "dispatch", side_effect=GitHubError(503, "down")):
             [line] = self.push()
-        self.assertIn("NexKit could not start the review of the new head", line)
+        # The review is refused, not raised: the round keeps it as `next`, mentions nobody and a
+        # sweep sends it again.
+        self.assertIn("round 3 reviews it", line)
         run = self.latest()["run"]
-        self.assertEqual((run["status"], run["outcome"]), ("failure", "stop_failed"))
-        self.assertEqual(run["attention"], PUSH_STOP_FAILED_REASON)
+        self.assertEqual((run["status"], run["outcome"]), ("success", "superseded"))
+        self.assertEqual(
+            run["next"], {"command": "review", "number": "6", "note": "", "auto": "true,pushed"}
+        )
+        self.assertNotIn("attention", run)
         self.assertEqual(self.gh.cancelled, [50])
+
+    def test_a_push_sends_its_review_only_after_its_comment_holds_it(self):
+        seen = saved_before_dispatch(self.gh, 6)
+        self.push()
+        review = {"command": "review", "number": "6", "note": "", "auto": "true,pushed"}
+        self.assertEqual(seen, [(review, True)])
 
     def test_a_closed_pull_request_and_a_fork_stop_nothing(self):
         self.gh.pulls[6]["state"] = "closed"
@@ -1829,6 +1893,8 @@ class MergeRefusalTests(RoundCase):
         # Its round comment, posted as it reports, records the start, so the sweep at its
         # end does not start the round twice.
         self.assertEqual(self.gh.run_comments(6)[-1]["run"]["conflicts_started"], "f" * 40)
+        # The comment was posted just now: the fake dates a new comment long ago.
+        self.gh.issue_comments[6][-1]["updated_at"] = iso(datetime.now(UTC))
         [sweep] = [d for d in self.gh.dispatches if d["inputs"]["command"] == "autopilot"]
         with mock.patch("nexkit.maintain.time.sleep"):
             maintain(

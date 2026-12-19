@@ -3779,17 +3779,18 @@ def start(gh, step, workflow, ref, now=None, cfg=None):
     # counts a round when it ends, so nothing is counted here.
     undo = _end_wait(gh, target) if step.get("count") or step.get("end_wait") else None
     record = _start_record(gh, step)
+    sends = [(inputs, dispatches.START)]
     if step.get("update"):
         try:
-            failed = _update_then_review(gh, cfg, step, workflow, ref, undo)
+            sends, failed = _update_then_review(gh, cfg, step, workflow, ref, undo)
         except GitHubError:
             if undo:
                 undo()
             raise
         if failed:
             return failed
-        _save_record(gh, step, record, _start_text(step), now)
-        return f"Started /nexkit {command} on #{target}: {logged(step['reason'])}."
+        # The record holds the review, which a sweep sends again when it never ran.
+        record["auto"] = sends[0][0]["auto"]
     try:
         stored = _save_record(gh, step, record, _start_text(step), now)
     except GitHubError:
@@ -3797,26 +3798,30 @@ def start(gh, step, workflow, ref, now=None, cfg=None):
         if undo:
             undo()
         raise
-    try:
-        started = dispatches.send(gh, workflow, ref, inputs, dispatches.START)
-    except GitHubError as exc:
-        # The record carries the work, so the end of the wait stays and a sweep sends it again.
-        return (
-            f"Could not start /nexkit {command} on #{target}: {logged(str(exc))}. Its record "
-            "stays, so a sweep starts it again after `autopilot.lost_after_minutes`."
-        )
-    if started.get("url"):
-        _link_record(gh, step["number"], stored, _start_text(step, started["url"]), started["url"])
+    for sent, kind in sends:
+        try:
+            started = dispatches.send(gh, workflow, ref, sent, kind)
+        except GitHubError as exc:
+            # The record carries the work, so the end of the wait stays and a sweep sends it again.
+            return (
+                f"Could not start /nexkit {command} on #{target}: {logged(str(exc))}. "
+                "Its record stays, so a sweep starts it again after "
+                "`autopilot.lost_after_minutes`."
+            )
+        if started.get("url"):
+            text = _start_text(step, started["url"])
+            _link_record(gh, step["number"], stored, text, started["url"])
     return f"Started /nexkit {command} on #{target}: {logged(step['reason'])}."
 
 
 def _update_then_review(gh, cfg, step, workflow, ref, undo):
     """Bring the branch of the pull request that `step` targets up to date with its base on
     GitHub and start `/nexkit review` on the new commit, as the engine asked (`updateChange`),
-    which `maintain.update_branch` carries out; the latest round's run records it. An update
-    that GitHub refuses takes the end of the wait back and goes to the engine, which hands the
-    pull request to a person (`host.update_failed`). Returns None, or a line for the log
-    saying why nothing started."""
+    which `maintain.update_branch` carries out; the latest round's comment stores the review as
+    its `next`. An update that GitHub refuses takes the end of the wait back and goes to the
+    engine, which hands the pull request to a person (`host.update_failed`). It sends nothing:
+    it returns (the review to send as `(inputs, kind)` once the records hold it, the line for
+    the log saying why nothing started, or None)."""
     # `maintain` and `host` import this module.
     from .host import Refused, update_failed
     from .maintain import update_branch
@@ -3826,7 +3831,10 @@ def _update_then_review(gh, cfg, step, workflow, ref, undo):
     rounds = [(comment, run) for comment, run in run_comments(comments) if "round" in run]
     comment, row = rounds[-1] if rounds else (None, {})
     target = {"pr": pull, "head": step["head"], "base": step["base"]}
-    why = update_branch(gh, target, row, cfg["conflicts"]["max_rounds"], workflow, ref, left=True)
+    sends = []
+    why = update_branch(
+        gh, target, row, cfg["conflicts"]["max_rounds"], workflow, ref, left=True, sends=sends
+    )
     if why:
         if undo:
             undo()
@@ -3834,10 +3842,11 @@ def _update_then_review(gh, cfg, step, workflow, ref, undo):
             update_failed(gh, cfg, step["number"], pull, why, write=True)
         except Refused as error:
             why = f"{why} {error}"
-        return f"Could not update pull request #{pull} from `{step['base']}`: {logged(why)}"
+        return [], f"Could not update pull request #{pull} from `{step['base']}`: {logged(why)}"
     if comment is not None:
+        # The latest round holds the review as its `next` before it is sent.
         edit_run(gh, pull, comment, row, comments=comments)
-    return None
+    return sends, None
 
 
 def close_pull(gh, pull, text):

@@ -593,26 +593,6 @@ class OutcomeCase(ReportCase):
         self.gh.pulls[6]["mergeable"] = False
         return self.stop_sweep(cfg)
 
-    def stop_failed_pushed(self):
-        """A push moves the branch of a pull request whose round is in its checks, and GitHub
-        refuses the dispatch of the review of the new head."""
-        cfg = self.superseded()
-        self.gh.pulls[6]["head"]["sha"] = "f" * 40
-        refused = mock.patch.object(self.gh, "dispatch", side_effect=GitHubError(503, "down"))
-        with refused, mock.patch("nexkit.maintain.time.sleep"):
-            lines = maintain(
-                self.gh,
-                {"action": "maintain", "task": "pushed", "pr": 6},
-                cfg,
-                workflow="nexkit.yml",
-                ref="main",
-            )
-        self.assertTrue(lines[0].startswith("#6: NexKit stopped this round"), lines)
-        run = self.gh.run_comments(6)[-1]["run"]
-        self.assertEqual((run["status"], run["outcome"]), ("failure", "stop_failed"))
-        self.assertEqual(run["attention"], maintain_module.PUSH_STOP_FAILED_REASON)
-        return Stop(run, None, cfg, pull=6, reply=run["attention"], again="review")
-
     def base_close_failed(self):
         """A pull request whose base branch already holds its change, that GitHub refuses to
         close, as `OnBaseTests.setUp` builds it."""
@@ -811,7 +791,6 @@ REASONS = {
     "paused, not resumed": "paused",
     "stop failed, behind the base branch": "stop_failed_behind",
     "stop failed, conflicting": "stop_failed_conflicting",
-    "stop failed, branch moved": "stop_failed_pushed",
     "close of a pull request refused": "base_close_failed",
     "status: stored conflict, no round left": "stored_conflict",
 }
@@ -840,7 +819,6 @@ SITES = {
         "close of a pull request refused"
     ],
     ("maintain", "STOP_FAILED_REASON", "person", "<expr>", 0): list(STOP_FAILED),
-    ("maintain", "PUSH_STOP_FAILED_REASON", "person", "<expr>", 0): ["stop failed, branch moved"],
     ("report", "<module>", "do", "BLOCKED_NOTHING_PULL_DO", 0): [
         "blocked, nothing to answer, on a pull request"
     ],

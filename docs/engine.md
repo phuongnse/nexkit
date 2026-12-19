@@ -266,25 +266,29 @@ adapter's tests and the answers as what its adapter carries out.
   The change that raises it adds a step, which the engine runs before it checks the request, and
   keeps the old schema, which a host checks a stored document of that version against.
 
-  The state document is at schema version 8. Version 2 adds the optional `waitingChange`,
+  The state document is at schema version 9. Version 2 adds the optional `waitingChange`,
   version 3 adds the optional `requirementsChanged`, version 4 adds the optional `reviseSplits`
   under `policies`, version 5 (protocol 1.10) adds the optional `cause` under `attention`,
   version 6 (protocol 1.10) adds `githubLimit` to `waits[].for`, version 7 (protocol 1.10)
   adds the optional `toCount` and `conflictRound` under `rounds` and version 8 (protocol 1.10)
-  adds `closeRefused` to `attention.cause`, so a valid version 1 to 7 document is a version 8
-  one apart from its version.
+  adds `closeRefused` to `attention.cause` and version 9 adds the optional `partsStated`. A valid
+  version 1 to 7 document is a version 8 one apart from its version.
+
+  The engine sets `partsStated` when it takes a split that a writer stated. The step from 8 to 9 changes data: it sets it on a document that waits in `split` on
+  its parts with none being filed, since an older document cannot say who made its split and a
+  split taken as stated is never planned again. Any other document gets no flag.
 
   The earlier schemas are kept as
   `nexkit/protocol/v1/state.1.json`, `state.2.json`, `state.3.json`, `state.4.json`, `state.5.json`,
-  `state.6.json` and `state.7.json`, and the step is `protocol.current_state`: it checks a document against its
+  `state.6.json`, `state.7.json` and `state.8.json`, and the step is `protocol.current_state`: it checks a document against its
   own schema and raises it one version at a time.
 
   The engine runs the step on the state of a `step` or `prompt` request, and NexKit's host when it
   reads a stored state comment. A document that breaks its own schema, such as a version 1 one that
   holds `waitingChange`, a version 2 one that holds `requirementsChanged`, a version 3 one whose
   policies hold `reviseSplits`, a version 4 one whose attention holds `cause`, a version 5 one
-  that holds a `githubLimit` wait, a version 6 one whose rounds hold `toCount` or `conflictRound` or a
-  version 7 one whose attention holds cause `closeRefused`, is refused.
+  that holds a `githubLimit` wait, a version 6 one whose rounds hold `toCount` or `conflictRound`,
+  a version 7 one with cause `closeRefused` or a version 8 one with `partsStated`, is refused.
 
   The engine and a host check any other document against the current schema, so a document of a
   version that no step leads from, a later one included, is refused and an engine rolled back never

@@ -1,0 +1,63 @@
+{
+  "note": "A split that a writer stated with `/nexkit split` is never planned again: a writer's comment or edit leaves it waiting on its parts, and the parts' ends still count. The same comment on a split the engine made plans it again (autopilot-a-split-is-planned-again).",
+  "policies": {
+    "planApproval": "autoWhenClean",
+    "splits": true,
+    "reviseSplits": true
+  },
+  "steps": [
+    {
+      "event": {
+        "kind": "created"
+      },
+      "state": "new",
+      "changed": true
+    },
+    {
+      "event": {
+        "kind": "partEnded",
+        "part": "6",
+        "state": "accepted",
+        "stated": [
+          "6",
+          "7"
+        ]
+      },
+      "state": "split",
+      "changed": true,
+      "expect": {
+        "partsStated": true,
+        "parts.0.state": "accepted",
+        "parts.1.item": "7"
+      }
+    },
+    {
+      "event": {
+        "kind": "commented"
+      },
+      "state": "split",
+      "changed": false,
+      "actions": []
+    },
+    {
+      "event": {
+        "kind": "textChanged"
+      },
+      "state": "split",
+      "changed": false,
+      "actions": []
+    },
+    {
+      "event": {
+        "kind": "partEnded",
+        "part": "7",
+        "state": "accepted"
+      },
+      "state": "accepted",
+      "changed": true,
+      "actions": [
+        "close"
+      ]
+    }
+  ]
+}

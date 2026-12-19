@@ -112,6 +112,17 @@ def example(name):
     return json.loads((EXAMPLES / name).read_text())
 
 
+def stepped_to_9(old):
+    """`old`, a stored document of version 1 to 8, as `current_state` leaves it: version 9, with
+    `partsStated` on a split that waits on its parts with none being filed."""
+    stated = (
+        old["state"] == "split"
+        and bool(old["parts"])
+        and not any(action["kind"] == "createParts" for action in old["pending"])
+    )
+    return {**old, "schemaVersion": 9, **({"partsStated": True} if stated else {})}
+
+
 class ProtocolTest(unittest.TestCase):
     def test_every_event_and_action_of_the_page_has_a_schema_and_no_other(self):
         self.assertEqual(protocol.names("events"), table_names("Events"))
@@ -179,85 +190,122 @@ class ProtocolTest(unittest.TestCase):
         self.assertIs(stepped, old)
         self.assertIn("location is missing", " ".join(problems))
 
-    def test_a_state_document_of_version_1_steps_to_version_8(self):
+    def test_a_state_document_of_version_1_steps_to_version_9(self):
         folder = HERE / "golden" / "state" / "v1"
         for path in sorted(folder.glob("*.json")):
             with self.subTest(path.name):
                 old = json.loads(path.read_text())
                 stepped, problems = protocol.current_state(old)
                 self.assertEqual(problems, [])
-                self.assertEqual(stepped, {**old, "schemaVersion": 8})
+                self.assertEqual(stepped, stepped_to_9(old))
                 self.assertEqual(protocol.check(stepped, "state.schema.json"), [])
                 self.assertEqual(old["schemaVersion"], 1)
 
-    def test_a_state_document_of_version_2_steps_to_version_8(self):
+    def test_a_state_document_of_version_2_steps_to_version_9(self):
         folder = HERE / "golden" / "state" / "v2"
         for path in sorted(folder.glob("*.json")):
             with self.subTest(path.name):
                 old = json.loads(path.read_text())
                 stepped, problems = protocol.current_state(old)
                 self.assertEqual(problems, [])
-                self.assertEqual(stepped, {**old, "schemaVersion": 8})
+                self.assertEqual(stepped, stepped_to_9(old))
                 self.assertEqual(protocol.check(stepped, "state.schema.json"), [])
                 self.assertEqual(old["schemaVersion"], 2)
 
-    def test_a_state_document_of_version_3_steps_to_version_8(self):
+    def test_a_state_document_of_version_3_steps_to_version_9(self):
         folder = HERE / "golden" / "state" / "v3"
         for path in sorted(folder.glob("*.json")):
             with self.subTest(path.name):
                 old = json.loads(path.read_text())
                 stepped, problems = protocol.current_state(old)
                 self.assertEqual(problems, [])
-                self.assertEqual(stepped, {**old, "schemaVersion": 8})
+                self.assertEqual(stepped, stepped_to_9(old))
                 self.assertEqual(protocol.check(stepped, "state.schema.json"), [])
                 self.assertEqual(old["schemaVersion"], 3)
 
-    def test_a_state_document_of_version_4_steps_to_version_8(self):
+    def test_a_state_document_of_version_4_steps_to_version_9(self):
         folder = HERE / "golden" / "state" / "v4"
         for path in sorted(folder.glob("*.json")):
             with self.subTest(path.name):
                 old = json.loads(path.read_text())
                 stepped, problems = protocol.current_state(old)
                 self.assertEqual(problems, [])
-                self.assertEqual(stepped, {**old, "schemaVersion": 8})
+                self.assertEqual(stepped, stepped_to_9(old))
                 self.assertEqual(protocol.check(stepped, "state.schema.json"), [])
                 self.assertEqual(old["schemaVersion"], 4)
 
-    def test_a_state_document_of_version_5_steps_to_version_8(self):
+    def test_a_state_document_of_version_5_steps_to_version_9(self):
         folder = HERE / "golden" / "state" / "v5"
         for path in sorted(folder.glob("*.json")):
             with self.subTest(path.name):
                 old = json.loads(path.read_text())
                 stepped, problems = protocol.current_state(old)
                 self.assertEqual(problems, [])
-                self.assertEqual(stepped, {**old, "schemaVersion": 8})
+                self.assertEqual(stepped, stepped_to_9(old))
                 self.assertEqual(protocol.check(stepped, "state.schema.json"), [])
                 self.assertEqual(old["schemaVersion"], 5)
 
-    def test_a_state_document_of_version_6_steps_to_version_8(self):
+    def test_a_state_document_of_version_6_steps_to_version_9(self):
         folder = HERE / "golden" / "state" / "v6"
         for path in sorted(folder.glob("*.json")):
             with self.subTest(path.name):
                 old = json.loads(path.read_text())
                 stepped, problems = protocol.current_state(old)
                 self.assertEqual(problems, [])
-                self.assertEqual(stepped, {**old, "schemaVersion": 8})
+                self.assertEqual(stepped, stepped_to_9(old))
                 self.assertEqual(protocol.check(stepped, "state.schema.json"), [])
                 self.assertEqual(old["schemaVersion"], 6)
 
-    def test_a_state_document_of_version_7_steps_to_version_8(self):
+    def test_a_state_document_of_version_7_steps_to_version_9(self):
         folder = HERE / "golden" / "state" / "v7"
         for path in sorted(folder.glob("*.json")):
             with self.subTest(path.name):
                 old = json.loads(path.read_text())
                 stepped, problems = protocol.current_state(old)
                 self.assertEqual(problems, [])
-                self.assertEqual(stepped, {**old, "schemaVersion": 8})
+                self.assertEqual(stepped, stepped_to_9(old))
                 self.assertEqual(protocol.check(stepped, "state.schema.json"), [])
                 self.assertEqual(old["schemaVersion"], 7)
 
-    def test_a_state_document_of_version_8_is_current_and_every_state_has_one(self):
+    def test_a_state_document_of_version_8_steps_to_version_9(self):
         folder = HERE / "golden" / "state" / "v8"
+        for path in sorted(folder.glob("*.json")):
+            with self.subTest(path.name):
+                old = json.loads(path.read_text())
+                stepped, problems = protocol.current_state(old)
+                self.assertEqual(problems, [])
+                self.assertEqual(stepped, stepped_to_9(old))
+                self.assertEqual(protocol.check(stepped, "state.schema.json"), [])
+                self.assertEqual(old["schemaVersion"], 8)
+        split = json.loads((folder / "split.json").read_text())
+        self.assertIs(protocol.current_state(split)[0]["partsStated"], True)
+
+    def test_the_step_to_version_9_marks_only_a_split_that_waits_on_its_parts(self):
+        folder = HERE / "golden" / "state" / "v8"
+        split = json.loads((folder / "split.json").read_text())
+        planning = {**split, "state": "planning"}
+        filing = {
+            **split,
+            "pending": [{"id": "a1", "kind": "createParts", "next": None, "parts": []}],
+        }
+        empty = {**split, "parts": []}
+        for name, old in (("planning", planning), ("filing", filing), ("empty", empty)):
+            with self.subTest(name):
+                stepped, problems = protocol.current_state(old)
+                self.assertEqual(problems, [], name)
+                self.assertEqual(stepped, {**old, "schemaVersion": 9})
+                self.assertNotIn("partsStated", stepped)
+
+    def test_the_step_refuses_a_version_8_document_with_parts_stated(self):
+        old = json.loads((HERE / "golden" / "state" / "v8" / "split.json").read_text())
+        old["partsStated"] = True
+        stepped, problems = protocol.current_state(old, "request.state")
+        self.assertIs(stepped, old)
+        self.assertEqual(stepped["schemaVersion"], 8)
+        self.assertIn("request.state.partsStated", " ".join(problems))
+
+    def test_a_state_document_of_version_9_is_current_and_every_state_has_one(self):
+        folder = HERE / "golden" / "state" / "v9"
         states = set()
         waits = set()
         for path in sorted(folder.glob("*.json")):
@@ -276,6 +324,8 @@ class ProtocolTest(unittest.TestCase):
         self.assertIs(fixing["rounds"]["toCount"], True)
         refused = json.loads((folder / "noChange.json").read_text())
         self.assertEqual(refused["attention"]["cause"], "closeRefused")
+        split = json.loads((folder / "split.json").read_text())
+        self.assertIs(split["partsStated"], True)
 
     def test_the_step_refuses_a_version_7_document_with_a_refused_close(self):
         old = json.loads((HERE / "golden" / "state" / "v7" / "failed.json").read_text())
@@ -343,7 +393,7 @@ class ProtocolTest(unittest.TestCase):
 
     def test_the_step_leaves_any_other_version_for_the_current_schema(self):
         doc = example("state/planning.json")
-        for version in (True, 9, 1.0, "1", None):
+        for version in (True, 10, 1.0, "1", None):
             with self.subTest(version=version):
                 state = {**doc, "schemaVersion": version}
                 self.assertEqual(protocol.current_state(state), (state, []))
@@ -439,7 +489,7 @@ class ProtocolTest(unittest.TestCase):
                 {**new, "schemaVersion": True, "itemKind": "pull"},
                 "state.schema.json",
                 [
-                    "value.schemaVersion must be 8",
+                    "value.schemaVersion must be 9",
                     "value.itemKind must be one of 'change', 'reviewOnly'",
                 ],
             ),
@@ -638,6 +688,7 @@ class ProtocolTest(unittest.TestCase):
             "protocol/v1/state.5.json",
             "protocol/v1/state.6.json",
             "protocol/v1/state.7.json",
+            "protocol/v1/state.8.json",
         }
         self.assertEqual(shipped, {f"protocol/v1/{name}" for name in schema_files()} | kept)
 

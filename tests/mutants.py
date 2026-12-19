@@ -1115,11 +1115,19 @@ MUTANTS = {
     # A reader's comment plans a split item again, since the writer check is dropped. The
     # conformance suite sees it (the case's first step).
     "reader-replans-a-split": {
-        "path": EVENTS,
+        "path": PLANS,
         "old": """        if not (writer and self.revises_splits()):
 """,
         "new": """        if not self.revises_splits():
 """,
+    },
+    # A split that a writer stated is planned again by a writer's comment, since the mark that
+    # `take_stated` leaves is ignored. The conformance suite sees it (the case's third step).
+    "stated-split-is-replanned": {
+        "path": PLANS,
+        "old": """            and not self.s.get("partsStated")
+""",
+        "new": "",
     },
     # A new plan of a split item skips the revision and its fallback, so it files its parts
     # again as new ones. The conformance suite sees it (the case's third step).

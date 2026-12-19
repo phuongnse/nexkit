@@ -31,6 +31,7 @@ nexkit = [
     "protocol/v1/state.5.json",
     "protocol/v1/state.6.json",
     "protocol/v1/state.7.json",
+    "protocol/v1/state.8.json",
 ]
 
 [tool.ruff]

@@ -733,7 +733,8 @@ def policies(cfg, profile=None, taken=None):
         "splitParts": cfg["autopilot"]["max_parts"],
         "splitDepth": cfg["autopilot"]["max_depth"],
         # A writer's change to a split issue plans it again, and the host carries out the
-        # revision (`autopilot.revise`). `_split_policies` turns it off for a split made by hand.
+        # revision (`autopilot.revise`). The engine never plans again a split that a writer
+        # stated (`partsStated`), so the host sends this as it is.
         "reviseSplits": taken,
         "retryWaits": list(cfg["retry"]["wait_minutes"]),
         "lostWaits": [int(wait.total_seconds() // 60) for wait in autopilot.AGAIN] if taken else [],
@@ -754,21 +755,6 @@ def parent_policies(cfg):
     with `close_parent_issues`, else `person` (docs/github-host-policies.md)."""
     end = "whenPartAccepted" if cfg["close_parent_issues"] else "person"
     return {**policies(cfg), "parentEnd": end}
-
-
-def _split_policies(gh, number, found, state, cache):
-    """`found`, the policies for the item `number`, with `reviseSplits` off when its stored
-    `state` lists parts that autopilot did not file: a split made by hand has no part that
-    NexKit may rewrite. A split whose parts are still being filed (a pending `createParts`) keeps
-    the policies. `cache` is a list that the answer of `autopilot.filed_split` fills the first
-    time it is needed, so that one call reads the sub-issues at most once."""
-    if not found.get("reviseSplits") or not (state or {}).get("parts"):
-        return found
-    if any(action.get("kind") == "createParts" for action in state.get("pending") or []):
-        return found
-    if not cache:
-        cache.append(autopilot.filed_split(gh, number))
-    return found if cache[0] else {**found, "reviseSplits": False}
 
 
 def step(state, event, found_policies):
@@ -1595,7 +1581,6 @@ def _take(gh, cfg, number, tries, sleep, changes_only=False):
             heads[on] = gh.pull(on)["head"]["sha"]
         return heads[on]
 
-    filed = []
     taken = []
     for one, event in untaken:
         if changes_only and event["kind"] not in ("commented", "textChanged"):
@@ -1624,19 +1609,13 @@ def _take(gh, cfg, number, tries, sleep, changes_only=False):
             moved = _moved_head(number, state, event, head_of)
             found = {"state": state, "actions": [], "changed": False}
             if moved:
-                found = step(
-                    state, moved, _split_policies(gh, number, found_policies, state, filed)
-                )
+                found = step(state, moved, found_policies)
             actions, changed = list(found["actions"]), found["changed"]
             # Whether a blocked `/nexkit go`'s questions wait for this event: a writer's comment
             # that picks an option that waits for an open issue then holds the round
             # (`_mark_pick`). Read here, written after the answer is stored.
             blocked = _blocked_go(state)
-            found = step(
-                found["state"],
-                event,
-                _split_policies(gh, number, found_policies, found["state"], filed),
-            )
+            found = step(found["state"], event, found_policies)
             changed = changed or found["changed"]
             stored[:] = [changed, event, blocked, _reason(found)]
             return found["state"], [*actions, *found["actions"]], changed
@@ -1939,7 +1918,7 @@ def decide_all(
     if cfg is None:
         raise Unread(NO_CONFIG)
     found_policies = policies(cfg) if found_policies is None else found_policies
-    last, filed = [], []
+    last = []
 
     def answer(state):
         if state is None:
@@ -1958,7 +1937,7 @@ def decide_all(
                 sent = {**sent, "action": pending_id(state, *named)}
             if wait is not None and event["kind"] == "tick":
                 sent = {**sent, "wait": wait_id(state, wait)}
-            found = step(state, sent, _split_policies(gh, number, found_policies, state, filed))
+            found = step(state, sent, found_policies)
             state, changed = found["state"], changed or found.get("changed", False)
             answers.append((sent, found["actions"]))
             if reasons is not None:
